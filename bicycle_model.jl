@@ -67,7 +67,12 @@ function BicycleCar(
   model = MyBicycleModel(; ref = ref)
 
   # 2. define solver options
-  opts = SolverOptions(penalty_initial = 1e4, verbose = 0, cost_tolerance_intermediate = 1e-1)
+  opts = SolverOptions(
+    penalty_initial = 1e4,
+    verbose = 0,
+    cost_tolerance_intermediate = 1e-1,
+    projected_newton = false
+  )
 
   # 3. define Q, R matrix
   # x, y, theta, delta, v, a

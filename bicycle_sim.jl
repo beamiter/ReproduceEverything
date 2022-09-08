@@ -142,20 +142,20 @@ function loop_for_display()
   tf = 5.0
   N = 51
   plt = plot()
-  plot!(plt, [0, 20], [-2.4, -2.4], aspect_ratio = :equal, alpha = 0.4)
-  plot!(plt, [0, 20], [-1.2, -1.2], alpha = 0.4)
-  plot!(plt, [0, 20], [1.2, 1.2], alpha = 0.4)
-  plot!(plt, [0, 20], [2.4, 2.4], aspect_ratio = :equal, alpha = 0.4)
-  line_segments_x = Vector{Float64}([0.0, 5.0, 10.0, 15.0])
-  line_segments_y = Vector{Float64}([1.2, 1.2, 0.0, 0.0])
-  @assert length(line_segments_x) == length(line_segments_y) "x, y length should be equal"
-  plot!(plt, line_segments_x, line_segments_y)
+  # plot!(plt, [0, 20], [-2.4, -2.4], aspect_ratio = :equal, alpha = 0.4)
+  # plot!(plt, [0, 20], [-1.2, -1.2], alpha = 0.4)
+  # plot!(plt, [0, 20], [1.2, 1.2], alpha = 0.4)
+  # plot!(plt, [0, 20], [2.4, 2.4], aspect_ratio = :equal, alpha = 0.4)
+  # line_segments_x = Vector{Float64}([0.0, 5.0, 10.0, 15.0])
+  # line_segments_y = Vector{Float64}([1.2, 1.2, 0.0, 0.0])
+  # @assert length(line_segments_x) == length(line_segments_y) "x, y length should be equal"
+  # plot!(plt, line_segments_x, line_segments_y)
   scatter!(plt, [xf[1]], [xf[2]], marker_size = 2, shape = :star5)
   his_x = []
   his_y = []
   his_x_f = []
   his_y_f = []
-  warm_up = true
+  warm_up = false
   for i in UnitRange(1, 30)
     @show x0
     p = plot(plt, legend = false)
@@ -236,8 +236,8 @@ function loop_for_display()
     push!(his_y_f, x0[2] + l * sin(x0[3]))
 
     r = 1.0
-    circle!(his_x[end], his_y[end], r, p)
-    circle!(his_x_f[end], his_y_f[end], r, p)
+    # circle!(his_x[end], his_y[end], r, p)
+    # circle!(his_x_f[end], his_y_f[end], r, p)
     scatter!(p, his_x, his_y, markersize = 2)
     scatter!(p, his_x_f, his_y_f, markersize = 1, alpha = 0.8)
     # savefig(p, "pics/$(i)_haha.png")

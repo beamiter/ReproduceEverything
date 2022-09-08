@@ -78,7 +78,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   bnd_u_l = [-3, -deg2rad(45)]
   bnd_u_u = [3, deg2rad(45)]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u, u_min = bnd_u_l, u_max = bnd_u_u)
-  add_constraint!(cons, bnd, 1:N-1)
+  # add_constraint!(cons, bnd, 1:N-1)
 
   ######## line segment constraint
   line_segments_x = Vector{Float64}([0.0, 5.0, 10.0, 15.0])
@@ -92,12 +92,12 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     for (j, line_segment) in enumerate(line_segment_points)
       line_segment = SMatrix{1,5}(line_segment)
       line_seg = LineSegmentConstraint(n, m, line_segment, dist = 1.1)
-      add_constraint!(cons, line_seg, j)
+      # add_constraint!(cons, line_seg, j)
     end
   end
   points = [0 -2.4 25 -2.4 25;]
   line_seg = LineSegmentConstraint(n, m, points, side = :upper)
-  add_constraint!(cons, line_seg, 1:N)
+  # add_constraint!(cons, line_seg, 1:N)
 
   if length(line_segment_points_l) > 0
     @assert length(line_segment_points_l) == N
@@ -105,16 +105,28 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     for (j, line_segment) in enumerate(line_segment_points_l)
       line_segment = SMatrix{1,5}(line_segment)
       off_line_seg = OffsetLineSegmentConstraint(n, m, line_segment, l, dist = 1.1)
-      add_constraint!(cons, off_line_seg, j)
+      # add_constraint!(cons, off_line_seg, j)
     end
   end
   points = [0 -2.4 25 -2.4 25;]
   off_line_seg = OffsetLineSegmentConstraint(n, m, points, l, side = :upper, dist = 1.1)
-  add_constraint!(cons, off_line_seg, 1:N)
+  # add_constraint!(cons, off_line_seg, 1:N)
 
   ######## linear constraint
   p = 2
-  A = zeros(p, m + n)
+  A = zeros(p, n + m)
+  A[1, 7] = 1.0
+  A[2, 7] = -1.0
+  A = SMatrix{p,m + n,Float64}(A)
+  b = zeros(p)
+  b[1] = 5.0
+  b[2] = 5.0
+  b = SVector{p,Float64}(b)
+  lin = LinearConstraint(n, m, A, b, Inequality())
+  add_constraint!(cons, lin, 2:N)
+
+  p = 2
+  A = zeros(p, n + m)
   A[1, 5] = 1.0
   A[2, 5] = -1.0
   A = SMatrix{p,m + n,Float64}(A)
@@ -136,7 +148,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
 
   ######## ellipse constraint
   dt = tf / (N - 1)
-  dist = 15.0 - (i - 1) * 2.0 * dt
+  dist = 7.0 + (i - 1) * 2.0 * dt
   for j = 1:N
     xc = SA[dist]
     yc = SA[1.2]
@@ -144,10 +156,10 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     b = SA[2.0]
     ψ = SA[deg2rad(0.0)]
     elli = EllipseConstraint(n, m, xc, yc, a, b, ψ)
-    add_constraint!(cons, elli, j:j)
+    # add_constraint!(cons, elli, j:j)
     dist -= 2.0 * dt
     off_elli = OffsetEllipseConstraint(n, m, xc, yc, a, b, ψ, l)
-    add_constraint!(cons, off_elli, j:j)
+    # add_constraint!(cons, off_elli, j:j)
   end
 
   ######## circle constraint
