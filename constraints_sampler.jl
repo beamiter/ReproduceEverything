@@ -123,7 +123,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   b[2] = 4.0
   b = SVector{p,Float64}(b)
   lin = LinearConstraint(n, m, A, b, Inequality())
-  add_constraint!(cons, lin, 2:N)
+  add_constraint!(cons, lin, 1:N)
 
   p = 2
   A = zeros(p, n + m)
