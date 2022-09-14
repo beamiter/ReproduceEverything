@@ -164,7 +164,7 @@ function loop_for_display()
     U0 = SA_F64[0, 0]
     if warm_up
       # 1. use ilqr to warm up
-      bicycle = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref=:cg)
+      bicycle = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref=:rear)
       solver = Altro.iLQRSolver(bicycle..., use_static = Val(true))
       solve!(solver)
       # 2. warm up
@@ -179,7 +179,7 @@ function loop_for_display()
       )
       U0 = controls(solver)
     end
-    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, constrained = true)
+    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, constrained = true, ref=:rear)
     # 3. use altro to solve
     solver = ALTROSolver(bicycle...)
     solve!(solver)
