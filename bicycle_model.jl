@@ -62,6 +62,8 @@ function BicycleCar(
   ref = :cg,
   X0 = SA_F64[],
   U0 = SA_F64[0, 0],
+  XX = Vector{SVector{6, Float64}}(undef, N),
+  UU = Vector{SVector{2, Float64}}(undef, N),
 )
   # 1. define model dynamics
   model = MyBicycleModel(; ref = ref, L = 2.99, lr = 1.0)
@@ -83,31 +85,6 @@ function BicycleCar(
   Qf = Diagonal(SA_F64[10, 10, 60, 1, 1, 1])
   # obj = LQRObjective(Q, R, Qf, xf, N)
 
-  XX = Vector{SVector{6, Float64}}(undef, N)
-  UU = Vector{SVector{2, Float64}}(undef, N)
-  for k = 1:N
-    # XX[k] = @SVector [k * 0.5, 0, 0, 0, 0, 0]
-    # UU[k] = @SVector [0, 0]
-    if k <= 1
-      XX[k] = @SVector [k * 0.5, 0, 0, 0, 0, 0]
-      UU[k] = @SVector [0, 0]
-    elseif k > 1 && k <= 8
-      XX[k] = @SVector [k * 0.5, 4.85 / 6 * (k - 2), 0, 0, 0, 0]
-      UU[k] = @SVector[0, 0]
-    elseif k > 8 && k <= 24
-      XX[k] = @SVector[k * 0.5, 4.85, 0, 0, 0, 0]
-      UU[k] = @SVector[0, 0]
-    elseif k > 24 && k <= 40
-      XX[k] = @SVector[k * 0.5, 4.85 - 8.7 / 16 * (k - 24), 0, 0, 0, 0]
-      UU[k] = @SVector[0, 0]
-    elseif k > 40 && k <= 48
-      XX[k] = @SVector[k * 0.5, -3.85, 0, 0, 0, 0]
-      UU[k], @SVector[0, 0]
-    else
-      XX[k] = @SVector[k * 0.5, -3.85 + 3.85 / 12 * (k - 48), 0, 0, 0, 0]
-      UU[k] = @SVector[0, 0]
-    end
-  end
   traj = SampledTrajectory(XX, UU, tf = tf)
   obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
 

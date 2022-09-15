@@ -121,7 +121,7 @@ function plot_ellipse_con!(
   end
 end
 
-function circle!(x::Float64, y::Float64, r::Float64, plt::P, k = 1) where {P}
+function circle!(x::Float64, y::Float64, r::Float64, plt::P, color::Symbol = :aliceblue) where {P}
   theta = (0.0:0.1:(2*pi+0.1))
   colorscheme = [
     :aliceblue,
@@ -135,12 +135,7 @@ function circle!(x::Float64, y::Float64, r::Float64, plt::P, k = 1) where {P}
     :grey23,
     :indianred1,
   ]
-  plot!(
-    plt,
-    [r * cos(i) + x for i in theta],
-    [r * sin(i) + y for i in theta],
-    color = colorscheme[k],
-  )
+  plot!(plt, [r * cos(i) + x for i in theta], [r * sin(i) + y for i in theta], color = color)
 end
 
 function plot_circle_con!(c::C, plt::P) where {C<:Union{CircleConstraint,OffsetCircleConstraint},P}
@@ -198,7 +193,43 @@ function loop_for_display()
       )
       U0 = controls(solver)
     end
-    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, constrained = true, ref = :rear)
+    XX = Vector{SVector{6,Float64}}(undef, N)
+    UU = Vector{SVector{2,Float64}}(undef, N)
+    for k = 1:N
+      if k <= 1
+        XX[k] = @SVector [k * 0.5, 0, 0, 0, 0, 0]
+        UU[k] = @SVector [0, 0]
+      elseif k > 1 && k <= 8
+        XX[k] = @SVector [k * 0.5, 4.85 / 6 * (k - 2), 0, 0, 0, 0]
+        UU[k] = @SVector[0, 0]
+      elseif k > 8 && k <= 24
+        XX[k] = @SVector[k * 0.5, 4.85, 0, 0, 0, 0]
+        UU[k] = @SVector[0, 0]
+      elseif k > 24 && k <= 40
+        XX[k] = @SVector[k * 0.5, 4.85 - 8.7 / 16 * (k - 24), 0, 0, 0, 0]
+        UU[k] = @SVector[0, 0]
+      elseif k > 40 && k <= 48
+        XX[k] = @SVector[k * 0.5, -3.85, 0, 0, 0, 0]
+        UU[k], @SVector[0, 0]
+      else
+        XX[k] = @SVector[k * 0.5, -3.85 + 3.85 / 12 * (k - 48), 0, 0, 0, 0]
+        UU[k] = @SVector[0, 0]
+      end
+    end
+    scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
+    bicycle = BicycleCar(
+      x0,
+      xf,
+      N,
+      tf,
+      X0 = X0,
+      U0 = U0,
+      i = i,
+      constrained = true,
+      ref = :rear,
+      XX = XX,
+      UU = UU,
+    )
     # 3. use altro to solve
     solver = ALTROSolver(bicycle...)
     solve!(solver)
@@ -206,14 +237,14 @@ function loop_for_display()
     scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
-      # circle!(X0[k][1], X0[k][2], 1.1, p, k % 10 + 1)
+      circle!(X0[k][1], X0[k][2], 1.1, p, :blue)
     end
     for k = 1:N
       l = 2.99
-      circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, k % 10 + 1)
+      circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
     end
     for x in X0
-      @show x[4]
+      @show x
     end
 
     l = 2.0
