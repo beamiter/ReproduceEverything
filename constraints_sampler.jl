@@ -79,6 +79,12 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   bnd_u_u = [3, deg2rad(45)]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u, u_min = bnd_u_l, u_max = bnd_u_u)
   # add_constraint!(cons, bnd, 1:N-1)
+  for k in 1:N
+    bnd_x_l = [0.5 * (k - 1) - 0.1, -4, Inf, -deg2rad(45), Inf, Inf]
+    bnd_x_u = [0.5 * (k - 1) + 0.1, 4, Inf, deg2rad(45), Inf, Inf]
+    bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
+    # add_constraint!(cons, bnd, k:k)
+  end
 
   ######## line segment constraint
   line_segments_x = Vector{Float64}([0.0, 5.0, 10.0, 15.0])
@@ -115,16 +121,85 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   ######## linear constraint
   p = 2
   A = zeros(p, n + m)
-  A[1, 7] = 1.0
-  A[2, 7] = -1.0
+  A[1, 2] = 1.0
+  A[2, 2] = -1.0
   A = SMatrix{p,m + n,Float64}(A)
   b = zeros(p)
-  b[1] = 4.0
-  b[2] = 4.0
+  b[1] = 4.9
+  b[2] = 4.9
   b = SVector{p,Float64}(b)
   lin = LinearConstraint(n, m, A, b, Inequality())
   add_constraint!(cons, lin, 1:N)
+  ######## linear constraint
+  p = 1
+  A = zeros(p, n + m)
+  A[1, 2] = -1.0
+  A = SMatrix{p,m + n,Float64}(A)
+  b = zeros(p)
+  b[1] = -2.75
+  b = SVector{p,Float64}(b)
+  lin = LinearConstraint(n, m, A, b, Inequality())
+  add_constraint!(cons, lin, 18:20)
+  ######## linear constraint
+  for k in 1:N
+    p = 2
+    A = zeros(p, n + m)
+    A[1, 1] = -1.0
+    A[2, 1] = 1.0
+    A = SMatrix{p,m + n,Float64}(A)
+    b = zeros(p)
+    b[1] = -(0.5 * (k - 1) - 0.1)
+    b[2] = 0.5 * (k - 1) + 0.1
+    b = SVector{p,Float64}(b)
+    lin = LinearConstraint(n, m, A, b, Inequality())
+    add_constraint!(cons, lin, k:k)
+  end
+  ######## linear constraint
+  p = 1
+  A = zeros(p, n + m)
+  A[1, 2] = 1.0
+  A = SMatrix{p,m + n,Float64}(A)
+  b = zeros(p)
+  b[1] = -2.75
+  b = SVector{p,Float64}(b)
+  lin = LinearConstraint(n, m, A, b, Inequality())
+  add_constraint!(cons, lin, 49:49)
+  ######## bound constraint
+  bnd_x_l = [Inf, Inf, Inf, -deg2rad(45), Inf, Inf]
+  bnd_x_u = [Inf, Inf, Inf, deg2rad(45), Inf, Inf]
+  bnd = BoundConstraint(n, m,x_min = bnd_x_l, x_max = bnd_x_u)
+  add_constraint!(cons, bnd, 1:N)
+  ######## front edge constraint
+  p = 2
+  A = zeros(p, 2)
+  b = zeros(p)
+  A[1, 1] = -1.0
+  A[1, 2] = -1.0
+  b[1] = 4.9
+  b[2] = 4.9
+  l = 2.99
+  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
+  add_constraint!(cons, off_lin, 1:N)
+  ######## linear constraint
+  p = 1
+  A = zeros(p, 2)
+  b = zeros(p)
+  A[1, 2] = -1.0
+  b[1] = -2.75
+  l = 2.99
+  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
+  add_constraint!(cons, off_lin, 12:14)
+  p = 1
+  A = zeros(p, 2)
+  b = zeros(p)
+  A[1, 2] = 1.0
+  b[1] = -2.75
+  l = 2.99
+  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
+  add_constraint!(cons, off_lin, 49:49)
+  
 
+  #######################################################
   p = 2
   A = zeros(p, n + m)
   A[1, 5] = 1.0

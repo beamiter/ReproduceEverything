@@ -121,9 +121,26 @@ function plot_ellipse_con!(
   end
 end
 
-function circle!(x::Float64, y::Float64, r::Float64, plt::P) where {P}
+function circle!(x::Float64, y::Float64, r::Float64, plt::P, k = 1) where {P}
   theta = (0.0:0.1:(2*pi+0.1))
-  plot!(plt, [r * cos(i) + x for i in theta], [r * sin(i) + y for i in theta])
+  colorscheme = [
+    :aliceblue,
+    :aquamarine1,
+    :blueviolet,
+    :burlywood1,
+    :darkolivegreen2,
+    :darkorchid3,
+    :gainsboro,
+    :gray68,
+    :grey23,
+    :indianred1,
+  ]
+  plot!(
+    plt,
+    [r * cos(i) + x for i in theta],
+    [r * sin(i) + y for i in theta],
+    color = colorscheme[k],
+  )
 end
 
 function plot_circle_con!(c::C, plt::P) where {C<:Union{CircleConstraint,OffsetCircleConstraint},P}
@@ -137,19 +154,21 @@ end
 
 function loop_for_display()
   gr()
-  x0 = SA_F64[0, 0, 0, 0, 4, 0]
-  xf = SA[13, -1.0, deg2rad(0), 0, 1.0, 0]
+  x0 = SA_F64[0, 0, 0, 0, 5, 0]
+  xf = SA[30, -1.0, deg2rad(0), 0, 0, 0]
   tf = 5.0
   N = 51
   plt = plot()
-  # plot!(plt, [0, 20], [-2.4, -2.4], aspect_ratio = :equal, alpha = 0.4)
-  # plot!(plt, [0, 20], [-1.2, -1.2], alpha = 0.4)
-  # plot!(plt, [0, 20], [1.2, 1.2], alpha = 0.4)
-  # plot!(plt, [0, 20], [2.4, 2.4], aspect_ratio = :equal, alpha = 0.4)
-  # line_segments_x = Vector{Float64}([0.0, 5.0, 10.0, 15.0])
-  # line_segments_y = Vector{Float64}([1.2, 1.2, 0.0, 0.0])
-  # @assert length(line_segments_x) == length(line_segments_y) "x, y length should be equal"
-  # plot!(plt, line_segments_x, line_segments_y)
+  plot!(plt, [0, 30], [-4.9, -4.9], aspect_ratio = :equal, alpha = 0.4)
+  plot!(plt, [0, 30], [-6, -6], alpha = 0.4)
+  plot!(plt, [0, 30], [4.9, 4.9], alpha = 0.4)
+  plot!(plt, [0, 30], [6, 6], aspect_ratio = :equal, alpha = 0.4)
+  line_segments_x = Vector{Float64}([8.5, 9.5])
+  line_segments_y = Vector{Float64}([1.75, 1.75])
+  plot!(plt, line_segments_x, line_segments_y)
+  line_segments_x = Vector{Float64}([24.0, 24.5])
+  line_segments_y = Vector{Float64}([-1.75, -1.75])
+  plot!(plt, line_segments_x, line_segments_y)
   scatter!(plt, [xf[1]], [xf[2]], marker_size = 2, shape = :star5)
   his_x = []
   his_y = []
@@ -164,7 +183,7 @@ function loop_for_display()
     U0 = SA_F64[0, 0]
     if warm_up
       # 1. use ilqr to warm up
-      bicycle = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref=:rear)
+      bicycle = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref = :rear)
       solver = Altro.iLQRSolver(bicycle..., use_static = Val(true))
       solve!(solver)
       # 2. warm up
@@ -179,19 +198,23 @@ function loop_for_display()
       )
       U0 = controls(solver)
     end
-    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, constrained = true, ref=:rear)
+    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, constrained = true, ref = :rear)
     # 3. use altro to solve
     solver = ALTROSolver(bicycle...)
     solve!(solver)
     X0 = states(solver)
-    plot!(
-      p,
-      [x[1] for x in X0],
-      [x[2] for x in X0],
-      linestyle = :dot,
-      linewidth = 1.5,
-      color = :green,
-    )
+    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
+    for k = 1:N
+      # circle!(X0[k][1], X0[k][2], 1.1, p, k % 10 + 1)
+    end
+    for k = 1:N
+      l = 2.99
+      circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, k % 10 + 1)
+    end
+    for x in X0
+      @show x[4]
+    end
 
     l = 2.0
     con_list = get_constraints(bicycle[1])
