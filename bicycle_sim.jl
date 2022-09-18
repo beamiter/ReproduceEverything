@@ -184,12 +184,11 @@ function loop_for_display()
     solver = ALTROSolver(bicycle...)
     solve!(solver)
     X0 = states(solver)
-    plot!(
+    scatter!(
       p,
       [x[1] for x in X0],
       [x[2] for x in X0],
-      linestyle = :dot,
-      linewidth = 1.5,
+      markersize = 1.5,
       color = :green,
     )
 
