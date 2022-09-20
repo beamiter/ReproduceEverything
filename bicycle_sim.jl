@@ -147,6 +147,27 @@ function plot_circle_con!(c::C, plt::P) where {C<:Union{CircleConstraint,OffsetC
   end
 end
 
+function rectangle!(x::Float64, y::Float64, θ::Float64, half_l::Float64, half_w::Float64, plt::P, color::Symbol = :aliceblue) where {P}
+
+  cthe = cos(θ)
+  sthe = sin(θ)
+  dx1 = cthe * half_l
+  dy1 = sthe * half_l
+  dx2 = sthe * half_w
+  dy2 = -cthe * half_w
+
+  corner_1 = [x + dx1 + dx2, y + dy1 + dy2]
+  corner_2 = [x + dx1 - dx2, y + dy1 - dy2]
+  corner_3 = [x - dx1 - dx2, y - dy1 - dy2]
+  corner_4 = [x - dx1 + dx2, y - dy1 + dy2]
+
+  plot!(plt, [corner_1[1], corner_2[1]], [corner_1[2], corner_2[2]], linewidth = 1.5)
+  plot!(plt, [corner_1[1], corner_4[1]], [corner_1[2], corner_4[2]], linewidth = 1.5)
+  plot!(plt, [corner_3[1], corner_2[1]], [corner_3[2], corner_2[2]], linewidth = 1.5)
+  plot!(plt, [corner_3[1], corner_4[1]], [corner_3[2], corner_4[2]], linewidth = 1.5)
+  
+end
+
 function loop_for_display()
   gr()
   x0 = SA_F64[0, 0, 0, 0, 5, 0]
@@ -236,12 +257,17 @@ function loop_for_display()
     X0 = states(solver)
     scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
+    # for k = 1:N
+    #   circle!(X0[k][1], X0[k][2], 1.1, p, :blue)      
+    # end
+    # for k = 1:N
+    #   l = 2.99
+    #   circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
+    # end
     for k = 1:N
-      circle!(X0[k][1], X0[k][2], 1.1, p, :blue)
-    end
-    for k = 1:N
-      l = 2.99
-      circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
+      centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
+      centery = X0[k][2] + 1.4055 * sin(X0[k][3])
+      rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
     end
     for x in X0
       @show x

@@ -171,6 +171,9 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   add_constraint!(cons, bnd, 1:N)
   ######## front edge constraint
   p = 2
+  # A [x_a, x_b
+  #    y_a, y_b]
+  # b [x_c, y_c]
   A = zeros(p, 2)
   b = zeros(p)
   A[1, 1] = -1.0
