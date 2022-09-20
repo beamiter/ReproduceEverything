@@ -176,8 +176,8 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   # b [x_c, y_c]
   A = zeros(p, 2)
   b = zeros(p)
-  A[1, 1] = -1.0
-  A[1, 2] = -1.0
+  A[1, 2] = 1.0
+  A[2, 2] = -1.0
   b[1] = 4.9
   b[2] = 4.9
   l = 2.99
