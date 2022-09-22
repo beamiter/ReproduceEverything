@@ -73,10 +73,22 @@ end
 function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   cons = ConstraintList(n, m, N)
 
-  dlm = readdlm("data.txt")
+  # dlm = readdlm("E38VPA-1162.txt")
+  # dlm = readdlm("E38VPA-2260.txt")
+  # dlm = readdlm("E38VPA-2501.txt")
+  # dlm = readdlm("E38VPA-2521.txt")
+  dlm = readdlm("E38VPA-2528.txt")
+  # dlm = readdlm("E38VPA-2560.txt")
+  # dlm = readdlm("E38VPA-2715.txt")
   for i = 1:N
     d = dlm[i, :]
     # @show d
+
+    xc = SA[d[4], d[6]]
+    yc = SA[d[5], d[7]]
+    r = SA[1.1, 1.1]
+    cir = CircleConstraint(n, xc, yc, r)
+    add_constraint!(cons, cir, i)
 
     p = 2
     A = zeros(p, n + m)
@@ -90,7 +102,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     b[2] = d[3]
     b = SVector{p,Float64}(b)
     lin = LinearConstraint(n, m, A, b, Inequality())
-    @show i
+    # @show i
     # @show A
     # @show b
     # add_constraint!(cons, lin, i)
@@ -103,6 +115,12 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
 
       d = dlm[i+forward_length, :]
 
+      xc = SA[d[4], d[6]]
+      yc = SA[d[5], d[7]]
+      r = SA[1.1, 1.1]
+      cir = CircleConstraint(n, xc, yc, r)
+      add_constraint!(cons, cir, i)
+
       A[1, 1] = -d[1]
       A[2, 1] = d[1]
       A[1, 2] = 1.0
@@ -112,96 +130,19 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
       b[2] = d[3]
       b = SVector{p,Float64}(b)
       l = 2.99
-      @show "=========="
-      @show A
-      @show b
+      # @show "=========="
+      # @show A
+      # @show b
       off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
       # add_constraint!(cons, off_lin, i)
     end
   end
 
-  ######## linear constraint
-  p = 2
-  A = zeros(p, n + m)
-  A[1, 2] = 1.0
-  A[2, 2] = -1.0
-  A = SMatrix{p,m + n,Float64}(A)
-  b = zeros(p)
-  b[1] = 4.9
-  b[2] = 4.9
-  b = SVector{p,Float64}(b)
-  lin = LinearConstraint(n, m, A, b, Inequality())
-  # add_constraint!(cons, lin, 1:N)
-  ######## linear constraint
-  p = 1
-  A = zeros(p, n + m)
-  A[1, 2] = -1.0
-  A = SMatrix{p,m + n,Float64}(A)
-  b = zeros(p)
-  b[1] = -2.75
-  b = SVector{p,Float64}(b)
-  lin = LinearConstraint(n, m, A, b, Inequality())
-  # add_constraint!(cons, lin, 18:20)
-  ######## linear constraint
-  for k = 1:N
-    p = 2
-    A = zeros(p, n + m)
-    A[1, 1] = -1.0
-    A[2, 1] = 1.0
-    A = SMatrix{p,m + n,Float64}(A)
-    b = zeros(p)
-    b[1] = -(0.5 * (k - 1) - 0.1)
-    b[2] = 0.5 * (k - 1) + 0.1
-    b = SVector{p,Float64}(b)
-    lin = LinearConstraint(n, m, A, b, Inequality())
-    # add_constraint!(cons, lin, k:k)
-  end
-  ######## linear constraint
-  p = 1
-  A = zeros(p, n + m)
-  A[1, 2] = 1.0
-  A = SMatrix{p,m + n,Float64}(A)
-  b = zeros(p)
-  b[1] = -2.75
-  b = SVector{p,Float64}(b)
-  lin = LinearConstraint(n, m, A, b, Inequality())
-  # add_constraint!(cons, lin, 49:49)
   ######## bound constraint
   bnd_x_l = [Inf, Inf, Inf, -deg2rad(45), Inf, Inf]
   bnd_x_u = [Inf, Inf, Inf, deg2rad(45), Inf, Inf]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
   add_constraint!(cons, bnd, 1:N)
-  ######## front edge constraint
-  p = 2
-  # A [x_a, x_b
-  #    y_a, y_b]
-  # b [x_c, y_c]
-  A = zeros(p, 2)
-  b = zeros(p)
-  A[1, 2] = 1.0
-  A[2, 2] = -1.0
-  b[1] = 3.9
-  b[2] = 3.9
-  l = 2.99
-  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
-  add_constraint!(cons, off_lin, 1:N)
-  ######## linear constraint
-  p = 1
-  A = zeros(p, 2)
-  b = zeros(p)
-  A[1, 2] = -1.0
-  b[1] = -2.75
-  l = 2.99
-  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
-  add_constraint!(cons, off_lin, 10:14)
-  p = 1
-  A = zeros(p, 2)
-  b = zeros(p)
-  A[1, 2] = 1.0
-  b[1] = -2.75
-  l = 2.99
-  off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
-  add_constraint!(cons, off_lin, 49:49)
 
   cons
 end

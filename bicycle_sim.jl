@@ -178,7 +178,6 @@ end
 
 function loop_for_display()
   gr()
-  x0 = SA_F64[-591.368, 670.725, -2.37468, 0, 5, 0]
   x0 = SA_F64[0, 0, 0, 0, 5, 0]
   xf = SA[30, -1.0, deg2rad(0), 0, 0, 0]
   tf = 5.0
@@ -200,6 +199,22 @@ function loop_for_display()
   his_x_f = []
   his_y_f = []
   warm_up = false
+  # dlm = readdlm("E38VPA-1162.txt")
+  # dlm = readdlm("E38VPA-2260.txt")
+  # dlm = readdlm("E38VPA-2501.txt")
+  # dlm = readdlm("E38VPA-2521.txt")
+  dlm = readdlm("E38VPA-2528.txt")
+  # dlm = readdlm("E38VPA-2560.txt")
+  # dlm = readdlm("E38VPA-2715.txt")
+  XX = Vector{SVector{6,Float64}}(undef, N)
+  UU = Vector{SVector{2,Float64}}(undef, N)
+  for k = 1:N
+    d = dlm[k, :]
+    # @show d
+    XX[k] = @SVector [d[1], d[2], d[3], 0, 0, 0]
+    UU[k] = @SVector [0, 0]
+  end
+  x0 = XX[1]
   for i in UnitRange(1, 30)
     # @show x0
     p = plot(plt, legend = false)
@@ -223,37 +238,9 @@ function loop_for_display()
       )
       U0 = controls(solver)
     end
-    XX = Vector{SVector{6,Float64}}(undef, N)
-    UU = Vector{SVector{2,Float64}}(undef, N)
-    dlm = readdlm("E38VPA-1162.txt")
-    for k = 1:N
-      d = dlm[k, :]
-      # @show d
-      XX[k] = @SVector [d[1], d[2], d[3], 0, 0, 0]
-      UU[k] = @SVector [0, 0]
-      if k <= 1
-        XX[k] = @SVector [k * 0.5, 0, 0, 0, 0, 0]
-        UU[k] = @SVector [0, 0]
-      elseif k > 1 && k <= 8
-        XX[k] = @SVector [k * 0.5, 4.85 / 6 * (k - 2), 0, 0, 0, 0]
-        UU[k] = @SVector[0, 0]
-      elseif k > 8 && k <= 24
-        XX[k] = @SVector[k * 0.5, 4.85, 0, 0, 0, 0]
-        UU[k] = @SVector[0, 0]
-      elseif k > 24 && k <= 40
-        XX[k] = @SVector[k * 0.5, 4.85 - 8.7 / 16 * (k - 24), 0, 0, 0, 0]
-        UU[k] = @SVector[0, 0]
-      elseif k > 40 && k <= 48
-        XX[k] = @SVector[k * 0.5, -3.85, 0, 0, 0, 0]
-        UU[k], @SVector[0, 0]
-      else
-        XX[k] = @SVector[k * 0.5, -3.85 + 3.85 / 12 * (k - 48), 0, 0, 0, 0]
-        UU[k] = @SVector[0, 0]
-      end
-    end
     scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
-    # scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
-    # scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
+    scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
+    scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
     bicycle = BicycleCar(
       x0,
       xf,
