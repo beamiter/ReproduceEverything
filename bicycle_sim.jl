@@ -147,7 +147,15 @@ function plot_circle_con!(c::C, plt::P) where {C<:Union{CircleConstraint,OffsetC
   end
 end
 
-function rectangle!(x::Float64, y::Float64, θ::Float64, half_l::Float64, half_w::Float64, plt::P, color::Symbol = :aliceblue) where {P}
+function rectangle!(
+  x::Float64,
+  y::Float64,
+  θ::Float64,
+  half_l::Float64,
+  half_w::Float64,
+  plt::P,
+  color::Symbol = :aliceblue,
+) where {P}
 
   cthe = cos(θ)
   sthe = sin(θ)
@@ -165,34 +173,35 @@ function rectangle!(x::Float64, y::Float64, θ::Float64, half_l::Float64, half_w
   plot!(plt, [corner_1[1], corner_4[1]], [corner_1[2], corner_4[2]], linewidth = 1.5)
   plot!(plt, [corner_3[1], corner_2[1]], [corner_3[2], corner_2[2]], linewidth = 1.5)
   plot!(plt, [corner_3[1], corner_4[1]], [corner_3[2], corner_4[2]], linewidth = 1.5)
-  
+
 end
 
 function loop_for_display()
   gr()
+  x0 = SA_F64[-591.368, 670.725, -2.37468, 0, 5, 0]
   x0 = SA_F64[0, 0, 0, 0, 5, 0]
   xf = SA[30, -1.0, deg2rad(0), 0, 0, 0]
   tf = 5.0
   N = 51
   plt = plot()
-  plot!(plt, [0, 30], [-4.9, -4.9], aspect_ratio = :equal, alpha = 0.4)
-  plot!(plt, [0, 30], [-6, -6], alpha = 0.4)
-  plot!(plt, [0, 30], [4.9, 4.9], alpha = 0.4)
-  plot!(plt, [0, 30], [6, 6], aspect_ratio = :equal, alpha = 0.4)
+  # plot!(plt, [0, 30], [-4.9, -4.9], aspect_ratio = :equal, alpha = 0.4)
+  # plot!(plt, [0, 30], [-6, -6], alpha = 0.4)
+  # plot!(plt, [0, 30], [4.9, 4.9], alpha = 0.4)
+  # plot!(plt, [0, 30], [6, 6], aspect_ratio = :equal, alpha = 0.4)
   line_segments_x = Vector{Float64}([8.5, 9.5])
   line_segments_y = Vector{Float64}([1.75, 1.75])
-  plot!(plt, line_segments_x, line_segments_y)
+  # plot!(plt, line_segments_x, line_segments_y)
   line_segments_x = Vector{Float64}([24.0, 24.5])
   line_segments_y = Vector{Float64}([-1.75, -1.75])
-  plot!(plt, line_segments_x, line_segments_y)
-  scatter!(plt, [xf[1]], [xf[2]], marker_size = 2, shape = :star5)
+  # plot!(plt, line_segments_x, line_segments_y)
+  # scatter!(plt, [xf[1]], [xf[2]], marker_size = 2, shape = :star5)
   his_x = []
   his_y = []
   his_x_f = []
   his_y_f = []
   warm_up = false
   for i in UnitRange(1, 30)
-    @show x0
+    # @show x0
     p = plot(plt, legend = false)
 
     X0 = SA_F64[]
@@ -216,7 +225,12 @@ function loop_for_display()
     end
     XX = Vector{SVector{6,Float64}}(undef, N)
     UU = Vector{SVector{2,Float64}}(undef, N)
+    dlm = readdlm("E38VPA-1162.txt")
     for k = 1:N
+      d = dlm[k, :]
+      # @show d
+      XX[k] = @SVector [d[1], d[2], d[3], 0, 0, 0]
+      UU[k] = @SVector [0, 0]
       if k <= 1
         XX[k] = @SVector [k * 0.5, 0, 0, 0, 0, 0]
         UU[k] = @SVector [0, 0]
@@ -238,6 +252,8 @@ function loop_for_display()
       end
     end
     scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
+    # scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
+    # scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
     bicycle = BicycleCar(
       x0,
       xf,
@@ -255,22 +271,22 @@ function loop_for_display()
     solver = ALTROSolver(bicycle...)
     solve!(solver)
     X0 = states(solver)
-    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
-    scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
-    # for k = 1:N
-    #   circle!(X0[k][1], X0[k][2], 1.1, p, :blue)      
-    # end
-    # for k = 1:N
-    #   l = 2.99
-    #   circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
-    # end
+    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
+    for k = 1:N
+      # circle!(X0[k][1], X0[k][2], 1.1, p, :blue)
+    end
+    for k = 1:N
+      l = 2.99
+      # circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
+    end
     for k = 1:N
       centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
       centery = X0[k][2] + 1.4055 * sin(X0[k][3])
       rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
     end
     for x in X0
-      @show x
+      # @show x
     end
 
     l = 2.0
@@ -318,8 +334,8 @@ function loop_for_display()
     r = 1.0
     # circle!(his_x[end], his_y[end], r, p)
     # circle!(his_x_f[end], his_y_f[end], r, p)
-    scatter!(p, his_x, his_y, markersize = 2)
-    scatter!(p, his_x_f, his_y_f, markersize = 1, alpha = 0.8)
+    # scatter!(p, his_x, his_y, markersize = 2)
+    # scatter!(p, his_x_f, his_y_f, markersize = 1, alpha = 0.8)
     # savefig(p, "pics/$(i)_haha.png")
     display(p)
     readline()

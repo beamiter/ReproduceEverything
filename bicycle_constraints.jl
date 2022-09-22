@@ -576,27 +576,33 @@ function RD.evaluate(con::OffsetLinearConstraint{S,P}, X::RD.DataVector) where {
   A = con.A
   b = con.b
   l = con.l
-  x, y, θ = X[con.inds]
-  x0 = x + l * cos(θ)
-  y0 = y + l * sin(θ)
-  c = zeros(P)
-  for i = 1:P
-    c[i] = dot(A[i, 1:2], (x0, y0))
-  end
-  c .-= b
+  # x, y, θ = X[con.inds]
+  # x0 = x + l * cos(θ)
+  # y0 = y + l * sin(θ)
+  x_y_θ = X[con.inds]
+  x_y_new = x_y_θ[1:2] + l .* [cos(x_y_θ[3]), sin(x_y_θ[3])]
+  return A * x_y_new .- b
+  # c = zeros(P)
+  # for i = 1:P
+  #   c[i] = dot(A[i, 1:2], (x0, y0))
+  # end
+  # c .-= b
 end
 
 function RD.evaluate!(con::OffsetLinearConstraint{<:Any,P}, c, X::RD.DataVector) where {P}
   A = con.A
   b = con.b
   l = con.l
-  x, y, θ = X[con.inds]
-  x0 = x + l * cos(θ)
-  y0 = y + l * sin(θ)
-  for i = 1:P
-    c[i] = dot(A[i, 1:2], (x0, y0))
-  end
-  c .-= b
+  # x, y, θ = X[con.inds]
+  # x0 = x + l * cos(θ)
+  # y0 = y + l * sin(θ)
+  # for i = 1:P
+  #   c[i] = dot(A[i, 1:2], (x0, y0))
+  # end
+  # c .-= b
+  x_y_θ = X[con.inds]
+  x_y_new = x_y_θ[1:2] + l .* [cos(x_y_θ[3]), sin(x_y_θ[3])]
+  c = A * x_y_new .- b
   return nothing
 end
 
