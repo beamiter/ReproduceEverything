@@ -198,12 +198,11 @@ function loop_for_display()
   his_y = []
   his_x_f = []
   his_y_f = []
-  warm_up = false
   # dlm = readdlm("E38VPA-1162.txt")
   # dlm = readdlm("E38VPA-2260.txt")
-  # dlm = readdlm("E38VPA-2501.txt")
+  dlm = readdlm("E38VPA-2501.txt")
   # dlm = readdlm("E38VPA-2521.txt")
-  dlm = readdlm("E38VPA-2528.txt")
+  # dlm = readdlm("E38VPA-2528.txt")
   # dlm = readdlm("E38VPA-2560.txt")
   # dlm = readdlm("E38VPA-2715.txt")
   XX = Vector{SVector{6,Float64}}(undef, N)
@@ -211,7 +210,7 @@ function loop_for_display()
   for k = 1:N
     d = dlm[k, :]
     # @show d
-    XX[k] = @SVector [d[1], d[2], d[3], 0, 0, 0]
+    XX[k] = @SVector [d[1], d[2], d[3], 0, 5.0, 0]
     UU[k] = @SVector [0, 0]
   end
   x0 = XX[1]
@@ -219,25 +218,24 @@ function loop_for_display()
     # @show x0
     p = plot(plt, legend = false)
 
-    X0 = SA_F64[]
-    U0 = SA_F64[0, 0]
-    if warm_up
-      # 1. use ilqr to warm up
-      bicycle = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref = :rear)
-      solver = Altro.iLQRSolver(bicycle..., use_static = Val(true))
-      solve!(solver)
-      # 2. warm up
-      X0 = states(solver)
-      plot!(
-        p,
-        [x[1] for x in X0],
-        [x[2] for x in X0],
-        linewidth = 1.5,
-        linestyle = :dot,
-        color = :blue,
-      )
-      U0 = controls(solver)
-    end
+    # X0 = SA_F64[]
+    # U0 = SA_F64[0, 0]
+    # 1. use ilqr to warm up
+    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref = :rear, XX = XX, UU = UU)
+    # solver0 = Altro.iLQRSolver(bicycle0..., use_static = Val(true))
+    solver0 = ALTROSolver(bicycle0..., infeasible = true)
+    solve!(solver0)
+    # 2. warm up
+    X0 = states(solver0)
+    plot!(
+      p,
+      [x[1] for x in X0],
+      [x[2] for x in X0],
+      linewidth = 1.0,
+      linestyle = :dot,
+      color = :blue,
+    )
+    U0 = [z[1:2] for z in controls(solver0)]
     scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
     scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
     scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
@@ -255,10 +253,10 @@ function loop_for_display()
       UU = UU,
     )
     # 3. use altro to solve
-    solver = ALTROSolver(bicycle...)
+    solver = ALTROSolver(bicycle..., infeasible = false)
     solve!(solver)
     X0 = states(solver)
-    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
       # circle!(X0[k][1], X0[k][2], 1.1, p, :blue)
@@ -270,7 +268,7 @@ function loop_for_display()
     for k = 1:N
       centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
       centery = X0[k][2] + 1.4055 * sin(X0[k][3])
-      rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
+      # rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
     end
     for x in X0
       # @show x
@@ -326,6 +324,6 @@ function loop_for_display()
     # savefig(p, "pics/$(i)_haha.png")
     display(p)
     readline()
-    x0 = X0[2]
+    # x0 = X0[2]
   end
 end

@@ -75,9 +75,9 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
 
   # dlm = readdlm("E38VPA-1162.txt")
   # dlm = readdlm("E38VPA-2260.txt")
-  # dlm = readdlm("E38VPA-2501.txt")
+  dlm = readdlm("E38VPA-2501.txt")
   # dlm = readdlm("E38VPA-2521.txt")
-  dlm = readdlm("E38VPA-2528.txt")
+  # dlm = readdlm("E38VPA-2528.txt")
   # dlm = readdlm("E38VPA-2560.txt")
   # dlm = readdlm("E38VPA-2715.txt")
   for i = 1:N
@@ -102,9 +102,6 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     b[2] = d[3]
     b = SVector{p,Float64}(b)
     lin = LinearConstraint(n, m, A, b, Inequality())
-    # @show i
-    # @show A
-    # @show b
     # add_constraint!(cons, lin, i)
 
     forward_length = 4
@@ -119,7 +116,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
       yc = SA[d[5], d[7]]
       r = SA[1.1, 1.1]
       cir = CircleConstraint(n, xc, yc, r)
-      add_constraint!(cons, cir, i)
+      # add_constraint!(cons, cir, i)
 
       A[1, 1] = -d[1]
       A[2, 1] = d[1]
@@ -130,9 +127,6 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
       b[2] = d[3]
       b = SVector{p,Float64}(b)
       l = 2.99
-      # @show "=========="
-      # @show A
-      # @show b
       off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
       # add_constraint!(cons, off_lin, i)
     end
@@ -142,7 +136,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   bnd_x_l = [Inf, Inf, Inf, -deg2rad(45), Inf, Inf]
   bnd_x_u = [Inf, Inf, Inf, deg2rad(45), Inf, Inf]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
-  add_constraint!(cons, bnd, 1:N)
+  # add_constraint!(cons, bnd, 1:N)
 
   cons
 end

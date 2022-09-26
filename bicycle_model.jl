@@ -60,8 +60,8 @@ function BicycleCar(
   constrained,
   i = 1,
   ref = :cg,
-  X0 = SA_F64[],
-  U0 = SA_F64[0, 0],
+  X0 = nothing,
+  U0 = nothing,
   XX = Vector{SVector{6, Float64}}(undef, N),
   UU = Vector{SVector{2, Float64}}(undef, N),
 )
@@ -95,16 +95,17 @@ function BicycleCar(
     prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons)
   else
     prob = Problem(model, obj, x0, tf, xf = xf)
+    initial_trajectory!(prob, traj)
   end
 
   # 5. init, can use warm start here
-  initial_controls!(prob, U0)
-  if size(X0)[1] == N
+  if X0 !== nothing
     @show size(X0)
     initial_states!(prob, X0)
+    initial_controls!(prob, U0)
     println("Use ilqr result to warm start")
   else
-    rollout!(prob)
+    # rollout!(prob)
   end
 
   return prob, opts
