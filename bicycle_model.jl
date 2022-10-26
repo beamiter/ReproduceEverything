@@ -141,9 +141,9 @@ function BicycleCar(
   if constrained
     n, m = size(model)
     cons = generate_constraints(n, m, N, tf, xf, i = i, X0 = X0)
-    prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons)
+    prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons, integration = RD.RK3(model))
   else
-    prob = Problem(model, obj, x0, tf, xf = xf)
+    prob = Problem(model, obj, x0, tf, xf = xf, integration = RD.RK3(model))
     initial_trajectory!(prob, traj)
   end
 

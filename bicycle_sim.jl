@@ -219,7 +219,30 @@ function loop_for_display()
     # 1. use ilqr to warm up
     bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref = :rear, XX = XX, UU = UU)
     # solver0 = Altro.iLQRSolver(bicycle0..., use_static = Val(true))
-    solver0 = ALTROSolver(bicycle0..., infeasible = true)
+    t = 0
+    dt = 0.1
+    x = [171.765 , 46.4834 , 3.15325 , -1.02691 , -13.3505]
+    u = [-16.0647 , -5.99737]
+    z = RD.KnotPoint(x,u,t,dt)
+    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
+    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
+    @show z
+    @show z_
+    x = [171.766 , 46.4807 , 3.14638 , -1.02217 , -13.3504]
+    u = [-16.0496 , -5.96443]
+    z = RD.KnotPoint(x,u,t,dt)
+    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
+    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
+    @show z
+    @show z_
+    x = [171.772 , 46.4409 , 3.04661 , -0.95162 , -13.3483]
+    u = [-15.8293 , -5.49644]
+    z = RD.KnotPoint(x,u,t,dt)
+    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
+    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
+    @show z
+    @show z_
+    solver0 = ALTROSolver(bicycle0..., infeasible = false)
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)
