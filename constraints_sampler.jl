@@ -73,13 +73,8 @@ end
 function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
   cons = ConstraintList(n, m, N)
 
-  # dlm = readdlm("E38VPA-1162.txt")
-  # dlm = readdlm("E38VPA-2260.txt")
-  dlm = readdlm("E38VPA-2501.txt")
-  # dlm = readdlm("E38VPA-2521.txt")
-  # dlm = readdlm("E38VPA-2528.txt")
-  # dlm = readdlm("E38VPA-2560.txt")
-  # dlm = readdlm("E38VPA-2715.txt")
+  dlm = readdlm("1666342588129.806885.txt")
+  dlm = dlm[2:size(dlm)[1], :]
   for i = 1:N
     d = dlm[i, :]
     # @show d
@@ -88,21 +83,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     yc = SA[d[5], d[7]]
     r = SA[1.1, 1.1]
     cir = CircleConstraint(n, xc, yc, r)
-    add_constraint!(cons, cir, i)
-
-    p = 2
-    A = zeros(p, n + m)
-    A[1, 1] = -d[1]
-    A[2, 1] = d[1]
-    A[1, 2] = 1.0
-    A[2, 2] = -1.0
-    A = SMatrix{p,m + n,Float64}(A)
-    b = zeros(p)
-    b[1] = -d[2]
-    b[2] = d[3]
-    b = SVector{p,Float64}(b)
-    lin = LinearConstraint(n, m, A, b, Inequality())
-    # add_constraint!(cons, lin, i)
+    # add_constraint!(cons, cir, i)
 
     forward_length = 4
     if (i <= N - forward_length)
@@ -117,26 +98,14 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
       r = SA[1.1, 1.1]
       cir = CircleConstraint(n, xc, yc, r)
       # add_constraint!(cons, cir, i)
-
-      A[1, 1] = -d[1]
-      A[2, 1] = d[1]
-      A[1, 2] = 1.0
-      A[2, 2] = -1.0
-      A = SMatrix{p,2,Float64}(A)
-      b[1] = -d[2]
-      b[2] = d[3]
-      b = SVector{p,Float64}(b)
-      l = 2.99
-      off_lin = OffsetLinearConstraint(n, m, A, b, Inequality(), l)
-      # add_constraint!(cons, off_lin, i)
     end
   end
 
   ######## bound constraint
-  bnd_x_l = [Inf, Inf, Inf, -deg2rad(45), Inf, Inf]
-  bnd_x_u = [Inf, Inf, Inf, deg2rad(45), Inf, Inf]
+  bnd_x_l = [Inf, Inf, Inf, -deg2rad(30), Inf]
+  bnd_x_u = [Inf, Inf, Inf, deg2rad(30), Inf]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
-  # add_constraint!(cons, bnd, 1:N)
+  add_constraint!(cons, bnd, 1:N)
 
   cons
 end

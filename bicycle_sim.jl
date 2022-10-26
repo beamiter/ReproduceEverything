@@ -178,8 +178,8 @@ end
 
 function loop_for_display()
   gr()
-  x0 = SA_F64[0, 0, 0, 0, 5, 0]
-  xf = SA[30, -1.0, deg2rad(0), 0, 0, 0]
+  x0 = SA_F64[0, 0, 0, 0, 5]
+  xf = SA[30, -1.0, deg2rad(0), 0, 0]
   tf = 5.0
   N = 51
   plt = plot()
@@ -198,22 +198,18 @@ function loop_for_display()
   his_y = []
   his_x_f = []
   his_y_f = []
-  # dlm = readdlm("E38VPA-1162.txt")
-  # dlm = readdlm("E38VPA-2260.txt")
-  dlm = readdlm("E38VPA-2501.txt")
-  # dlm = readdlm("E38VPA-2521.txt")
-  # dlm = readdlm("E38VPA-2528.txt")
-  # dlm = readdlm("E38VPA-2560.txt")
-  # dlm = readdlm("E38VPA-2715.txt")
-  XX = Vector{SVector{6,Float64}}(undef, N)
+  dlm = readdlm("1666342588129.806885.txt")
+  d = dlm[1, :]
+  dlm = dlm[2:size(dlm)[1], :]
+  x0 = @SVector [d[1], d[2], d[3], d[8], 5.0]
+  XX = Vector{SVector{5,Float64}}(undef, N)
   UU = Vector{SVector{2,Float64}}(undef, N)
   for k = 1:N
     d = dlm[k, :]
     # @show d
-    XX[k] = @SVector [d[1], d[2], d[3], 0, 5.0, 0]
+    XX[k] = @SVector [d[1], d[2], d[3], d[8], 5.0]
     UU[k] = @SVector [0, 0]
   end
-  x0 = XX[1]
   for i in UnitRange(1, 30)
     # @show x0
     p = plot(plt, legend = false)
@@ -256,7 +252,7 @@ function loop_for_display()
     solver = ALTROSolver(bicycle..., infeasible = false)
     solve!(solver)
     X0 = states(solver)
-    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
       # circle!(X0[k][1], X0[k][2], 1.1, p, :blue)

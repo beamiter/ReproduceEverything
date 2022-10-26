@@ -1,9 +1,58 @@
-
-RD.@autodiff struct MyBicycleModel <: RD.ContinuousDynamics
+RD.@autodiff struct MyBicycleModel5 <: RD.ContinuousDynamics
   ref::Symbol
   L::Float64
   lr::Float64
-  function MyBicycleModel(; ref::Symbol = :rear, L::Real = 2.7, lr::Real = 1.5)
+  function MyBicycleModel5(; ref::Symbol = :rear, L::Real = 2.7, lr::Real = 1.5)
+    @assert ref ∈ (:cg, :front, :rear)
+    @assert L > 0 "($L) must be greater than 0"
+    @assert L > lr "($L) must be greater than ($lr)"
+    new(ref, L, lr)
+  end
+end
+
+body = quote
+  a = u[1]
+  ϕ = u[2]
+
+  θ = x[3]
+  δ = x[4]
+  v = x[5]
+  if model.ref == :cg
+    β = atan(model.lr * δ, model.L)
+    s, c = sincos(θ + β)
+    ω = v * cos(β) * tan(δ) / model.L
+  elseif model.ref == :rear
+    s, c = sincos(θ)
+    ω = v * tan(δ) / model.L
+  elseif model.ref == :front
+    s, c = sincos(θ + δ)
+    ω = v * sin(δ) / model.L
+  end
+  ẋ = v * c
+  ẏ = v * s
+end
+
+@eval function RD.dynamics(model::MyBicycleModel5, x, u)
+  $body
+  return SA[ẋ, ẏ, ω, ϕ, a]
+end
+@eval function RD.dynamics!(model::MyBicycleModel5, xdot, x, u)
+  $body
+  xdot[1] = ẋ
+  xdot[2] = ẏ
+  xdot[3] = ω
+  xdot[4] = ϕ
+  xdot[5] = a
+  return nothing
+end
+RD.state_dim(::MyBicycleModel5) = 5
+RD.control_dim(::MyBicycleModel5) = 2
+
+RD.@autodiff struct MyBicycleModel6 <: RD.ContinuousDynamics
+  ref::Symbol
+  L::Float64
+  lr::Float64
+  function MyBicycleModel6(; ref::Symbol = :rear, L::Real = 2.7, lr::Real = 1.5)
     @assert ref ∈ (:cg, :front, :rear)
     @assert L > 0 "($L) must be greater than 0"
     @assert L > lr "($L) must be greater than ($lr)"
@@ -34,11 +83,11 @@ body = quote
   ẏ = v * s
 end
 
-@eval function RD.dynamics(model::MyBicycleModel, x, u)
+@eval function RD.dynamics(model::MyBicycleModel6, x, u)
   $body
   return SA[ẋ, ẏ, ω, ϕ, a, da]
 end
-@eval function RD.dynamics!(model::MyBicycleModel, xdot, x, u)
+@eval function RD.dynamics!(model::MyBicycleModel6, xdot, x, u)
   $body
   xdot[1] = ẋ
   xdot[2] = ẏ
@@ -48,8 +97,8 @@ end
   xdot[6] = da
   return nothing
 end
-RD.state_dim(::MyBicycleModel) = 6
-RD.control_dim(::MyBicycleModel) = 2
+RD.state_dim(::MyBicycleModel6) = 6
+RD.control_dim(::MyBicycleModel6) = 2
 
 function BicycleCar(
   x0,
@@ -66,7 +115,7 @@ function BicycleCar(
   UU = Vector{SVector{2, Float64}}(undef, N),
 )
   # 1. define model dynamics
-  model = MyBicycleModel(; ref = ref, L = 2.99, lr = 1.0)
+  model = MyBicycleModel5(; ref = ref, L = 2.99, lr = 1.0)
 
   # 2. define solver options
   opts = SolverOptions(
@@ -78,11 +127,11 @@ function BicycleCar(
 
   # 3. define Q, R matrix
   # x, y, theta, delta, v, a
-  Q = Diagonal(SA_F64[10, 10, 50, 1, 1, 1])
+  Q = Diagonal(SA_F64[10, 10, 50, 1, 1])
   # jerk, phi
   ρ = 1.0
   R = ρ * Diagonal(SA_F64[1, 1])
-  Qf = Diagonal(SA_F64[10, 10, 60, 1, 1, 1])
+  Qf = Diagonal(SA_F64[10, 10, 60, 1, 1])
   # obj = LQRObjective(Q, R, Qf, xf, N)
 
   traj = SampledTrajectory(XX, UU, tf = tf)
