@@ -202,6 +202,8 @@ function loop_for_display()
   d = dlm[1, :]
   dlm = dlm[2:size(dlm)[1], :]
   x0 = @SVector [d[1], d[2], d[3], d[8], 5.0]
+  x0 = SA_F64[126.67, 6259.11, -1.864, 0, 0]
+  xf = SA_F64[126.382, 6258.15, -1.95336, 0, 0]
   XX = Vector{SVector{5,Float64}}(undef, N)
   UU = Vector{SVector{2,Float64}}(undef, N)
   for k = 1:N
@@ -217,31 +219,8 @@ function loop_for_display()
     # X0 = SA_F64[]
     # U0 = SA_F64[0, 0]
     # 1. use ilqr to warm up
-    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = false, ref = :rear, XX = XX, UU = UU)
+    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = true, ref = :rear)
     # solver0 = Altro.iLQRSolver(bicycle0..., use_static = Val(true))
-    t = 0
-    dt = 0.1
-    x = [171.765 , 46.4834 , 3.15325 , -1.02691 , -13.3505]
-    u = [-16.0647 , -5.99737]
-    z = RD.KnotPoint(x,u,t,dt)
-    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
-    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
-    @show z
-    @show z_
-    x = [171.766 , 46.4807 , 3.14638 , -1.02217 , -13.3504]
-    u = [-16.0496 , -5.96443]
-    z = RD.KnotPoint(x,u,t,dt)
-    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
-    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
-    @show z
-    @show z_
-    x = [171.772 , 46.4409 , 3.04661 , -0.95162 , -13.3483]
-    u = [-15.8293 , -5.49644]
-    z = RD.KnotPoint(x,u,t,dt)
-    z_ = RD.KnotPoint(zero(x),zero(u),t,dt)
-    RD.propagate_dynamics!(RD.StaticReturn(), get_model(bicycle0[1])[1], z_, z)
-    @show z
-    @show z_
     solver0 = ALTROSolver(bicycle0..., infeasible = false)
     solve!(solver0)
     # 2. warm up
@@ -255,9 +234,9 @@ function loop_for_display()
       color = :blue,
     )
     U0 = [z[1:2] for z in controls(solver0)]
-    scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
-    scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
-    scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
+    # scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
+    # scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
+    # scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
     bicycle = BicycleCar(
       x0,
       xf,
@@ -273,8 +252,8 @@ function loop_for_display()
     )
     # 3. use altro to solve
     solver = ALTROSolver(bicycle..., infeasible = false)
-    solve!(solver)
-    X0 = states(solver)
+    # solve!(solver)
+    # X0 = states(solver)
     # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
@@ -285,8 +264,8 @@ function loop_for_display()
       # circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
     end
     for k = 1:N
-      centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
-      centery = X0[k][2] + 1.4055 * sin(X0[k][3])
+      # centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
+      # centery = X0[k][2] + 1.4055 * sin(X0[k][3])
       # rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
     end
     for x in X0

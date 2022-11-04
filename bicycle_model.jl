@@ -132,10 +132,10 @@ function BicycleCar(
   ρ = 1.0
   R = ρ * Diagonal(SA_F64[1, 1])
   Qf = Diagonal(SA_F64[10, 10, 60, 1, 1])
-  # obj = LQRObjective(Q, R, Qf, xf, N)
+  obj = LQRObjective(Q, R, Qf, xf, N)
 
-  traj = SampledTrajectory(XX, UU, tf = tf)
-  obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
+  # traj = SampledTrajectory(XX, UU, tf = tf)
+  # obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
 
   # 4. define problem
   if constrained
