@@ -169,4 +169,5 @@ include("bicycle.jl")
 
 # end
 
-loop_for_display()
+# loop_for_display()
+loop_for_test()

@@ -178,11 +178,10 @@ end
 
 function loop_for_display()
   gr()
-  x0 = SA_F64[0, 0, 0, 0, 5]
-  xf = SA[30, -1.0, deg2rad(0), 0, 0]
+  plt = plot()
+
   tf = 5.0
   N = 51
-  plt = plot()
   # plot!(plt, [0, 30], [-4.9, -4.9], aspect_ratio = :equal, alpha = 0.4)
   # plot!(plt, [0, 30], [-6, -6], alpha = 0.4)
   # plot!(plt, [0, 30], [4.9, 4.9], alpha = 0.4)
@@ -198,20 +197,10 @@ function loop_for_display()
   his_y = []
   his_x_f = []
   his_y_f = []
-  dlm = readdlm("1666342588129.806885.txt")
-  d = dlm[1, :]
-  dlm = dlm[2:size(dlm)[1], :]
-  x0 = @SVector [d[1], d[2], d[3], d[8], 5.0]
   x0 = SA_F64[126.67, 6259.11, -1.864, 0, 0]
   xf = SA_F64[126.382, 6258.15, -1.95336, 0, 0]
   XX = Vector{SVector{5,Float64}}(undef, N)
   UU = Vector{SVector{2,Float64}}(undef, N)
-  for k = 1:N
-    d = dlm[k, :]
-    # @show d
-    XX[k] = @SVector [d[1], d[2], d[3], d[8], 5.0]
-    UU[k] = @SVector [0, 0]
-  end
   for i in UnitRange(1, 30)
     # @show x0
     p = plot(plt, legend = false)
@@ -220,8 +209,7 @@ function loop_for_display()
     # U0 = SA_F64[0, 0]
     # 1. use ilqr to warm up
     bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = true, ref = :rear)
-    # solver0 = Altro.iLQRSolver(bicycle0..., use_static = Val(true))
-    solver0 = ALTROSolver(bicycle0..., infeasible = false)
+    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)
@@ -234,9 +222,6 @@ function loop_for_display()
       color = :blue,
     )
     U0 = [z[1:2] for z in controls(solver0)]
-    # scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 1, c = :yellow)
-    # scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 1, c = :red)
-    # scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 1, c = :red)
     bicycle = BicycleCar(
       x0,
       xf,
@@ -252,16 +237,16 @@ function loop_for_display()
     )
     # 3. use altro to solve
     solver = ALTROSolver(bicycle..., infeasible = false)
-    # solve!(solver)
-    # X0 = states(solver)
-    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    solve!(solver)
+    X0 = states(solver)
+    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
-      # circle!(X0[k][1], X0[k][2], 1.1, p, :blue)
+      # circle!(X0[k][1], X0[k][2], 0.1, p, :blue)
     end
     for k = 1:N
       l = 2.99
-      # circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 1.1, p, :green)
+      # circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 0.1, p, :green)
     end
     for k = 1:N
       # centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
@@ -286,6 +271,135 @@ function loop_for_display()
         l = con.l
       elseif con isa OffsetCircleConstraint
         plot_circle_con!(con, p)
+      elseif con isa EllipseConstraint
+        if ids[1] == 1
+          plot_ellipse_con!(con, p)
+        else
+          plot_ellipse_con!(con, p, pred = true)
+        end
+      elseif con isa OffsetEllipseConstraint
+        if ids[1] == 1
+          plot_ellipse_con!(con, p)
+        else
+          plot_ellipse_con!(con, p, pred = true)
+        end
+      elseif con isa LineSegmentConstraint
+        if ids[1] == 1
+          plot_line_segment_con!(con, p)
+        end
+      elseif con isa OffsetLineSegmentConstraint
+        # This means the current step constraint
+        if ids[1] == 1
+          plot_line_segment_con!(con, p)
+        end
+      end
+    end
+    push!(his_x, x0[1])
+    push!(his_y, x0[2])
+    push!(his_x_f, x0[1] + l * cos(x0[3]))
+    push!(his_y_f, x0[2] + l * sin(x0[3]))
+
+    r = 1.0
+    # circle!(his_x[end], his_y[end], r, p)
+    # circle!(his_x_f[end], his_y_f[end], r, p)
+    # scatter!(p, his_x, his_y, markersize = 2)
+    # scatter!(p, his_x_f, his_y_f, markersize = 1, alpha = 0.8)
+    # savefig(p, "pics/$(i)_haha.png")
+    display(p)
+    readline()
+    # x0 = X0[2]
+  end
+end
+
+function loop_for_test()
+  gr()
+  plt = plot()
+
+  tf = 5.0
+  N = 51
+  his_x = []
+  his_y = []
+  his_x_f = []
+  his_y_f = []
+  dlm = readdlm("1666342588129.806885.txt")
+  d = dlm[1, :]
+  dlm = dlm[2:size(dlm)[1], :]
+  x0 = @SVector [d[1], d[2], d[3], d[8], 5.0]
+  xf = @SVector [d[1], d[2], d[3], d[8], 5.0]
+  XX = Vector{SVector{5,Float64}}(undef, N)
+  UU = Vector{SVector{2,Float64}}(undef, N)
+  for k = 1:N
+    d = dlm[k, :]
+    # @show d
+    XX[k] = @SVector [d[1], d[2], d[3], d[8], 5.0]
+    UU[k] = @SVector [0, 0]
+  end
+  for i in UnitRange(1, 30)
+    # @show x0
+    p = plot(plt, legend = false)
+
+    # 1. use ilqr to warm up
+    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear, XX = XX, UU = UU, warm_start=true)
+    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
+    solve!(solver0)
+    # 2. warm up
+    X0 = states(solver0)
+    plot!(
+      p,
+      [x[1] for x in X0],
+      [x[2] for x in X0],
+      linewidth = 1.0,
+      linestyle = :dot,
+      color = :blue,
+    )
+    U0 = [z[1:2] for z in controls(solver0)]
+    # Plot reference path
+    scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 0.5, c = :yellow)
+    # Plot left boundary
+    scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 0.5, c = :red)
+    # Plot right boundary
+    scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 0.5, c = :red)
+    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, ref = :rear, XX = XX, UU = UU, warm_start=false)
+    # 3. use altro to solve
+    solver = ALTROSolver(bicycle..., infeasible = false)
+    solve!(solver)
+    # X0 = states(solver)
+    # Plot path.
+    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
+    for k = 1:N
+      # Plot rear path circle.
+      # circle!(X0[k][1], X0[k][2], 0.1, p, :blue)
+    end
+    for k = 1:N
+      l = 2.99
+      # Plot head path circle.
+      # circle!(X0[k][1] + l * cos(X0[k][3]), X0[k][2] + l * sin(X0[k][3]), 0.1, p, :green)
+    end
+    for k = 1:N
+      # Plot rectangle path.
+      # centerx = X0[k][1] + 1.4055 * cos(X0[k][3])
+      # centery = X0[k][2] + 1.4055 * sin(X0[k][3])
+      # rectangle!(centerx, centery, X0[k][3], 2.4415, 1.099, p)
+    end
+    for x in X0
+      # @show x
+    end
+
+    l = 2.0
+    con_list = get_constraints(bicycle[1])
+    for (j, con) in enumerate(con_list.constraints)
+      ids = con_list.inds[j]
+      @assert length(ids) != 0
+      # @show typeof(con)
+      if con isa LinearConstraint
+      elseif con isa BoundConstraint
+      elseif con isa CircleConstraint
+        # plot_circle_con!(con, p)
+      elseif con isa OffsetLinearConstraint
+        l = con.l
+      elseif con isa OffsetCircleConstraint
+        # plot_circle_con!(con, p)
       elseif con isa EllipseConstraint
         if ids[1] == 1
           plot_ellipse_con!(con, p)

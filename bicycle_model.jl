@@ -106,13 +106,13 @@ function BicycleCar(
   N,
   tf,
   ;
-  constrained,
   i = 1,
   ref = :cg,
   X0 = nothing,
   U0 = nothing,
-  XX = Vector{SVector{6, Float64}}(undef, N),
-  UU = Vector{SVector{2, Float64}}(undef, N),
+  XX = nothing,
+  UU = nothing,
+  warm_start::Bool = true,
 )
   # 1. define model dynamics
   model = MyBicycleModel5(; ref = ref, L = 2.99, lr = 1.0)
@@ -134,25 +134,24 @@ function BicycleCar(
   Qf = Diagonal(SA_F64[10, 10, 60, 1, 1])
   obj = LQRObjective(Q, R, Qf, xf, N)
 
-  # traj = SampledTrajectory(XX, UU, tf = tf)
-  # obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
-
   # 4. define problem
-  if constrained
-    n, m = size(model)
-    cons = generate_constraints(n, m, N, tf, xf, i = i, X0 = X0)
+  n, m = size(model)
+  cons = generate_constraints(n, m, N, tf, xf, i = i, X0 = X0, warm_start = warm_start)
+  prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons, integration = RD.RK3(model))
+
+  if XX !== nothing && UU !== nothing
+    println("------ Use tracking objective")
+    traj = SampledTrajectory(XX, UU, tf = tf)
+    obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
     prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons, integration = RD.RK3(model))
-  else
-    prob = Problem(model, obj, x0, tf, xf = xf, integration = RD.RK3(model))
     initial_trajectory!(prob, traj)
   end
 
   # 5. init, can use warm start here
-  if X0 !== nothing
-    @show size(X0)
+  if X0 !== nothing && U0 !== nothing && warm_start
     initial_states!(prob, X0)
     initial_controls!(prob, U0)
-    println("Use ilqr result to warm start")
+    println("------ Use ilqr result to warm start")
   else
     # rollout!(prob)
   end

@@ -70,7 +70,7 @@ function get_line_segments_points(
   line_segments_points, line_segments_points_l
 end
 
-function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
+function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[], warm_start::Bool = false)
   cons = ConstraintList(n, m, N)
 
   dlm = readdlm("1666342588129.806885.txt")
@@ -83,7 +83,9 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
     yc = SA[d[5], d[7]]
     r = SA[1.1, 1.1]
     cir = CircleConstraint(n, xc, yc, r)
-    # add_constraint!(cons, cir, i)
+    if !warm_start
+      add_constraint!(cons, cir, i)
+    end
 
     forward_length = 4
     if (i <= N - forward_length)
@@ -97,16 +99,20 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[])
       yc = SA[d[5], d[7]]
       r = SA[1.1, 1.1]
       cir = CircleConstraint(n, xc, yc, r)
-      # add_constraint!(cons, cir, i)
+      if !warm_start
+        add_constraint!(cons, cir, i)
+      end
     end
   end
 
   ######## bound constraint
-  bnd_x_l = [Inf, Inf, Inf, -deg2rad(35), Inf]
-  bnd_x_u = [Inf, Inf, Inf, deg2rad(35), Inf]
+  bnd_x_l = [Inf, Inf, Inf, -deg2rad(5), Inf]
+  bnd_x_u = [Inf, Inf, Inf, deg2rad(5), Inf]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
   add_constraint!(cons, bnd, 1:N)
-  add_constraint!(cons, GoalConstraint(xf), N)
+
+  # May no need to add goal constraint for all cases.
+  # add_constraint!(cons, GoalConstraint(xf), N)
 
   cons
 end
