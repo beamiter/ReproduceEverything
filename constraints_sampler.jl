@@ -109,7 +109,7 @@ function generate_constraints(n, m, N, tf, xf; i::Int = 1, X0 = SA_F64[], warm_s
   bnd_x_l = [Inf, Inf, Inf, -deg2rad(5), Inf]
   bnd_x_u = [Inf, Inf, Inf, deg2rad(5), Inf]
   bnd = BoundConstraint(n, m, x_min = bnd_x_l, x_max = bnd_x_u)
-  add_constraint!(cons, bnd, 1:N)
+  # add_constraint!(cons, bnd, 1:N)
 
   # May no need to add goal constraint for all cases.
   # add_constraint!(cons, GoalConstraint(xf), N)

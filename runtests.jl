@@ -1,4 +1,5 @@
 using Test
+import SparseArrays
 
 include("bicycle.jl")
 
@@ -168,6 +169,8 @@ include("bicycle.jl")
 #   println("-----------------------\n")
 
 # end
+
+a = SparseArrays.SparseMatrixCSC{Int64, Int64}
 
 # loop_for_display()
 loop_for_test()

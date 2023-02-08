@@ -208,8 +208,8 @@ function loop_for_display()
     # X0 = SA_F64[]
     # U0 = SA_F64[0, 0]
     # 1. use ilqr to warm up
-    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, constrained = true, ref = :rear)
-    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
+    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear)
+    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = true)
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)
@@ -230,7 +230,6 @@ function loop_for_display()
       X0 = X0,
       U0 = U0,
       i = i,
-      constrained = true,
       ref = :rear,
       XX = XX,
       UU = UU,
@@ -239,7 +238,7 @@ function loop_for_display()
     solver = ALTROSolver(bicycle..., infeasible = false)
     solve!(solver)
     X0 = states(solver)
-    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
       # circle!(X0[k][1], X0[k][2], 0.1, p, :blue)
@@ -340,7 +339,7 @@ function loop_for_test()
 
     # 1. use ilqr to warm up
     bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear, XX = XX, UU = UU, warm_start=true)
-    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
+    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = true)
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)
@@ -362,10 +361,10 @@ function loop_for_test()
     bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, ref = :rear, XX = XX, UU = UU, warm_start=false)
     # 3. use altro to solve
     solver = ALTROSolver(bicycle..., infeasible = false)
-    solve!(solver)
+    # solve!(solver)
     # X0 = states(solver)
     # Plot path.
-    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
+    # scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1, c = :orange)
     # scatter!(p, [k * 0.5 for k = 1:N], [x[4] for x in X0], markersize = 1, c = :orange)
     for k = 1:N
       # Plot rear path circle.
