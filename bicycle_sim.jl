@@ -339,7 +339,7 @@ function loop_for_test()
 
     # 1. use ilqr to warm up
     bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear, XX = XX, UU = UU, warm_start=true)
-    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = true)
+    solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)

@@ -145,6 +145,7 @@ function BicycleCar(
     obj = TO.TrackingObjective(Q, R, traj, Qf = Qf)
     prob = Problem(model, obj, x0, tf, xf = xf, constraints = cons, integration = RD.RK3(model))
     initial_trajectory!(prob, traj)
+    # rollout!(prob)
   end
 
   # 5. init, can use warm start here
