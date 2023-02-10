@@ -222,18 +222,7 @@ function loop_for_display()
       color = :blue,
     )
     U0 = [z[1:2] for z in controls(solver0)]
-    bicycle = BicycleCar(
-      x0,
-      xf,
-      N,
-      tf,
-      X0 = X0,
-      U0 = U0,
-      i = i,
-      ref = :rear,
-      XX = XX,
-      UU = UU,
-    )
+    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, ref = :rear, XX = XX, UU = UU)
     # 3. use altro to solve
     solver = ALTROSolver(bicycle..., infeasible = false)
     solve!(solver)
@@ -338,19 +327,35 @@ function loop_for_test()
     p = plot(plt, legend = false)
 
     # 1. use ilqr to warm up
-    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear, XX = XX, UU = UU, warm_start=true)
+    bicycle0 = BicycleCar(x0, xf, N, tf, i = i, ref = :rear, XX = XX, UU = UU, warm_start = true)
     solver0 = ALTROSolver(bicycle0..., use_static = Val(true), infeasible = false)
+
+    # solver = Altro.get_ilqr(solver0)
+    # Z=solver.Z
+    # diff = solver.opts.dynamics_diffmethod
+    # D = solver.D
+    # model = solver.model
+    # z = Z[1]
+    # Altro.RobotDynamics.setdata!(z, [1,2,3,4,5,6,7])
+    # @show D[1].∇f
+    # RobotDynamics.jacobian!(Altro.dynamics_signature(solver), diff, model[1], D[1], z)
+    # @show D[1].∇f
+    # RobotDynamics.jacobian!(Altro.dynamics_signature(solver), diff, model[1], D[1], z)
+    # @show D[1].∇f
+
     solve!(solver0)
     # 2. warm up
     X0 = states(solver0)
-    plot!(
-      p,
-      [x[1] for x in X0],
-      [x[2] for x in X0],
-      linewidth = 1.0,
-      linestyle = :dot,
-      color = :blue,
-    )
+    # @show X0
+    # plot!(
+    #   p,
+    #   [x[1] for x in X0],
+    #   [x[2] for x in X0],
+    #   linewidth = 1.0,
+    #   linestyle = :dot,
+    #   color = :blue,
+    # )
+    scatter!(p, [x[1] for x in X0], [x[2] for x in X0], markersize = 1.0, color = :blue)
     U0 = [z[1:2] for z in controls(solver0)]
     # Plot reference path
     scatter!(p, [x[1] for x in XX], [x[2] for x in XX], markersize = 0.5, c = :yellow)
@@ -358,7 +363,19 @@ function loop_for_test()
     scatter!(p, [dlm[i, 4] for i = 1:N], [dlm[i, 5] for i = 1:N], markersize = 0.5, c = :red)
     # Plot right boundary
     scatter!(p, [dlm[i, 6] for i = 1:N], [dlm[i, 7] for i = 1:N], markersize = 0.5, c = :red)
-    bicycle = BicycleCar(x0, xf, N, tf, X0 = X0, U0 = U0, i = i, ref = :rear, XX = XX, UU = UU, warm_start=false)
+    bicycle = BicycleCar(
+      x0,
+      xf,
+      N,
+      tf,
+      X0 = X0,
+      U0 = U0,
+      i = i,
+      ref = :rear,
+      XX = XX,
+      UU = UU,
+      warm_start = false,
+    )
     # 3. use altro to solve
     solver = ALTROSolver(bicycle..., infeasible = false)
     # solve!(solver)
