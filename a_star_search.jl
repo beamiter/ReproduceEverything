@@ -20,6 +20,7 @@ begin
 	using Plots
 	using PlutoUI
 	using Test
+	using Printf
 	plotly()
 	import Base: hash
 	import Base: ==
@@ -72,8 +73,8 @@ begin
 	#     return 0.1 * vel_cost(a, b) + 0.1 * acc_cost(a, b)
 	# 	+ 3.0 * acc_sign_cost(a, b) + 3 * jerk_cost(a, b)
 	# end
-	# function heuristic(a::Node, _::Node)
-	#     return 20 * abs(a.t - T_MAX) / T_MAX + 2000. * abs(a.s - S_TARGET) / S_TARGET
+	# function heuristic(current::Node, goal::Node)
+	#     return 20 * abs(current.t - goal.t) / goal.t + 2. * abs(current.s - goal.s) / goal.s
 	# end
 	function vel_cost(_::Node, b::Node)
 		return abs(b.v - V_CRUISE) / V_CRUISE
@@ -103,7 +104,7 @@ begin
 		return T_W * abs(a.t - b.t) + S_W * abs(a.s - b.s) + 0.2 * vel_cost(a, b) + 0.1 * acc_cost(a, b) + 3.0 * acc_sign_cost(a, b) + 3 * jerk_cost(a, b)
 	end
 	function heuristic(current::Node, goal::Node)
-		alpha = 1.0
+		alpha = 1.05
 		return alpha * (T_W * abs(current.t - goal.t) + S_W * abs(current.s - goal.s))
 	end
 end
@@ -187,7 +188,8 @@ begin
 	closed_set = Set{Node}()
 	came_from = Dict{Node,Node}()
 	local start = Node(0, 0, 20, 0, 0)
-	local goal = Node(5, 60, 0, 0, 0)
+	local goal = Node(5, 90, 0, 0, 0)
+	pos_title = @sprintf "[s v:%.0f, a:%.0f] [g t:%.0f, s:%.0f]" start.v start.a goal.t goal.s
 	@time path = a_star(start, goal, came_from,closed_set)
 end
 
@@ -248,7 +250,7 @@ end
 
 # ╔═╡ f7f01f65-4cc8-494d-9787-a573b2f46105
 begin
-	p = plot(t_arr, s_arr, xlims=(0, 5),ylims=(0, 80), legend=false)
+	p = plot(t_arr, s_arr, xlims=(0, 5),ylims=(0, 80), legend=false, title="$pos_title")
 	for vertex in vertexes
 		plot!(p, vertex[1], vertex[2])
 	end
@@ -276,6 +278,7 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
 PlutoUI = "7f904dfe-b85e-4ff6-b463-dae2292396a8"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [compat]
@@ -290,7 +293,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.8.5"
 manifest_format = "2.0"
-project_hash = "336145754d0a4673624b292d5197425142c6f292"
+project_hash = "1bdd508eedc97df866d8140f8abdca22a672132c"
 
 [[deps.AbstractPlutoDingetjes]]
 deps = ["Pkg"]
