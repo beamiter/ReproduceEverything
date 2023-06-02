@@ -61,12 +61,6 @@ begin
 	
 end
 
-# ╔═╡ 0c39695b-9a4b-4856-99b5-494424ee5b37
-# ╠═╡ disabled = true
-#=╠═╡
-@bind s_weight confirm(NumberField(1:100, default=2))
-  ╠═╡ =#
-
 # ╔═╡ 7bdcdb47-40b5-4ea1-a0bc-11fce771551d
 begin
 	# function edge_cost(a::Node, b::Node)
