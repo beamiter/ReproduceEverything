@@ -130,24 +130,74 @@ ts_rollout = 0.01
 
 # ╔═╡ 14132a80-2af1-4053-b648-9ac068f45f1b
 function
-	compensate_global!(State_in,A_global,A_max_in,A_min_in)
-	State_in[2] += A_global
-	A_max_in .+= A_global
-	A_min_in .+= A_global
+	compensate_global(State_in,A_global,A_max_in,A_min_in)
+
+	num_waypoints = size(A_max_in)[2]
+
+	State_out = State_in
+
+	State_out[:, 3] += A_global
+	A_max_out = A_max_in .+ A_global
+	A_min_out = A_min_in .+ A_global
+
+	return State_out, A_max_out, A_min_out
 end
 
 # ╔═╡ e83fb7ce-acbc-44d7-b6a6-a31e19409bcd
-function evolve_waypoints!(Waypoints,T)
-	num_waypoints = size(Waypoints)[1]
-	for index_waypoint = 1:num_waypoints
-		Waypoints[index_waypoint]
+function evolve_waypoints(Waypoints,T)
+	Waypoints_evolved = Waypoints
+
+	# for index_waypoint = 1:size(Waypoints)[3]
+	# 	Waypoints_evolved[:, 1, index_waypoint] = Waypoints[:, 1, index_waypoint] + Waypoints[:, 4, index_waypoint] * T + 0.5 * Waypoints[:, 5, index_waypoint] * T^2
+	# 	Waypoints_evolved[:, 4, index_waypoint] = Waypoints[:, 4, index_waypoint] + Waypoints[:, 5, index_waypoint] * T
+	# end
+
+	Waypoints_evolved[:, 1] = Waypoints[:, 1] + Waypoints[:, 4] .* T + 0.5 * Waypoints[:, 5] .* T.^2
+	Waypoints_evolved[:, 4] = Waypoints[:, 4] + Waypoints[:, 5] .* T
+	
+
+	return Waypoints_evolved
+end
+
+# ╔═╡ 0a37cec2-df9c-4829-b3c4-defa3cccbdd7
+function predict_state(P_init,V_init,A_init,P_wayp,V_wayp,A_wayp,VP_wayp,AP_wayp,V_max,V_min,A_max,A_min)
+	 V_init = V_init - VP_wayp
+	 A_init = A_init - AP_wayp
+	 
+	 V_wayp = V_wayp - VP_wayp
+	 A_wayp = A_wayp - AP_wayp
+	
+	 V_max  =  V_max - VP_wayp
+	 V_min  =  V_min - VP_wayp
+	 A_max  =  A_max - AP_wayp
+	 A_min  =  A_min - AP_wayp
+
+	return P_init, V_init, A_init, P_wayp, V_wayp, A_wayp, V_max, V_min, A_max, A_min
+end
+
+# ╔═╡ fa8714e1-ac6a-4893-962a-74501ef01d70
+function rotate_state(alpha,input)
+	num_axes = size(input)[1]
+	if num_axes == 2
+		output = input
+		output[1] = cos(alpha) * input[1] + sin(alpha) * input[2]
+		output[2] = cos(alpha) * input[2] - sin(alpha) * input[1]
+	else
+		println("Error: Rotate_state can only handle 2 axes!")
 	end
+	return output
+end
+
+# ╔═╡ 8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
+function
+	synchronize_trajectory(P_init,V_init,A_init,P_wayp,V_wayp,A_wayp,V_max,V_min,A_max,A_min,J_max,J_min,b_sync_V,b_sync_A,b_sync_J,b_sync_W,b_hard_V_lim,T_catch_up,direction)
 end
 
 # ╔═╡ c9c907bd-846d-4c03-9bf9-8c069726b6ab
 function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_in,J_min_in,A_global,b_sync_V_in,b_sync_A_in,b_sync_J_in,b_sync_W_in,b_rotate_in,b_hard_V_lim_in,b_catch_up_in,direction_in,ts_rollout)
-	num_axes = length(State_start) - 2
-	num_waypoints = size(Waypoints)[1]
+	num_axes = size(Waypoints)[1]
+	num_waypoints = size(Waypoints)[3]
+	@show num_axes num_waypoints
 
 	t_setp = zeros(Float64, num_axes, num_waypoints)
 
@@ -155,18 +205,91 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
 
 	T_waypoints = zeros(Float64, num_axes, num_waypoints)
 	solution_out = -ones(Int, num_axes, num_waypoints)
+	@show t_setp J_setp T_waypoints solution_out
 
 	# check inputs, check feasibility
 
-	compensate_global!(State_start,A_global,A_max_in,A_min_in)
+	State_start,A_max_in,A_min_in = compensate_global(State_start,A_global,A_max_in,A_min_in)
+	@show State_start A_max_in A_min_in
 
-	P_curr, V_curr, A_curr = State_start
+	P_curr = State_start[:,1]
+	V_curr = State_start[:,2]
+	A_curr = State_start[:,3]
+	@show P_curr V_curr A_curr
 
 	for index_waypoint = 1:num_waypoints
-		@show "Generating trajectory for waypoint "
-		@show Waypoints[index_waypoint]
+		print("Generating trajectory for ")
+		@show Waypoints[:,:,index_waypoint]
+		@show size(Waypoints[:,:,index_waypoint])
+
+		# Evolve
+		@show sum(T_waypoints[:, 1:index_waypoint-1], dims=2)
+		@show size(sum(T_waypoints[:, 1:index_waypoint-1], dims=2))
+		Waypoint_evolved = evolve_waypoints(Waypoints[:,:,index_waypoint], sum(T_waypoints[:, 1:index_waypoint-1], dims=2))
+		@show Waypoint_evolved
+
+		# Assign Variables
+		P_wayp  = Waypoint_evolved[:,1];
+		V_wayp  = Waypoint_evolved[:,2];
+		A_wayp  = Waypoint_evolved[:,3];
+		VP_wayp = Waypoint_evolved[:,4];
+		AP_wayp = Waypoint_evolved[:,5];
+		@show P_wayp V_wayp A_wayp VP_wayp AP_wayp
+
+        V_max = V_max_in[:,index_waypoint];
+        V_min = V_min_in[:,index_waypoint];
+        A_max = A_max_in[:,index_waypoint];
+        A_min = A_min_in[:,index_waypoint];
+        J_max = J_max_in[:,index_waypoint];
+        J_min = J_min_in[:,index_waypoint];
+		@show V_max V_min A_max A_min J_max J_min
+
+        b_sync_V     = b_sync_V_in[:,index_waypoint];
+        b_sync_A     = b_sync_A_in[:,index_waypoint];
+        b_sync_J     = b_sync_J_in[:,index_waypoint];
+        b_sync_W     = b_sync_W_in[:,index_waypoint];
+        b_rotate     = b_rotate_in[:,index_waypoint];
+        b_hard_V_lim = b_hard_V_lim_in[:,index_waypoint];
+        b_catch_up   = b_catch_up_in[:,index_waypoint];
+        direction    = direction_in[:,index_waypoint];
+		@show b_sync_V b_sync_A b_sync_J b_sync_W b_rotate b_hard_V_lim b_catch_up direction
+
+		# Prediction
+		P_curr_pred,V_curr_pred,A_curr_pred,P_wayp_pred,V_wayp_pred,A_wayp_pred,V_max_pred,V_min_pred,A_max_pred,A_min_pred = predict_state(P_curr,V_curr,A_curr,P_wayp,V_wayp,A_wayp,VP_wayp,AP_wayp,V_max,V_min,A_max,A_min);
+		@show P_curr_pred V_curr_pred A_curr_pred P_wayp_pred V_wayp_pred A_wayp_pred V_max_pred V_min_pred A_max_pred A_min_pred
+
+		# Catch up
+		T_catch_up = (maximum(sum(T_waypoints[:, 1:index_waypoint - 1], dims=2), dims=2) - sum(T_waypoints[:, 1:index_waypoint - 1], dims=2)) .* b_catch_up
+		@show T_catch_up
+
+		# Rotation
+		num_rot = num_axes - 1
+		theta = zeros(num_rot, 1)
+		@show theta
+		for index_rot = 1:num_rot
+			if b_rotate[index_rot] == true
+				axis_rot = index_rot + 1
+				theta[index_rot] = atan(P_wayp_pred[axis_rot] - P_curr_pred[axis_rot], P_wayp_pred[1] - P_curr_pred[1])
+				P_curr_pred[[1, axis_rot]] = rotate_state(theta[index_rot], P_curr_pred[[1, axis_rot]])
+				V_curr_pred[[1, axis_rot]] = rotate_state(theta[index_rot], V_curr_pred[[1, axis_rot]])
+				A_curr_pred[[1, axis_rot]] = rotate_state(theta[index_rot], A_curr_pred[[1, axis_rot]])
+				P_wayp_pred[[1, axis_rot]] = rotate_state(theta[index_rot], P_wayp_pred[[1, axis_rot]])
+				V_wayp_pred[[1, axis_rot]] = rotate_state(theta[index_rot], V_wayp_pred[[1, axis_rot]])
+				A_wayp_pred[[1, axis_rot]] = rotate_state(theta[index_rot], A_wayp_pred[[1, axis_rot]])
+			end
+		end
+		@show size(P_curr_pred)
+
+		# Generate Trajectory
+
+		# Rotation
+		
+		break
 	end
 end
+
+# ╔═╡ 02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
+topico(State_start,Waypoints,V_max,V_min,A_max,A_min,J_max,J_min,A_global,b_sync_V,b_sync_A,b_sync_J,b_sync_W,b_rotate,b_hard_V_lim,b_catch_up,direction,ts_rollout)
 
 # ╔═╡ Cell order:
 # ╠═8a878435-2c85-464b-b901-f148a2ff4bc5
@@ -192,4 +315,8 @@ end
 # ╠═870458e3-95f6-4ca0-a106-28396e3ae85d
 # ╠═14132a80-2af1-4053-b648-9ac068f45f1b
 # ╠═e83fb7ce-acbc-44d7-b6a6-a31e19409bcd
+# ╠═0a37cec2-df9c-4829-b3c4-defa3cccbdd7
+# ╠═fa8714e1-ac6a-4893-962a-74501ef01d70
+# ╠═8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
+# ╠═02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
 # ╠═c9c907bd-846d-4c03-9bf9-8c069726b6ab
