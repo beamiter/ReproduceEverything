@@ -52,16 +52,16 @@ Waypoints = [
 
 # ╔═╡ 073be888-4a27-48ff-8247-9ee371e2cfd7
 V_max = [
-	1 1
-    1 1
-	1 1
+	1.0 1.0
+    1.0 1.0
+	1.0 1.0
 ]
 
 # ╔═╡ 228fcb7c-4143-48e9-845c-caa5856fc64f
 V_min = [
-	-1 -1
-    -1 -1
-	-1 -1
+	-1.0 -1.0
+    -1.0 -1.0
+	-1.0 -1.0
 ]
 
 # ╔═╡ eba5b675-e717-47bf-b0c8-ac4562180a1a
@@ -80,20 +80,20 @@ A_min = [
 
 # ╔═╡ 2dd3bc04-4d16-48d2-968f-373005d519b5
 J_max = [
-	1 1
-	1 1
-	1 1
+	1.0 1.0
+	1.0 1.0
+	1.0 1.0
 ]
 
 # ╔═╡ a289869d-7340-4e5e-94bf-00f1861195d3
 J_min = [
-	-1 -1
-	-1 -1
-	-1 -1
+	-1.0 -1.0
+	-1.0 -1.0
+	-1.0 -1.0
 ]
 
 # ╔═╡ ff87a0b7-9768-4108-8a12-27dd4026cd69
-A_global = [0; 0; 0;;]
+A_global = [0.0; 0.0; 0.0;;]
 
 # ╔═╡ 5153ccc6-5f33-480d-ad07-5b2ca86d56d5
 num_axes = size(Waypoints)[1]
@@ -188,24 +188,195 @@ function rotate_state(alpha,input)
 	return output
 end
 
+# ╔═╡ afbd05e4-3038-450b-8f34-255b1db638c6
+function max_V_from_A(A,V_minmax,J)
+	# @show A V_minmax J
+
+	A = complex(A)
+	V_minmax = complex(V_minmax)
+	J = complex(J)
+
+	V_wayp = real(A .^ 2 ./ (2 .* J) + V_minmax)
+	# @show A V_minmax J V_wayp
+
+	V_wayp
+end
+
+# ╔═╡ 967ab7ff-25f7-4c33-9cfc-9881b3672c00
+function max_A_from_V(V,V_minmax,J)
+
+	V = complex(V)
+	V_minmax = complex(V_minmax)
+	J = complex(J)
+
+	A_wayp = real(sqrt(2 * J * (V_minmax - V)))
+
+	A_wayp
+end
+
+# ╔═╡ def9a586-7d98-40cd-84aa-83dd3cb76c2f
+function check_feasibility(V_wayp,A_wayp,V_max,V_min,A_max,A_min,J_max,J_min)
+
+	V_max = 1.000000000001 * V_max
+	V_min = 1.000000000001 * V_min
+	A_max = 1.000000000001 * A_max
+	A_min = 1.000000000001 * A_min
+
+	num_t = size(V_wayp)[2]
+	@show V_wayp num_t
+	feasibility = zeros(UInt8, num_t, 1)
+
+	V_crit1 = max_V_from_A(A_wayp, V_wayp, -J_min)
+	V_crit2 = max_V_from_A(A_wayp, V_wayp, -J_max)
+
+	for index = 1:num_t
+		if A_wayp[index] > A_max[index]
+			feasibility[index] = 1
+		elseif A_wayp[index] < A_min[index]
+			feasibility[index] = 2
+		elseif V_wayp[index] > V_max[index]
+			feasibility[index] = 3
+		elseif V_wayp[index] < V_min[index]
+			feasibility[index] = 4
+		elseif V_crit1[index] > V_max[index] && A_wayp[index] >= 0
+			feasibility[index] = 5
+		elseif V_crit2[index] < V_min[index] && A_wayp[index] < 0
+			feasibility[index] = 6
+		elseif V_crit2[index] < V_min[index] && A_wayp[index] >= 0
+			feasibility[index] = 7
+		elseif V_crit1[index] > V_max[index] && A_wayp[index] < 0
+			feasibility[index] = 8
+		end
+	end
+
+	@show V_crit1 V_crit2 feasibility
+	
+	return feasibility
+end
+
+# ╔═╡ 7566af92-ff35-4050-82e7-99a6a665dce1
+function correct_feasibility(P_init,V_init,A_init,V_max,V_min,A_max,A_min,J_max,J_min,b_hard_V_lim)
+
+	num_times = 4
+	t = zeros(1, num_times)
+	J = zeros(1, num_times)
+
+	feasibility = check_feasibility(V_init,A_init,V_max,V_min,A_max,A_min,J_max,J_min)
+end
+	
+
 # ╔═╡ 8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 function
 	synchronize_trajectory(P_init,V_init,A_init,P_wayp,V_wayp,A_wayp,V_max,V_min,A_max,A_min,J_max,J_min,b_sync_V,b_sync_A,b_sync_J,b_sync_W,b_hard_V_lim,T_catch_up,direction)
+
+	num_axes = size(P_init)[1]
+
+	solution_out = -ones(Int, num_axes, 1)
+	
+	num_times_red = 4;
+    num_times_opt = 7;
+    num_times_tim = 11;
+    num_times_out = 7;
+    num_times     = 11;
+
+	# TODO: Need to fix this hack
+	for index_axis = 1:num_axes
+		if J_max[index_axis] == -J_min[index_axis]
+			J_min[index_axis] = -J_max[index_axis] * 0.98
+		end
+		if A_max[index_axis] == -A_min[index_axis]
+			A_min[index_axis] = -A_max[index_axis] * 0.98
+		end
+	end
+	# @show J_max J_min A_max A_min
+
+	t_red = Matrix{Any}(undef, num_axes, 1)
+	# @show size(t_red)
+	for index_axis = 1:num_axes
+		t_red[index_axis] = zeros(0, num_times_red)
+	end
+	# @show t_red
+	J_red = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		J_red[index_axis] = zeros(0, num_times_red)
+	end
+	t_opt = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		t_opt[index_axis] = zeros(0, num_times_opt)
+	end
+	J_opt = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		J_opt[index_axis] = zeros(0, num_times_opt)
+	end
+	t_tim = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		t_tim[index_axis] = zeros(0, num_times_tim)
+	end
+	J_tim = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		J_tim[index_axis] = zeros(0, num_times_tim)
+	end
+	t_out = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		t_out[index_axis] = zeros(0, num_times_out)
+	end
+	J_out = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		J_out[index_axis] = zeros(0, num_times_out)
+	end
+	t = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		t[index_axis] = zeros(0, num_times)
+	end
+	J = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		J[index_axis] = zeros(0, num_times)
+	end
+	solution_opt = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		solution_opt[index_axis] = -1
+	end
+	solution_tim = Matrix{Any}(undef, num_axes, 1)
+	for index_axis = 1:num_axes
+		solution_tim[index_axis] = -1
+	end
+
+	for index_axis = 1:num_axes
+		# J_max[index_axis] = map(x -> if isinf(x) 1e6 else x end, J_max[index_axis])
+		if isinf(J_max[index_axis])
+			J_max[index_axis] = 10^6
+		end
+		if isinf(J_min[index_axis])
+			J_min[index_axis] = -10^6
+		end
+	end
+
+	# Correct Feasibility
+	for index_axis = 1:num_axes
+		print("Debug: Ax[")
+		print(index_axis)
+		println("] Correcting feasibility!")
+		@show V_init
+		# correct_feasibility(P_init[index_axis],V_init[index_axis],A_init[index_axis],V_max[index_axis],V_min[index_axis],A_max[index_axis],A_min[index_axis],J_max[index_axis],J_min[index_axis],b_hard_V_lim[index_axis])
+	end
+
+	# Find optimal solution
+	
 end
 
 # ╔═╡ c9c907bd-846d-4c03-9bf9-8c069726b6ab
 function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_in,J_min_in,A_global,b_sync_V_in,b_sync_A_in,b_sync_J_in,b_sync_W_in,b_rotate_in,b_hard_V_lim_in,b_catch_up_in,direction_in,ts_rollout)
 	num_axes = size(Waypoints)[1]
 	num_waypoints = size(Waypoints)[3]
-	@show num_axes num_waypoints
+	# @show num_axes num_waypoints
 
-	t_setp = zeros(Float64, num_axes, num_waypoints)
+	t_setp = Matrix{Any}(undef, num_axes, num_waypoints)
 
-	J_setp = zeros(Float64, num_axes, num_waypoints)
+	J_setp = Matrix{Any}(undef, num_axes, num_waypoints)
 
 	T_waypoints = zeros(Float64, num_axes, num_waypoints)
 	solution_out = -ones(Int, num_axes, num_waypoints)
-	@show t_setp J_setp T_waypoints solution_out
+	# @show t_setp J_setp T_waypoints solution_out
 
 	# check inputs, check feasibility
 
@@ -215,18 +386,18 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
 	P_curr = State_start[:,1]
 	V_curr = State_start[:,2]
 	A_curr = State_start[:,3]
-	@show P_curr V_curr A_curr
+	# @show P_curr V_curr A_curr
 
 	for index_waypoint = 1:num_waypoints
 		print("Generating trajectory for ")
 		@show Waypoints[:,:,index_waypoint]
-		@show size(Waypoints[:,:,index_waypoint])
+		# @show size(Waypoints[:,:,index_waypoint])
 
 		# Evolve
-		@show sum(T_waypoints[:, 1:index_waypoint-1], dims=2)
-		@show size(sum(T_waypoints[:, 1:index_waypoint-1], dims=2))
+		# @show sum(T_waypoints[:, 1:index_waypoint-1], dims=2)
+		# @show size(sum(T_waypoints[:, 1:index_waypoint-1], dims=2))
 		Waypoint_evolved = evolve_waypoints(Waypoints[:,:,index_waypoint], sum(T_waypoints[:, 1:index_waypoint-1], dims=2))
-		@show Waypoint_evolved
+		# @show Waypoint_evolved
 
 		# Assign Variables
 		P_wayp  = Waypoint_evolved[:,1];
@@ -234,7 +405,7 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
 		A_wayp  = Waypoint_evolved[:,3];
 		VP_wayp = Waypoint_evolved[:,4];
 		AP_wayp = Waypoint_evolved[:,5];
-		@show P_wayp V_wayp A_wayp VP_wayp AP_wayp
+		# @show P_wayp V_wayp A_wayp VP_wayp AP_wayp
 
         V_max = V_max_in[:,index_waypoint];
         V_min = V_min_in[:,index_waypoint];
@@ -242,7 +413,7 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
         A_min = A_min_in[:,index_waypoint];
         J_max = J_max_in[:,index_waypoint];
         J_min = J_min_in[:,index_waypoint];
-		@show V_max V_min A_max A_min J_max J_min
+		# @show V_max V_min A_max A_min J_max J_min
 
         b_sync_V     = b_sync_V_in[:,index_waypoint];
         b_sync_A     = b_sync_A_in[:,index_waypoint];
@@ -252,20 +423,20 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
         b_hard_V_lim = b_hard_V_lim_in[:,index_waypoint];
         b_catch_up   = b_catch_up_in[:,index_waypoint];
         direction    = direction_in[:,index_waypoint];
-		@show b_sync_V b_sync_A b_sync_J b_sync_W b_rotate b_hard_V_lim b_catch_up direction
+		# @show b_sync_V b_sync_A b_sync_J b_sync_W b_rotate b_hard_V_lim b_catch_up direction
 
 		# Prediction
 		P_curr_pred,V_curr_pred,A_curr_pred,P_wayp_pred,V_wayp_pred,A_wayp_pred,V_max_pred,V_min_pred,A_max_pred,A_min_pred = predict_state(P_curr,V_curr,A_curr,P_wayp,V_wayp,A_wayp,VP_wayp,AP_wayp,V_max,V_min,A_max,A_min);
-		@show P_curr_pred V_curr_pred A_curr_pred P_wayp_pred V_wayp_pred A_wayp_pred V_max_pred V_min_pred A_max_pred A_min_pred
+		# @show P_curr_pred V_curr_pred A_curr_pred P_wayp_pred V_wayp_pred A_wayp_pred V_max_pred V_min_pred A_max_pred A_min_pred
 
 		# Catch up
 		T_catch_up = (maximum(sum(T_waypoints[:, 1:index_waypoint - 1], dims=2), dims=2) - sum(T_waypoints[:, 1:index_waypoint - 1], dims=2)) .* b_catch_up
-		@show T_catch_up
+		# @show T_catch_up
 
 		# Rotation
 		num_rot = num_axes - 1
 		theta = zeros(num_rot, 1)
-		@show theta
+		# @show theta
 		for index_rot = 1:num_rot
 			if b_rotate[index_rot] == true
 				axis_rot = index_rot + 1
@@ -278,9 +449,10 @@ function topico(State_start,Waypoints,V_max_in,V_min_in,A_max_in,A_min_in,J_max_
 				A_wayp_pred[[1, axis_rot]] = rotate_state(theta[index_rot], A_wayp_pred[[1, axis_rot]])
 			end
 		end
-		@show size(P_curr_pred)
+		# @show size(P_curr_pred)
 
 		# Generate Trajectory
+		synchronize_trajectory(P_curr_pred,V_curr_pred,A_curr_pred,P_wayp_pred,V_wayp_pred,A_wayp_pred,V_max_pred,V_min_pred,A_max_pred,A_min_pred,J_max,J_min,b_sync_V,b_sync_A,b_sync_J,b_sync_W,b_hard_V_lim,T_catch_up,direction)
 
 		# Rotation
 		
@@ -317,6 +489,10 @@ topico(State_start,Waypoints,V_max,V_min,A_max,A_min,J_max,J_min,A_global,b_sync
 # ╠═e83fb7ce-acbc-44d7-b6a6-a31e19409bcd
 # ╠═0a37cec2-df9c-4829-b3c4-defa3cccbdd7
 # ╠═fa8714e1-ac6a-4893-962a-74501ef01d70
+# ╠═afbd05e4-3038-450b-8f34-255b1db638c6
+# ╠═967ab7ff-25f7-4c33-9cfc-9881b3672c00
+# ╠═def9a586-7d98-40cd-84aa-83dd3cb76c2f
+# ╠═7566af92-ff35-4050-82e7-99a6a665dce1
 # ╠═8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 # ╠═02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
 # ╠═c9c907bd-846d-4c03-9bf9-8c069726b6ab
