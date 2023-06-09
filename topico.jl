@@ -1,4 +1,5 @@
 ### A Pluto.jl notebook ###
+### A Pluto.jl notebook ###
 # v0.19.26
 
 using Markdown
@@ -222,8 +223,9 @@ function check_feasibility(V_wayp,A_wayp,V_max,V_min,A_max,A_min,J_max,J_min)
 	A_max = 1.000000000001 * A_max
 	A_min = 1.000000000001 * A_min
 
-	num_t = size(V_wayp)[2]
-	@show V_wayp num_t
+	# Use length since V_wayp can be tuple
+	num_t = length(V_wayp)
+	# @show V_wayp num_t
 	feasibility = zeros(UInt8, num_t, 1)
 
 	V_crit1 = max_V_from_A(A_wayp, V_wayp, -J_min)
@@ -249,7 +251,7 @@ function check_feasibility(V_wayp,A_wayp,V_max,V_min,A_max,A_min,J_max,J_min)
 		end
 	end
 
-	@show V_crit1 V_crit2 feasibility
+	# @show V_crit1 V_crit2 feasibility
 	
 	return feasibility
 end
@@ -262,8 +264,83 @@ function correct_feasibility(P_init,V_init,A_init,V_max,V_min,A_max,A_min,J_max,
 	J = zeros(1, num_times)
 
 	feasibility = check_feasibility(V_init,A_init,V_max,V_min,A_max,A_min,J_max,J_min)
+	# TODO
+	if feasibility == 1
+	elseif feasibility == 2
+	end
+	# TODO
+	if feasibility == 1 || feasibility == 2
+	end
+	# TODO
+	if b_hard_V_lim == true && feasibility == 3
+	elseif b_hard_V_lim == true && feasibility == 4
+	elseif b_hard_V_lim == true && feasibility == 5
+	elseif b_hard_V_lim == true && feasibility == 6
+	end
+
+	return t, J
 end
 	
+
+# ╔═╡ c720320f-6266-4def-a56c-2983065d22e9
+function simplify_setp(t_in,J_in)
+
+	t_tol = 0.0000001
+
+	# Find zero times and group
+	index_zero = t_in > t_tol
+	t_1 = t_in[:, index_zero]
+	J_1 = J_in[:, index_zero]
+
+	if !isempty(t1)
+		# Find repeating jerks and group
+		index_jerk = findall(diff(J_1) .== 0)
+		for i = size(index_jerk)[2]:-1:1
+			t_1[index_jerk[i]] = t_1[index_jerk[i]] + t_1[index_jerk[i] + 1]
+			t_1[index_jerk[i] + 1] = NaN
+		end
+		t_out = t_1[(!isnan).(t_1)]
+		J_out = J_1[(!isnan).(t_1)]
+	else
+		t_out = 0
+		J_out = 0
+	end
+	return t_out, J_out
+	
+end
+
+# ╔═╡ 6a81e05e-7ed3-4b5e-a148-3401aafbb55a
+function construct_setp_struct(t_in2,J_in2)
+	t_in = t_in2
+	J_in = J_in2
+
+	simplify = true
+	num_axes = size(t_in)[1]
+	num_waypoints = size(J_in)[2]
+
+	# Use of Named tuples
+	s = (time=0, signals=(values=0,))
+	J_setp_struct = fill(s, 1, num_axes)
+	@show t_in J_in s J_setp_struct
+
+	for index_axis = 1:num_axes
+
+		t = t_in[index_axis, :]
+		J = J_in[index_axis, :]
+		@show t J size(t) size(J)
+		if simplify == true
+			t_2, J_2 = simplify_setp(t[1,:], J[1,:])
+		else
+			t_2 = t
+			J_2 = J
+		end
+	end
+	
+end
+
+# ╔═╡ 151c9a2b-4151-4f0d-a410-381a73558bae
+function evaluate_to_time(P_init,V_init,A_init,J_setp_struct,T_in)
+end
 
 # ╔═╡ 8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 function
@@ -356,8 +433,10 @@ function
 		print("Debug: Ax[")
 		print(index_axis)
 		println("] Correcting feasibility!")
-		@show V_init
-		# correct_feasibility(P_init[index_axis],V_init[index_axis],A_init[index_axis],V_max[index_axis],V_min[index_axis],A_max[index_axis],A_min[index_axis],J_max[index_axis],J_min[index_axis],b_hard_V_lim[index_axis])
+		t_red[index_axis], J_red[index_axis] = correct_feasibility(P_init[index_axis],V_init[index_axis],A_init[index_axis],V_max[index_axis],V_min[index_axis],A_max[index_axis],A_min[index_axis],J_max[index_axis],J_min[index_axis],b_hard_V_lim[index_axis])
+		@show t_red J_red
+		construct_setp_struct(t_red[index_axis],J_red[index_axis])
+		
 	end
 
 	# Find optimal solution
@@ -493,6 +572,9 @@ topico(State_start,Waypoints,V_max,V_min,A_max,A_min,J_max,J_min,A_global,b_sync
 # ╠═967ab7ff-25f7-4c33-9cfc-9881b3672c00
 # ╠═def9a586-7d98-40cd-84aa-83dd3cb76c2f
 # ╠═7566af92-ff35-4050-82e7-99a6a665dce1
+# ╠═c720320f-6266-4def-a56c-2983065d22e9
+# ╠═6a81e05e-7ed3-4b5e-a148-3401aafbb55a
+# ╠═151c9a2b-4151-4f0d-a410-381a73558bae
 # ╠═8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 # ╠═02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
 # ╠═c9c907bd-846d-4c03-9bf9-8c069726b6ab
