@@ -1292,8 +1292,8 @@ function abcefg_O_AVP(
     l2 = A_min .^ 2
     l3 = A_max .^ 2
     t2 =
-        (
-            (
+        @.(
+            @.(
                 -J_min .* l2 + J_min .* l3 + J_max .* l2 - J_max .* l3 - A_init .^ 2 .* J_min +
                 A_wayp .^ 2 .* J_min +
                 J_min .* J_max .* V_init .* 2.0 - J_min .* J_max .* V_wayp .* 2.0 +
@@ -1371,27 +1371,24 @@ function abcdeg_O_AVP(
     l7 = J_max .^ 2
     l5 = l4 .^ 2
     l8 = -l2
-    l9 = A_wayp + l8
-    t4 =
-        (
-            (
-                l5 .* l6 - l5 .* l7 - l3 .^ 2 .* l6 .* 3.0 + A_init .^ 3 .* A_max .* l6 .* 8.0 -
-                l3 .* l4 .* l6 .* 6.0 +
-                A_max .* l2 .^ 3 .* l6 .* 4.0 +
-                A_max .* l7 .* l9 .^ 3 .* 4.0 - V_init .^ 2 .* l6 .* l7 .* 1.2e+1 +
-                V_max .^ 2 .* l6 .* l7 .* 1.2e+1 +
-                A_max .* l2 .^ 2 .* l6 .* l9 .* 1.2e+1 +
-                A_max .* P_init .* l6 .* l7 .* 2.4e+1 - A_max .* P_wayp .* l6 .* l7 .* 2.4e+1 +
-                J_max .* V_init .* l3 .* l6 .* 1.2e+1 +
-                J_max .* V_init .* l4 .* l6 .* 1.2e+1 - J_min .* V_max .* l4 .* l7 .* 1.2e+1 +
-                A_max .* J_max .* V_max .* l2 .* l6 .* 2.4e+1 +
-                A_max .* J_min .* V_max .* l7 .* l9 .* 2.4e+1 +
-                A_max .* J_min .* J_max .* l2 .* l9 .^ 2 .* 1.2e+1 -
-                A_init .* A_max .* J_max .* V_init .* l6 .* 2.4e+1
-            ) .* (-1.0 ./ 2.4e+1)
-        ) ./ (A_max .* V_max .* l6 .* l7)
+    l9 = A_wayp .+ l8
+    t4 = @. (@. (
+        l5 .* l6 - l5 .* l7 - l3 .^ 2 .* l6 .* 3.0 + A_init .^ 3 .* A_max .* l6 .* 8.0 -
+        l3 .* l4 .* l6 .* 6.0 +
+        A_max .* l2 .^ 3 .* l6 .* 4.0 +
+        A_max .* l7 .* l9 .^ 3 .* 4.0 - V_init .^ 2 .* l6 .* l7 .* 1.2e+1 +
+        V_max .^ 2 .* l6 .* l7 .* 1.2e+1 +
+        A_max .* l2 .^ 2 .* l6 .* l9 .* 1.2e+1 +
+        A_max .* P_init .* l6 .* l7 .* 2.4e+1 - A_max .* P_wayp .* l6 .* l7 .* 2.4e+1 +
+        J_max .* V_init .* l3 .* l6 .* 1.2e+1 +
+        J_max .* V_init .* l4 .* l6 .* 1.2e+1 - J_min .* V_max .* l4 .* l7 .* 1.2e+1 +
+        A_max .* J_max .* V_max .* l2 .* l6 .* 2.4e+1 +
+        A_max .* J_min .* V_max .* l7 .* l9 .* 2.4e+1 +
+        A_max .* J_min .* J_max .* l2 .* l9 .^ 2 .* 1.2e+1 -
+        A_init .* A_max .* J_max .* V_init .* l6 .* 2.4e+1
+    ) .* (-1.0 ./ 2.4e+1)) ./ (A_max .* V_max .* l6 .* l7)
 
-    t5 = (A_wayp - J_max .* t7) ./ J_min
+    t5 = @. (A_wayp - J_max .* t7) ./ J_min
 
     l2 = A_init .^ 2
     l3 = A_max .^ 2
@@ -1630,8 +1627,8 @@ function abceg_O_AVP(
     l3 = J_max .^ 2
     l4 = t7 .^ 2
     t2 =
-        (
-            (
+        @.(
+            @.(
                 J_min .* l2 - J_max .* l2 - A_init .^ 2 .* J_min +
                 A_wayp .^ 2 .* J_max +
                 J_max .^ 3 .* l4 +
@@ -1641,7 +1638,7 @@ function abceg_O_AVP(
             ) .* (-1.0 ./ 2.0)
         ) ./ (A_max .* J_min .* J_max)
 
-    t3 = -(A_max - A_wayp + J_max .* t7) ./ J_min
+    t3 = -@.(A_max - A_wayp + J_max .* t7) ./ J_min
 
     l2 = -A_max
     l3 = 1.0 ./ J_max
@@ -1708,8 +1705,8 @@ function acdefg_O_AVP(
     l8 = l6 .^ 2
     l13 = l11 .^ 2
     t4 =
-        (
-            (
+        @.(
+            @.(
                 l4 .* l6 - l4 .* l9 + l2 .^ 2 .* l6 .* 3.0 - l5 .^ 2 .* l6 .* 3.0 +
                 l6 .^ 3 .* l13 .* 3.0 +
                 A_min .* l10 .* l12 .* 4.0 - J_max .* l10 .* l13 .* 6.0 -
@@ -1733,7 +1730,7 @@ function acdefg_O_AVP(
                 A_init .* A_min .* J_max .* V_init .* l6 .* 2.4e+1 -
                 A_min .* A_wayp .* J_max .* V_wayp .* l6 .* 2.4e+1
             ) .* (-1.0 ./ 1.2e+1)
-        ) ./ (
+        ) ./ @.(
             A_min .* l6 .*
             (J_max .* l2 - V_init .* l9 .* 2.0 - J_max .* l6 .* l11 + J_min .* l9 .* l11)
         )
@@ -1742,8 +1739,8 @@ function acdefg_O_AVP(
     l3 = -A_wayp
     l4 = A_min + l3
     t6 =
-        (
-            (
+        @.(
+            @.(
                 J_max .* V_init .* 2.0 - J_max .* V_wayp .* 2.0 - A_min .* l4 .* 2.0 +
                 J_min .^ 2 .* l2 - A_init .^ 2 + l4 .^ 2 - J_min .* J_max .* l2 +
                 (A_min .^ 2 .* J_max) ./ J_min
@@ -1761,7 +1758,7 @@ function acdefg_O_AVP(
     l3 = A_min .* l2
     t5 = [l3; l3]
 
-    t1 = -(A_init + J_min .* t3) ./ J_max
+    t1 = -@.(A_init + J_min .* t3) ./ J_max
 
     t2 = [0.0; 0.0]
 
@@ -1842,7 +1839,7 @@ function acdeg_O_AVP(
     l6 = l4 .^ 2
     l9 = l7 .^ 2
     t4 =
-        (
+        @.(
             A_init .^ 3 .* l4 .* 2.0 + A_wayp .^ 3 .* l7 - J_min .^ 5 .* l11 - J_max .^ 5 .* l13 +
             A_wayp .* l9 .* l12 .* 3.0 +
             J_max .* l6 .* l11 .* 3.0 +
@@ -1861,14 +1858,14 @@ function acdeg_O_AVP(
             A_wayp .* J_max .* l5 .* l10 .* 3.0 - A_wayp .* J_min .* l8 .* l12 .* 6.0 -
             J_max .* V_init .* l5 .* t3 .* 6.0 - J_min .* V_init .* l8 .* t7 .* 6.0 -
             A_wayp .* l4 .* l7 .* l10 .* 3.0 + A_wayp .* l4 .* l7 .* l12 .* 3.0
-        ) ./ (
+        ) ./ @.(
             J_max .* l2 .* l4 .* 3.0 - J_max .* l6 .* l10 .* 3.0 - V_init .* l4 .* l7 .* 6.0 +
             l5 .* l7 .* l10 .* 3.0
         )
 
-    t5 = (A_wayp - J_max .* t7) ./ J_min
+    t5 = @.(A_wayp - J_max .* t7) ./ J_min
 
-    t1 = -(A_init + J_min .* t3) ./ J_max
+    t1 = -@.(A_init + J_min .* t3) ./ J_max
 
     t6 = [0.0; 0.0; 0.0; 0.0]
 
@@ -2077,8 +2074,8 @@ function acefg_O_AVP(
 
     l2 = t3 .^ 2
     t6 =
-        (
-            (
+        @.(
+            @.(
                 J_max .* V_init .* 2.0 - J_max .* V_wayp .* 2.0 + J_min .^ 2 .* l2 - A_init .^ 2 +
                 A_wayp .^ 2 - A_min .* J_min .* t3 .* 2.0 + A_min .* J_max .* t3 .* 2.0 -
                 J_min .* J_max .* l2
@@ -2092,7 +2089,7 @@ function acefg_O_AVP(
     l6 = -l5
     t7 = [l6; l6; l6; l6]
 
-    t1 = -(A_init - A_min + J_min .* t3) ./ J_max
+    t1 = -@.(A_init - A_min + J_min .* t3) ./ J_max
 
     t5 = [0.0; 0.0; 0.0; 0.0]
 
@@ -2254,13 +2251,13 @@ function aceg_O_AVP(
 
     l2 = t3 .^ 2
     t7 =
-        (
+        @.(
             J_max .* V_init .* 2.0 - J_max .* V_wayp .* 2.0 + J_min .^ 2 .* l2 - A_init .^ 2 +
             A_wayp .^ 2 - A_wayp .* J_min .* t3 .* 2.0 + A_wayp .* J_max .* t3 .* 2.0 -
             J_min .* J_max .* l2
-        ) ./ (J_max .^ 2 .* t3 .* 2.0 - J_min .* J_max .* t3 .* 2.0)
+        ) ./ @.(J_max .^ 2 .* t3 .* 2.0 - J_min .* J_max .* t3 .* 2.0)
 
-    t1 = -(A_init - A_wayp + J_min .* t3 + J_max .* t7) ./ J_max
+    t1 = -@.(A_init - A_wayp + J_min .* t3 + J_max .* t7) ./ J_max
 
     t6 = [0.0; 0.0; 0.0; 0.0; 0.0]
 
@@ -3135,7 +3132,7 @@ function acdef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_mi
 end
 
 
-# ╔═╡ 77314c47-11e8-43ea-9de3-5f1d1e356c3e
+# ╔═╡ d503b72d-258e-4158-a48c-3e6e94ae9cd0
 function acdefg_O_VP(
     P_init,
     V_init,
@@ -3239,6 +3236,7 @@ function acdefg_O_VP(
 
 end
 
+# ╔═╡ f7f691e4-a553-4395-be19-420a16f1b3af
 function acdeg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t1 = 0.0
@@ -3259,6 +3257,7 @@ function acdeg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
 end
 
+# ╔═╡ 01d03880-52d4-437d-8c05-94d4d000982a
 function acef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, _, _, _, A_min, J_max, J_min)
 
     l2 = A_init .^ 2
@@ -3410,7 +3409,7 @@ function acef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, _, _, _, A_min, J_
 
 end
 
-
+# ╔═╡ 6438ac63-cfd0-4671-a81f-1f4f2a4c67f4
 function acefg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t1 = 0.0
@@ -3431,6 +3430,7 @@ function acefg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
 end
 
+# ╔═╡ 770397eb-eaf3-4319-a97f-191070fdb326
 function aceg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t1 = 0.0
@@ -3451,6 +3451,7 @@ function aceg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
 end
 
+# ╔═╡ c5aa3952-4f29-4574-b371-32609f796c2d
 function abc_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, A_max, _, J_max, J_min)
 
     l2 = A_init .^ 2
@@ -3527,6 +3528,8 @@ function abc_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, A_max, _, J_m
     t = [t1, t2, t3, t4, t5, t6, t7]
 
 end
+
+# ╔═╡ 3842a0ee-d222-4877-bad7-985cd2c5a904
 function abcde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, _, J_max, J_min)
 
     l2 = A_init .^ 2
@@ -3573,6 +3576,7 @@ function abcde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, 
 
 end
 
+# ╔═╡ 55eccfa2-2b79-4881-935c-efe66cf21b8c
 function abcdefg_O_AP(
     P_init,
     V_init,
@@ -3644,6 +3648,7 @@ function abcdefg_O_AP(
 
 end
 
+# ╔═╡ 54c21086-df4a-4780-8d5d-e5fd25762f4a
 function abcefg_O_AP(
     P_init,
     V_init,
@@ -3808,6 +3813,7 @@ function abcefg_O_AP(
 
 end
 
+# ╔═╡ 19eca6d8-a4e7-499a-ae40-56f68e07d031
 function abceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -4022,6 +4028,7 @@ function abceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, 
 
 end
 
+# ╔═╡ d7abc0d4-3701-4c59-b025-f0b0080cdec9
 function ac_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -4103,6 +4110,7 @@ function ac_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, _, _, J_max, J
 
 end
 
+# ╔═╡ 1d5505cc-c99a-407f-a318-bb51a408fc56
 function acde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_max .^ 2
@@ -4164,6 +4172,7 @@ function acde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_
 
 end
 
+# ╔═╡ f946ac96-d692-4fbe-bdd2-2542a8ec70ba
 function acdefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_max .^ 2
@@ -4281,6 +4290,7 @@ function acdefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_m
 
 end
 
+# ╔═╡ 7fef1959-45d2-4129-ad5a-5e810f79cb39
 function acefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -4525,6 +4535,7 @@ function acefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_mi
 
 end
 
+# ╔═╡ 30b54207-8ca6-4e05-b36f-c3ff91a5f991
 function aceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -4696,6 +4707,7 @@ function aceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_
 
 end
 
+# ╔═╡ 8403f1da-36fd-4142-a066-92bf2a880b7c
 function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, _, J_max, J_min)
     t7 = [0.0; (A_wayp .* 2.0) ./ J_max]
 
@@ -4712,7 +4724,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
     l9 = l7 .^ 2
     l13 = l11 .^ 2
     t4 =
-        -(
+        -@.(
             l4 .* l6 - l4 .* l7 - l2 .^ 2 .* l6 .* 3.0 +
             l7 .^ 3 .* l13 .* 3.0 +
             A_max .* l10 .* l12 .* 8.0 - A_wayp .* l10 .* l12 .* 1.2e+1 -
@@ -4743,7 +4755,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
             A_wayp .* V_max .* l6 .* l7 .* t7 .* 2.4e+1 -
             A_init .* A_max .* J_max .* V_init .* l6 .* 2.4e+1 +
             A_max .* A_wayp .* J_min .* V_max .* l7 .* 2.4e+1
-        ) ./ (
+        ) ./ @.(
             A_max .* J_min .* l9 .* l11 .* -1.2e+1 +
             A_max .* V_max .* l6 .* l7 .* 2.4e+1 +
             A_max .* l6 .* l8 .* l11 .* 1.2e+1 +
@@ -4755,7 +4767,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
     l3 = J_max .^ 2
     l4 = t7 .^ 2
     t2 =
-        (
+        @.(
             -J_min .* l2 + J_max .* l2 + A_init .^ 2 .* J_min - J_max .^ 3 .* l4 -
             J_min .* J_max .* V_init .* 2.0 +
             J_min .* J_max .* V_max .* 2.0 +
@@ -4763,7 +4775,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
             J_min .* l3 .* l4 - A_wayp .* J_min .* J_max .* t7 .* 2.0
         ) ./ (A_max .* J_min .* J_max .* 2.0)
 
-    t5 = (A_wayp - J_max .* t7) ./ J_min
+    t5 = @.(A_wayp - J_max .* t7) ./ J_min
 
     l2 = 1.0 ./ J_min
     l3 = A_max .* l2
@@ -4783,6 +4795,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
 
 end
 
+# ╔═╡ 17b3a246-2b29-4b61-805c-c3b14d40cf6c
 function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_max .^ 2
@@ -4832,11 +4845,11 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
     l30 = l9 .* l14 .* l16
     l31 = l23 .^ (3.0 ./ 2.0)
     l32 = l23 .^ (5.0 ./ 2.0)
-    l33 = l18 + l19 + l21 + l22 + l25 + l26 + l27 + l28 + l30
-    l34 = sqrt(complex(l33))
+    l33 = @.(l18 + l19 + l21 + l22 + l25 + l26 + l27 + l28 + l30)
+    l34 = sqrt.(complex(l33))
     l35 = l34 .^ 3
     t4 =
-        -(
+        -@.(
             l5 .* l8 .* -2.0 +
             l3 .* l11 .* 2.0 +
             J_max .^ 7 .* l15 .* 2.0 +
@@ -4863,7 +4876,7 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
             A_init .* l8 .* l9 .* l14 .* 3.0 - J_min .* J_max .* V_init .* l32 .* l34 .* 6.0 +
             A_init .* l9 .* l32 .* l34 .* t1 .* 6.0 -
             A_init .* J_min .* J_max .* l32 .* l34 .* t1 .* 6.0
-        ) ./ (
+        ) ./ @.(
             l8 .* l28 .* 3.0 - J_min .* l2 .* l11 .* 3.0 - J_min .* l13 .* l14 .* 3.0 +
             V_init .* l6 .* l11 .* 6.0 - V_init .* l7 .* l10 .* 1.2e+1 +
             V_init .* l8 .* l9 .* 6.0 +
@@ -4877,9 +4890,9 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
     l3 = J_max .^ 2
     l4 = t1 .^ 2
     t5 =
-        sqrt(
+        sqrt.(
             complex(
-                -(J_min - J_max) .* (
+                -(J_min - J_max) .* @.(
                     -J_min .* l2 + J_max .* l2 + A_init .^ 2 .* J_max + J_max .^ 3 .* l4 -
                     J_min .* J_max .* V_init .* 2.0 +
                     J_min .* J_max .* V_max .* 2.0 +
@@ -4889,9 +4902,9 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
             ),
         ) ./ (J_min .^ 2 - J_min .* J_max)
 
-    t7 = (A_wayp - J_min .* t5) ./ J_max
+    t7 = @.(A_wayp - J_min .* t5) ./ J_max
 
-    t3 = -(A_init + J_max .* t1) ./ J_min
+    t3 = -@.(A_init + J_max .* t1) ./ J_min
 
     t6 = [0.0; 0.0]
 
@@ -4901,6 +4914,7 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
 
 end
 
+# ╔═╡ ef62fa52-68a0-4a80-9710-56a944d2cc9f
 function abc_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, A_max, _, J_max, J_min)
     l2 = A_max .^ 2
     t2 =
@@ -4928,6 +4942,7 @@ function abc_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, A_max, _, J_max, J
 
 end
 
+# ╔═╡ 88359a28-dbd9-48c0-83f4-6b81ccf74158
 function ac_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_wayp .^ 2
@@ -4966,6 +4981,7 @@ function ac_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, _, _, J_max, J_min)
 
 end
 
+# ╔═╡ 886f6d28-1367-46c5-b7d2-6a6f3d1b91fa
 function a_O_A(_, _, A_init, _, _, A_wayp, _, _, _, _, J_max, _)
     t1 = -(A_init - A_wayp) ./ J_max
 
@@ -4985,6 +5001,7 @@ function a_O_A(_, _, A_init, _, _, A_wayp, _, _, _, _, J_max, _)
 
 end
 
+# ╔═╡ 73f3edc5-45bb-4f78-ad3b-936021086509
 function abc_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, A_max, _, J_max, J_min)
     l2 = A_max .^ 2
     l3 = A_wayp .^ 2
@@ -5010,6 +5027,7 @@ function abc_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, A_max, _, J_max, J_m
 
 end
 
+# ╔═╡ d31fef21-f9cf-4cd1-8dab-c73c5d4fd360
 function ac_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_wayp .^ 2
@@ -5049,6 +5067,7 @@ function ac_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, _, _, J_max, J_min)
 
 end
 
+# ╔═╡ 04b3fc3f-ef05-41f2-8cbf-c5eababfb26b
 function a_O_V(_, V_init, A_init, _, V_wayp, _, _, _, _, _, J_max, _)
     l2 = A_init .^ 2
     l3 = J_max .* V_init .* 2.0
@@ -5075,6 +5094,7 @@ function a_O_V(_, V_init, A_init, _, V_wayp, _, _, _, _, _, J_max, _)
 
 end
 
+# ╔═╡ 05329458-ab13-4cde-bb0a-607ed951e20c
 function ab_O_V(_, V_init, A_init, _, V_wayp, _, _, _, A_max, _, J_max, _)
     t2 =
         (
@@ -5098,6 +5118,7 @@ function ab_O_V(_, V_init, A_init, _, V_wayp, _, _, _, A_max, _, J_max, _)
 
 end
 
+# ╔═╡ 54518eb5-0201-48bd-a367-245de6b50384
 function abc_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, A_max, _, J_max, J_min)
     l2 = J_min .^ 3
     l3 = A_max .* J_min
@@ -5140,6 +5161,7 @@ function abc_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, A_max, _, J_max, J_m
 
 end
 
+# ╔═╡ 4e7e8482-cb6c-460e-a3f2-7fe31f38cabf
 function ac_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_max .^ 2
@@ -5179,6 +5201,7 @@ function ac_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, _, _, J_max, J_min)
 
 end
 
+# ╔═╡ 1658460b-eb97-4b43-b5f4-885833977afe
 function a_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, _, _, J_max, _)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -5234,6 +5257,7 @@ function a_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, _, _, J_max, _)
 
 end
 
+# ╔═╡ 2aaa920d-3cc8-4874-a8cc-cd53a4bfcd03
 function ab_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, A_max, _, J_max, _)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -5292,6 +5316,7 @@ function ab_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, A_max, _, J_max, _)
 
 end
 
+# ╔═╡ eade0de2-f409-4cb9-826f-b04f4558627e
 function abc_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -5394,6 +5419,7 @@ function abc_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_max
 
 end
 
+# ╔═╡ 4dc17d0e-785e-4445-a7ec-214b2dcb93c6
 function abcd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_max .^ 2
@@ -5434,6 +5460,7 @@ function abcd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_ma
 
 end
 
+# ╔═╡ b945f4d7-f061-4f96-a72c-dcc0165cf960
 function ac_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_init .^ 3
@@ -5611,6 +5638,7 @@ function ac_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_m
 
 end
 
+# ╔═╡ 90d1dac4-6d11-4f22-a574-761c9d59980b
 function acd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_max .^ 2
@@ -5666,6 +5694,7 @@ function acd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_
 
 end
 
+# ╔═╡ b50a2e33-0896-484a-b3c6-768e4a66e257
 function abcdefg_NO_AVP(
     P_init,
     V_init,
@@ -5732,6 +5761,7 @@ function abcdefg_NO_AVP(
 
 end
 
+# ╔═╡ 000d8dd9-94f0-467f-9017-3c364a679e6e
 function abcdeg_NO_AVP(
     P_init,
     V_init,
@@ -5827,6 +5857,7 @@ function abcdeg_NO_AVP(
 
 end
 
+# ╔═╡ 21d55650-20c6-48a7-b271-4d5078f0a2bb
 function acdefg_NO_AVP(
     P_init,
     V_init,
@@ -5931,6 +5962,7 @@ function acdefg_NO_AVP(
 
 end
 
+# ╔═╡ 0b9ba040-9417-4574-acd9-735b2c323da8
 function acdeg_NO_AVP(P_init, V_init, A_init, P_wayp, V_wayp, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_wayp .^ 2
     l3 = J_max .^ 2
@@ -6018,6 +6050,7 @@ function acdeg_NO_AVP(P_init, V_init, A_init, P_wayp, V_wayp, A_wayp, V_max, _, 
 
 end
 
+# ╔═╡ 4d98f466-b6fb-4f30-b9ee-834ebacbab6e
 function abcde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_min, J_max, J_min)
     l2 = -V_max
     l3 = sqrt(2.0)
@@ -6081,6 +6114,7 @@ function abcde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_m
 
 end
 
+# ╔═╡ b2874bb7-5ee9-4149-a905-af7afa1e6d2b
 function abcdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_min, J_max, J_min)
     l2 = A_min .^ 2
     t2 =
@@ -6136,7 +6170,7 @@ function abcdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_
 
 end
 
-
+# ╔═╡ 56ac45cf-d7cf-41ce-bfd8-91fb69892b37
 function abcdefg_NO_VP(
     P_init,
     V_init,
@@ -6234,6 +6268,7 @@ function abcdefg_NO_VP(
 
 end
 
+# ╔═╡ f0c61fce-36e5-4801-9941-b624bcc3fc1b
 function abcdeg_NO_VP(
     P_init,
     V_init,
@@ -6340,6 +6375,7 @@ function abcdeg_NO_VP(
 
 end
 
+# ╔═╡ d5ad32dc-afd5-4a0d-8583-30d2f3aac7d8
 function acde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .* V_init .* 2.0
@@ -6399,6 +6435,7 @@ function acde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, _, J
 
 end
 
+# ╔═╡ d3e39c49-ca09-4240-909f-fdf7a4e94e6f
 function acdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .* V_init .* 2.0
@@ -6470,6 +6507,7 @@ function acdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_m
 
 end
 
+# ╔═╡ 9233e4c8-d0a4-489d-9777-4f3880cb1688
 function acdefg_NO_VP(
     P_init,
     V_init,
@@ -6577,6 +6615,7 @@ function acdefg_NO_VP(
 
 end
 
+# ╔═╡ 702d109a-3520-4318-b0d1-a7f1224a0d77
 function acdeg_NO_VP(_, _, _, _, _, _, _, _, _, _, _, _)
     t1 = 0.0
 
@@ -6596,7 +6635,7 @@ function acdeg_NO_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
 end
 
-
+# ╔═╡ e6b8d7c6-ea97-4426-8b5e-00bb9978d8dd
 function abcde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_min .^ 2
@@ -6642,6 +6681,7 @@ function abcde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_m
 
 end
 
+# ╔═╡ 22bb050c-ff00-47e5-be3f-51bf9ee36b67
 function acde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .^ 2
@@ -6709,6 +6749,7 @@ function acde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
 
 end
 
+# ╔═╡ 8e337974-f747-4d54-b8d5-b5cf70e39649
 function abcdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     l2 = A_min .^ 2
     l3 = A_wayp .^ 2
@@ -6764,7 +6805,7 @@ function abcdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A
 
 end
 
-
+# ╔═╡ 7ead86ac-3ea9-4e9f-b2f9-045f3e2707f6
 function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .^ 2
@@ -6803,8 +6844,8 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
     l11 = l9 .^ 2
     l16 = l14 .^ 2
     t4 =
-        (
-            (
+        @.(
+            @.(
                 l5 .* l9 - l5 .* l12 - l8 .* l9 .* 3.0 - l8 .* l12 .* 3.0 +
                 l2 .^ 2 .* l9 .* 3.0 +
                 l9 .^ 3 .* l16 .* 3.0 +
@@ -6843,7 +6884,7 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
                 A_init .* A_min .* J_max .* V_init .* l9 .* 2.4e+1 -
                 A_min .* A_wayp .* J_max .* V_max .* l9 .* 2.4e+1
             ) .* (-1.0 ./ 1.2e+1)
-        ) ./ (
+        ) ./ @.(
             A_min .* J_max .* l2 .* l9 + A_min .* J_max .* l11 .* l14 -
             A_min .* V_init .* l9 .* l12 .* 2.0 - A_min .* l10 .* l12 .* l14 +
             A_init .* A_min .* J_max .* l10 .* t1 .* 2.0 -
@@ -6855,8 +6896,8 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
     l4 = 1.0 ./ J_max
     l5 = A_min + l2
     t6 =
-        (
-            l3 .* l4 .* (
+        @.(
+            l3 .* l4 .* @.(
                 A_wayp .^ 2 .* J_max + J_min .* (A_init + J_min .* t1) .^ 2 -
                 J_min .* J_max .* (
                     V_init .* 2.0 +
@@ -6879,7 +6920,7 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
     l3 = A_min .* l2
     t5 = [l3; l3]
 
-    t3 = -(A_init + J_min .* t1) ./ J_max
+    t3 = -(A_init .+ J_min .* t1) ./ J_max
 
     t2 = [0.0; 0.0]
 
@@ -6887,6 +6928,7 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
 
 end
 
+# ╔═╡ a617b8fe-00e1-49e4-a91e-34363e046f40
 function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_min, J_max, J_min)
     t7 = [0.0; (A_wayp .* 2.0) ./ J_max]
 
@@ -6911,11 +6953,11 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
     l27 = J_min .* l2 .^ 2
     l22 = -l19
     l23 = -l21
-    l24 = A_wayp + l14
+    l24 = A_wayp .+ l14
     l28 = J_max .* l2 .* l14
-    l29 = l16 + l17 + l18 + l20 + l22 + l23 + l25 + l27 + l28
+    l29 = @.(l16 + l17 + l18 + l20 + l22 + l23 + l25 + l27 + l28)
     t4 =
-        -(
+        -@.(
             l6 .* l8 .* 8.0 - l6 .* l9 .* 2.0 + l17 .* l18 .* 1.2e+1 + l18 .* l26 .* 6.0 -
             l17 .* l29 .* 6.0 - l18 .* l29 .* 1.2e+1 + l29 .^ 2 .* 3.0 -
             l2 .^ 2 .* l4 .* l9 .* 6.0 - J_min .* J_max .* l6 .* 6.0 -
@@ -6948,7 +6990,7 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
             A_init .* A_min .* J_min .* V_init .* l9 .* 2.4e+1 -
             A_min .* A_wayp .* J_min .* V_init .* l9 .* 2.4e+1 +
             A_min .* A_wayp .* J_min .* V_max .* l9 .* 2.4e+1
-        ) ./ (
+        ) ./ @.(
             A_min .* l8 .* l26 .* 1.2e+1 - A_min .* l9 .* l27 .* 1.2e+1 +
             A_min .* V_max .* l8 .* l9 .* 2.4e+1 +
             A_min .* A_wayp .* J_min .* l2 .* l9 .* 2.4e+1 -
@@ -6959,10 +7001,10 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
     l3 = -A_min
     l4 = -l2
     l5 = A_init + l3
-    l6 = A_wayp + l4
+    l6 = A_wayp .+ l4
     t2 =
-        (
-            (
+        @.(
+            @.(
                 J_min .* V_init .* 2.0 - J_min .* V_max .* 2.0 - A_init .* l5 .* 2.0 - A_wayp .^ 2 +
                 l5 .^ 2 +
                 l6 .^ 2 +
@@ -6972,7 +7014,7 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
             ) .* (-1.0 ./ 2.0)
         ) ./ (A_min .* J_min)
 
-    t5 = (A_wayp - J_max .* t7) ./ J_min
+    t5 = @.(A_wayp - J_max .* t7) ./ J_min
 
     l2 = 1.0 ./ J_max
     l3 = A_min .* l2
@@ -6992,6 +7034,7 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
 
 end
 
+# ╔═╡ 89ac2fa4-bae9-4f3c-be36-49b74a3045e8
 function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .^ 2
@@ -7044,11 +7087,11 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
     l30 = -l29
     l31 = l23 .^ (3.0 ./ 2.0)
     l32 = l23 .^ (5.0 ./ 2.0)
-    l33 = l18 + l19 + l21 + l22 + l25 + l26 + l27 + l28 + l30
-    l34 = sqrt(complex(l33))
+    l33 = @.(l18 + l19 + l21 + l22 + l25 + l26 + l27 + l28 + l30)
+    l34 = sqrt.(complex(l33))
     l35 = l34 .^ 3
     t4 =
-        -(
+        -@.(
             l3 .* l8 .* 2.0 - l5 .* l8 .* 2.0 +
             J_min .^ 7 .* l15 .* 2.0 +
             A_init .* l12 .* l14 .* 6.0 - A_init .* l11 .* l28 .* 1.5e+1 -
@@ -7075,7 +7118,7 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
             A_init .* l6 .* l13 .* l14 .* 3.0 - J_min .* J_max .* V_init .* l32 .* l34 .* 6.0 +
             A_init .* l6 .* l32 .* l34 .* t1 .* 6.0 -
             A_init .* J_min .* J_max .* l32 .* l34 .* t1 .* 6.0
-        ) ./ (
+        ) ./ @.(
             l13 .* l28 .* 3.0 - J_max .* l2 .* l8 .* 3.0 - J_max .* l12 .* l14 .* 3.0 +
             V_init .* l8 .* l9 .* 6.0 - V_init .* l7 .* l11 .* 1.2e+1 +
             V_init .* l6 .* l13 .* 6.0 +
@@ -7089,9 +7132,9 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
     l3 = J_min .^ 2
     l4 = t1 .^ 2
     t5 =
-        sqrt(
+        sqrt.(
             complex(
-                -(J_min - J_max) .* (
+                -(J_min - J_max) .* @.(
                     -J_min .* l2 + J_max .* l2 + A_init .^ 2 .* J_min + J_min .^ 3 .* l4 -
                     J_min .* J_max .* V_init .* 2.0 +
                     J_min .* J_max .* V_max .* 2.0 +
@@ -7099,11 +7142,11 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
                     A_init .* J_min .* J_max .* t1 .* 2.0
                 ),
             ),
-        ) ./ (l3 - J_min .* J_max)
+        ) ./ @.(l3 - J_min .* J_max)
 
-    t7 = (A_wayp - J_min .* t5) ./ J_max
+    t7 = @.(A_wayp - J_min .* t5) ./ J_max
 
-    t3 = -(A_init + J_min .* t1) ./ J_max
+    t3 = -@.(A_init + J_min .* t1) ./ J_max
 
     t6 = [0.0; 0.0]
 
@@ -7113,6 +7156,7 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
 
 end
 
+# ╔═╡ 8e27e2d2-7145-479a-b22f-e9c929fc56d0
 function abcd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, A_min, J_max, J_min)
     l2 = A_init .^ 2
     l3 = A_min .^ 2
@@ -7153,6 +7197,7 @@ function abcd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, A_min, J_m
 
 end
 
+# ╔═╡ 23d12bcc-b0e2-4859-aba2-64029453282a
 function acd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_min)
     l2 = A_init .^ 2
     l3 = J_min .^ 2
@@ -7210,18 +7255,6 @@ function acd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J
     t = [t1, t2, t3, t4, t5, t6, t7]
 
 end
-
-
-
-
-
-
-
-
-
-
-
-
 
 # ╔═╡ 17c10711-2d8f-4c08-a6ee-03b87f3ce8d4
 function solve_O(
@@ -9806,7 +9839,7 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 MLStyle = "d8e11817-5142-5d16-987a-aa16d5891078"
 
 [compat]
-MLStyle = "_0.4.17"
+MLStyle = "~0.4.17"
 """
 
 # ╔═╡ 00000000-0000-0000-0000-000000000002
@@ -9885,7 +9918,58 @@ version = "0.4.17"
 # ╠═a90035a1-d5ef-493a-8fa7-2822ee6d8632
 # ╠═8d823ed9-788c-4c27-b864-9d541a72bd24
 # ╠═824bf677-c5da-45e8-beb3-64ab55e4c132
-# ╠═77314c47-11e8-43ea-9de3-5f1d1e356c3e
+# ╠═d503b72d-258e-4158-a48c-3e6e94ae9cd0
+# ╠═f7f691e4-a553-4395-be19-420a16f1b3af
+# ╠═01d03880-52d4-437d-8c05-94d4d000982a
+# ╠═6438ac63-cfd0-4671-a81f-1f4f2a4c67f4
+# ╠═770397eb-eaf3-4319-a97f-191070fdb326
+# ╠═c5aa3952-4f29-4574-b371-32609f796c2d
+# ╠═3842a0ee-d222-4877-bad7-985cd2c5a904
+# ╠═55eccfa2-2b79-4881-935c-efe66cf21b8c
+# ╠═54c21086-df4a-4780-8d5d-e5fd25762f4a
+# ╠═19eca6d8-a4e7-499a-ae40-56f68e07d031
+# ╠═d7abc0d4-3701-4c59-b025-f0b0080cdec9
+# ╠═1d5505cc-c99a-407f-a318-bb51a408fc56
+# ╠═f946ac96-d692-4fbe-bdd2-2542a8ec70ba
+# ╠═7fef1959-45d2-4129-ad5a-5e810f79cb39
+# ╠═30b54207-8ca6-4e05-b36f-c3ff91a5f991
+# ╠═8403f1da-36fd-4142-a066-92bf2a880b7c
+# ╠═17b3a246-2b29-4b61-805c-c3b14d40cf6c
+# ╠═ef62fa52-68a0-4a80-9710-56a944d2cc9f
+# ╠═88359a28-dbd9-48c0-83f4-6b81ccf74158
+# ╠═886f6d28-1367-46c5-b7d2-6a6f3d1b91fa
+# ╠═73f3edc5-45bb-4f78-ad3b-936021086509
+# ╠═d31fef21-f9cf-4cd1-8dab-c73c5d4fd360
+# ╠═04b3fc3f-ef05-41f2-8cbf-c5eababfb26b
+# ╠═05329458-ab13-4cde-bb0a-607ed951e20c
+# ╠═54518eb5-0201-48bd-a367-245de6b50384
+# ╠═4e7e8482-cb6c-460e-a3f2-7fe31f38cabf
+# ╠═1658460b-eb97-4b43-b5f4-885833977afe
+# ╠═2aaa920d-3cc8-4874-a8cc-cd53a4bfcd03
+# ╠═eade0de2-f409-4cb9-826f-b04f4558627e
+# ╠═4dc17d0e-785e-4445-a7ec-214b2dcb93c6
+# ╠═b945f4d7-f061-4f96-a72c-dcc0165cf960
+# ╠═90d1dac4-6d11-4f22-a574-761c9d59980b
+# ╠═b50a2e33-0896-484a-b3c6-768e4a66e257
+# ╠═000d8dd9-94f0-467f-9017-3c364a679e6e
+# ╠═21d55650-20c6-48a7-b271-4d5078f0a2bb
+# ╠═0b9ba040-9417-4574-acd9-735b2c323da8
+# ╠═4d98f466-b6fb-4f30-b9ee-834ebacbab6e
+# ╠═b2874bb7-5ee9-4149-a905-af7afa1e6d2b
+# ╠═56ac45cf-d7cf-41ce-bfd8-91fb69892b37
+# ╠═f0c61fce-36e5-4801-9941-b624bcc3fc1b
+# ╠═d5ad32dc-afd5-4a0d-8583-30d2f3aac7d8
+# ╠═d3e39c49-ca09-4240-909f-fdf7a4e94e6f
+# ╠═9233e4c8-d0a4-489d-9777-4f3880cb1688
+# ╠═702d109a-3520-4318-b0d1-a7f1224a0d77
+# ╠═e6b8d7c6-ea97-4426-8b5e-00bb9978d8dd
+# ╠═22bb050c-ff00-47e5-be3f-51bf9ee36b67
+# ╠═8e337974-f747-4d54-b8d5-b5cf70e39649
+# ╠═7ead86ac-3ea9-4e9f-b2f9-045f3e2707f6
+# ╠═a617b8fe-00e1-49e4-a91e-34363e046f40
+# ╠═89ac2fa4-bae9-4f3c-be36-49b74a3045e8
+# ╠═8e27e2d2-7145-479a-b22f-e9c929fc56d0
+# ╠═23d12bcc-b0e2-4859-aba2-64029453282a
 # ╠═17c10711-2d8f-4c08-a6ee-03b87f3ce8d4
 # ╠═8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 # ╠═02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
