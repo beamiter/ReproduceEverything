@@ -950,7 +950,15 @@ end
 # ╔═╡ 26280b4d-d9e0-41eb-80d8-702e34587641
 function evaluate(t, J, P_init, V_init, A_init)
 
-    num_setpoints = size(t)[2]
+    num_setpoints = length(t)
+    if length(t) == size(t)[1]
+        num_setpoints = length(t)
+    else
+        num_setpoints = size(t)[2]
+    end
+    if length(J) == size(J)[1]
+        J = reshape(J, 1, length(J))
+    end
 
     P = repeat(
         P_init .+ t[1] .* V_init .+ 1 / 2 .* t[1] .^ 2 .* A_init .+ 1 / 6 .* t[1]^3 .* J[:, 1],
@@ -1125,8 +1133,7 @@ function zero_O(args...)
     t5 = 0.0
     t6 = 0.0
     t7 = 0.0
-    t = [t1, t2, t3, t4, t5, t6, t7]
-    return t
+    t = [t1 t2 t3 t4 t5 t6 t7]
 end
 
 # ╔═╡ 26037a59-cef3-4789-b628-1b34a0083fb1
@@ -1202,7 +1209,7 @@ function abcdefg_O_AVP(
 
     t1 = -(A_init - A_max) ./ J_max
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
     return t
 end
 
@@ -1325,7 +1332,7 @@ function abcefg_O_AVP(
 
     t4 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
     return t
 end
 
@@ -1418,7 +1425,7 @@ function abcdeg_O_AVP(
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
     return t
 
 end
@@ -1653,7 +1660,7 @@ function abceg_O_AVP(
 
     t4 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
     return t
 
@@ -1762,7 +1769,7 @@ function acdefg_O_AVP(
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
     return t
 end
@@ -1871,7 +1878,7 @@ function acdeg_O_AVP(
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
     return t
 
 end
@@ -2097,7 +2104,7 @@ function acefg_O_AVP(
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
     return t
 
@@ -2267,7 +2274,7 @@ function aceg_O_AVP(
 
     t2 = [0.0; 0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
     return t
 
@@ -2424,7 +2431,7 @@ function abc_O_VP(
 
     t4 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
     return t
 
@@ -2493,7 +2500,7 @@ function abcde_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, A_max, 
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2588,7 +2595,7 @@ function abcdef_O_VP(
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2711,7 +2718,7 @@ function abcdefg_O_VP(
     l6 = -l5
     t1 = [l6; l6]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2820,7 +2827,7 @@ function abcdeg_O_VP(
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2917,7 +2924,7 @@ function abcef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, _, _, A_max, A_mi
 
     t4 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2940,7 +2947,7 @@ function abcefg_O_VP(args...)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2961,7 +2968,7 @@ function abceg_O_VP(args...)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -2982,7 +2989,7 @@ function ac_O_VP(args...)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3048,7 +3055,7 @@ function acde_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, _, J_
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3127,7 +3134,7 @@ function acdef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_mi
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3232,7 +3239,7 @@ function acdefg_O_VP(
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3253,7 +3260,7 @@ function acdeg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3405,7 +3412,7 @@ function acef_O_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, _, _, _, A_min, J_
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3426,7 +3433,7 @@ function acefg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3447,7 +3454,7 @@ function aceg_O_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3525,7 +3532,7 @@ function abc_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, A_max, _, J_m
 
     t4 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3572,7 +3579,7 @@ function abcde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, 
 
     t6 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3644,7 +3651,7 @@ function abcdefg_O_AP(
 
     t1 = -(A_init - A_max) ./ J_max
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -3809,7 +3816,7 @@ function abcefg_O_AP(
 
     t4 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4024,7 +4031,7 @@ function abceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max, 
 
     t4 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4106,7 +4113,7 @@ function ac_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, _, _, _, _, J_max, J
 
     t2 = [0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4168,7 +4175,7 @@ function acde_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4286,7 +4293,7 @@ function acdefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_m
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4531,7 +4538,7 @@ function acefg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_mi
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4703,7 +4710,7 @@ function aceg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J_
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4791,7 +4798,7 @@ function abcdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, A_max,
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4910,7 +4917,7 @@ function acdeg_O_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4938,7 +4945,7 @@ function abc_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, A_max, _, J_max, J
 
     t4 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4977,7 +4984,7 @@ function ac_O_AV(_, V_init, A_init, _, V_wayp, A_wayp, _, _, _, _, J_max, J_min)
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -4997,7 +5004,7 @@ function a_O_A(_, _, A_init, _, _, A_wayp, _, _, _, _, J_max, _)
 
     t2 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5023,7 +5030,7 @@ function abc_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, A_max, _, J_max, J_m
 
     t4 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5063,7 +5070,7 @@ function ac_O_A(_, V_init, A_init, _, _, A_wayp, _, V_min, _, _, J_max, J_min)
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5090,7 +5097,7 @@ function a_O_V(_, V_init, A_init, _, V_wayp, _, _, _, _, _, J_max, _)
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5114,7 +5121,7 @@ function ab_O_V(_, V_init, A_init, _, V_wayp, _, _, _, A_max, _, J_max, _)
 
     t3 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5157,7 +5164,7 @@ function abc_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, A_max, _, J_max, J_m
 
     t4 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5197,7 +5204,7 @@ function ac_O_V(_, V_init, A_init, _, V_wayp, _, V_max, _, _, _, J_max, J_min)
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5253,7 +5260,7 @@ function a_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, _, _, J_max, _)
 
     t2 = [0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5312,7 +5319,7 @@ function ab_O_P(P_init, V_init, A_init, P_wayp, _, _, _, _, A_max, _, J_max, _)
 
     t3 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5415,7 +5422,7 @@ function abc_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_max
 
     t4 = [0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5456,7 +5463,7 @@ function abcd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, A_max, _, J_ma
 
     t5 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5634,7 +5641,7 @@ function ac_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_m
 
     t2 = [0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5690,7 +5697,7 @@ function acd_O_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J_
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5757,7 +5764,7 @@ function abcdefg_NO_AVP(
 
     t1 = -(A_init - A_min) ./ J_min
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5853,7 +5860,7 @@ function abcdeg_NO_AVP(
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -5958,7 +5965,7 @@ function acdefg_NO_AVP(
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6046,7 +6053,7 @@ function acdeg_NO_AVP(P_init, V_init, A_init, P_wayp, V_wayp, A_wayp, V_max, _, 
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6110,7 +6117,7 @@ function abcde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_m
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6166,7 +6173,7 @@ function abcdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6264,7 +6271,7 @@ function abcdefg_NO_VP(
     l6 = -l5
     t1 = [l6; l6]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6371,7 +6378,7 @@ function abcdeg_NO_VP(
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6431,7 +6438,7 @@ function acde_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, _, J
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6503,7 +6510,7 @@ function acdef_NO_VP(P_init, V_init, A_init, P_wayp, V_wayp, _, V_max, _, _, A_m
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6611,7 +6618,7 @@ function acdefg_NO_VP(
 
     t2 = [0.0; 0.0; 0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6631,7 +6638,7 @@ function acdeg_NO_VP(_, _, _, _, _, _, _, _, _, _, _, _)
 
     t7 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6677,7 +6684,7 @@ function abcde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_m
 
     t6 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6745,7 +6752,7 @@ function acde_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, J
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6801,7 +6808,7 @@ function abcdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A
 
     t1 = -(A_init - A_min) ./ J_min
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -6924,7 +6931,7 @@ function acdefg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -7030,7 +7037,7 @@ function abcdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, A_
 
     t6 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -7152,7 +7159,7 @@ function acdeg_NO_AP(P_init, V_init, A_init, P_wayp, _, A_wayp, V_max, _, _, _, 
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -7193,7 +7200,7 @@ function abcd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, A_min, J_m
 
     t5 = 0.0
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
 end
 
@@ -7252,8 +7259,89 @@ function acd_NO_P(P_init, V_init, A_init, P_wayp, _, _, V_max, _, _, _, J_max, J
 
     t2 = [0.0; 0.0]
 
-    t = [t1, t2, t3, t4, t5, t6, t7]
+    t = [t1 t2 t3 t4 t5 t6 t7]
 
+end
+
+# ╔═╡ 7ba420ae-20d3-4a80-bb1d-ee3a7b5b0a1d
+function check(
+    t,
+    J,
+    P_init,
+    V_init,
+    A_init,
+    P_wayp,
+    V_wayp,
+    A_wayp,
+    V_max,
+    V_min,
+    A_max,
+    A_min,
+    J_max,
+    J_min,
+    t_sync = nothing,
+)
+
+    P_tol = 0.0001
+    V_tol = 0.0001
+    A_tol = 0.0001
+    t_tol = 0.001
+
+    V_max = 1.0001 * V_max
+    V_min = 1.0001 * V_min
+    A_max = 1.0001 * A_max
+    A_min = 1.0001 * A_min
+    J_max = 1.0001 * J_max
+    J_min = 1.0001 * J_min
+    t_min = -0.0001
+    t_max_imag = 0.0001
+
+
+    num_t = size(t)[1]
+    valid = falses(1, num_t)
+
+    for index = 1:num_t
+        if all(imag(t[index, :]) .<= t_max_imag) && all(real(t[index, :]) .>= t_min)
+            sum_t = sum(t[index, :])
+            if isnothing(t_sync) || t_sync - t_tol < sum_t && t_sync + t_tol > sum_t
+                p, v, a = evaluate(real(t[index, :]), J, P_init, V_init, A_init)
+
+                valid_0 =
+                    check_feasibility(V_init, A_init, V_max, V_min, A_max, A_min, J_max, J_min)
+                valid_2 = check_feasibility(v[2], a[2], V_max, V_min, A_max, A_min, J_max, J_min)
+                valid_7 = check_feasibility(v[7], a[7], V_max, V_min, A_max, A_min, J_max, J_min)
+
+                if all(v .<= V_max) &&
+                   all(v .>= V_min) && valid_0 == 0 && valid_2 == 0 && valid_7 == 0 ||
+                   all(v[3:end] .<= V_max) && all(v[3:end] .>= V_min) && valid_0 != 0 ||
+                   all(v .<= V_max) &&
+                   all(v .>= V_min) &&
+                   !isnan(V_wayp) &&
+                   !isnan(A_wayp) &&
+                   (valid_0 == 0 || valid_0 == 5) &&
+                   (valid_2 == 0 || valid_2 == 5) &&
+                   valid_7 == 5 &&
+                   all(v .<= V_max) &&
+                   all(v .>= V_min) &&
+                   !isnan(V_wayp) &&
+                   !isnan(A_wayp) &&
+                   (valid_0 == 0 || valid_0 == 6) &&
+                   (valid_2 == 0 || valid_2 == 6) &&
+                   valid_7 == 6 &&
+                   all(a .<= A_max) &&
+                   all(a .>= A_min) &&
+                   all(J .<= J_max) &&
+                   all(J .>= J_min) &&
+                   (p[end] <= P_wayp + P_tol && p[end] >= P_wayp - P_tol || isnan(P_wayp)) &&
+                   (v[end] <= V_wayp + V_tol && v[end] >= V_wayp - V_tol || isnan(V_wayp)) &&
+                   (a[end] <= A_wayp + A_tol && a[end] >= A_wayp - A_tol || isnan(A_wayp))
+                    valid[index] = true
+                end
+            end
+        end
+    end
+
+    return valid
 end
 
 # ╔═╡ 17c10711-2d8f-4c08-a6ee-03b87f3ce8d4
@@ -9476,6 +9564,23 @@ function solve_O(
             println(solution)
             print(" is not valid")
         end
+        valid = check(
+            t_test,
+            J_test,
+            P_init,
+            V_init,
+            A_init,
+            P_wayp,
+            V_wayp,
+            A_wayp,
+            V_max,
+            V_min,
+            A_max,
+            A_min,
+            J_max,
+            J_min,
+        )
+
     end
 
 end
@@ -9970,6 +10075,7 @@ version = "0.4.17"
 # ╠═89ac2fa4-bae9-4f3c-be36-49b74a3045e8
 # ╠═8e27e2d2-7145-479a-b22f-e9c929fc56d0
 # ╠═23d12bcc-b0e2-4859-aba2-64029453282a
+# ╠═7ba420ae-20d3-4a80-bb1d-ee3a7b5b0a1d
 # ╠═17c10711-2d8f-4c08-a6ee-03b87f3ce8d4
 # ╠═8c4f3011-baf0-4a2a-aa8d-6c1b4b3a66d5
 # ╠═02e3a1b4-fe9d-4b8b-87c8-cfde2407dc61
