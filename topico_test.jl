@@ -887,8 +887,8 @@ function simplify_setp(t_in, J_in)
         t_out = t_1[(!isnan).(t_1)]
         J_out = J_1[(!isnan).(t_1)]
     else
-        t_out = 0
-        J_out = 0
+        t_out = [0]
+        J_out = [0]
     end
     return t_out, J_out
 
@@ -2077,7 +2077,7 @@ function acefg_O_AVP(
     l139 = sqrt(complex(l137))
     l140 = (l120 .* l127 .* l138) ./ 6.0
     l141 = (l120 .* l127 .* l139) ./ 6.0
-    t3 = [l68 + l134 - l141; l68 + l134 + l141; l68 + l133 - l140; l68 + l133 + l140]
+    t3 = [l68 + l134 - l141; l68 + l134 + l141; l68 + l133 - l140; l68 + l133 + l140] # t3 numerical precision differs
 
     l2 = t3 .^ 2
     t6 =
@@ -7301,7 +7301,7 @@ function check(
     valid = falses(1, num_t)
 
     for index = 1:num_t
-        if all(imag(t[index, :]) .<= t_max_imag) && all(real(t[index, :]) .>= t_min)
+        if all(imag(t[index, :]) .<= t_max_imag) && all(x -> (real(x) >= t_min) && (imag(x) >= t_min), t[index, :])
             sum_t = sum(t[index, :])
             if isnothing(t_sync) || t_sync - t_tol < sum_t && t_sync + t_tol > sum_t
                 p, v, a = evaluate(real(t[index, :]), J, P_init, V_init, A_init)
@@ -9580,8 +9580,45 @@ function solve_O(
             J_max,
             J_min,
         )
-
+		for index_t = 1:size(valid)[2]
+			if valid[index_t] == true
+				t_test_valid = max.(real(t_test[index_t, :]), 0)
+				b_existing = false
+				for idx = 1:num_valid
+					t_test_simpl, J_test_simpl = simplify_setp(t_test_valid, J_test)
+					t_out_simpl, J_out_simpl = simplify_setp(t_out[idx,:], J_out[idx, :])
+					t_tol = 0.0000001
+					J_tol = 0.0000001
+                    # index 17 core
+					b_existing = (size(t_test_simpl)[1] == size(t_out_simpl)[1] && size(J_test_simpl)[1] == size(J_out_simpl)[1]) && all(abs(t_test_simpl - t_out_simpl) < t_tol) && all(abs(J_test_simpl - J_out_simpl) < J_tol)
+					if b_existing == true
+						break
+					end
+				end
+				if b_existing == false
+					num_valid += 1
+					t_out[num_valid, :] = t_test_valid
+					J_out[num_valid, :] = J_test
+					solution_out[num_valid, :] .= solution
+				end
+			end
+		end
     end
+	t_out = t_out[1:num_valid, :]
+	J_out = J_out[1:num_valid, :]
+	solution_out = solution_out[1:num_valid, :]
+
+	if num_valid == 0
+		println("Error: Could not find valid optimal solution!")
+	elseif num_valid > 1
+		print("Debug: Multiple (")
+		print(num_valid)
+		println(") optimal solutions!")
+		_, index_sorted = sort(sum(t_out, dims=2))
+		t_out = t_out[index_sorted, :]
+		J_out = J_out[index_sorted, :]
+		solution_out = solution_out[index_sorted, :]
+	end
 
 end
 

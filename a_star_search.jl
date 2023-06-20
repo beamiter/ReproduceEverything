@@ -37,8 +37,8 @@ begin
 	const S_MAX = 100.0
 	const V_MIN = 0.0
 	const V_MAX = 30.0
-	const V_CRUISE = 21.5
-	const A_MIN = -5.0
+	const V_CRUISE = 12.1928
+	const A_MIN = -6.0
 	const A_MAX = 5.0
 	const A_NUM = 21
 	const J_MIN = -10.0
@@ -95,7 +95,7 @@ begin
 	const S_W = 1
 	const T_W = 2
 	function edge_cost(a::Node, b::Node)
-		return T_W * abs(a.t - b.t) + S_W * abs(a.s - b.s) + 0.2 * vel_cost(a, b) + 0.1 * acc_cost(a, b) + 3.0 * acc_sign_cost(a, b) + 3 * jerk_cost(a, b)
+		return T_W * abs(a.t - b.t) + S_W * abs(a.s - b.s) + 0.0 * vel_cost(a, b) + 0.1 * acc_cost(a, b) + 3.0 * acc_sign_cost(a, b) + 3 * jerk_cost(a, b)
 	end
 	function heuristic(current::Node, goal::Node)
 		alpha = 1.05
@@ -121,7 +121,7 @@ begin
 	    return neighbors
 	end
 	function reach_goal(a::Node, b::Node)
-	    if a.t >= T_MAX || a.s >= S_MAX
+	    if abs(a.t - T_MAX) < 0.1 || a.s >= S_MAX
 	        return true
 	    end
 	    return false
@@ -139,7 +139,9 @@ end
 # ╔═╡ 4e3f79fb-db75-4733-8ead-45c4a5f9e257
 function a_star(start::Node, goal::Node, came_from::Dict{Node,Node}, closed_set::Set{Node})
     open_set = PriorityQueue{Node,Float64}()
-    enqueue!(open_set, start, heuristic(start, goal))
+    # enqueue!(open_set, start, heuristic(start, goal))
+	enqueue!(open_set, start, 0)
+	@show open_set
 
     g_costs = Dict{Node,Float64}(start => 0)
     f_costs = Dict{Node,Float64}(start => heuristic(start, goal))
@@ -147,7 +149,8 @@ function a_star(start::Node, goal::Node, came_from::Dict{Node,Node}, closed_set:
     while !isempty(open_set)
         current = dequeue!(open_set)
         if reach_goal(current, goal)
-			@show length(open_set), length(closed_set)
+			@show length(open_set), length(closed_set), length(came_from)
+			@show g_costs[current] f_costs[current]
             return reconstruct_path(came_from, current)
         end
 		push!(closed_set, current)
@@ -164,6 +167,9 @@ function a_star(start::Node, goal::Node, came_from::Dict{Node,Node}, closed_set:
 	                came_from[neighbor] = current
 	                g_costs[neighbor] = tentative_g_cost
 	                f_costs[neighbor] = tentative_g_cost + heuristic(neighbor, goal)
+					# Need to update the open_set
+					open_set = delete!(open_set, neighbor)
+					enqueue!(open_set, neighbor, f_costs[neighbor])
 				end
 			else
 				came_from[neighbor] = current
@@ -181,8 +187,9 @@ end
 begin
 	closed_set = Set{Node}()
 	came_from = Dict{Node,Node}()
-	local start = Node(0, 0, 20, 0, 0)
-	local goal = Node(5, 90, 0, 0, 0)
+	local start = Node(0, 0, 12.2148, 0., 0)
+	local goal = Node(5.0, 17.6424, 0, 0, 0)
+	
 	pos_title = @sprintf "[s v:%.0f, a:%.0f] [g t:%.0f, s:%.0f]" start.v start.a goal.t goal.s
 	@time path = a_star(start, goal, came_from,closed_set)
 end
@@ -1270,7 +1277,6 @@ version = "1.4.1+0"
 # ╠═a1dfd827-e812-4e87-ae3a-0a5679cb0e6f
 # ╠═a10c4a24-11da-4449-bbbd-dc5f208e8071
 # ╠═d599725c-7884-4e5e-90b5-da4c063a7434
-# ╠═0c39695b-9a4b-4856-99b5-494424ee5b37
 # ╠═7bdcdb47-40b5-4ea1-a0bc-11fce771551d
 # ╠═cc7715b0-3475-4fdb-8cc0-f6c58e199e82
 # ╠═ecd2c645-f94d-433e-8563-bf0fa72e8b2c
