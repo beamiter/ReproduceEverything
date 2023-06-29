@@ -30,22 +30,19 @@ begin
 end
 
 # ╔═╡ d15be96e-4d44-4862-9e46-3a35200a36f9
-current = (0.0, 0.0, 0.0)
-
-# ╔═╡ 758923f4-a96f-4a77-9ccb-6291c704769e
-wayp = (5.0, 0.0, 0.0)
+begin
+	current = (0.0, 0.0, 0.0)
+	wayp = (5.0, 0.0, 0.0)
+end
 
 # ╔═╡ d7a0f8c1-6284-4a19-ac86-fa63047f0138
 j_input = [j_max, 0., j_min, 0., j_min, 0., j_max]
 
 # ╔═╡ ba6555db-925f-472c-bd14-e717d1a5bcd8
 begin
-	a, v, p = current
-	typeof(a)
+	p, v, a = current
+	pwayp, vwayp, awayp = wayp
 end
-
-# ╔═╡ a4faa4a9-e33f-4172-8fea-e5f126c30433
-pwayp, vwayp, awayp = wayp
 
 # ╔═╡ e7c1eebd-f80d-4a21-a439-101f42120b5e
 begin
@@ -82,48 +79,6 @@ end
 # ╔═╡ a4af9cdf-9cfc-4a37-b50b-488fb788879b
 # C = simplify.(substitute.(B, (Dict(a1 => a_max, a5 => a_min, v3 => v_max),)))
 
-# ╔═╡ 8af975f6-b360-43d4-9d1b-cab093ec6283
-begin
-    C = copy(B)
-	case = 1
-	if case == 1
-		append!(C, [a1 ~ a_max a5 ~ a_min v3 ~ v_max]) #1
-	elseif case == 2
-		append!(C, [a1 ~ a_max a5 ~ a_min t4 ~ 0]) #2
-	elseif case == 3
-		append!(C, [t2 ~ 0 a5 ~ a_min v3 ~ v_max]) #3
-	elseif case == 4
-		append!(C, [a1 ~ a_max t6 ~ 0 v3 ~ v_max]) #4
-	elseif case == 5
-		append!(C, [t2 ~ 0 t6 ~ 0 v3 ~ v_max]) #5
-	elseif case == 6
-		append!(C, [t2 ~ 0 a5 ~ a_min t4 ~ 0]) #6
-	elseif case == 7
-		append!(C, [a1 ~ a_max t6 ~ 0 t4 ~ 0]) #7
-	elseif case == 8
-		append!(C, [t2 ~ 0 t6 ~ 0 t4 ~ 0]) #8
-	else
-		@assert 0 "Unsupported case"
-	end
-	
-	C
-end
-
-# ╔═╡ b70f7477-66d0-4777-a440-6026bea26f9e
-begin
-	@named ns = NonlinearSystem(C, V, [])
-	guess_dict = Dict(zip(V, ones(Float64, length(V))))
-	guess = collect(pairs(guess_dict))
-	# guess = [ai => bi for (ai, bi) in zip(V, ones(Float64, length(V)))]
-	ps = []
-
-	prob = NonlinearProblem(ns, guess, ps, jac=true)
-	@time sol = solve(prob, NewtonRaphson())
-	
-	dict = Dict(zip(V, sol.u))
-	collect(zip(V, sol.u)) # For better view
-end
-
 # ╔═╡ 31ec5a07-115b-4eaf-bafc-773cbc3a21ca
 function check_feasibility(sol_u::Vector{Float64})
 	@assert length(sol_u) == 31
@@ -143,15 +98,30 @@ function
 	return sol_u[p_index], sol_u[v_index], sol_u[a_index], sol_u[t_index]
 end
 
+# ╔═╡ b70f7477-66d0-4777-a440-6026bea26f9e
+begin
+	@named ns = NonlinearSystem(C, V, [])
+	guess_dict = Dict(zip(V, ones(Float64, length(V))))
+	guess = collect(pairs(guess_dict))
+	# guess = [ai => bi for (ai, bi) in zip(V, ones(Float64, length(V)))]
+	ps = []
+
+	prob = NonlinearProblem(ns, guess, ps, jac=true)
+	@time sol = solve(prob, NewtonRaphson())
+	
+	dict = Dict(zip(V, sol.u))
+	collect(zip(V, sol.u)) # For better view
+end
+
 # ╔═╡ 12200ade-ae7f-4e1f-84f1-c09cd05eae26
 begin
 	# Fixed assert
-	@assert isapprox(dict[a0], 0.0; atol=1e-8)
-	@assert isapprox(dict[v0], 0.0; atol=1e-8)
-	@assert isapprox(dict[p0], 0.0; atol=1e-8)
-	@assert isapprox(dict[a7], 0.0; atol=1e-8)
-	@assert isapprox(dict[v7], 0.0; atol=1e-8)
-	@assert isapprox(dict[p7], 5.0; atol=1e-8)
+	@assert isapprox(dict[a0], a; atol=1e-8)
+	@assert isapprox(dict[v0], v; atol=1e-8)
+	@assert isapprox(dict[p0], p; atol=1e-8)
+	@assert isapprox(dict[a7], awayp; atol=1e-8)
+	@assert isapprox(dict[v7], vwayp; atol=1e-8)
+	@assert isapprox(dict[p7], pwayp; atol=1e-8)
 	@assert isapprox(dict[a3], 0.0; atol=1e-8)
 
 	# Unfixed assert
@@ -195,6 +165,63 @@ begin
 	
 		plot(plt1, plt2, layout=(2,1))
 	end
+end
+
+# ╔═╡ 8af975f6-b360-43d4-9d1b-cab093ec6283
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+    C = copy(B)
+	case = 1
+	if case == 1
+		append!(C, [a1 ~ a_max a5 ~ a_min v3 ~ v_max]) #1
+	elseif case == 2
+		append!(C, [a1 ~ a_max a5 ~ a_min t4 ~ 0]) #2
+	elseif case == 3
+		append!(C, [t2 ~ 0 a5 ~ a_min v3 ~ v_max]) #3
+	elseif case == 4
+		append!(C, [a1 ~ a_max t6 ~ 0 v3 ~ v_max]) #4
+	elseif case == 5
+		append!(C, [t2 ~ 0 t6 ~ 0 v3 ~ v_max]) #5
+	elseif case == 6
+		append!(C, [t2 ~ 0 a5 ~ a_min t4 ~ 0]) #6
+	elseif case == 7
+		append!(C, [a1 ~ a_max t6 ~ 0 t4 ~ 0]) #7
+	elseif case == 8
+		append!(C, [t2 ~ 0 t6 ~ 0 t4 ~ 0]) #8
+	else
+		@assert 0 "Unsupported case"
+	end
+	
+	C
+end
+  ╠═╡ =#
+
+# ╔═╡ 07581dbc-5319-492b-866c-a46ec295b43b
+begin
+    C = copy(B)
+	case = 1
+	if case == 1
+		append!(C, [a1 ~ a_max a5 ~ a_min v3 ~ v_max]) #1
+	elseif case == 2
+		append!(C, [a1 ~ a_max a5 ~ a_min t4 ~ 0]) #2
+	elseif case == 3
+		append!(C, [t2 ~ 0 a5 ~ a_min v3 ~ v_max]) #3
+	elseif case == 4
+		append!(C, [a1 ~ a_max t6 ~ 0 v3 ~ v_max]) #4
+	elseif case == 5
+		append!(C, [t2 ~ 0 t6 ~ 0 v3 ~ v_max]) #5
+	elseif case == 6
+		append!(C, [t2 ~ 0 a5 ~ a_min t4 ~ 0]) #6
+	elseif case == 7
+		append!(C, [a1 ~ a_max t6 ~ 0 t4 ~ 0]) #7
+	elseif case == 8
+		append!(C, [t2 ~ 0 t6 ~ 0 t4 ~ 0]) #8
+	else
+		@assert 0 "Unsupported case"
+	end
+	
+	C
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2071,10 +2098,8 @@ version = "1.4.1+0"
 # ╠═75857ef7-ba6a-4154-a979-297ae890905e
 # ╠═e7c1eebd-f80d-4a21-a439-101f42120b5e
 # ╠═d15be96e-4d44-4862-9e46-3a35200a36f9
-# ╠═758923f4-a96f-4a77-9ccb-6291c704769e
 # ╠═d7a0f8c1-6284-4a19-ac86-fa63047f0138
 # ╠═ba6555db-925f-472c-bd14-e717d1a5bcd8
-# ╠═a4faa4a9-e33f-4172-8fea-e5f126c30433
 # ╠═a4af9cdf-9cfc-4a37-b50b-488fb788879b
 # ╠═8af975f6-b360-43d4-9d1b-cab093ec6283
 # ╠═b70f7477-66d0-4777-a440-6026bea26f9e
@@ -2082,6 +2107,7 @@ version = "1.4.1+0"
 # ╠═bb894052-dfb7-41a7-80ed-949cc4ff7670
 # ╠═12200ade-ae7f-4e1f-84f1-c09cd05eae26
 # ╠═8900ea85-7d3a-40db-95d8-12c86333f4f6
+# ╠═07581dbc-5319-492b-866c-a46ec295b43b
 # ╠═da85eee4-e0b2-45e1-a584-814005241356
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
