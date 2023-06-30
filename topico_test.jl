@@ -9988,7 +9988,7 @@ MLStyle = "~0.4.17"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.8.5"
+julia_version = "1.9.1"
 manifest_format = "2.0"
 project_hash = "025e4cd0b9a4d7771d914b6f8891e676a3ce3e99"
 
