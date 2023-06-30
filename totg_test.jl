@@ -19,8 +19,8 @@ begin
     const v_min = 0.0
     const a_max = 5.0
     const a_min = -5.0
-    const j_max = 10.0
-    const j_min = -10.0
+    const j_max = 8.0
+    const j_min = -8.0
 end
 
 # ╔═╡ 75857ef7-ba6a-4154-a979-297ae890905e
@@ -31,7 +31,7 @@ end
 
 # ╔═╡ d15be96e-4d44-4862-9e46-3a35200a36f9
 begin
-	current = (0.0, 10.0, 0.0)
+	current = (0.0, 11.0, 0.0)
 	wayp = (60.0, 12.0, 0.0)
 end
 
@@ -99,7 +99,7 @@ begin
 		@named ns = NonlinearSystem(C, V, [])
 		guess_dict = generate_initial_guess(p, v, a, pwayp, vwayp, awayp)
 		guess = collect(pairs(guess_dict))
-		@show guess
+		# @show guess
 		# guess = [ai => bi for (ai, bi) in zip(V, ones(Float64, length(V)))]
 		ps = []
 	
@@ -202,23 +202,41 @@ begin
 		j_vec = []
 		
 		for (i, t) in enumerate(t_out)
+			if abs(t) <  0.001
+				continue
+			end
 			push!(j_vec, j_input[i])
 			push!(j_vec, j_input[i])
 			push!(t_vec, t_start)
-			# @show t
 			t_start += t
 			push!(t_vec, t_start)
 		end
-		plt1 = plot(t_vec, j_vec, label = "jerk")
+		t_sum = sum(t_out)
+		@show t_sum
+		plt1 = plot(t_vec, j_vec, label = "jerk", legend=false, xlims = (0, max(t_sum, 5.0)))
 		t_vec = [0.0]
 		append!(t_vec, t_out)
 		t_vec = accumulate(+, t_vec)
+		@show t_vec
 		plot!(plt1, t_vec, a_out, label = "acc")
 		plot!(plt1, t_vec, v_out, label = "vel")
-		plt2 = plot(t_vec, p_out, label = "pos")
+		plt2 = plot(t_vec, p_out, label = "pos", xlims = (0, max(t_sum, 5.0)))
 	
 		plot(plt1, plt2, layout=(2,1))
 	end
+end
+
+# ╔═╡ f0fcde4f-4bdf-4af0-9bf8-6f787646a082
+(p_out, v_out, a_out, t_out, j_input)
+
+# ╔═╡ 9940583d-5626-4cd6-ba64-6f388cb7191f
+range(0., 0.74, ceil(Int64, 0.74 / 0.1))
+
+# ╔═╡ df54c111-6fea-45b7-b1b7-39621913e3ef
+for (i, t) in enumerate(t_out)
+	local a = a_out[i]
+	local v = v_out[i]
+	local p = p_out[i]
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2098,5 +2116,8 @@ version = "1.4.1+0"
 # ╠═07581dbc-5319-492b-866c-a46ec295b43b
 # ╠═9d6a19cb-2dda-4e6a-a00f-1dac5d5c88c0
 # ╠═da85eee4-e0b2-45e1-a584-814005241356
+# ╠═f0fcde4f-4bdf-4af0-9bf8-6f787646a082
+# ╠═9940583d-5626-4cd6-ba64-6f388cb7191f
+# ╠═df54c111-6fea-45b7-b1b7-39621913e3ef
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
