@@ -32,7 +32,7 @@ end
 # ╔═╡ d15be96e-4d44-4862-9e46-3a35200a36f9
 begin
 	current = (0.0, 11.0, 0.0)
-	wayp = (60.0, 12.0, 0.0)
+	wayp = (60.0, 15.0, 0.0)
 end
 
 # ╔═╡ d7a0f8c1-6284-4a19-ac86-fa63047f0138
@@ -110,14 +110,6 @@ begin
 	end
 end
 
-# ╔═╡ 31ec5a07-115b-4eaf-bafc-773cbc3a21ca
-function check_feasibility(sol_u::Vector{Float64})
-	@assert length(sol_u) == 31
-	v_index = range(9,16)
-	a_index = range(17,24)
-	return all(v-> v_min <= v <= v_max, sol_u[v_index]) && all(a-> a_min <= a <= a_max, sol_u[a_index])
-end
-
 # ╔═╡ bb894052-dfb7-41a7-80ed-949cc4ff7670
 function
 	parse_pvat(sol_u::Vector{Float64})
@@ -127,6 +119,12 @@ function
 	a_index = range(17, 24)
 	t_index = range(25, 31)
 	return sol_u[p_index], sol_u[v_index], sol_u[a_index], sol_u[t_index]
+end
+
+# ╔═╡ 31ec5a07-115b-4eaf-bafc-773cbc3a21ca
+function check_feasibility(sol_u::Vector{Float64})
+	pp, vv, aa, tt = parse_pvat(sol_u)
+	return all(v -> v_min <= v <= v_max, vv) && all(a -> a_min <= a <= a_max, aa) && all(t -> 0.0 <= t, tt)
 end
 
 # ╔═╡ 07581dbc-5319-492b-866c-a46ec295b43b
@@ -213,7 +211,7 @@ begin
 		end
 		t_sum = sum(t_out)
 		@show t_sum
-		plt1 = plot(t_vec, j_vec, label = "jerk", legend=false, xlims = (0, max(t_sum, 5.0)))
+		plt1 = plot(t_vec, j_vec, label = "jerk", legend=true, xlims = (0, max(t_sum, 5.0)))
 		t_vec = [0.0]
 		append!(t_vec, t_out)
 		t_vec = accumulate(+, t_vec)
@@ -229,14 +227,38 @@ end
 # ╔═╡ f0fcde4f-4bdf-4af0-9bf8-6f787646a082
 (p_out, v_out, a_out, t_out, j_input)
 
-# ╔═╡ 9940583d-5626-4cd6-ba64-6f388cb7191f
-range(0., 0.74, ceil(Int64, 0.74 / 0.1))
-
 # ╔═╡ df54c111-6fea-45b7-b1b7-39621913e3ef
-for (i, t) in enumerate(t_out)
-	local a = a_out[i]
-	local v = v_out[i]
-	local p = p_out[i]
+begin
+	if is_feasible
+
+		v_smooth = []
+		p_smooth = []
+		t_smooth = []
+		local stamp = 0
+		for (i, t) in enumerate(t_out)
+			local a = a_out[i]
+			local v = v_out[i]
+			local p = p_out[i]
+			local j = j_input[i]
+	
+			if abs(t) < 0.001
+				continue
+			end
+			for t_tmp = range(0.0, t, ceil(Int64, t / 0.1))
+				a_tmp = a + j *  t_tmp
+				v_tmp = v + a * t_tmp + j * t_tmp^2 / 2.
+				p_tmp = p + v * t_tmp + a * t_tmp^2 / 2. + j * t_tmp^3 / 6.
+				push!(v_smooth, v_tmp)
+				push!(p_smooth, p_tmp)
+				push!(t_smooth, stamp + t_tmp)
+			end
+	
+			stamp +=  t
+		end
+		pv = plot(t_smooth, v_smooth, xlims=(0, max(5., last(t_smooth))), label="vel")
+		plot!(pv, t_smooth, p_smooth, label="pos")
+		
+	end
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2117,7 +2139,6 @@ version = "1.4.1+0"
 # ╠═9d6a19cb-2dda-4e6a-a00f-1dac5d5c88c0
 # ╠═da85eee4-e0b2-45e1-a584-814005241356
 # ╠═f0fcde4f-4bdf-4af0-9bf8-6f787646a082
-# ╠═9940583d-5626-4cd6-ba64-6f388cb7191f
 # ╠═df54c111-6fea-45b7-b1b7-39621913e3ef
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
