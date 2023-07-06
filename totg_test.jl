@@ -11,6 +11,7 @@ begin
 	using NonlinearSolve
 	using StaticArrays
 	using Plots
+	using DifferenceEquations
 end
 
 # ╔═╡ 685f885f-332c-4bc5-9c97-750a414c6b08
@@ -264,6 +265,7 @@ end
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
+DifferenceEquations = "e0ca9c66-1f9e-11ec-127a-1304ce62169c"
 ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
 NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
@@ -271,6 +273,7 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 
 [compat]
+DifferenceEquations = "~0.5.2"
 ModelingToolkit = "~8.60.0"
 NonlinearSolve = "~1.8.0"
 Plots = "~1.38.16"
@@ -284,7 +287,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.9.1"
 manifest_format = "2.0"
-project_hash = "2495a669d31d526ab81af852914c4aa8e0030ac8"
+project_hash = "99d070560dbc0eb66c2fcea4dd91d0f604177120"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "891771fcf2db8427453eed9eee66847fda5abcc3"
@@ -590,6 +593,12 @@ deps = ["IrrationalConstants", "LogExpFunctions", "NaNMath", "Random", "SpecialF
 git-tree-sha1 = "23163d55f885173722d1e4cf0f6110cdbaf7e272"
 uuid = "b552c78f-8df3-52c6-915a-8e097449b14b"
 version = "1.15.1"
+
+[[deps.DifferenceEquations]]
+deps = ["ChainRulesCore", "CommonSolve", "DiffEqBase", "Distributions", "LinearAlgebra", "PDMats", "RecursiveArrayTools", "SciMLBase", "UnPack"]
+git-tree-sha1 = "0045080bfac914f87a01a844b4db0ed52fe1ab55"
+uuid = "e0ca9c66-1f9e-11ec-127a-1304ce62169c"
+version = "0.5.2"
 
 [[deps.Distances]]
 deps = ["LinearAlgebra", "SparseArrays", "Statistics", "StatsAPI"]
