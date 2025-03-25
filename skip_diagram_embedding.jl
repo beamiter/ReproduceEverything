@@ -89,10 +89,9 @@ begin
 	for epoch in 1:epoches
 		losses = Float32[]
 		for (ft, sd) in skipgram_data
-			# X = Flux.onehot(ft, vocabulary) |> device
 			X = word_to_idx[ft] |> device
 			y_true = word_to_idx[sd] |> device
-			y_true = Flux.onehot(y_true, index_vec)
+			y_true = Flux.onehot(y_true, 1:length(index_vec))
 			val, grads = Flux.withgradient(model) do m
 				y_pred = m(X)
 				# @show X, y_true, y_pred

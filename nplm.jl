@@ -11,7 +11,8 @@ begin
 		Flux.flatten,
 		# x -> reshape(x, 4, size(x, 3)),
 		Dense(4=>2, tanh), 
-		Dense(2=>7)
+		Dense(2=>7),
+		# softmax,
 	) |> gpu
 
 end
@@ -52,30 +53,42 @@ index_vec = collect(keys(idx_to_word))
 # ╔═╡ 4222639b-f882-4b9c-b6f1-dd93d71b4285
 idx_to_word
 
+# ╔═╡ 8ab6cd2c-f3d8-46bb-a25f-58d8c40993c0
+word_to_idx
+
 # ╔═╡ bdf320f4-cf4d-4b33-a16d-fe5bdbd21b15
 begin
 	a = Embedding(7 => 2)
 	input_batch0, target_batch0 = make_batch()
-	a(input_batch0)
+	input_batch0, a(input_batch0)
 end
+
+# ╔═╡ c51f6b72-8733-4f51-a814-ddd9ee988a74
+a([1 6]), a([1 2])
+
+# ╔═╡ eefdeb99-4aed-43da-8620-5593edac7302
+dropdims(a([1 6]), dims=2)
+
+# ╔═╡ 0f8af7bb-96a4-438a-b5c5-1d94b92d028a
+reshape(a([1 6]), 4, 1)
 
 # ╔═╡ d134c105-5bb0-44a6-a48d-1125ba05879e
 Flux.flatten(input_batch)
 
 # ╔═╡ 228b8d3b-f63c-417d-8a19-5cc097cb5a4a
-Flux.onehotbatch(vec(output_batch), index_vec)
+Flux.onehotbatch(vec(output_batch), 1:length(index_vec))
 
 # ╔═╡ 0514f6ea-00ee-41d1-9688-c03d285569db
 Flux.trainables(model)
 
 # ╔═╡ a5a2f310-dd6e-4be1-ac65-4be453a8e13a
-opt_state = Flux.setup(Adam(0.1), model) |> gpu
+opt_state = Flux.setup(Adam(0.01), model) |> gpu
 
 # ╔═╡ db255987-a9a1-43f1-a58b-ffa358ec8ff1
 begin
-	for epoch in 1:5000
+	for epoch in 1:100
 		input_batch, target_batch = make_batch()
-		target_batch = Flux.onehotbatch(vec(target_batch), index_vec) |> gpu
+		target_batch = Flux.onehotbatch(vec(target_batch), 1:length(index_vec)) |> gpu
 		input_batch = input_batch |> gpu
 		loss, grads = Flux.withgradient(model) do m
 			output = m(input_batch)
@@ -85,7 +98,7 @@ begin
 		end
 		# @show grads[1]
 		Flux.update!(opt_state, model, grads[1])
-		if epoch % 1000 == 0
+		if epoch % 5 == 0
 			println("$epoch, loss: $loss")
 		end
 	end
@@ -93,22 +106,22 @@ end
 
 # ╔═╡ ba830b7f-5d81-4be2-8151-cca3af707a60
 begin
-	input_strs = [["i", "hate"], ["i", "love"]]
+	input_strs = [["i", "like"], ["i", "love"]]
 	input_indices = [[word_to_idx[word] for word in seq] for seq in input_strs]
 	input_indices = Flux.batch(input_indices)
-	predict = model(input_indices) |> cpu
+	out = model(input_indices) |> cpu
 	# Flux.trainables(model)
 end
 
 # ╔═╡ f51e7aad-5da9-4386-b669-002091d495a0
 begin
-	max_indices0 = argmax(predict[:, 1])
+	max_indices0 = argmax(out[:, 1])
 	idx_to_word[max_indices0]
 end
 
 # ╔═╡ df26cca8-1d6d-47dd-be0d-80084bcd2521
 begin
-	max_indices1 = argmax(predict[:, 2])
+	max_indices1 = argmax(out[:, 2])
 	idx_to_word[max_indices1]
 end
 
@@ -1307,7 +1320,11 @@ version = "17.4.0+2"
 # ╠═465c1130-08bd-11f0-0040-7bbc804ad322
 # ╠═620f3cf5-627a-4d06-97af-6e1dc0614d9b
 # ╠═4222639b-f882-4b9c-b6f1-dd93d71b4285
+# ╠═8ab6cd2c-f3d8-46bb-a25f-58d8c40993c0
 # ╠═bdf320f4-cf4d-4b33-a16d-fe5bdbd21b15
+# ╠═c51f6b72-8733-4f51-a814-ddd9ee988a74
+# ╠═eefdeb99-4aed-43da-8620-5593edac7302
+# ╠═0f8af7bb-96a4-438a-b5c5-1d94b92d028a
 # ╠═62c6535e-08bc-4178-aea2-8f3ecb88bed1
 # ╠═d134c105-5bb0-44a6-a48d-1125ba05879e
 # ╠═228b8d3b-f63c-417d-8a19-5cc097cb5a4a
