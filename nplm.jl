@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.4
+# v0.20.5
 
 using Markdown
 using InteractiveUtils
@@ -82,7 +82,7 @@ Flux.onehotbatch(vec(output_batch), 1:length(index_vec))
 Flux.trainables(model)
 
 # ╔═╡ a5a2f310-dd6e-4be1-ac65-4be453a8e13a
-opt_state = Flux.setup(Adam(0.01), model) |> gpu
+opt_state = Flux.setup(Adam(0.1), model) |> gpu
 
 # ╔═╡ db255987-a9a1-43f1-a58b-ffa358ec8ff1
 begin
@@ -106,7 +106,7 @@ end
 
 # ╔═╡ ba830b7f-5d81-4be2-8151-cca3af707a60
 begin
-	input_strs = [["i", "like"], ["i", "love"]]
+	input_strs = [["i", "love"], ["i", "hate"]]
 	input_indices = [[word_to_idx[word] for word in seq] for seq in input_strs]
 	input_indices = Flux.batch(input_indices)
 	out = model(input_indices) |> cpu
