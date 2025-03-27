@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.4
+# v0.20.5
 
 using Markdown
 using InteractiveUtils
@@ -133,7 +133,7 @@ end
 # ╔═╡ f51e7aad-5da9-4386-b669-002091d495a0
 begin
 	max_indices0 = argmax(out[:, 1])
-	idx_to_word[max_indices0]
+	# idx_to_word[max_indices0]
 end
 
 # ╔═╡ df26cca8-1d6d-47dd-be0d-80084bcd2521
