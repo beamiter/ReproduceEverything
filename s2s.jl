@@ -67,7 +67,7 @@ begin
 		embedding::Embedding
 		rnn::RNN
 	end
-	Encoder(input_size, hidden_size) = Encoder(Embedding(input_size => hidden_size),
+	Encoder(input_size::Int64, hidden_size::Int64) = Encoder(Embedding(input_size => hidden_size),
 											  RNN(hidden_size => hidden_size, return_state=true))
 	function (m::Encoder)(inputs, hidden)
 		embedded = m.embedding(inputs)
@@ -108,8 +108,8 @@ end
 # ╔═╡ 1fc913ac-35f5-4a5f-9191-566aa3e52d56
 begin
 	struct Seq2Seq
-		encoder:: Encoder
-		decoder:: Decoder
+		encoder::Encoder
+		decoder::Decoder
 	end
 	function (m::Seq2Seq)(en_in, hi, de_in)
 		encoder_output, encoder_hidden = m.encoder(en_in, hi)
@@ -130,7 +130,7 @@ begin
 	function train_seq2seq(epochs)
 		opt_state = Flux.setup(Adam(0.001), model)
 		for epoch in 1:epochs
-			encoder_input, decoder_input, target = make_data(sentences)
+			encoder_input, decoder_input, target = make_data(sentences) |> gpu
 			target_batch = Flux.onehotbatch(target, 1:voc_size_en) |> gpu
 			hidden = zeros(Float32, n_hidden, size(encoder_input)[end]) |> gpu
 			loss, grads = Flux.withgradient(model) do m

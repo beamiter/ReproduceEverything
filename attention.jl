@@ -11,13 +11,221 @@ begin
 end
 
 # ╔═╡ f0afb969-89b3-4b21-95dd-13d5614e92c5
+# ╠═╡ disabled = true
+#=╠═╡
 begin
-	x1 = randn(4, 3, 2)
-	x2 = randn(4, 5, 2)
+	x1 = randn(4, 3, 2) # decoder
+	x2 = randn(4, 5, 2) # encoder
 	@show scaling_factor = size(x1)[1]^0.5
 	raw_weights = batched_mul(permutedims(x2, (2,1,3)), x1) / scaling_factor
 	attn_weights = softmax(raw_weights)
 	attn_output = batched_mul(x2, attn_weights)
+end
+  ╠═╡ =#
+
+# ╔═╡ d1447dfc-956f-4539-a589-2234d3f43613
+#=╠═╡
+x1
+  ╠═╡ =#
+
+# ╔═╡ 45b7a286-5c35-4ea5-a010-922c899302c2
+#=╠═╡
+permutedims(x1, (2, 1, 3))
+  ╠═╡ =#
+
+# ╔═╡ 55e5d8bc-c4b3-4ce5-bad8-1c3d54a1cc8f
+#=╠═╡
+begin
+	perm0 = collect(1:ndims(x1))
+	[2, 1, perm0[3:end]...]
+end
+  ╠═╡ =#
+
+# ╔═╡ 8285482a-ece0-4e23-af40-57515d8a33f4
+begin
+	sentences = [
+		["健哥 喜欢 小白", "<sos> jiange like xiaobai", "jiange like xiaobai <eos>"],
+		["我 爱 学习 人工智能", "<sos> i love studying ai", "i love studying ai <eos>"],
+		["深度学习 改变 世界", "<sos> dl changed the world", "dl changed the world <eos>"],
+		["自然 语言 处理 很 强大", "<sos> nlp is so powerful", "nlp is so powerful <eos>"],
+		["神经网络 非常 复杂", "<sos> neural-nets are complex", "neural-nets are complex <eos>"],
+	]
+	word_list_cn, word_list_en = [], []
+	for s in sentences
+		append!(word_list_cn, split(s[1]))
+		append!(word_list_en, split(s[2]))
+		append!(word_list_en, split(s[3]))
+	end
+	word_list_cn = unique(word_list_cn)
+	word_list_en = unique(word_list_en)
+	word2idx_cn = Dict(w => i for (i, w) in enumerate(word_list_cn))
+	word2idx_en = Dict(w => i for (i, w) in enumerate(word_list_en))
+	idx2word_cn = Dict(i => w for (i, w) in enumerate(word_list_cn))
+	idx2word_en = Dict(i => w for (i, w) in enumerate(word_list_en))
+	word2idx_cn, word2idx_en, idx2word_cn, idx2word_en
+	voc_size_cn = length(word_list_cn)
+	voc_size_en = length(word_list_en)
+end
+
+# ╔═╡ 51df8178-827a-4f7d-8ef0-b78321c26a10
+n_hidden = 128
+
+# ╔═╡ dfea81e9-a316-4371-9102-b04c81ac0128
+begin
+	function make_data(sentences)
+		random_sentences =rand(sentences)
+		encoder_input = [[word2idx_cn[n] for n in split(random_sentences[1])]]
+		decoder_input = [[word2idx_en[n] for n in split(random_sentences[2])]]
+		target = [[word2idx_en[n] for n in split(random_sentences[3])]]
+		return reshape(encoder_input[1], :, 1), reshape(decoder_input[1], :, 1),
+			reshape(target[1], :, 1)
+	end
+	b_in, b_out, b_target = make_data(sentences)
+end
+
+# ╔═╡ b4b712b5-774c-4600-ac1a-42d21e4308c7
+begin
+	struct Attention
+	end
+	function (m::Attention)(decoder_context, encoder_context)
+		perm = collect(1:ndims(encoder_context))
+		# @show size(decoder_context), size(encoder_context)
+		scores = batched_mul(permutedims(encoder_context, [2, 1, perm[3:end]...]), decoder_context)
+		attn_weights = softmax(scores)
+		context = batched_mul(encoder_context, attn_weights)
+		return context, attn_weights
+	end
+end
+
+# ╔═╡ de952b74-d5bf-465a-99b6-6e594238b6d5
+begin
+	struct Encoder
+		embedding::Embedding
+		rnn::RNN
+	end
+	Encoder(input_size::Int64, hidden_size::Int64) = Encoder(Embedding(input_size => hidden_size),
+											  RNN(hidden_size => hidden_size, return_state=true))
+	function (m::Encoder)(inputs, hidden)
+		embedded = m.embedding(inputs)
+		# @show "encoder: ", size(inputs), size(embedded), size(hidden)
+		return m.rnn(embedded, hidden)
+	end
+	Flux.@layer Encoder
+	encoder = Encoder(voc_size_cn, n_hidden)
+end
+
+# ╔═╡ 15d7bf0e-7dd4-4e08-b222-8bd6628491a6
+begin
+	struct DecoderWithAttention
+		embedding::Embedding
+		rnn::RNN
+		attention::Attention
+		out::Dense
+	end
+	DecoderWithAttention(hidden_size::Int64, output_size::Int64) =
+		DecoderWithAttention(Embedding(output_size => hidden_size),
+							RNN(hidden_size => hidden_size, return_state=true),
+							Attention(), 
+							 Dense(2 * hidden_size => output_size))
+	function (m::DecoderWithAttention)(dec_input, hidden, enc_output)
+		embedded = m.embedding(dec_input)
+		rnn_output, hidden = m.rnn(embedded, hidden)
+		context, attn_weights = m.attention(rnn_output, enc_output)
+		# @show size(rnn_output), size(context)
+		dec_output = vcat(rnn_output, context)
+		dec_output = m.out(dec_output)
+		return dec_output, hidden, attn_weights
+	end
+	Flux.@layer DecoderWithAttention
+	decoder = DecoderWithAttention(n_hidden, voc_size_en)
+end
+
+# ╔═╡ 5c7635bc-cf74-40a4-a0d0-2b7027f1ded7
+begin
+	struct Seq2Seq
+		encoder::Encoder
+		decoder::DecoderWithAttention
+	end
+	function (m::Seq2Seq)(en_in, hi, de_in)
+		encoder_output, encoder_hidden = m.encoder(en_in, hi)
+		decoder_hidden = encoder_hidden
+		decoder_output, _, attn_weights = m.decoder(de_in, decoder_hidden, encoder_output)
+		return decoder_output, attn_weights
+	end
+	Flux.@layer Seq2Seq
+	model = Seq2Seq(encoder, decoder) |> gpu
+end
+
+# ╔═╡ 69503388-81da-418e-8cf6-bf3e96b394eb
+begin
+	function train_seq2seq(epochs)
+		opt_state = Flux.setup(Adam(0.001), model)
+		for epoch in 1:epochs
+			encoder_input, decoder_input, target = make_data(sentences) |> gpu
+			target_batch = Flux.onehotbatch(target, 1:voc_size_en) |> gpu
+			hidden = zeros(Float32, n_hidden, size(encoder_input)[end]) |> gpu
+			# encoder_input = encoder_input |> gpu
+			# decoder_input = decoder_input |> gpu
+			loss, grads = Flux.withgradient(model) do m
+				output, _ = m(encoder_input, hidden, decoder_input)
+				# @show size(output), size(target_batch)
+				Flux.logitcrossentropy(output, target_batch)
+			end
+			Flux.update!(opt_state, model, grads[1])
+			if epoch % 40 == 0
+				println("$epoch, loss: $loss")
+			end
+		end
+	end
+	train_seq2seq(800)
+end
+
+# ╔═╡ 74044657-47d4-4ea6-b4a5-1a41efc2c3c2
+function test_seq2seq(model, source_sentence)
+	encoder_input = hcat([word2idx_cn[n] for n in split(source_sentence)])
+	decoder_input = [word2idx_en["<sos>"]]
+	append!(decoder_input, fill(word2idx_en["<eos>"], size(encoder_input)[1] - 1))
+	decoder_input = hcat(decoder_input)
+	hidden = zeros(Float32, n_hidden, size(encoder_input)[end])
+	model = model |> cpu
+	predict, attn_weights = model(encoder_input, hidden, decoder_input)
+	@show size(attn_weights)
+	predict = argmax(predict, dims=1)
+	predict = reshape(predict, size(decoder_input)[1])
+	ans = [idx2word_en[i] for i in getindex.(predict, 1)]
+	join(ans, " "), attn_weights
+end
+
+# ╔═╡ 7b484abd-1e82-411e-ab13-dcde8900d980
+out0, attn0 = test_seq2seq(model, "健哥 喜欢 小白")
+
+# ╔═╡ 96b82c4d-961d-48dc-a329-2383a17da24f
+begin
+	heatmap(attn0[:, :, end], 
+	        c=:viridis,          # 颜色方案
+	        title="Attention Weights",
+	        xlabel="Target Position",
+	        ylabel="Source Position",
+	        aspect_ratio=:equal, # 保持方形比例
+	        colorbar=true)
+	annotate!([(j, i, text(round(attn0[i,j], digits=2), 8, :white)) 
+	           for i in 1:size(attn0)[1] for j in 1:size(attn0)[2]])
+end
+
+# ╔═╡ 624ce067-3a91-440b-8a78-2d91316d9707
+out, attn = test_seq2seq(model, "自然 语言 处理 很 强大")
+
+# ╔═╡ b8f28b8f-602c-4a52-a745-e3b9d94bb4c1
+begin
+	heatmap(attn[:, :, end], 
+	        c=:viridis,          # 颜色方案
+	        title="Attention Weights",
+	        xlabel="Target Position",
+	        ylabel="Source Position",
+	        aspect_ratio=:equal, # 保持方形比例
+	        colorbar=true)
+	annotate!([(j, i, text(round(attn[i,j], digits=2), 8, :white)) 
+	           for i in 1:size(attn)[1] for j in 1:size(attn)[2]])
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1964,5 +2172,21 @@ version = "1.4.1+2"
 # ╔═╡ Cell order:
 # ╠═62523586-0caf-11f0-1151-fb821de45329
 # ╠═f0afb969-89b3-4b21-95dd-13d5614e92c5
+# ╠═d1447dfc-956f-4539-a589-2234d3f43613
+# ╠═45b7a286-5c35-4ea5-a010-922c899302c2
+# ╠═55e5d8bc-c4b3-4ce5-bad8-1c3d54a1cc8f
+# ╠═8285482a-ece0-4e23-af40-57515d8a33f4
+# ╠═51df8178-827a-4f7d-8ef0-b78321c26a10
+# ╠═dfea81e9-a316-4371-9102-b04c81ac0128
+# ╠═b4b712b5-774c-4600-ac1a-42d21e4308c7
+# ╠═de952b74-d5bf-465a-99b6-6e594238b6d5
+# ╠═15d7bf0e-7dd4-4e08-b222-8bd6628491a6
+# ╠═5c7635bc-cf74-40a4-a0d0-2b7027f1ded7
+# ╠═69503388-81da-418e-8cf6-bf3e96b394eb
+# ╠═74044657-47d4-4ea6-b4a5-1a41efc2c3c2
+# ╠═7b484abd-1e82-411e-ab13-dcde8900d980
+# ╠═96b82c4d-961d-48dc-a329-2383a17da24f
+# ╠═624ce067-3a91-440b-8a78-2d91316d9707
+# ╠═b8f28b8f-602c-4a52-a745-e3b9d94bb4c1
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
