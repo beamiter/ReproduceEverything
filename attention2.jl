@@ -10,17 +10,6 @@ begin
 	plotly()
 end
 
-# ╔═╡ c90d0952-9349-400a-96ba-5df778cbbb2f
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	x = randn(4, 3, 2)
-	raw_weights = batched_mul(permutedims(x, (2, 1, 3)), x)
-	attn_weights = softmax(raw_weights)
-	attn_outputs = batched_mul(x, attn_weights)
-end
-  ╠═╡ =#
-
 # ╔═╡ e45f8fff-cc25-4001-8b41-5a5259fc0399
 # ╠═╡ disabled = true
 #=╠═╡
@@ -36,7 +25,20 @@ begin
 end
   ╠═╡ =#
 
+# ╔═╡ c90d0952-9349-400a-96ba-5df778cbbb2f
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+	x = randn(4, 3, 2)
+	raw_weights = batched_mul(permutedims(x, (2, 1, 3)), x)
+	attn_weights = softmax(raw_weights)
+	attn_outputs = batched_mul(x, attn_weights)
+end
+  ╠═╡ =#
+
 # ╔═╡ 2f4703bf-74d5-479d-88b9-f4d8aa182a2e
+# ╠═╡ disabled = true
+#=╠═╡
 begin
 	x = randn(Float32, 4, 3, 2)
 	linear_q = Dense(4 => 4)
@@ -50,6 +52,54 @@ begin
 	scaled_weights = raw_weights/scale_factor
 	attn_weights = softmax(scaled_weights)
 	attn_outputs = batched_mul(V, attn_weights)
+end
+  ╠═╡ =#
+
+# ╔═╡ dbcfce05-42eb-4b85-b313-ca86a8a3b42b
+begin
+	x = randn(Float32, 4, 3, 2)
+	num_heads = 2
+	head_dim = 2
+	@assert size(x)[1] == num_heads * head_dim
+	linear_q = Dense(4 => 4)
+	linear_k = Dense(4 => 4)
+	linear_v = Dense(4 => 4)
+	Q = linear_q(x)
+	K = linear_k(x)
+	V = linear_v(x)
+	@show typeof(V)
+	split_heads = (tensor, num_heads) -> begin
+		feature_dim, seq_len, batch_size = size(tensor)
+		head_dim = div(feature_dim, num_heads)
+		output = reshape(view(tensor, :), head_dim, num_heads, seq_len, batch_size)
+		output = permutedims(output, (1, 3, 2, 4))
+		return output
+	end
+	Q = split_heads(Q, num_heads)
+	K = split_heads(K, num_heads)
+	V = split_heads(V, num_heads)
+	raw_weights = batched_mul(permutedims(K, (2, 1, 3, 4)), Q)
+	scale_factor::Float32 = size(K)[1]^0.5
+	scaled_weights = raw_weights / scale_factor
+	attn_weights = softmax(scaled_weights)
+	# @show size(V), size(attn_weights)
+	@show typeof(V)
+	@show typeof(attn_weights)
+	attn_outputs = batched_mul(V, attn_weights)
+	combine_heads = (tensor) -> begin
+		# @show size(tensor)
+		head_dim, seq_len, num_heads, batch_size = size(tensor)
+		feature_dim = num_heads * head_dim
+		output = permutedims(tensor, (1, 3, 2, 4))
+		output = copy(output)
+		output = reshape(output, feature_dim, seq_len, batch_size)
+		return output
+	end
+	@show typeof(attn_outputs)
+	attn_outputs = combine_heads(attn_outputs)
+	@show typeof(attn_outputs)
+	linear_out = Dense(4 => 4)
+	attn_outputs = linear_out(attn_outputs)
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1997,5 +2047,6 @@ version = "1.4.1+2"
 # ╠═e45f8fff-cc25-4001-8b41-5a5259fc0399
 # ╠═c90d0952-9349-400a-96ba-5df778cbbb2f
 # ╠═2f4703bf-74d5-479d-88b9-f4d8aa182a2e
+# ╠═dbcfce05-42eb-4b85-b313-ca86a8a3b42b
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
