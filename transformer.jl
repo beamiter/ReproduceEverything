@@ -78,6 +78,50 @@ end
 	 end
  end
 
+# ╔═╡ 92fc87b8-65b4-460c-a58c-a8c21debec55
+begin
+	function get_sin_enc_table(n_position, embedding_dim)
+		sinusoid_table = zeros(n_position, embedding_dim)
+		for pos_i in range(n_position)
+			for hid_j in range(embedding_dim)
+				angle = pos_i / (10000^(2 * (hid_j ÷ 2) / embedding_dim))
+				sinusoid_table[pos_i, hid_j] = angle
+			end
+		end
+		sinusoid_table[:, 1:2:end] = sin.(sinusoid_table[:, 1:2:end])
+		sinusoid_table[:, 2:2:end] = cos.(sinusoid_table[:, 2:2:end])
+		return sinusoid_table
+	end
+end
+
+# ╔═╡ 9efbd668-f82b-44b0-9fc8-5f8f74bc277e
+begin
+	function get_attn_pad_mask(seq_q, seq_k)
+		len_q, batch_size = size(seq_q)
+		len_k, batch_size = size(seq_k)
+		pad_attn_mask = (seq_k == 0)
+		pad_attn_mask = reshape(size(pad_attn_mask, 1), 1, size(pad_attn_mask, 2))
+		# expand
+		pad_attn_mask = identity.(pad_attn_mask, Ref((len_k, len_q, batch_size)))
+		return pad_attn_mask
+	end
+end
+
+# ╔═╡ ab7c5007-87df-4f4f-b5e3-7929284bef5c
+begin
+	struct EncoderLayer
+		enc_self_attn::MultiHeadAttention
+		pos_ffn::PoswiseFeedForwardNet
+	end
+	EncoderLayer() = EncoderLayer(MultiHeadAttention(), PoswiseFeedForwardNet())
+	function (m::EncoderLayer)(enc_inputs, enc_self_attn_mask)
+		enc_outputs, attn_weights = m.enc_self_attn(enc_inputs, enc_inputs,
+												   enc_inputs, enc_self_attn_mask)
+		enc_outputs = m.pos_ffn(enc_outputs)
+		return enc_outputs, attn_weights
+	end
+end
+
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
@@ -2023,5 +2067,8 @@ version = "1.4.1+2"
 # ╠═d1da05ff-cd91-4790-800e-f58441044d8d
 # ╠═a85968a6-98b5-42e2-8294-f0cf02ed6d27
 # ╠═11ab5747-76ff-47ff-9ac2-627dea13a520
+# ╠═92fc87b8-65b4-460c-a58c-a8c21debec55
+# ╠═9efbd668-f82b-44b0-9fc8-5f8f74bc277e
+# ╠═ab7c5007-87df-4f4f-b5e3-7929284bef5c
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
