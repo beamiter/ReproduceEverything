@@ -6,7 +6,7 @@ using InteractiveUtils
 
 # ╔═╡ 6eafe210-1538-11f0-0813-9d0ee2d302d5
 begin
-	using Flux, CUDA, cuDNN, Plots
+	using Flux, CUDA, cuDNN, Plots, LinearAlgebra
 	plotly()
 end
 
@@ -28,6 +28,65 @@ end
 
 # ╔═╡ 5f49f6ef-ada3-452f-b326-4609ba0afa43
 	d_embedding = 512
+
+# ╔═╡ a85968a6-98b5-42e2-8294-f0cf02ed6d27
+begin
+	n_heads = 8
+	batch_size = 3
+	struct MyMultiHeadAttention
+		W_Q::Dense
+		W_K::Dense
+		W_V::Dense
+		linear::Dense
+		layer_norm::LayerNorm
+	end
+	MyMultiHeadAttention() = MyMultiHeadAttention(Dense(d_embedding => d_k * n_heads),
+											  Dense(d_embedding => d_k * n_heads),
+											  Dense(d_embedding => d_v * n_heads),
+											  Dense(n_heads * d_v => d_embedding),
+											  LayerNorm(d_embedding))
+	function (m::MyMultiHeadAttention)(Q, K, V, attn_mask)
+		residual = Q
+		batch_size = size(Q)[end]
+		q_s = permutedims(reshape(m.W_Q(Q), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
+		k_s = permutedims(reshape(m.W_K(K), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
+		v_s = permutedims(reshape(m.W_V(V), d_v, n_heads, :, batch_size), (1, 3, 2, 4))
+
+		attn_mask = reshape(attn_mask, size(attn_mask, 1), 1, size(attn_mask, 2),
+						   size(attn_mask, 3))
+		attn_mask = repeat(attn_mask, 1, n_heads, 1, 1)
+		context, weights = ScaledDotProductAttention()(q_s, k_s, v_s, attn_mask)
+		context = reshape(permutedims(context, (1, 3, 2, 4)), n_heads * dv, :, batch_size)
+		output = m.linear(context)
+		output = m.layer_norm(output + residual)
+		return output, weights
+	end
+	Flux.@layer MyMultiHeadAttention
+end
+
+# ╔═╡ 84deb7bc-9d1b-46e7-a7f6-de29dda52f04
+tt0 = MyMultiHeadAttention()
+
+# ╔═╡ 11ab5747-76ff-47ff-9ac2-627dea13a520
+ begin
+	 struct PoswiseFeedForwardNet
+		 conv1::Conv
+		 conv2::Conv
+		 layer_norm::LayerNorm
+	 end
+	 PoswiseFeedForwardNet(d_ff=2048) = PoswiseFeedForwardNet(Conv((1,), d_embedding => d_ff), Conv((1,), d_ff => d_embedding), LayerNorm(d_embedding))
+	 function (m::PoswiseFeedForwardNet)(inputs)
+		 residual = inputs
+		 output = relu(m.conv1(permutedims(inputs, (2, 1, 3))))
+		 output = permutedims(m.conv2(output), (2, 1, 3))
+		 output = m.layer_norm(output + residual)
+		 return output
+	 end
+	 Flux.@layer PoswiseFeedForwardNet
+ end
+
+# ╔═╡ 569c7365-b126-4fea-8304-4b2f809ca233
+tt1 = PoswiseFeedForwardNet()
 
 # ╔═╡ 92fc87b8-65b4-460c-a58c-a8c21debec55
 begin
@@ -58,12 +117,31 @@ begin
 	end
 end
 
+# ╔═╡ ab7c5007-87df-4f4f-b5e3-7929284bef5c
+begin
+	struct EncoderLayer
+		enc_self_attn::MyMultiHeadAttention
+		pos_ffn::PoswiseFeedForwardNet
+	end
+	EncoderLayer() = EncoderLayer(MyMultiHeadAttention(), PoswiseFeedForwardNet())
+	function (m::EncoderLayer)(enc_inputs, enc_self_attn_mask)
+		enc_outputs, attn_weights = m.enc_self_attn(enc_inputs, enc_inputs,
+												   enc_inputs, enc_self_attn_mask)
+		enc_outputs = m.pos_ffn(enc_outputs)
+		return enc_outputs, attn_weights
+	end
+	Flux.@layer EncoderLayer
+end
+
+# ╔═╡ 3a0acef7-d9bd-4530-bee5-b2c46de80b36
+tt2 = EncoderLayer()
+
 # ╔═╡ 7580134a-fd41-4fdd-86e4-6c57d66f2e08
 begin
 	n_layers = 6
 	struct Encoder
-		src_emb
-		pos_emb
+		src_emb::Embedding
+		pos_emb::Embedding
 		layers
 	end
 	function Encoder(corpus)
@@ -72,83 +150,58 @@ begin
 		pos_emb.weight .= get_sin_enc_table(corpus.src_len + 1, d_embedding)
 		layers = [EncoderLayer() for _ in range(n_layers)]
 	end
-	# Flux.@layer Encoder trainable=(src_emb, layers)
-	Flux.trainable(m::Encoder) = (m.src_emb, layers)
+	Flux.@layer Encoder trainable=(src_emb, layers)
+	# Flux.trainable(m::Encoder) = (m.src_emb, layers)
 	function (m::Encoder)(enc_inputs)
 		pos_indices = reshape(1:(size(enc_inputs)[1] + 1), :, 1)
+		enc_outputs = m.src_emb(enc_inputs) + m.pos_emb(pos_indices)
+		enc_self_attn_mask = get_attn_pad_mask(enc_inputs, enc_inputs)
+		enc_self_attn_weights = []
+		for layer in m.layers
+			enc_outputs, enc_self_attn_weight = layer(enc_outputs, enc_self_attn_weight)
+			push(enc_self_attn_weights, enc_self_attn_weight)
+		end
+		return enc_outputs, enc_self_attn_weight
 	end
 end
 
-# ╔═╡ a85968a6-98b5-42e2-8294-f0cf02ed6d27
+# ╔═╡ 59cfc39d-7370-47c6-ad2a-48efbd1841f3
 begin
-	n_heads = 8
-	batch_size = 3
-	struct MultiHeadAttention
-		W_Q::Dense
-		W_K::Dense
-		W_V::Dense
-		linear::Dense
-		layer_norm::LayerNorm
+	function get_attn_subsequent_mask(seq)
+		attn_shape = size(seq)
+		subsequent_mask = triu(ones(Float32, attn_shape), 1)
+		subsequent_mask = UInt8.(subsequent_mask)
+		return subsequent_mask
 	end
-	MultiHeadAttention() = MultiHeadAttention(Dense(d_embedding => d_k * n_heads),
-											  Dense(d_embedding => d_k * n_heads),
-											  Dense(d_embedding => d_v * n_heads),
-											  Dense(n_heads * d_v => d_embedding),
-											  LayerNorm(d_embedding))
-	function (m::MultiHeadAttention)(Q, K, V, attn_mask)
-		residual = Q
-		batch_size = size(Q)[end]
-		q_s = permutedims(reshape(m.W_Q(Q), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
-		k_s = permutedims(reshape(m.W_K(K), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
-		v_s = permutedims(reshape(m.W_V(V), d_v, n_heads, :, batch_size), (1, 3, 2, 4))
-
-		attn_mask = reshape(attn_mask, size(attn_mask, 1), 1, size(attn_mask, 2),
-						   size(attn_mask, 3))
-		attn_mask = repeat(attn_mask, 1, n_heads, 1, 1)
-		context, weights = ScaledDotProductAttention()(q_s, k_s, v_s, attn_mask)
-		context = reshape(permutedims(context, (1, 3, 2, 4)), n_heads * dv, :, batch_size)
-		output = linear(context)
-		output = m.layer_norm(output + residual)
-		return output, weights
-	end
-	Flux.@layer MultiHeadAttention
-	tt0 = MultiHeadAttention()
 end
 
-# ╔═╡ 11ab5747-76ff-47ff-9ac2-627dea13a520
- begin
-	 struct PoswiseFeedForwardNet
-		 conv1::Conv
-		 conv2::Conv
-		 layer_norm::LayerNorm
-	 end
-	 PoswiseFeedForwardNet(d_ff=2048) = PoswiseFeedForwardNet(Conv((1,), d_embedding => d_ff), Conv((1,), d_ff => d_embedding), LayerNorm(d_embedding))
-	 function (m::PoswiseFeedForwardNet)(inputs)
-		 residual = inputs
-		 output = relu(m.conv1(permutedims(inputs, (2, 1, 3))))
-		 output = permutedims(m.conv2(output), (2, 1, 3))
-		 output = m.layer_norm(output + residual)
-		 return output
-	 end
-	 Flux.@layer PoswiseFeedForwardNet
-	 tt1 = PoswiseFeedForwardNet()
- end
-
-# ╔═╡ ab7c5007-87df-4f4f-b5e3-7929284bef5c
+# ╔═╡ d38aa918-2bc8-46c5-a452-d8a2c76d8c80
 begin
-	struct EncoderLayer
-		enc_self_attn::MultiHeadAttention
-		pos_ffn::PoswiseFeedForwardNet
+	struct DecoderLayer
+		dec_self_attn::MyMultiHeadAttention
+		dec_enc_attn::MyMultiHeadAttention
+		ps_ffn::PoswiseFeedForwardNet
 	end
-	EncoderLayer() = EncoderLayer(MultiHeadAttention(), PoswiseFeedForwardNet())
-	function (m::EncoderLayer)(enc_inputs, enc_self_attn_mask)
-		enc_outputs, attn_weights = m.enc_self_attn(enc_inputs, enc_inputs,
-												   enc_inputs, enc_self_attn_mask)
-		enc_outputs = m.pos_ffn(enc_outputs)
-		return enc_outputs, attn_weights
+	DecoderLayer() = DecoderLayer(MyMultiHeadAttention(), MyMultiHeadAttention(), PoswiseFeedForwardNet())
+	function (m::DecoderLayer)(dec_inputs, enc_outputs, dec_self_attn_mask, dec_enc_attn_mask)
+		dec_outputs, dec_self_attn = m.dec_self_attn(dec_inputs, dec_inputs, dec_inputs, dec_self_attn_mask)
+		dec_outputs, dec_enc_attn = m.dec_enc_attn(dec_outputs, enc_outputs, enc_outputs, dec_enc_attn_mask)
+		dec_outputs = m.pos_ffn(dec_outputs)
+		return dec_outputs, dec_self_attn, dec_enc_attn
 	end
-	Flux.@layer EncoderLayer
-	tt2 = EncoderLayer()
+	Flux.@layer DecoderLayer
+end
+
+# ╔═╡ 40e6021d-7387-4e40-9240-59f21269f72a
+tt3 = DecoderLayer()
+
+# ╔═╡ 7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
+begin
+	struct Decoder
+		tgt_emb::Embedding
+		pos_emb::Embedding
+		layers
+	end
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -156,6 +209,7 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
 cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
@@ -172,7 +226,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.11.4"
 manifest_format = "2.0"
-project_hash = "6961f8827eddeed8d8c98f3493a9375356912ebe"
+project_hash = "bfaeb3ea99e9fcea28edf8f54da031dbfd1e60d0"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -671,9 +725,9 @@ weakdeps = ["StaticArrays"]
 
 [[deps.FreeType2_jll]]
 deps = ["Artifacts", "Bzip2_jll", "JLLWrappers", "Libdl", "Zlib_jll"]
-git-tree-sha1 = "2c5512e11c791d1baed2049c5652441b28fc6a31"
+git-tree-sha1 = "786e968a8d2fb167f2e4880baba62e0e26bd8e4e"
 uuid = "d7e528f0-a631-5988-bf34-fe36492bcfd7"
-version = "2.13.4+0"
+version = "2.13.3+1"
 
 [[deps.FriBidi_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
@@ -1708,9 +1762,9 @@ version = "0.4.84"
     Referenceables = "42d2dcc6-99eb-4e98-b66c-637b7d73030e"
 
 [[deps.URIs]]
-git-tree-sha1 = "cbbebadbcc76c5ca1cc4b4f3b0614b3e603b5000"
+git-tree-sha1 = "67db6cc7b3821e19ebe75791a9dd19c9b1188f2b"
 uuid = "5c2747f8-b7ea-4ff2-ba2e-563bfd36b1d4"
-version = "1.5.2"
+version = "1.5.1"
 
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
@@ -2096,10 +2150,17 @@ version = "1.4.1+2"
 # ╠═d1da05ff-cd91-4790-800e-f58441044d8d
 # ╠═5f49f6ef-ada3-452f-b326-4609ba0afa43
 # ╠═a85968a6-98b5-42e2-8294-f0cf02ed6d27
+# ╠═84deb7bc-9d1b-46e7-a7f6-de29dda52f04
 # ╠═11ab5747-76ff-47ff-9ac2-627dea13a520
+# ╠═569c7365-b126-4fea-8304-4b2f809ca233
 # ╠═92fc87b8-65b4-460c-a58c-a8c21debec55
 # ╠═9efbd668-f82b-44b0-9fc8-5f8f74bc277e
 # ╠═ab7c5007-87df-4f4f-b5e3-7929284bef5c
+# ╠═3a0acef7-d9bd-4530-bee5-b2c46de80b36
 # ╠═7580134a-fd41-4fdd-86e4-6c57d66f2e08
+# ╠═59cfc39d-7370-47c6-ad2a-48efbd1841f3
+# ╠═d38aa918-2bc8-46c5-a452-d8a2c76d8c80
+# ╠═40e6021d-7387-4e40-9240-59f21269f72a
+# ╠═7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
