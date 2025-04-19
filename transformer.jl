@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.5
+# v0.20.6
 
 using Markdown
 using InteractiveUtils
@@ -153,7 +153,7 @@ begin
 	Flux.@layer Encoder trainable=(src_emb, layers)
 	# Flux.trainable(m::Encoder) = (m.src_emb, layers)
 	function (m::Encoder)(enc_inputs)
-		pos_indices = reshape(1:(size(enc_inputs)[1] + 1), :, 1)
+		pos_indices = reshape(1:(size(enc_inputs)[1] + 1), 1, :)
 		enc_outputs = m.src_emb(enc_inputs) + m.pos_emb(pos_indices)
 		enc_self_attn_mask = get_attn_pad_mask(enc_inputs, enc_inputs)
 		enc_self_attn_weights = []
@@ -202,6 +202,49 @@ begin
 		pos_emb::Embedding
 		layers
 	end
+	function Decoder(corpus)
+		tgt_emb = Embedding(len(corpus.tgt_vocab) => d_embedding)
+		pos_emb = Embedding(corpus.tgt_len + 1 => d_embedding)
+		pos_emb.weight .= get_sin_enc_table(corpus.tgt_len + 1, d_embedding)
+		layers = [DecoderLayer() for _ in range(n_layers)]
+	end
+	function (m::Decoder)(dec_inputs, enc_inputs, enc_outputs)
+		pos_indeces = reshape(1:(size(dec_inputs) + 1), :, 1)
+		dec_outputs = m.tgt_emb(dec_inputs) + m.pos_emb(pos_indices)
+		dec_self_attn_pad_mask = get_attn_pad_mask(dec_inputs, dec_inputs)
+		dec_self_attn_subsequent_mask = get_attn_subsequent_mask(dec_inputs)
+		dec_self_attn_mask = (dec_self_attn_pad_mask + dec_self_attn_subsequent_mask) > 0
+		dec_enc_attn_mask = get_attn_pad_mask(dec_inputs, enc_inputs)
+		dec_self_attns, dec_enc_attns = []
+		for layer in layers
+			dec_outputs, dec_self_attn, dec_enc_attn = layer(dec_outputs, enc_outputs, dec_self_attn_mask, dec_enc_attn_mask)
+			push(dec_self_attns, dec_self_attn)
+			push(dec_enc_attns, dec_enc_attn)
+		end
+		return dec_outputs, dec_self_attns, dec_enc_attns
+	end
+	Flux.@layer Decoder trainable=(tgt_emb, layers)
+end
+
+# ╔═╡ 7fd046f3-7752-4038-97ce-3c7b7d267e42
+begin
+	struct Transformer
+		encoder::Encoder
+		decoder::Decoder
+		projection::Dense
+	end
+	function Transformer(corpus)
+		encoder = Encoder(corpus)
+		decoder = Decoder(corpus)
+		projection = Dense(d_embedding => len(corpus.tgt_vocab), bias=False)
+	end
+	function (m::Transformer)(enc_inputs, dec_inputs)
+		enc_outputs, enc_self_attn = m.encoder(enc_inputs)
+		dec_outputs, dec_self_attns, dec_enc_attns = m.decoder(dec_inputs, enc_inputs, enc_outputs)
+		dec_logits = m.projection(dec_outputs)
+		return dec_logits, enc_self_attns, dec_self_attns, dec_enc_attns
+	end
+	Flux.@layer Transformer
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -224,7 +267,7 @@ cuDNN = "~1.4.2"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.11.4"
+julia_version = "1.11.5"
 manifest_format = "2.0"
 project_hash = "bfaeb3ea99e9fcea28edf8f54da031dbfd1e60d0"
 
@@ -1289,7 +1332,7 @@ version = "0.3.27+1"
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "05823500-19ac-5b8b-9628-191a04bc5112"
-version = "0.8.1+4"
+version = "0.8.5+0"
 
 [[deps.OpenSSL]]
 deps = ["BitFlags", "Dates", "MozillaCACerts_jll", "OpenSSL_jll", "Sockets"]
@@ -2162,5 +2205,6 @@ version = "1.4.1+2"
 # ╠═d38aa918-2bc8-46c5-a452-d8a2c76d8c80
 # ╠═40e6021d-7387-4e40-9240-59f21269f72a
 # ╠═7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
+# ╠═7fd046f3-7752-4038-97ce-3c7b7d267e42
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
