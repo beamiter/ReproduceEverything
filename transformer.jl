@@ -7,6 +7,7 @@ using InteractiveUtils
 # ╔═╡ 6eafe210-1538-11f0-0813-9d0ee2d302d5
 begin
 	using Flux, CUDA, cuDNN, Plots, LinearAlgebra
+	using StatsBase
 	plotly()
 end
 
@@ -247,6 +248,50 @@ begin
 	Flux.@layer Transformer
 end
 
+# ╔═╡ 8b3177ef-f5b3-47ab-98cf-995998e938fc
+	sentences = [
+		["健哥 喜欢 小白", "jiange like xiaobai"],
+		["我 爱 学习 人工智能", "i love studying ai"],
+		["深度学习 改变 世界", "dl changed the world"],
+		["自然 语言 处理 很 强大", "nlp is so powerful"],
+		["神经网络 非常 复杂", "neural-nets are complex"],
+	]
+
+# ╔═╡ e4f375a3-4cc4-4e44-9274-b9973cbb35a3
+begin
+	a = Dict(1=>2, 4=>5)
+	for (k, v) in a
+		println(k, ", ", v)
+	end
+end
+
+# ╔═╡ 2cb2f1ff-9fd8-4c9c-8164-e5d16d994ef3
+begin
+	struct TranslationCorpus
+		sentences
+		src_len
+		tgt_len
+		src_vocab
+		tgt_vocab
+		src_idx2word
+		tgt_inx2word
+		function TranslationCorpus(sentenses)
+			sentences = sentenses
+			src_len = max(len(split(sentence[1])) for sentence in sentences) + 1
+			tgt_len = max(len(split(sentence[2])) for sentence in sentences) + 2
+			src_vocab = create_vocabularies()
+			tgt_vocab = create_vocabularies()
+			src_idx2word = Dict(v => k for (k, v) in src_vocab)
+			tgt_idx2word = Dict(v => k for (k, v) in tgt_vocab)
+		end
+	end
+	function create_vocabularies(sentences)
+		src_counter = countmap(split(word for sentence in sentences for word in sentence[1]))
+		tgt_counter = countmap(split(word for sentence in sentences for word in sentence[2]))
+		src_vocab = Dict([word => i + 1 for (i, word) in enumerate(src_counter)]..., "<pad>" => 0)
+	end
+end
+
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
@@ -254,12 +299,14 @@ CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
+StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
 [compat]
 CUDA = "~5.7.1"
 Flux = "~0.16.3"
 Plots = "~1.40.11"
+StatsBase = "~0.34.4"
 cuDNN = "~1.4.2"
 """
 
@@ -269,7 +316,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.11.5"
 manifest_format = "2.0"
-project_hash = "bfaeb3ea99e9fcea28edf8f54da031dbfd1e60d0"
+project_hash = "c022d64535df6781d36593ead58b529d911d3ade"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -2206,5 +2253,8 @@ version = "1.4.1+2"
 # ╠═40e6021d-7387-4e40-9240-59f21269f72a
 # ╠═7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
 # ╠═7fd046f3-7752-4038-97ce-3c7b7d267e42
+# ╠═8b3177ef-f5b3-47ab-98cf-995998e938fc
+# ╠═e4f375a3-4cc4-4e44-9274-b9973cbb35a3
+# ╠═2cb2f1ff-9fd8-4c9c-8164-e5d16d994ef3
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
