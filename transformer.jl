@@ -6,7 +6,7 @@ using InteractiveUtils
 
 # ╔═╡ 6eafe210-1538-11f0-0813-9d0ee2d302d5
 begin
-	using Flux, CUDA, cuDNN, Plots, LinearAlgebra
+	using Flux, CUDA, cuDNN, Plots, LinearAlgebra, Random
 	using StatsBase
 	plotly()
 end
@@ -92,9 +92,10 @@ tt1 = PoswiseFeedForwardNet()
 # ╔═╡ 92fc87b8-65b4-460c-a58c-a8c21debec55
 begin
 	function get_sin_enc_table(n_position, embedding_dim)
+		@show n_position, embedding_dim
 		sinusoid_table = zeros(n_position, embedding_dim)
-		for pos_i in range(n_position)
-			for hid_j in range(embedding_dim)
+		for pos_i in range(1, n_position)
+			for hid_j in range(1, embedding_dim)
 				angle = pos_i / (10000^(2 * (hid_j ÷ 2) / embedding_dim))
 				sinusoid_table[pos_i, hid_j] = angle
 			end
@@ -146,7 +147,7 @@ begin
 		layers
 	end
 	function Encoder(corpus)
-		src_emb = Embedding(len(corpus.src_vocal) => d_embedding)
+		src_emb = Embedding(length(corpus.src_vocab) => d_embedding)
 		pos_emb = Embedding(corpus.src_len + 1 => d_embedding)
 		pos_emb.weight .= get_sin_enc_table(corpus.src_len + 1, d_embedding)
 		layers = [EncoderLayer() for _ in range(n_layers)]
@@ -250,19 +251,18 @@ end
 
 # ╔═╡ 8b3177ef-f5b3-47ab-98cf-995998e938fc
 	sentences = [
-		["健哥 喜欢 小白", "jiange like xiaobai"],
-		["我 爱 学习 人工智能", "i love studying ai"],
+		["健哥 喜欢 小白", "jiange love xiaobai"],
+		["我 爱 学习 人工智能", "i like studying ai"],
 		["深度学习 改变 世界", "dl changed the world"],
 		["自然 语言 处理 很 强大", "nlp is so powerful"],
 		["神经网络 非常 复杂", "neural-nets are complex"],
 	]
 
-# ╔═╡ e4f375a3-4cc4-4e44-9274-b9973cbb35a3
+# ╔═╡ a57c22da-197d-4bd6-8a3d-021bfe7208e5
 begin
-	a = Dict(1=>2, 4=>5)
-	for (k, v) in a
-		println(k, ", ", v)
-	end
+	a = [1 2]
+	b = [3 4]
+	[a b [5 6]]
 end
 
 # ╔═╡ 2cb2f1ff-9fd8-4c9c-8164-e5d16d994ef3
@@ -277,20 +277,49 @@ begin
 		tgt_inx2word
 		function TranslationCorpus(sentenses)
 			sentences = sentenses
-			src_len = max(len(split(sentence[1])) for sentence in sentences) + 1
-			tgt_len = max(len(split(sentence[2])) for sentence in sentences) + 2
-			src_vocab = create_vocabularies()
-			tgt_vocab = create_vocabularies()
+			src_len = maximum(length(split(sentence[1])) for sentence in sentences) + 1
+			tgt_len = maximum(length(split(sentence[2])) for sentence in sentences) + 2
+			src_vocab, tgt_vocab = create_vocabularies(sentences)
 			src_idx2word = Dict(v => k for (k, v) in src_vocab)
 			tgt_idx2word = Dict(v => k for (k, v) in tgt_vocab)
+			new(sentenses, src_len, tgt_len, src_vocab, tgt_vocab, src_idx2word, tgt_idx2word)
 		end
 	end
 	function create_vocabularies(sentences)
-		src_counter = countmap(split(word for sentence in sentences for word in sentence[1]))
-		tgt_counter = countmap(split(word for sentence in sentences for word in sentence[2]))
-		src_vocab = Dict([word => i + 1 for (i, word) in enumerate(src_counter)]..., "<pad>" => 0)
+		src_counter = countmap(word for sentence in sentences for word in split(sentence[1]))
+		tgt_counter = countmap(word for sentence in sentences for word in split(sentence[2]))
+		# @show src_counter, tgt_counter
+		src_vocab = Dict([word => i + 1 for (i, word) in enumerate(keys(src_counter))]..., "<pad>" => 0)
+		tgt_vocab = Dict([word => i + 3 for (i, word) in enumerate(keys(tgt_counter))]...,
+						"<pad>" => 0, "<sos>" => 1, "<eos>" => 2)
+		return src_vocab, tgt_vocab
+	end
+	function make_batch(corpus::TranslationCorpus, batch_size, test_batch=false)
+		input_batch, output_batch, target_batch = [], [], []
+		sentence_indices = randperm(length(corpus.sentences))[1:batch_size]
+		for index in sentence_indices
+			src_sentence, tgt_sentence = corpus.sentences[index]
+			src_seq = [corpus.src_vocab[word] for word in split(src_sentence)]
+			tgt_seq = [[corpus.tgt_vocab["<sos>"]] [corpus.tgt_vocab[word] for word in split(tgt_sentence)] [corpus.tgt_vocab["<eos>"]]]
+			append!(src_seq, repeat(corpus.src_vocab["<pad>"], corpus.src_len - len(src_seq)))
+			append!(tgt_seq, repeat(corpus.tgt_vocab["<pad>"], corpus.tgt_len - len(tgt_seq)))
+			append!(input_batch, src_seq)
+			tmp = [corpus.tgt_vocab["<sos>"] repeat(corpus.tgt_vocab["<pad>"], corpus.tgt_len - 2) if test_batch else tgt_seq[1:end] end]
+			append!(output_batch, tmp)
+			append!(target_batch, tgt_seq[1:end])
+			return input_batch, output_batch, target_batch
+		end
 	end
 end
+
+# ╔═╡ 7711dc25-f968-4c89-99b7-6aea01e4904a
+# keys(create_vocabularies(sentences)[1])
+
+# ╔═╡ 7d424e2c-163f-4080-9ccc-04acb9d85567
+corpus = TranslationCorpus(sentences)
+
+# ╔═╡ 9f7326b9-544e-420e-a91b-30b0ec5e9c08
+model = Transformer(corpus)
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
@@ -299,6 +328,7 @@ CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
@@ -316,7 +346,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.11.5"
 manifest_format = "2.0"
-project_hash = "c022d64535df6781d36593ead58b529d911d3ade"
+project_hash = "ac9544c5114787ca55d2c47aa1116d06606369b9"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -2254,7 +2284,10 @@ version = "1.4.1+2"
 # ╠═7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
 # ╠═7fd046f3-7752-4038-97ce-3c7b7d267e42
 # ╠═8b3177ef-f5b3-47ab-98cf-995998e938fc
-# ╠═e4f375a3-4cc4-4e44-9274-b9973cbb35a3
+# ╠═a57c22da-197d-4bd6-8a3d-021bfe7208e5
 # ╠═2cb2f1ff-9fd8-4c9c-8164-e5d16d994ef3
+# ╠═7711dc25-f968-4c89-99b7-6aea01e4904a
+# ╠═7d424e2c-163f-4080-9ccc-04acb9d85567
+# ╠═9f7326b9-544e-420e-a91b-30b0ec5e9c08
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
