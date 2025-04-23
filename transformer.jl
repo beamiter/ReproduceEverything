@@ -20,6 +20,7 @@ begin
 	end
 	function (m::ScaledDotProductAttention)(Q, K, V, attn_mask)
 		scores = batched_mul(permutedims(K, (2, 1, 3, 4)), Q) / (d_k^0.5)
+		@show size(Q), size(attn_mask), size(scores)
 		scores[attn_mask] = -1e9
 		weights = softmax(scores)
 		context = batched_mul(V, weights)
@@ -53,6 +54,7 @@ begin
 		k_s = permutedims(reshape(m.W_K(K), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
 		v_s = permutedims(reshape(m.W_V(V), d_v, n_heads, :, batch_size), (1, 3, 2, 4))
 
+		@show size(attn_mask)
 		attn_mask = reshape(attn_mask, size(attn_mask, 1), 1, size(attn_mask, 2),
 						   size(attn_mask, 3))
 		attn_mask = repeat(attn_mask, 1, n_heads, 1, 1)
@@ -92,7 +94,7 @@ tt1 = PoswiseFeedForwardNet()
 # ╔═╡ 92fc87b8-65b4-460c-a58c-a8c21debec55
 begin
 	function get_sin_enc_table(n_position, embedding_dim)
-		@show n_position, embedding_dim
+		# @show n_position, embedding_dim
 		sinusoid_table = zeros(n_position, embedding_dim)
 		for pos_i in range(1, n_position)
 			for hid_j in range(1, embedding_dim)
@@ -102,7 +104,7 @@ begin
 		end
 		sinusoid_table[:, 1:2:end] = sin.(sinusoid_table[:, 1:2:end])
 		sinusoid_table[:, 2:2:end] = cos.(sinusoid_table[:, 2:2:end])
-		return sinusoid_table
+		return transpose(sinusoid_table)
 	end
 end
 
@@ -111,10 +113,12 @@ begin
 	function get_attn_pad_mask(seq_q, seq_k)
 		len_q, batch_size = size(seq_q)
 		len_k, batch_size = size(seq_k)
-		pad_attn_mask = (seq_k == 0)
-		pad_attn_mask = reshape(size(pad_attn_mask, 1), 1, size(pad_attn_mask, 2))
+		pad_attn_mask = (seq_k .= 0)
+		# @show pad_attn_mask
+		pad_attn_mask = reshape(pad_attn_mask, size(pad_attn_mask, 1), 1, size(pad_attn_mask, 2))
+		@show size(pad_attn_mask)
 		# expand
-		pad_attn_mask = identity.(pad_attn_mask, Ref((len_k, len_q, batch_size)))
+		pad_attn_mask = repeat(pad_attn_mask, outer=(1, len_q, 1))
 		return pad_attn_mask
 	end
 end
@@ -138,6 +142,11 @@ end
 # ╔═╡ 3a0acef7-d9bd-4530-bee5-b2c46de80b36
 tt2 = EncoderLayer()
 
+# ╔═╡ 03ef8170-5df5-4aca-8a3b-179c3c1b7e28
+for i in 1:5
+	print(i)
+end
+
 # ╔═╡ 7580134a-fd41-4fdd-86e4-6c57d66f2e08
 begin
 	n_layers = 6
@@ -145,23 +154,33 @@ begin
 		src_emb::Embedding
 		pos_emb::Embedding
 		layers
+		function Encoder(corpus)
+			src_emb = Embedding(length(corpus.src_vocab) => d_embedding)
+			pos_emb = Embedding(corpus.src_len + 1 => d_embedding)
+			# @show size(pos_emb.weight)
+			pos_emb.weight .= get_sin_enc_table(corpus.src_len + 1, d_embedding)
+			layers = [EncoderLayer() for _ in range(1, n_layers)]
+			new(src_emb, pos_emb, layers)
+		end
 	end
-	function Encoder(corpus)
-		src_emb = Embedding(length(corpus.src_vocab) => d_embedding)
-		pos_emb = Embedding(corpus.src_len + 1 => d_embedding)
-		pos_emb.weight .= get_sin_enc_table(corpus.src_len + 1, d_embedding)
-		layers = [EncoderLayer() for _ in range(n_layers)]
-	end
+
 	Flux.@layer Encoder trainable=(src_emb, layers)
 	# Flux.trainable(m::Encoder) = (m.src_emb, layers)
 	function (m::Encoder)(enc_inputs)
-		pos_indices = reshape(1:(size(enc_inputs)[1] + 1), 1, :)
-		enc_outputs = m.src_emb(enc_inputs) + m.pos_emb(pos_indices)
+		pos_indices = reshape(1:size(enc_inputs)[1], :, 1)
+		@show size(enc_inputs)
+		@show size(pos_indices)
+		@show size(m.src_emb.weight)
+		@show size(m.pos_emb.weight)
+		@show size(m.src_emb(enc_inputs))
+		@show size(m.pos_emb(pos_indices))
+		enc_outputs = m.src_emb(enc_inputs) .+ m.pos_emb(pos_indices)
+		@show size(enc_outputs)
 		enc_self_attn_mask = get_attn_pad_mask(enc_inputs, enc_inputs)
 		enc_self_attn_weights = []
 		for layer in m.layers
-			enc_outputs, enc_self_attn_weight = layer(enc_outputs, enc_self_attn_weight)
-			push(enc_self_attn_weights, enc_self_attn_weight)
+			enc_outputs, enc_self_attn_weight = layer(enc_outputs, enc_self_attn_mask)
+			push!(enc_self_attn_weights, enc_self_attn_weight)
 		end
 		return enc_outputs, enc_self_attn_weight
 	end
@@ -203,15 +222,16 @@ begin
 		tgt_emb::Embedding
 		pos_emb::Embedding
 		layers
-	end
-	function Decoder(corpus)
-		tgt_emb = Embedding(len(corpus.tgt_vocab) => d_embedding)
-		pos_emb = Embedding(corpus.tgt_len + 1 => d_embedding)
-		pos_emb.weight .= get_sin_enc_table(corpus.tgt_len + 1, d_embedding)
-		layers = [DecoderLayer() for _ in range(n_layers)]
+		function Decoder(corpus)
+			tgt_emb = Embedding(length(corpus.tgt_vocab) => d_embedding)
+			pos_emb = Embedding(corpus.tgt_len + 1 => d_embedding)
+			pos_emb.weight .= get_sin_enc_table(corpus.tgt_len + 1, d_embedding)
+			layers = [DecoderLayer() for _ in range(1, n_layers)]
+			new(tgt_emb, pos_emb, layers)
+		end
 	end
 	function (m::Decoder)(dec_inputs, enc_inputs, enc_outputs)
-		pos_indeces = reshape(1:(size(dec_inputs) + 1), :, 1)
+		pos_indices = 1:(size(dec_inputs) + 1)
 		dec_outputs = m.tgt_emb(dec_inputs) + m.pos_emb(pos_indices)
 		dec_self_attn_pad_mask = get_attn_pad_mask(dec_inputs, dec_inputs)
 		dec_self_attn_subsequent_mask = get_attn_subsequent_mask(dec_inputs)
@@ -234,11 +254,12 @@ begin
 		encoder::Encoder
 		decoder::Decoder
 		projection::Dense
-	end
-	function Transformer(corpus)
-		encoder = Encoder(corpus)
-		decoder = Decoder(corpus)
-		projection = Dense(d_embedding => len(corpus.tgt_vocab), bias=False)
+		function Transformer(corpus)
+			encoder = Encoder(corpus)
+			decoder = Decoder(corpus)
+			projection = Dense(d_embedding => length(corpus.tgt_vocab), bias=false)
+			new(encoder, decoder, projection)
+		end
 	end
 	function (m::Transformer)(enc_inputs, dec_inputs)
 		enc_outputs, enc_self_attn = m.encoder(enc_inputs)
@@ -289,26 +310,34 @@ begin
 		src_counter = countmap(word for sentence in sentences for word in split(sentence[1]))
 		tgt_counter = countmap(word for sentence in sentences for word in split(sentence[2]))
 		# @show src_counter, tgt_counter
-		src_vocab = Dict([word => i + 1 for (i, word) in enumerate(keys(src_counter))]..., "<pad>" => 0)
+		src_vocab = Dict([word => i + 1 for (i, word) in enumerate(keys(src_counter))]..., "<pad>" => 1)
 		tgt_vocab = Dict([word => i + 3 for (i, word) in enumerate(keys(tgt_counter))]...,
-						"<pad>" => 0, "<sos>" => 1, "<eos>" => 2)
+						"<pad>" => 1, "<sos>" => 2, "<eos>" => 3)
 		return src_vocab, tgt_vocab
 	end
 	function make_batch(corpus::TranslationCorpus, batch_size, test_batch=false)
 		input_batch, output_batch, target_batch = [], [], []
 		sentence_indices = randperm(length(corpus.sentences))[1:batch_size]
+		# @show sentence_indices
 		for index in sentence_indices
 			src_sentence, tgt_sentence = corpus.sentences[index]
+			# @show index, src_sentence, tgt_sentence
 			src_seq = [corpus.src_vocab[word] for word in split(src_sentence)]
-			tgt_seq = [[corpus.tgt_vocab["<sos>"]] [corpus.tgt_vocab[word] for word in split(tgt_sentence)] [corpus.tgt_vocab["<eos>"]]]
-			append!(src_seq, repeat(corpus.src_vocab["<pad>"], corpus.src_len - len(src_seq)))
-			append!(tgt_seq, repeat(corpus.tgt_vocab["<pad>"], corpus.tgt_len - len(tgt_seq)))
-			append!(input_batch, src_seq)
-			tmp = [corpus.tgt_vocab["<sos>"] repeat(corpus.tgt_vocab["<pad>"], corpus.tgt_len - 2) if test_batch else tgt_seq[1:end] end]
-			append!(output_batch, tmp)
-			append!(target_batch, tgt_seq[1:end])
-			return input_batch, output_batch, target_batch
+			tgt_seq = [corpus.tgt_vocab["<sos>"], [corpus.tgt_vocab[word] for word in split(tgt_sentence)]..., corpus.tgt_vocab["<eos>"]]
+			append!(src_seq, repeat([corpus.src_vocab["<pad>"]], corpus.src_len - length(src_seq)))
+			append!(tgt_seq, repeat([corpus.tgt_vocab["<pad>"]], corpus.tgt_len - length(tgt_seq)))
+			push!(input_batch, src_seq)
+			tmp = [corpus.tgt_vocab["<sos>"], (test_batch ? repeat([corpus.tgt_vocab["<pad>"]], corpus.tgt_len - 2) : tgt_seq[1:end])...]
+			push!(output_batch, tmp)
+			push!(target_batch, tgt_seq[1:end])
+			# @show src_seq, tmp, tgt_seq[1:end]
+			# break
 		end
+		input_batch = stack(input_batch)
+		output_batch = stack(output_batch)
+		target_batch = stack(target_batch)
+		@show typeof(input_batch)
+		return input_batch, output_batch, target_batch
 	end
 end
 
@@ -318,8 +347,34 @@ end
 # ╔═╡ 7d424e2c-163f-4080-9ccc-04acb9d85567
 corpus = TranslationCorpus(sentences)
 
+# ╔═╡ 05968910-a216-4b7f-b1a3-cc01e9ceaf0c
+enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
+
 # ╔═╡ 9f7326b9-544e-420e-a91b-30b0ec5e9c08
 model = Transformer(corpus)
+
+# ╔═╡ 369d430a-ba64-4c71-99c1-72c889431d2a
+# Flux.trainables(model)
+
+# ╔═╡ abe14681-0864-43cd-b103-94aa13a15418
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+	emb = Embedding(19 => 512)
+	emb([5, 7, 9, 1, 1, 1])
+end
+  ╠═╡ =#
+
+# ╔═╡ 16eded42-577f-4c8c-a32f-c041c0a64a6e
+begin
+	epoches = 5
+	for epoch in range(1, epoches)
+		enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
+		loss, grads = Flux.withgradient(model) do m
+			outputs, _, _, _ = m(enc_inputs, dec_inputs)
+		end
+	end
+end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
@@ -2277,6 +2332,7 @@ version = "1.4.1+2"
 # ╠═9efbd668-f82b-44b0-9fc8-5f8f74bc277e
 # ╠═ab7c5007-87df-4f4f-b5e3-7929284bef5c
 # ╠═3a0acef7-d9bd-4530-bee5-b2c46de80b36
+# ╠═03ef8170-5df5-4aca-8a3b-179c3c1b7e28
 # ╠═7580134a-fd41-4fdd-86e4-6c57d66f2e08
 # ╠═59cfc39d-7370-47c6-ad2a-48efbd1841f3
 # ╠═d38aa918-2bc8-46c5-a452-d8a2c76d8c80
@@ -2286,8 +2342,12 @@ version = "1.4.1+2"
 # ╠═8b3177ef-f5b3-47ab-98cf-995998e938fc
 # ╠═a57c22da-197d-4bd6-8a3d-021bfe7208e5
 # ╠═2cb2f1ff-9fd8-4c9c-8164-e5d16d994ef3
+# ╠═05968910-a216-4b7f-b1a3-cc01e9ceaf0c
 # ╠═7711dc25-f968-4c89-99b7-6aea01e4904a
 # ╠═7d424e2c-163f-4080-9ccc-04acb9d85567
 # ╠═9f7326b9-544e-420e-a91b-30b0ec5e9c08
+# ╠═369d430a-ba64-4c71-99c1-72c889431d2a
+# ╠═abe14681-0864-43cd-b103-94aa13a15418
+# ╠═16eded42-577f-4c8c-a32f-c041c0a64a6e
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
