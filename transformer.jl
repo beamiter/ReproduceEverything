@@ -20,12 +20,18 @@ begin
 	end
 	function (m::ScaledDotProductAttention)(Q, K, V, attn_mask)
 		scores = batched_mul(permutedims(K, (2, 1, 3, 4)), Q) / (d_k^0.5)
-		@show size(Q), size(attn_mask), size(scores)
-		scores[attn_mask] = -1e9
+		# @show size(Q), size(attn_mask), size(scores)
+		scores = ifelse.(attn_mask .== 1, -1e9, scores)
 		weights = softmax(scores)
 		context = batched_mul(V, weights)
 		return context, weights
 	end
+end
+
+# ╔═╡ e086efcf-73ea-444e-b273-cfb287c544f0
+begin
+	aa = -1e9
+	typeof(aa)
 end
 
 # ╔═╡ 5f49f6ef-ada3-452f-b326-4609ba0afa43
@@ -54,21 +60,20 @@ begin
 		k_s = permutedims(reshape(m.W_K(K), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
 		v_s = permutedims(reshape(m.W_V(V), d_v, n_heads, :, batch_size), (1, 3, 2, 4))
 
-		@show size(attn_mask)
-		attn_mask = reshape(attn_mask, size(attn_mask, 1), 1, size(attn_mask, 2),
+		# @show size(attn_mask)
+		attn_mask = reshape(attn_mask, size(attn_mask, 1), size(attn_mask, 2), 1,
 						   size(attn_mask, 3))
-		attn_mask = repeat(attn_mask, 1, n_heads, 1, 1)
+		# @show size(attn_mask)
+		attn_mask = repeat(attn_mask, 1, 1, n_heads, 1)
+		# @show size(attn_mask)
 		context, weights = ScaledDotProductAttention()(q_s, k_s, v_s, attn_mask)
-		context = reshape(permutedims(context, (1, 3, 2, 4)), n_heads * dv, :, batch_size)
+		context = reshape(permutedims(context, (1, 3, 2, 4)), n_heads * d_v, :, batch_size)
 		output = m.linear(context)
 		output = m.layer_norm(output + residual)
 		return output, weights
 	end
 	Flux.@layer MyMultiHeadAttention
 end
-
-# ╔═╡ 84deb7bc-9d1b-46e7-a7f6-de29dda52f04
-tt0 = MyMultiHeadAttention()
 
 # ╔═╡ 11ab5747-76ff-47ff-9ac2-627dea13a520
  begin
@@ -88,14 +93,11 @@ tt0 = MyMultiHeadAttention()
 	 Flux.@layer PoswiseFeedForwardNet
  end
 
-# ╔═╡ 569c7365-b126-4fea-8304-4b2f809ca233
-tt1 = PoswiseFeedForwardNet()
-
 # ╔═╡ 92fc87b8-65b4-460c-a58c-a8c21debec55
 begin
 	function get_sin_enc_table(n_position, embedding_dim)
 		# @show n_position, embedding_dim
-		sinusoid_table = zeros(n_position, embedding_dim)
+		sinusoid_table = zeros(Float32, n_position, embedding_dim)
 		for pos_i in range(1, n_position)
 			for hid_j in range(1, embedding_dim)
 				angle = pos_i / (10000^(2 * (hid_j ÷ 2) / embedding_dim))
@@ -113,10 +115,10 @@ begin
 	function get_attn_pad_mask(seq_q, seq_k)
 		len_q, batch_size = size(seq_q)
 		len_k, batch_size = size(seq_k)
-		pad_attn_mask = (seq_k .= 0)
+		pad_attn_mask = (seq_k .== 0)
 		# @show pad_attn_mask
 		pad_attn_mask = reshape(pad_attn_mask, size(pad_attn_mask, 1), 1, size(pad_attn_mask, 2))
-		@show size(pad_attn_mask)
+		# @show size(pad_attn_mask)
 		# expand
 		pad_attn_mask = repeat(pad_attn_mask, outer=(1, len_q, 1))
 		return pad_attn_mask
@@ -139,14 +141,6 @@ begin
 	Flux.@layer EncoderLayer
 end
 
-# ╔═╡ 3a0acef7-d9bd-4530-bee5-b2c46de80b36
-tt2 = EncoderLayer()
-
-# ╔═╡ 03ef8170-5df5-4aca-8a3b-179c3c1b7e28
-for i in 1:5
-	print(i)
-end
-
 # ╔═╡ 7580134a-fd41-4fdd-86e4-6c57d66f2e08
 begin
 	n_layers = 6
@@ -154,44 +148,45 @@ begin
 		src_emb::Embedding
 		pos_emb::Embedding
 		layers
-		function Encoder(corpus)
-			src_emb = Embedding(length(corpus.src_vocab) => d_embedding)
-			pos_emb = Embedding(corpus.src_len + 1 => d_embedding)
-			# @show size(pos_emb.weight)
-			pos_emb.weight .= get_sin_enc_table(corpus.src_len + 1, d_embedding)
-			layers = [EncoderLayer() for _ in range(1, n_layers)]
-			new(src_emb, pos_emb, layers)
-		end
 	end
-
+	function Encoder(corpus)
+		src_emb = Embedding(length(corpus.src_vocab) => d_embedding)
+		pos_emb = Embedding(corpus.src_len => d_embedding)
+		# @show size(pos_emb.weight)
+		pos_emb.weight .= get_sin_enc_table(corpus.src_len, d_embedding)
+		layers = [EncoderLayer() for _ in range(1, n_layers)]
+		Encoder(src_emb, pos_emb, layers)
+	end
 	Flux.@layer Encoder trainable=(src_emb, layers)
 	# Flux.trainable(m::Encoder) = (m.src_emb, layers)
 	function (m::Encoder)(enc_inputs)
 		pos_indices = reshape(1:size(enc_inputs)[1], :, 1)
-		@show size(enc_inputs)
-		@show size(pos_indices)
-		@show size(m.src_emb.weight)
-		@show size(m.pos_emb.weight)
-		@show size(m.src_emb(enc_inputs))
-		@show size(m.pos_emb(pos_indices))
+		# @show size(enc_inputs)
+		# @show size(pos_indices)
+		# @show size(m.src_emb.weight)
+		# @show size(m.pos_emb.weight)
+		# @show size(m.src_emb(enc_inputs))
+		# @show size(m.pos_emb(pos_indices))
 		enc_outputs = m.src_emb(enc_inputs) .+ m.pos_emb(pos_indices)
-		@show size(enc_outputs)
+		# @show size(enc_outputs)
 		enc_self_attn_mask = get_attn_pad_mask(enc_inputs, enc_inputs)
 		enc_self_attn_weights = []
 		for layer in m.layers
 			enc_outputs, enc_self_attn_weight = layer(enc_outputs, enc_self_attn_mask)
-			push!(enc_self_attn_weights, enc_self_attn_weight)
+			enc_self_attn_weights = vcat(enc_self_attn_weights, [enc_self_attn_weight])
 		end
-		return enc_outputs, enc_self_attn_weight
+		return enc_outputs, enc_self_attn_weights
 	end
 end
 
 # ╔═╡ 59cfc39d-7370-47c6-ad2a-48efbd1841f3
 begin
 	function get_attn_subsequent_mask(seq)
-		attn_shape = size(seq)
-		subsequent_mask = triu(ones(Float32, attn_shape), 1)
-		subsequent_mask = UInt8.(subsequent_mask)
+		attn_shape = (size(seq, 1), size(seq, 1), size(seq, 2))
+		# @show attn_shape
+		triu_matrix = triu(ones(UInt8, attn_shape[1], attn_shape[2]), 1)
+		# subsequent_mask = repeat(reshape(triu_matrix, attn_shape[1], attn_shape[2], 1), outer=[1, 1, attn_shape[3]])
+		subsequent_mask = cat([triu_matrix for _ in 1:attn_shape[3]]..., dims=3)
 		return subsequent_mask
 	end
 end
@@ -201,7 +196,7 @@ begin
 	struct DecoderLayer
 		dec_self_attn::MyMultiHeadAttention
 		dec_enc_attn::MyMultiHeadAttention
-		ps_ffn::PoswiseFeedForwardNet
+		pos_ffn::PoswiseFeedForwardNet
 	end
 	DecoderLayer() = DecoderLayer(MyMultiHeadAttention(), MyMultiHeadAttention(), PoswiseFeedForwardNet())
 	function (m::DecoderLayer)(dec_inputs, enc_outputs, dec_self_attn_mask, dec_enc_attn_mask)
@@ -213,8 +208,10 @@ begin
 	Flux.@layer DecoderLayer
 end
 
-# ╔═╡ 40e6021d-7387-4e40-9240-59f21269f72a
-tt3 = DecoderLayer()
+# ╔═╡ 4af3de69-da68-4027-bcd4-5a26358b2c61
+for i in range(1, 10)
+	print(i)
+end
 
 # ╔═╡ 7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
 begin
@@ -222,30 +219,34 @@ begin
 		tgt_emb::Embedding
 		pos_emb::Embedding
 		layers
-		function Decoder(corpus)
-			tgt_emb = Embedding(length(corpus.tgt_vocab) => d_embedding)
-			pos_emb = Embedding(corpus.tgt_len + 1 => d_embedding)
-			pos_emb.weight .= get_sin_enc_table(corpus.tgt_len + 1, d_embedding)
-			layers = [DecoderLayer() for _ in range(1, n_layers)]
-			new(tgt_emb, pos_emb, layers)
-		end
 	end
+	function Decoder(corpus)
+		tgt_emb = Embedding(length(corpus.tgt_vocab) => d_embedding)
+		pos_emb = Embedding(corpus.tgt_len => d_embedding)
+		pos_emb.weight .= get_sin_enc_table(corpus.tgt_len, d_embedding)
+		layers = [DecoderLayer() for _ in range(1, n_layers)]
+		Decoder(tgt_emb, pos_emb, layers)
+	end
+	Flux.@layer Decoder trainable=(tgt_emb, layers)
 	function (m::Decoder)(dec_inputs, enc_inputs, enc_outputs)
-		pos_indices = 1:(size(dec_inputs) + 1)
-		dec_outputs = m.tgt_emb(dec_inputs) + m.pos_emb(pos_indices)
-		dec_self_attn_pad_mask = get_attn_pad_mask(dec_inputs, dec_inputs)
-		dec_self_attn_subsequent_mask = get_attn_subsequent_mask(dec_inputs)
-		dec_self_attn_mask = (dec_self_attn_pad_mask + dec_self_attn_subsequent_mask) > 0
+		pos_indices = reshape(1:size(dec_inputs)[1], :, 1)
+		# @show size(pos_indices), size(dec_inputs)
+		dec_outputs = m.tgt_emb(dec_inputs) .+ m.pos_emb(pos_indices)
+		dec_self_attn_pad_mask = get_attn_pad_mask(dec_inputs, dec_inputs) |> gpu
+		dec_self_attn_subsequent_mask = get_attn_subsequent_mask(dec_inputs) |> gpu
+		# @show size(dec_self_attn_pad_mask)
+		# @show size(dec_self_attn_subsequent_mask)
+		dec_self_attn_mask = (dec_self_attn_pad_mask .+ dec_self_attn_subsequent_mask) .> 0
 		dec_enc_attn_mask = get_attn_pad_mask(dec_inputs, enc_inputs)
-		dec_self_attns, dec_enc_attns = []
-		for layer in layers
+		dec_self_attns = []
+		dec_enc_attns = []
+		for layer in m.layers
 			dec_outputs, dec_self_attn, dec_enc_attn = layer(dec_outputs, enc_outputs, dec_self_attn_mask, dec_enc_attn_mask)
-			push(dec_self_attns, dec_self_attn)
-			push(dec_enc_attns, dec_enc_attn)
+			dec_self_attns = vcat(dec_self_attns, [dec_self_attn])
+			dec_enc_attns = [dec_enc_attns..., dec_enc_attn]
 		end
 		return dec_outputs, dec_self_attns, dec_enc_attns
 	end
-	Flux.@layer Decoder trainable=(tgt_emb, layers)
 end
 
 # ╔═╡ 7fd046f3-7752-4038-97ce-3c7b7d267e42
@@ -254,15 +255,16 @@ begin
 		encoder::Encoder
 		decoder::Decoder
 		projection::Dense
-		function Transformer(corpus)
-			encoder = Encoder(corpus)
-			decoder = Decoder(corpus)
-			projection = Dense(d_embedding => length(corpus.tgt_vocab), bias=false)
-			new(encoder, decoder, projection)
-		end
+	end
+	function Transformer(corpus)
+		encoder = Encoder(corpus)
+		decoder = Decoder(corpus)
+		projection = Dense(d_embedding => length(corpus.tgt_vocab), bias=false)
+		Transformer(encoder, decoder, projection)
 	end
 	function (m::Transformer)(enc_inputs, dec_inputs)
-		enc_outputs, enc_self_attn = m.encoder(enc_inputs)
+		# @show size(enc_inputs), size(dec_inputs)
+		enc_outputs, enc_self_attns = m.encoder(enc_inputs)
 		dec_outputs, dec_self_attns, dec_enc_attns = m.decoder(dec_inputs, enc_inputs, enc_outputs)
 		dec_logits = m.projection(dec_outputs)
 		return dec_logits, enc_self_attns, dec_self_attns, dec_enc_attns
@@ -327,16 +329,15 @@ begin
 			append!(src_seq, repeat([corpus.src_vocab["<pad>"]], corpus.src_len - length(src_seq)))
 			append!(tgt_seq, repeat([corpus.tgt_vocab["<pad>"]], corpus.tgt_len - length(tgt_seq)))
 			push!(input_batch, src_seq)
-			tmp = [corpus.tgt_vocab["<sos>"], (test_batch ? repeat([corpus.tgt_vocab["<pad>"]], corpus.tgt_len - 2) : tgt_seq[1:end])...]
-			push!(output_batch, tmp)
+			push!(output_batch, ifelse(test_batch, [corpus.tgt_vocab["<sos>"], (repeat([corpus.tgt_vocab["<pad>"]], corpus.tgt_len - 2))...],tgt_seq))
 			push!(target_batch, tgt_seq[1:end])
-			# @show src_seq, tmp, tgt_seq[1:end]
+			# @show src_seq, tgt_seq[1:end]
 			# break
 		end
 		input_batch = stack(input_batch)
 		output_batch = stack(output_batch)
 		target_batch = stack(target_batch)
-		@show typeof(input_batch)
+		# @show typeof(input_batch)
 		return input_batch, output_batch, target_batch
 	end
 end
@@ -351,7 +352,10 @@ corpus = TranslationCorpus(sentences)
 enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
 
 # ╔═╡ 9f7326b9-544e-420e-a91b-30b0ec5e9c08
-model = Transformer(corpus)
+begin
+	model = Transformer(corpus)
+	model = model |> gpu
+end
 
 # ╔═╡ 369d430a-ba64-4c71-99c1-72c889431d2a
 # Flux.trainables(model)
@@ -367,12 +371,19 @@ end
 
 # ╔═╡ 16eded42-577f-4c8c-a32f-c041c0a64a6e
 begin
-	epoches = 5
+	epoches = 20
+	opt_state = Flux.setup(Adam(0.0001), model)
 	for epoch in range(1, epoches)
-		enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
+		enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size) |> gpu
+		target_batch = Flux.onehotbatch(target_batch, 1:length(corpus.tgt_vocab)) |> gpu
 		loss, grads = Flux.withgradient(model) do m
+			# @show size(enc_inputs), size(dec_inputs)
 			outputs, _, _, _ = m(enc_inputs, dec_inputs)
+			# @show size(outputs), size(target_batch), length(corpus.tgt_vocab)
+			Flux.logitcrossentropy(outputs, target_batch)
 		end
+		Flux.update!(opt_state, model, grads[1])
+		println("$epoch, loss: $loss")
 	end
 end
 
@@ -2323,20 +2334,17 @@ version = "1.4.1+2"
 # ╔═╡ Cell order:
 # ╠═6eafe210-1538-11f0-0813-9d0ee2d302d5
 # ╠═d1da05ff-cd91-4790-800e-f58441044d8d
+# ╠═e086efcf-73ea-444e-b273-cfb287c544f0
 # ╠═5f49f6ef-ada3-452f-b326-4609ba0afa43
 # ╠═a85968a6-98b5-42e2-8294-f0cf02ed6d27
-# ╠═84deb7bc-9d1b-46e7-a7f6-de29dda52f04
 # ╠═11ab5747-76ff-47ff-9ac2-627dea13a520
-# ╠═569c7365-b126-4fea-8304-4b2f809ca233
 # ╠═92fc87b8-65b4-460c-a58c-a8c21debec55
 # ╠═9efbd668-f82b-44b0-9fc8-5f8f74bc277e
 # ╠═ab7c5007-87df-4f4f-b5e3-7929284bef5c
-# ╠═3a0acef7-d9bd-4530-bee5-b2c46de80b36
-# ╠═03ef8170-5df5-4aca-8a3b-179c3c1b7e28
 # ╠═7580134a-fd41-4fdd-86e4-6c57d66f2e08
 # ╠═59cfc39d-7370-47c6-ad2a-48efbd1841f3
 # ╠═d38aa918-2bc8-46c5-a452-d8a2c76d8c80
-# ╠═40e6021d-7387-4e40-9240-59f21269f72a
+# ╠═4af3de69-da68-4027-bcd4-5a26358b2c61
 # ╠═7153d159-4f9b-47f5-b4f3-fcbfc4711ef6
 # ╠═7fd046f3-7752-4038-97ce-3c7b7d267e42
 # ╠═8b3177ef-f5b3-47ab-98cf-995998e938fc
