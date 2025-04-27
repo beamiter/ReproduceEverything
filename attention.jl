@@ -11,8 +11,6 @@ begin
 end
 
 # ╔═╡ f0afb969-89b3-4b21-95dd-13d5614e92c5
-# ╠═╡ disabled = true
-#=╠═╡
 begin
 	x1 = randn(4, 3, 2) # decoder
 	x2 = randn(4, 5, 2) # encoder
@@ -21,7 +19,6 @@ begin
 	attn_weights = softmax(raw_weights)
 	attn_output = batched_mul(x2, attn_weights)
 end
-  ╠═╡ =#
 
 # ╔═╡ d1447dfc-956f-4539-a589-2234d3f43613
 #=╠═╡

@@ -15,15 +15,18 @@ end
 begin
 	d_k = 64
 	d_v = 64
-	@show d_k^0.5, -1e9
+	@show d_k^0.5, -1e9, typeof(Float32(d_k^0.5))
 	struct ScaledDotProductAttention
 	end
 	function (m::ScaledDotProductAttention)(Q, K, V, attn_mask)
-		scores = batched_mul(permutedims(K, (2, 1, 3, 4)), Q) / (d_k^0.5)
+		scale = Float32(d_k^0.5)
+		scores = batched_mul(permutedims(K, (2, 1, 3, 4)), Q) / scale
+		# @show typeof(scores), typeof(K), typeof(Q), typeof(d_k^0.5)
 		# @show size(Q), size(attn_mask), size(scores)
-		scores = ifelse.(attn_mask .== 1, -1e9, scores)
+		scores = ifelse.(attn_mask .== 1, Float32(-1e9), scores)
 		weights = softmax(scores)
 		context = batched_mul(V, weights)
+		# @show typeof(weights), typeof(context)
 		return context, weights
 	end
 end
@@ -54,6 +57,7 @@ begin
 											  Dense(n_heads * d_v => d_embedding),
 											  LayerNorm(d_embedding))
 	function (m::MyMultiHeadAttention)(Q, K, V, attn_mask)
+		# @show typeof(Q), typeof(K), typeof(V)
 		residual = Q
 		batch_size = size(Q)[end]
 		q_s = permutedims(reshape(m.W_Q(Q), d_k, n_heads, :, batch_size), (1, 3, 2, 4))
@@ -84,6 +88,7 @@ end
 	 end
 	 PoswiseFeedForwardNet(d_ff=2048) = PoswiseFeedForwardNet(Conv((1,), d_embedding => d_ff), Conv((1,), d_ff => d_embedding), LayerNorm(d_embedding))
 	 function (m::PoswiseFeedForwardNet)(inputs)
+		 # @show typeof(inputs)
 		 residual = inputs
 		 output = relu(m.conv1(permutedims(inputs, (2, 1, 3))))
 		 output = permutedims(m.conv2(output), (2, 1, 3))
@@ -133,6 +138,7 @@ begin
 	end
 	EncoderLayer() = EncoderLayer(MyMultiHeadAttention(), PoswiseFeedForwardNet())
 	function (m::EncoderLayer)(enc_inputs, enc_self_attn_mask)
+		# @show typeof(enc_inputs), typeof(enc_self_attn_mask)
 		enc_outputs, attn_weights = m.enc_self_attn(enc_inputs, enc_inputs,
 												   enc_inputs, enc_self_attn_mask)
 		enc_outputs = m.pos_ffn(enc_outputs)
@@ -160,6 +166,7 @@ begin
 	Flux.@layer Encoder trainable=(src_emb, layers)
 	# Flux.trainable(m::Encoder) = (m.src_emb, layers)
 	function (m::Encoder)(enc_inputs)
+		# @show typeof(enc_inputs)
 		pos_indices = reshape(1:size(enc_inputs)[1], :, 1)
 		# @show size(enc_inputs)
 		# @show size(pos_indices)
@@ -263,7 +270,7 @@ begin
 		Transformer(encoder, decoder, projection)
 	end
 	function (m::Transformer)(enc_inputs, dec_inputs)
-		# @show size(enc_inputs), size(dec_inputs)
+		# @show typeof(enc_inputs), typeof(dec_inputs)
 		enc_outputs, enc_self_attns = m.encoder(enc_inputs)
 		dec_outputs, dec_self_attns, dec_enc_attns = m.decoder(dec_inputs, enc_inputs, enc_outputs)
 		dec_logits = m.projection(dec_outputs)
@@ -355,6 +362,7 @@ enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
 begin
 	model = Transformer(corpus)
 	model = model |> gpu
+	NaN
 end
 
 # ╔═╡ 369d430a-ba64-4c71-99c1-72c889431d2a
@@ -371,7 +379,7 @@ end
 
 # ╔═╡ 16eded42-577f-4c8c-a32f-c041c0a64a6e
 begin
-	epoches = 20
+	epoches = 1
 	opt_state = Flux.setup(Adam(0.0001), model)
 	for epoch in range(1, epoches)
 		enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size) |> gpu
@@ -385,6 +393,21 @@ begin
 		Flux.update!(opt_state, model, grads[1])
 		println("$epoch, loss: $loss")
 	end
+end
+
+# ╔═╡ 704e46ff-9870-479f-b347-3d87c4ac6e7a
+begin
+	enc_inputs0, dec_inputs0, target_batch0 = make_batch(corpus, 1, true) |> gpu
+	predict, enc_self_attns, dec_self_attns, dec_enc_attns = model(enc_inputs0, dec_inputs0)
+	predict = reshape(predict, length(corpus.tgt_vocab), :)
+	predict = predict |> cpu
+	predict = argmax(predict, dims=1)
+	predict = dropdims(predict, dims=1)
+	translated_sentence = [corpus.tgt_inx2word[idx] for idx in getindex.(predict, 1)]
+	enc_inputs0 = enc_inputs0 |> cpu
+	enc_inputs0 = dropdims(enc_inputs0, dims=2)
+	input_sentence = join([corpus.src_idx2word[idx] for idx in enc_inputs0], " ")
+	input_sentence, "->", translated_sentence
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2357,5 +2380,6 @@ version = "1.4.1+2"
 # ╠═369d430a-ba64-4c71-99c1-72c889431d2a
 # ╠═abe14681-0864-43cd-b103-94aa13a15418
 # ╠═16eded42-577f-4c8c-a32f-c041c0a64a6e
+# ╠═704e46ff-9870-479f-b347-3d87c4ac6e7a
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
