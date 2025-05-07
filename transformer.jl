@@ -216,7 +216,7 @@ begin
 end
 
 # ╔═╡ 4af3de69-da68-4027-bcd4-5a26358b2c61
-for i in range(1, 10)
+for i in 1:10
 	print(i)
 end
 
@@ -237,7 +237,9 @@ begin
 	Flux.@layer Decoder trainable=(tgt_emb, layers)
 	function (m::Decoder)(dec_inputs, enc_inputs, enc_outputs)
 		pos_indices = reshape(1:size(dec_inputs)[1], :, 1)
-		# @show size(pos_indices), size(dec_inputs)
+		# @show size(pos_indices), dec_inputs
+		# @show m.tgt_emb(dec_inputs)
+		# @show m.pos_emb(pos_indices)
 		dec_outputs = m.tgt_emb(dec_inputs) .+ m.pos_emb(pos_indices)
 		dec_self_attn_pad_mask = get_attn_pad_mask(dec_inputs, dec_inputs) |> gpu
 		dec_self_attn_subsequent_mask = get_attn_subsequent_mask(dec_inputs) |> gpu
@@ -304,7 +306,7 @@ begin
 		src_vocab
 		tgt_vocab
 		src_idx2word
-		tgt_inx2word
+		tgt_idx2word
 		function TranslationCorpus(sentenses)
 			sentences = sentenses
 			src_len = maximum(length(split(sentence[1])) for sentence in sentences) + 1
@@ -349,20 +351,19 @@ begin
 	end
 end
 
+# ╔═╡ 05968910-a216-4b7f-b1a3-cc01e9ceaf0c
+# enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
+
 # ╔═╡ 7711dc25-f968-4c89-99b7-6aea01e4904a
 # keys(create_vocabularies(sentences)[1])
 
 # ╔═╡ 7d424e2c-163f-4080-9ccc-04acb9d85567
 corpus = TranslationCorpus(sentences)
 
-# ╔═╡ 05968910-a216-4b7f-b1a3-cc01e9ceaf0c
-enc_inputs, dec_inputs, target_batch = make_batch(corpus, batch_size)
-
 # ╔═╡ 9f7326b9-544e-420e-a91b-30b0ec5e9c08
 begin
 	model = Transformer(corpus)
 	model = model |> gpu
-	NaN
 end
 
 # ╔═╡ 369d430a-ba64-4c71-99c1-72c889431d2a
@@ -395,19 +396,56 @@ begin
 	end
 end
 
+# ╔═╡ acf9f2d8-dacc-46cb-92ec-8eb66aad31c9
+begin 
+	function greedy_decoder(model, enc_input, start_symbol)
+		enc_outputs, enc_self_attns = model.encoder(enc_input)
+		dec_input = ones(Int64, 5, 1)
+		next_symbol = start_symbol
+		for i in 1:5
+			dec_input[i, 1] = next_symbol
+			# @show size(dec_input), size(enc_input), size(enc_outputs)
+			dec_output, _, _ = model.decoder(dec_input, enc_input, enc_outputs)
+			projected = model.projection(dec_output)
+			# @show size(projected)
+			prob = dropdims(projected, dims=3)
+			prob = Array(prob)
+			_, max_indices = findmax(prob, dims=1)
+			next_word = max_indices[i].I[1]
+			# @show max_indices, next_word
+			next_symbol = next_word
+		end
+		dec_outputs = dec_input
+		return dec_outputs
+	end
+end
+
 # ╔═╡ 704e46ff-9870-479f-b347-3d87c4ac6e7a
+# ╠═╡ disabled = true
+#=╠═╡
 begin
-	enc_inputs0, dec_inputs0, target_batch0 = make_batch(corpus, 1, true) |> gpu
-	predict, enc_self_attns, dec_self_attns, dec_enc_attns = model(enc_inputs0, dec_inputs0)
+	enc_inputs, dec_inputs, target_batch = make_batch(corpus, 1, true) |> gpu
+	predict, enc_self_attns, dec_self_attns, dec_enc_attns = model(enc_inputs, dec_inputs)
 	predict = reshape(predict, length(corpus.tgt_vocab), :)
 	predict = predict |> cpu
 	predict = argmax(predict, dims=1)
 	predict = dropdims(predict, dims=1)
-	translated_sentence = [corpus.tgt_inx2word[idx] for idx in getindex.(predict, 1)]
-	enc_inputs0 = enc_inputs0 |> cpu
-	enc_inputs0 = dropdims(enc_inputs0, dims=2)
-	input_sentence = join([corpus.src_idx2word[idx] for idx in enc_inputs0], " ")
+	translated_sentence = [corpus.tgt_idx2word[idx] for idx in getindex.(predict, 1)]
+	enc_inputs = enc_inputs |> cpu
+	enc_inputs = dropdims(enc_inputs, dims=2)
+	input_sentence = join([corpus.src_idx2word[idx] for idx in enc_inputs], " ")
 	input_sentence, "->", translated_sentence
+end
+  ╠═╡ =#
+
+# ╔═╡ 5b8bc2a4-c4ea-4729-8d08-46ec177e0dfd
+begin
+	enc_inputs, dec_inputs, target_batch = make_batch(corpus, 1, true) |> gpu
+	greedy_dec_inputs = greedy_decoder(model, enc_inputs, corpus.tgt_vocab["<sos>"])
+	greedy_dec_output_words = [corpus.tgt_idx2word[n] for n in dropdims(greedy_dec_inputs, dims=2)]
+	enc_inputs = enc_inputs |> cpu
+	enc_inputs_words = [corpus.src_idx2word[c] for c in enc_inputs]
+	@show enc_inputs_words, "->", greedy_dec_output_words
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2380,6 +2418,8 @@ version = "1.4.1+2"
 # ╠═369d430a-ba64-4c71-99c1-72c889431d2a
 # ╠═abe14681-0864-43cd-b103-94aa13a15418
 # ╠═16eded42-577f-4c8c-a32f-c041c0a64a6e
+# ╠═acf9f2d8-dacc-46cb-92ec-8eb66aad31c9
+# ╠═5b8bc2a4-c4ea-4729-8d08-46ec177e0dfd
 # ╠═704e46ff-9870-479f-b347-3d87c4ac6e7a
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
