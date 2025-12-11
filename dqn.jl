@@ -13,6 +13,27 @@ begin
 	import Optimisers
 end
 
+# ╔═╡ a938e66e-b204-4e77-ac53-a81602f8a1cb
+md"""
+DQN 是强化学习发展史上的里程碑，它由 DeepMind 在 2013/2015 年提出，成功将深度学习（用于感知）与Q-Learning（用于决策）结合在一起。
+
+以下是结合您的代码对 DQN 核心理论的详细解析：
+
+1. 为什么要从 Q-Learning 进化到 DQN？
+在之前的表格型 Q-Learning 中，我们用一个大表格（Q-Table）来存储 Q(s,a)。
+
+局限性：如果状态空间 
+S 巨大（例如围棋、像素级游戏画面），表格根本存不下，也查不过来。
+
+解决方案：函数近似 (Function Approximation)。
+我们不再查表，而是训练一个神经网络（代码中的 Chain）来估算 Q 值。
+Q(s,a;θ)≈Q 
+∗(s,a)
+
+其中 
+θ 代表神经网络的权重参数。
+"""
+
 # ╔═╡ 7b9771f1-f691-4a21-94c1-8ea99b6362f7
 begin
 	# 定义动作空间：上、下、左、右
@@ -80,6 +101,42 @@ end
 
 # ╔═╡ cef0bab2-0270-4ffc-8bcf-50000cd0fc02
 Float32.(Flux.onehotbatch([2], 1:16))
+
+# ╔═╡ 76b6f537-2701-4b91-b1bd-b1437dc2b202
+md"""
+DQN 的两大核心创新
+直接用神经网络拟合 Q 值通常是不稳定的。DQN 引入了两个关键机制来解决这个问题，这两个机制在您的代码中都有体现。
+
+2.1 经验回放 (Experience Replay)
+问题：强化学习的数据是序列化的（
+s 
+t
+​
+ →s 
+t+1
+​
+ ），样本之间高度相关。而神经网络的训练（梯度下降）通常假设数据是 独立同分布 (i.i.d.) 的。相关性过强会导致网络训练发散。
+
+机制：建立一个记忆池（Buffer）。Agent 玩游戏时先把数据 
+(s,a,r,s ′,done) 存进去。训练时，从池子中随机采样（Random Batch）一批数据进行训练。
+代码对应：
+replay_buffer::CircularBuffer{Any}：定义记忆池。
+rand(agent.replay_buffer, agent.batch_size)：随机采样打破相关性。
+
+2.2 目标网络 (Target Network)
+问题：我们在计算目标值（Target）时，公式是 
+y=r+γmaxQ(s′ ;θ)。如果我们用同一个网络 
+θ 既计算预测值又计算目标值，每次更新 
+θ，目标值 
+y 也会跟着变。这就好比“一边射击一边移动靶子”，导致训练震荡。
+机制：使用两个结构相同的网络：
+Q Network (主网络, 
+θ)：用于选择动作，并实时更新参数。
+Target Network (目标网络, θ −)：专门用于计算 TD Target。它的参数是固定的，每隔一段时间（例如 100 步）才从主网络复制一次。
+代码对应：
+target_network：独立的目标网络。
+sync_target_model!(agent)：将 q_network 的参数复制给 target_network。
+"""
 
 # ╔═╡ 328093f0-94e1-4602-9d66-e97f4e36622f
 begin
@@ -158,6 +215,149 @@ begin
 	end
 end
 
+# ╔═╡ 58bfde69-c5fc-44f3-99a6-60c2943cbe1d
+md"""
+3. 数学原理与损失函数
+DQN 的训练本质上是一个回归 (Regression) 问题。我们要最小化预测 Q 值与目标 Q 值之间的差距。
+3.1 目标值 (TD Target) 计算
+对于采样出的每一条数据 
+i，目标值的计算利用了 Target Network：
+
+y 
+i
+​
+ ={ 
+ri if done
+​
+
+r i​+γmax a ′​Q(s i′​,a ′;θ −)
+​
+if not done
+​
+ 
+公式变量说明：
+
+y 
+i
+​
+ ：第 
+i 个样本的目标 Q 值。
+
+r 
+i
+​
+ ：即时奖励。
+
+
+γ：折扣因子（代码中 0.99f0）。
+
+s 
+i
+′
+​
+ ：下一个状态。
+
+θ 
+−
+ ：目标网络的参数（注意这里用的是冻结的参数）。
+
+max a′
+​
+ ：选择目标网络认为在 s
+s 
+i
+′
+​
+  状态下最好的动作的值。
+3.2 损失函数 (Loss Function)
+我们使用均方误差（MSE）来衡量差距。在您的代码 Flux.mse 中计算的就是这个部分：
+
+L
+(
+θ
+)
+=
+1
+N
+∑
+i
+=
+1
+N
+(
+y
+i
+−
+Q
+(
+s
+i
+,
+a
+i
+;
+θ
+)
+)
+2
+L(θ)= 
+N
+1
+​
+ ∑ 
+i=1
+N
+​
+ (y 
+i
+​
+ −Q(s 
+i
+​
+ ,a 
+i
+​
+ ;θ)) 
+2
+ 
+
+公式变量说明：
+
+N
+N：Batch Size（代码中为 32）。
+Q
+(
+s
+i
+,
+a
+i
+;
+θ
+)
+Q(s 
+i
+​
+ ,a 
+i
+​
+ ;θ)：主网络对当前状态 
+s
+i
+s 
+i
+​
+  和实际执行的动作 
+a
+i
+a 
+i
+​
+  预测的 Q 值。
+θ
+θ：主网络当前的参数（我们需要通过梯度下降更新它）。
+"""
+
 # ╔═╡ cd8c7c6e-2835-42a8-b4e5-a48fdad85365
 function train_step!(agent::DQNAgent)
     if length(agent.replay_buffer) < agent.batch_size
@@ -201,6 +401,27 @@ function train_step!(agent::DQNAgent)
         sync_target_model!(agent)
     end
 end
+
+# ╔═╡ aa0fb5de-ec92-40a0-b42a-d73fdd4a97da
+md"""
+代码片段	理论概念	作用解释
+
+state_to_vector	Feature Extraction	将状态从离散索引转化为神经网络可接受的向量输入。
+
+Dense(input_dim, 24, relu)	Function Approximation	使用非线性变换（ReLU）来拟合复杂的 Q 值函数。
+
+CircularBuffer	Experience Replay	存储历史经验，打破数据时间相关性。
+
+Flux.loadmodel!(target, q)	Target Fixation	这是一个“硬更新”操作，稳定移动的靶子。
+
+maximum(target_q_values)	Bellman Optimality	寻找下一步的最优价值，体现 Off-Policy 特性。
+
+rand() < agent.ϵ	Exploration (ε-greedy)	探索与利用的平衡，防止陷入局部最优。
+
+Flux.update!	Gradient Descent	利用计算出的梯度，反向传播更新主网络权重 
+θ
+θ。
+"""
 
 # ╔═╡ 61b6066b-996a-4658-91bf-89b9ffb89786
 function train_dqn!(agent, env, episodes)
@@ -1178,12 +1399,16 @@ version = "5.15.0+0"
 
 # ╔═╡ Cell order:
 # ╠═1968ebba-d69b-11f0-954d-bf1e169ec4bc
+# ╠═a938e66e-b204-4e77-ac53-a81602f8a1cb
 # ╠═7b9771f1-f691-4a21-94c1-8ea99b6362f7
 # ╠═6d4faac8-08da-4518-bbb5-c065ce4e1f44
 # ╠═cef0bab2-0270-4ffc-8bcf-50000cd0fc02
+# ╠═76b6f537-2701-4b91-b1bd-b1437dc2b202
 # ╠═328093f0-94e1-4602-9d66-e97f4e36622f
 # ╠═d449f7b5-ee35-4e54-a949-a0e18f2b83be
+# ╠═58bfde69-c5fc-44f3-99a6-60c2943cbe1d
 # ╠═cd8c7c6e-2835-42a8-b4e5-a48fdad85365
+# ╠═aa0fb5de-ec92-40a0-b42a-d73fdd4a97da
 # ╠═61b6066b-996a-4658-91bf-89b9ffb89786
 # ╠═5b6d64d2-34d2-4cee-8cb0-19b86617d216
 # ╟─00000000-0000-0000-0000-000000000001

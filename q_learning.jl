@@ -4,6 +4,17 @@
 using Markdown
 using InteractiveUtils
 
+# ╔═╡ e95f714c-a24c-462a-a809-8304b381482c
+md"""
+基础概念：时序差分学习 (Temporal Difference Learning)
+Q-Learning 和 SARSA 都属于 时序差分 (TD) 学习方法。
+
+核心思想：Agent 不需要等到回合（Episode）结束才更新价值，而是利用“下一步的估计值”来更新“当前的估计值”。这就是所谓的 Bootstrapping（自举）。
+
+通用更新公式：
+NewEstimate ← OldEstimate + StepSize × [Target − OldEstimate]
+"""
+
 # ╔═╡ f2960cf3-95a4-4d01-b392-d15f943732ff
 begin
 	# 定义动作空间：上、下、左、右
@@ -100,6 +111,34 @@ begin
 	    q_vals[action] += agent.α * (target - current_q)
 	end
 end
+
+# ╔═╡ e128fb56-fd73-4034-98bb-b6a45c261d1c
+md"""
+Q-Learning：异策略 (Off-Policy) 控制
+Q-Learning 是目前最著名的强化学习算法之一。它的核心特点是异策略（Off-Policy）。
+
+2.1 数学公式
+在代码 update! 函数中，核心更新逻辑对应以下公式：
+Q(S,A)←Q(S,A)+α[R+γmax⁡a′Q(S′,a′)−Q(S,A)]
+
+2.2 变量解释
+
+S,A：当前状态和当前动作。
+
+R：执行动作后获得的即时奖励（代码中的 reward）。
+
+S′：下一个状态（代码中的 next_state）。
+
+α：学习率（Learning Rate），决定了新信息覆盖旧信息的程度。
+
+γ：折扣因子（Discount Factor），决定了对未来奖励的重视程度。
+
+max a′ Q(S ′,a ′)：关键点。在计算目标值时，算法假设下一步会采取理论上最优的动作（即便实际上可能不会执行该动作）。
+
+2.3 理论特性
+Off-Policy：这意味着它学习的是最优策略（即总是选 Q 值最大的动作），而不管 Agent 当前实际在探索（Exploration）时采取了什么动作。
+行为表现：在您的网格世界中，Q-Learning 倾向于寻找最短路径。由于它假设自己永远会选最优解，它可能会贴着陷阱（Trap）边缘走，因为它认为自己“不会失误掉下去”。
+"""
 
 # ╔═╡ 77acdf55-083d-4ae8-8b24-53a8fae09d52
 begin
@@ -298,8 +337,10 @@ project_hash = "71853c6197a6a7f222db0f1978c7cb232b87c5ee"
 """
 
 # ╔═╡ Cell order:
+# ╠═e95f714c-a24c-462a-a809-8304b381482c
 # ╠═f2960cf3-95a4-4d01-b392-d15f943732ff
 # ╠═9392ac42-4217-44e1-a84d-19556fdc8db4
+# ╠═e128fb56-fd73-4034-98bb-b6a45c261d1c
 # ╠═77acdf55-083d-4ae8-8b24-53a8fae09d52
 # ╠═7b012165-4bdc-416f-9d92-0021cb25f584
 # ╠═a6d47bb3-65d5-4e4d-95e6-03c55343065e
