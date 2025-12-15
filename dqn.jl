@@ -13,27 +13,6 @@ begin
 	import Optimisers
 end
 
-# ╔═╡ a938e66e-b204-4e77-ac53-a81602f8a1cb
-md"""
-DQN 是强化学习发展史上的里程碑，它由 DeepMind 在 2013/2015 年提出，成功将深度学习（用于感知）与Q-Learning（用于决策）结合在一起。
-
-以下是结合您的代码对 DQN 核心理论的详细解析：
-
-1. 为什么要从 Q-Learning 进化到 DQN？
-在之前的表格型 Q-Learning 中，我们用一个大表格（Q-Table）来存储 Q(s,a)。
-
-局限性：如果状态空间 
-S 巨大（例如围棋、像素级游戏画面），表格根本存不下，也查不过来。
-
-解决方案：函数近似 (Function Approximation)。
-我们不再查表，而是训练一个神经网络（代码中的 Chain）来估算 Q 值。
-Q(s,a;θ)≈Q 
-∗(s,a)
-
-其中 
-θ 代表神经网络的权重参数。
-"""
-
 # ╔═╡ 7b9771f1-f691-4a21-94c1-8ea99b6362f7
 begin
 	# 定义动作空间：上、下、左、右
@@ -101,42 +80,6 @@ end
 
 # ╔═╡ cef0bab2-0270-4ffc-8bcf-50000cd0fc02
 Float32.(Flux.onehotbatch([2], 1:16))
-
-# ╔═╡ 76b6f537-2701-4b91-b1bd-b1437dc2b202
-md"""
-DQN 的两大核心创新
-直接用神经网络拟合 Q 值通常是不稳定的。DQN 引入了两个关键机制来解决这个问题，这两个机制在您的代码中都有体现。
-
-2.1 经验回放 (Experience Replay)
-问题：强化学习的数据是序列化的（
-s 
-t
-​
- →s 
-t+1
-​
- ），样本之间高度相关。而神经网络的训练（梯度下降）通常假设数据是 独立同分布 (i.i.d.) 的。相关性过强会导致网络训练发散。
-
-机制：建立一个记忆池（Buffer）。Agent 玩游戏时先把数据 
-(s,a,r,s ′,done) 存进去。训练时，从池子中随机采样（Random Batch）一批数据进行训练。
-代码对应：
-replay_buffer::CircularBuffer{Any}：定义记忆池。
-rand(agent.replay_buffer, agent.batch_size)：随机采样打破相关性。
-
-2.2 目标网络 (Target Network)
-问题：我们在计算目标值（Target）时，公式是 
-y=r+γmaxQ(s′ ;θ)。如果我们用同一个网络 
-θ 既计算预测值又计算目标值，每次更新 
-θ，目标值 
-y 也会跟着变。这就好比“一边射击一边移动靶子”，导致训练震荡。
-机制：使用两个结构相同的网络：
-Q Network (主网络, 
-θ)：用于选择动作，并实时更新参数。
-Target Network (目标网络, θ −)：专门用于计算 TD Target。它的参数是固定的，每隔一段时间（例如 100 步）才从主网络复制一次。
-代码对应：
-target_network：独立的目标网络。
-sync_target_model!(agent)：将 q_network 的参数复制给 target_network。
-"""
 
 # ╔═╡ 328093f0-94e1-4602-9d66-e97f4e36622f
 begin
@@ -215,149 +158,6 @@ begin
 	end
 end
 
-# ╔═╡ 58bfde69-c5fc-44f3-99a6-60c2943cbe1d
-md"""
-3. 数学原理与损失函数
-DQN 的训练本质上是一个回归 (Regression) 问题。我们要最小化预测 Q 值与目标 Q 值之间的差距。
-3.1 目标值 (TD Target) 计算
-对于采样出的每一条数据 
-i，目标值的计算利用了 Target Network：
-
-y 
-i
-​
- ={ 
-ri if done
-​
-
-r i​+γmax a ′​Q(s i′​,a ′;θ −)
-​
-if not done
-​
- 
-公式变量说明：
-
-y 
-i
-​
- ：第 
-i 个样本的目标 Q 值。
-
-r 
-i
-​
- ：即时奖励。
-
-
-γ：折扣因子（代码中 0.99f0）。
-
-s 
-i
-′
-​
- ：下一个状态。
-
-θ 
-−
- ：目标网络的参数（注意这里用的是冻结的参数）。
-
-max a′
-​
- ：选择目标网络认为在 s
-s 
-i
-′
-​
-  状态下最好的动作的值。
-3.2 损失函数 (Loss Function)
-我们使用均方误差（MSE）来衡量差距。在您的代码 Flux.mse 中计算的就是这个部分：
-
-L
-(
-θ
-)
-=
-1
-N
-∑
-i
-=
-1
-N
-(
-y
-i
-−
-Q
-(
-s
-i
-,
-a
-i
-;
-θ
-)
-)
-2
-L(θ)= 
-N
-1
-​
- ∑ 
-i=1
-N
-​
- (y 
-i
-​
- −Q(s 
-i
-​
- ,a 
-i
-​
- ;θ)) 
-2
- 
-
-公式变量说明：
-
-N
-N：Batch Size（代码中为 32）。
-Q
-(
-s
-i
-,
-a
-i
-;
-θ
-)
-Q(s 
-i
-​
- ,a 
-i
-​
- ;θ)：主网络对当前状态 
-s
-i
-s 
-i
-​
-  和实际执行的动作 
-a
-i
-a 
-i
-​
-  预测的 Q 值。
-θ
-θ：主网络当前的参数（我们需要通过梯度下降更新它）。
-"""
-
 # ╔═╡ cd8c7c6e-2835-42a8-b4e5-a48fdad85365
 function train_step!(agent::DQNAgent)
     if length(agent.replay_buffer) < agent.batch_size
@@ -401,27 +201,6 @@ function train_step!(agent::DQNAgent)
         sync_target_model!(agent)
     end
 end
-
-# ╔═╡ aa0fb5de-ec92-40a0-b42a-d73fdd4a97da
-md"""
-代码片段	理论概念	作用解释
-
-state_to_vector	Feature Extraction	将状态从离散索引转化为神经网络可接受的向量输入。
-
-Dense(input_dim, 24, relu)	Function Approximation	使用非线性变换（ReLU）来拟合复杂的 Q 值函数。
-
-CircularBuffer	Experience Replay	存储历史经验，打破数据时间相关性。
-
-Flux.loadmodel!(target, q)	Target Fixation	这是一个“硬更新”操作，稳定移动的靶子。
-
-maximum(target_q_values)	Bellman Optimality	寻找下一步的最优价值，体现 Off-Policy 特性。
-
-rand() < agent.ϵ	Exploration (ε-greedy)	探索与利用的平衡，防止陷入局部最优。
-
-Flux.update!	Gradient Descent	利用计算出的梯度，反向传播更新主网络权重 
-θ
-θ。
-"""
 
 # ╔═╡ 61b6066b-996a-4658-91bf-89b9ffb89786
 function train_dqn!(agent, env, episodes)
@@ -522,9 +301,9 @@ Optimisers = "~0.4.6"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.12.2"
+julia_version = "1.10.10"
 manifest_format = "2.0"
-project_hash = "84c858dade27042db6e261236824f2722d620d2c"
+project_hash = "5bbf5469027af827ec4d3b01384aed19370bf282"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -585,7 +364,6 @@ version = "2.5.0"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
-version = "1.11.0"
 
 [[deps.Atomix]]
 deps = ["UnsafeAtomics"]
@@ -629,7 +407,6 @@ version = "0.4.6"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
-version = "1.11.0"
 
 [[deps.Baselet]]
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
@@ -671,7 +448,7 @@ weakdeps = ["Dates", "LinearAlgebra"]
 [[deps.CompilerSupportLibraries_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
-version = "1.3.0+1"
+version = "1.1.1+0"
 
 [[deps.CompositionsBase]]
 git-tree-sha1 = "802bb88cd69dfd1509f6670416bd4434015693ad"
@@ -722,7 +499,6 @@ version = "1.0.0"
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
-version = "1.11.0"
 
 [[deps.DefineSingletons]]
 git-tree-sha1 = "0fba8b706d0178b4dc7fd44a96a92382c9065c2c"
@@ -750,7 +526,6 @@ version = "1.15.1"
 [[deps.Distributed]]
 deps = ["Random", "Serialization", "Sockets"]
 uuid = "8ba89e20-285c-5b6f-9357-94700520ee1b"
-version = "1.11.0"
 
 [[deps.DocStringExtensions]]
 git-tree-sha1 = "7442a5dfe1ebb773c29cc2962a8980f47221d76c"
@@ -835,7 +610,6 @@ version = "0.5.2"
 [[deps.Future]]
 deps = ["Random"]
 uuid = "9fa8497b-333b-5362-9e8d-4d0656e87820"
-version = "1.11.0"
 
 [[deps.GPUArraysCore]]
 deps = ["Adapt"]
@@ -862,7 +636,6 @@ version = "0.3.1"
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
 uuid = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
-version = "1.11.0"
 
 [[deps.InverseFunctions]]
 git-tree-sha1 = "a779299d77cd080bf77b97535acecd73e1c5e5cb"
@@ -890,11 +663,6 @@ git-tree-sha1 = "0533e564aae234aff59ab625543145446d8b6ec2"
 uuid = "692b3bcd-3c85-4b1f-b108-f13ce0eb3210"
 version = "1.7.1"
 
-[[deps.JuliaSyntaxHighlighting]]
-deps = ["StyledStrings"]
-uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
-version = "1.12.0"
-
 [[deps.JuliaVariables]]
 deps = ["MLStyle", "NameResolution"]
 git-tree-sha1 = "49fb3cb53362ddadb4415e9b73926d6b40709e70"
@@ -915,12 +683,10 @@ weakdeps = ["EnzymeCore", "LinearAlgebra", "SparseArrays"]
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
-version = "1.11.0"
 
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-version = "1.12.0"
 
 [[deps.LogExpFunctions]]
 deps = ["DocStringExtensions", "IrrationalConstants", "LinearAlgebra"]
@@ -940,7 +706,6 @@ version = "0.3.29"
 
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
-version = "1.11.0"
 
 [[deps.MLCore]]
 deps = ["DataAPI", "SimpleTraits", "Tables"]
@@ -950,9 +715,9 @@ version = "1.0.0"
 
 [[deps.MLDataDevices]]
 deps = ["Adapt", "Functors", "Preferences", "Random", "SciMLPublic"]
-git-tree-sha1 = "6326ed6481423cf4a0865de3b0ad8f50f2bfd227"
+git-tree-sha1 = "d080e82120cc82114b4437780e03773d86d01c45"
 uuid = "7e8f7934-dd98-4c1a-8fe8-92b47a384d40"
-version = "1.15.1"
+version = "1.16.0"
 
     [deps.MLDataDevices.extensions]
     MLDataDevicesAMDGPUExt = "AMDGPU"
@@ -965,6 +730,7 @@ version = "1.15.1"
     MLDataDevicesMLUtilsExt = "MLUtils"
     MLDataDevicesMetalExt = ["GPUArrays", "Metal"]
     MLDataDevicesOneHotArraysExt = "OneHotArrays"
+    MLDataDevicesOpenCLExt = ["GPUArrays", "OpenCL"]
     MLDataDevicesReactantExt = "Reactant"
     MLDataDevicesRecursiveArrayToolsExt = "RecursiveArrayTools"
     MLDataDevicesReverseDiffExt = "ReverseDiff"
@@ -985,6 +751,7 @@ version = "1.15.1"
     MLUtils = "f1d291b0-491e-4a28-83b9-f70985020b54"
     Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
     OneHotArrays = "0b1bfda6-eb8a-41d2-88d8-f5af5cad476f"
+    OpenCL = "08131aa3-fb12-5dee-8b74-c09406e224a2"
     Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
     RecursiveArrayTools = "731186ca-8d62-57ce-b412-fbd966d074cd"
     ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
@@ -1011,9 +778,8 @@ uuid = "1914dd2f-81c6-5fcd-8719-6d5c9610ff09"
 version = "0.5.16"
 
 [[deps.Markdown]]
-deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
+deps = ["Base64"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
-version = "1.11.0"
 
 [[deps.MicroCollections]]
 deps = ["Accessors", "BangBang", "InitialValues"]
@@ -1029,13 +795,12 @@ version = "1.2.0"
 
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
-version = "1.11.0"
 
 [[deps.NNlib]]
 deps = ["Adapt", "Atomix", "ChainRulesCore", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Random", "ScopedValues", "Statistics"]
-git-tree-sha1 = "eb6eb10b675236cee09a81da369f94f16d77dc2f"
+git-tree-sha1 = "09701dc1df4281fa9212b269a69210dfa81ee52a"
 uuid = "872c559c-99b0-510c-b3b7-b6c96a88d5cd"
-version = "0.9.31"
+version = "0.9.32"
 
     [deps.NNlib.extensions]
     NNlibAMDGPUExt = "AMDGPU"
@@ -1044,6 +809,7 @@ version = "0.9.31"
     NNlibEnzymeCoreExt = "EnzymeCore"
     NNlibFFTWExt = "FFTW"
     NNlibForwardDiffExt = "ForwardDiff"
+    NNlibMetalExt = "Metal"
     NNlibSpecialFunctionsExt = "SpecialFunctions"
 
     [deps.NNlib.weakdeps]
@@ -1052,6 +818,7 @@ version = "0.9.31"
     EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
     FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
     ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+    Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
     SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
     cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
@@ -1076,12 +843,12 @@ version = "0.2.10"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.29+0"
+version = "0.3.23+4"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "05823500-19ac-5b8b-9628-191a04bc5112"
-version = "0.8.7+0"
+version = "0.8.5+0"
 
 [[deps.OpenSpecFun_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "JLLWrappers", "Libdl"]
@@ -1112,9 +879,9 @@ version = "1.8.1"
 
 [[deps.PrecompileTools]]
 deps = ["Preferences"]
-git-tree-sha1 = "07a921781cab75691315adc645096ed5e370cb77"
+git-tree-sha1 = "5aa36f7049a63a1528fe8f7c3f2113413ffd4e1f"
 uuid = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
-version = "1.3.3"
+version = "1.2.1"
 
 [[deps.Preferences]]
 deps = ["TOML"]
@@ -1130,7 +897,6 @@ version = "0.2.0"
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
-version = "1.11.0"
 
 [[deps.ProgressLogging]]
 deps = ["Logging", "SHA", "UUIDs"]
@@ -1146,7 +912,6 @@ version = "1.3.0"
 [[deps.Random]]
 deps = ["SHA"]
 uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
-version = "1.11.0"
 
 [[deps.RealDot]]
 deps = ["LinearAlgebra"]
@@ -1182,7 +947,6 @@ version = "1.5.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
-version = "1.11.0"
 
 [[deps.Setfield]]
 deps = ["ConstructionBase", "Future", "MacroTools", "StaticArraysCore"]
@@ -1203,7 +967,6 @@ version = "0.9.5"
 
 [[deps.Sockets]]
 uuid = "6462fe0b-24de-5631-8697-dd941f90decc"
-version = "1.11.0"
 
 [[deps.SortingAlgorithms]]
 deps = ["DataStructures"]
@@ -1214,7 +977,7 @@ version = "1.2.2"
 [[deps.SparseArrays]]
 deps = ["Libdl", "LinearAlgebra", "Random", "Serialization", "SuiteSparse_jll"]
 uuid = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-version = "1.12.0"
+version = "1.10.0"
 
 [[deps.SparseInverseSubset]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
@@ -1255,14 +1018,9 @@ uuid = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 version = "1.4.4"
 
 [[deps.Statistics]]
-deps = ["LinearAlgebra"]
-git-tree-sha1 = "ae3bb1eb3bba077cd276bc5cfc337cc65c3075c0"
+deps = ["LinearAlgebra", "SparseArrays"]
 uuid = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-version = "1.11.1"
-weakdeps = ["SparseArrays"]
-
-    [deps.Statistics.extensions]
-    SparseArraysExt = ["SparseArrays"]
+version = "1.10.0"
 
 [[deps.StatsAPI]]
 deps = ["LinearAlgebra"]
@@ -1272,9 +1030,9 @@ version = "1.8.0"
 
 [[deps.StatsBase]]
 deps = ["AliasTables", "DataAPI", "DataStructures", "LinearAlgebra", "LogExpFunctions", "Missings", "Printf", "Random", "SortingAlgorithms", "SparseArrays", "Statistics", "StatsAPI"]
-git-tree-sha1 = "064b532283c97daae49e544bb9cb413c26511f8c"
+git-tree-sha1 = "be5733d4a2b03341bdcab91cea6caa7e31ced14b"
 uuid = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
-version = "0.34.8"
+version = "0.34.9"
 
 [[deps.StructArrays]]
 deps = ["ConstructionBase", "DataAPI", "Tables"]
@@ -1290,10 +1048,6 @@ weakdeps = ["Adapt", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Sp
     StructArraysSparseArraysExt = "SparseArrays"
     StructArraysStaticArraysExt = "StaticArrays"
 
-[[deps.StyledStrings]]
-uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
-version = "1.11.0"
-
 [[deps.SuiteSparse]]
 deps = ["Libdl", "LinearAlgebra", "Serialization", "SparseArrays"]
 uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
@@ -1301,7 +1055,7 @@ uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
 [[deps.SuiteSparse_jll]]
 deps = ["Artifacts", "Libdl", "libblastrampoline_jll"]
 uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
-version = "7.8.3+2"
+version = "7.2.1+1"
 
 [[deps.TOML]]
 deps = ["Dates"]
@@ -1323,7 +1077,6 @@ version = "1.12.1"
 [[deps.Test]]
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
-version = "1.11.0"
 
 [[deps.Transducers]]
 deps = ["Accessors", "ArgCheck", "BangBang", "Baselet", "CompositionsBase", "ConstructionBase", "DefineSingletons", "Distributed", "InitialValues", "Logging", "Markdown", "MicroCollections", "SplittablesBase", "Tables"]
@@ -1350,11 +1103,9 @@ version = "0.4.85"
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
-version = "1.11.0"
 
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
-version = "1.11.0"
 
 [[deps.UnsafeAtomics]]
 git-tree-sha1 = "b13c4edda90890e5b04ba24e20a310fbe6f249ff"
@@ -1394,21 +1145,17 @@ version = "0.2.7"
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "8e850b90-86db-534c-a0d3-1478176c7d93"
-version = "5.15.0+0"
+version = "5.11.0+0"
 """
 
 # ╔═╡ Cell order:
 # ╠═1968ebba-d69b-11f0-954d-bf1e169ec4bc
-# ╠═a938e66e-b204-4e77-ac53-a81602f8a1cb
 # ╠═7b9771f1-f691-4a21-94c1-8ea99b6362f7
 # ╠═6d4faac8-08da-4518-bbb5-c065ce4e1f44
 # ╠═cef0bab2-0270-4ffc-8bcf-50000cd0fc02
-# ╠═76b6f537-2701-4b91-b1bd-b1437dc2b202
 # ╠═328093f0-94e1-4602-9d66-e97f4e36622f
 # ╠═d449f7b5-ee35-4e54-a949-a0e18f2b83be
-# ╠═58bfde69-c5fc-44f3-99a6-60c2943cbe1d
 # ╠═cd8c7c6e-2835-42a8-b4e5-a48fdad85365
-# ╠═aa0fb5de-ec92-40a0-b42a-d73fdd4a97da
 # ╠═61b6066b-996a-4658-91bf-89b9ffb89786
 # ╠═5b6d64d2-34d2-4cee-8cb0-19b86617d216
 # ╟─00000000-0000-0000-0000-000000000001
