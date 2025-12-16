@@ -11,96 +11,7 @@ begin
 		using Distributions
 		using ReinforcementLearningBase
 		using ReinforcementLearningEnvironments
-end
-
-# ╔═╡ 50ad4e0a-066d-49b1-8160-689f9ae8c8e2
-begin
-	using Plots
-	
-	# 假设你已经定义并训练好了 agent 和 env
-	# 这里的 render 函数是专门针对 CartPole 的状态定义的
-	# CartPole State: [x, x_dot, theta, theta_dot]
-	
-	function get_cartpole_coords(state_vec)
-	    x = state_vec[1]      # 小车位置
-	    theta = state_vec[3]  # 杆子角度 (弧度)
-	    
-	    # 定义视觉参数
-	    pole_len = 1.0
-	    cart_width = 0.4
-	    cart_height = 0.2
-	    
-	    # 杆子末端坐标 (注意：theta 是垂直偏移角，0度是直立)
-	    # 在 RL Env 中，通常 0 是垂直向上。如果画出来不对，尝试调整 sin/cos
-	    pole_x = x + pole_len * sin(theta)
-	    pole_y = cart_height + pole_len * cos(theta)
-	    
-	    return (x, cart_width, cart_height), (pole_x, pole_y)
-	end
-	
-	function visualize_cartpole(agent, env; filename="cartpole_run.gif", max_steps=200)
-	    reset!(env)
-	    
-	    # 使用 Plots 的 @animate 宏来创建动画
-	    anim = @animate for t in 1:max_steps
-	        # 1. 获取当前状态用于绘图
-	        s = Float32.(state(env))
-	        
-	        # 2. 决策与交互
-	        # 注意：这里我们只评估，不训练，所以不需要 epsilon 也不需要 grad
-	        # 如果是 A2C/DQN，根据你的 get_action 接口调整
-	        # 这里假设你有一个 choose_action(agent, state) 函数
-	        # 如果没有，用下面的逻辑：
-	        if hasproperty(agent, :model) # A2C
-	             # A2C 选取概率最大的动作
-	             logits = agent.model(reshape(s, :, 1)).logits
-	             action = argmax(vec(logits))
-	        else # DQN / Sarsa
-	             # 假设是 Q 网络
-	             q = agent.q_network(s)
-	             action = argmax(vec(q))
-	        end
-	        
-	        act!(env, action)
-	        
-	        # 3. 绘图逻辑
-	        (cx, cw, ch), (px, py) = get_cartpole_coords(s)
-	        
-	        # 创建画布
-	        p = plot(
-	            xlim=(-3, 3), ylim=(-0.5, 2.0), 
-	            aspect_ratio=:equal, 
-	            legend=false, 
-	            grid=false,
-	            axis=false,
-	            title="Step: $t"
-	        )
-	        
-	        # 画地面
-	        plot!(p, [-3, 3], [0, 0], color=:black, linewidth=1)
-	        
-	        # 画小车 (用 Shape 矩形)
-	        cart_shape = Shape(
-	            [cx - cw/2, cx + cw/2, cx + cw/2, cx - cw/2], 
-	            [0, 0, ch, ch]
-	        )
-	        plot!(p, cart_shape, color=:blue, opacity=0.8)
-	        
-	        # 画杆子 (线段: 从小车中心顶部 -> 杆子末端)
-	        plot!(p, [cx, px], [ch, py], color=:red, linewidth=4, label="Pole")
-	        
-	        # 检查是否结束
-	        if is_terminated(env)
-	            annotate!(p, 0, 1.0, text("Game Over", :red, 20))
-	            # 即使结束也把这一帧画完
-	            break
-	        end
-	    end
-	    
-	    # 保存 GIF (fps 控制播放速度)
-	    gif(anim, filename, fps = 15)
-	    println("动画已保存至: $filename")
-	end
+	    using Plots
 end
 
 # ╔═╡ 64c7a708-38df-4177-89ca-3193a02e7cac
@@ -108,7 +19,7 @@ begin
 	using PlutoUI
 	
 	# 显示当前目录下的 GIF
-	LocalResource("my_agent_play.gif")
+	LocalResource("agent_play.gif")
 end
 
 # ╔═╡ dc748d1d-3c3f-44d5-8be4-c4b842bd68c6
@@ -146,92 +57,114 @@ begin
 		    
 		    function A2CAgent(input_dim, n_actions)
 		        model = ACNetwork(input_dim, n_actions)
-				opt_rule = Optimisers.Adam(0.001)
+				
+				opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(0.5), Optimisers.Adam(0.0003))
+				
 		        opt_state = Flux.setup(opt_rule, model)
-		        new(model, opt_state, 0.99f0, 0.01f0, 0.5f0, 5)
+		        new(model, opt_state, 0.99f0, 0.01f0, 0.5f0, 20)
 		    end
 		end
 		
 		function get_action(agent::A2CAgent, state)
-		    # RLE 的 state 已经是 Vector，直接转 Matrix 适配 Flux
 		    state_in = reshape(state, :, 1) 
 		    out = agent.model(state_in)
+		    
+		    # 检查 logits 是否爆了
+		    if any(isnan, out.logits)
+		        println("!!! 警告: Logits 出现 NaN !!!")
+		        println("State: ", state)
+		        println("Logits: ", out.logits)
+		        # 遇到这种情况，通常只能重置环境或抛出错误停止训练
+		        error("Model collapsed to NaN")
+		    end
+		
 		    probs = softmax(out.logits, dims=1)
 		    
-		    # 采样
-		    action = rand(Categorical(vec(probs)))
+		    # 再次检查 probs (双重保险)
+		    if any(isnan, probs)
+		        println("!!! 警告: Probs 出现 NaN (Logits可能过大溢出) !!!")
+		        println("Logits: ", out.logits)
+		        # 紧急修复：如果是溢出导致的，通常意味着某一个 logit 极大，设为均匀分布或采取 argmax 仅为了不报错
+		        # 但这里我们选择报错，因为模型已经废了
+		        error("Probs contains NaN")
+		    end
+		    
+		    # 为了数值稳定性，Categorical 有时对 sum != 1 非常敏感（虽然 softmax 保证了和为1）
+		    # 加上 clamp 保证数值在合法范围内
+		    clean_probs = clamp.(vec(probs), 1e-6, 1.0)
+		    # 重新归一化一下，防止精度误差导致 sum > 1 或 sum < 1
+		    clean_probs = clean_probs ./ sum(clean_probs)
+		    
+		    action = rand(Categorical(clean_probs))
 		    return action, out.value[1]
 		end
 end
 
 # ╔═╡ a8365216-2760-46e1-bbee-2c01e5e77413
 function update!(agent::A2CAgent, states, actions, rewards, next_state, done)
-    # 1. 预处理数据 (这一步不需要梯度，放在外面)
+    # 1. 预处理数据
     R = 0.0f0
     if !done
-        # 计算 Bootstrap Value
         out = agent.model(reshape(next_state, :, 1))
         R = out.value[1]
     end
     
     T = length(rewards)
     returns = zeros(Float32, T)
+    
+    # 计算 Returns (Target Value)
     for t in T:-1:1
         R = rewards[t] + agent.γ * R 
         returns[t] = R
     end
     
-    if std(returns) > 1e-8
-        returns = (returns .- mean(returns)) ./ std(returns)
-    end
+    # === 修改 1: 移除这里的 Returns 归一化 ===
+    # Returns 是 Critic 学习的靶子，频繁改变靶子的量纲会导致 Critic 无法收敛
     
     batch_states = hcat(states...)
-    batch_returns = reshape(returns, 1, :) # (1, T)
+    batch_returns = reshape(returns, 1, :) 
     
-    # 2. 计算梯度 (使用新的 withgradient API)
-    # 注意：这里的 m 代表 agent.model 的当前状态，Zygote 会追踪 m 的操作
+    # 2. 计算梯度
     loss, grads = Flux.withgradient(agent.model) do m
-        # 前向传播
         out = m(batch_states)
         values = out.value
         logits = out.logits
         
-        # 计算 Advantage (TD Error)
-        # batch_returns 是常数，不需要梯度，values 需要梯度
+        # 计算 Advantage
         advantages = batch_returns .- values
         
-        # --- Policy Loss ---
-        log_probs_all = logsoftmax(logits, dims=1)
+        # === 修改 2: 在这里做 Advantage Normalization ===
+        # 这能显著稳定 Policy Gradient
+        # 使用 ignore_derivatives/dropgrad 防止对统计量求导 (虽然 Zygote 对 mean/std 通常处理得很好，但这是最佳实践)
+        adv_mean = mean(advantages)
+        adv_std = std(advantages)
+        # 加上 1e-8 防止除以零
+        normalized_advantages = (advantages .- adv_mean) ./ (adv_std + 1e-8)
         
-        # 提取实际执行动作的 log_prob
+        # Policy Loss
+        log_probs_all = logsoftmax(logits, dims=1)
         indices = [CartesianIndex(actions[t], t) for t in 1:T]
         log_probs = log_probs_all[indices]
         
-        # 加上负号因为我们要最大化期望回报 (Gradient Ascent -> Descent)
-        # ignore_derivatives 保护 advantages 不被求导 (虽然在这里它是数值常数，通常没问题，但为了严谨)
-        # 在 standard A2C 中 advantage 被视为 baseline，不反向传播给 critic
-        # 但这里 advantages = (R - V)，V 是 critic 输出，所以必须允许 V 有梯度以更新 critic
-        # 这里的 trick 是：我们希望 Policy 更新只看 advantage 的数值大小，不看 advantage 怎么来的
-        # 所以对于 policy_loss 里的 advantages，我们通常视为常数 (detach)
-        adv_no_grad = Flux.Zygote.dropgrad(advantages)
+        # 使用归一化后的 advantage，并且停止梯度传播
+        adv_no_grad = Flux.Zygote.dropgrad(normalized_advantages)
+        
         policy_loss = -mean(log_probs .* adv_no_grad)
         
-        # --- Value Loss ---
-        # 让 V 去逼近 Returns
-        value_loss = mean(advantages .^ 2)
+        # Value Loss
+        # Critic 依然要去拟合真实的 returns，所以这里用原始的 advantages (即 returns - values)
+        # 或者直接 mean((values .- batch_returns).^2) 也是一样的
+        value_loss = mean((batch_returns .- values) .^ 2)
         
-        # --- Entropy Loss ---
+        # Entropy Loss
         probs = softmax(logits, dims=1)
         entropy = -sum(probs .* log_probs_all, dims=1)
         entropy_loss = -mean(entropy)
         
-        # 总 Loss
         total_loss = policy_loss + agent.value_coef * value_loss - agent.entropy_coef * entropy_loss
         return total_loss
     end
     
-    # 3. 更新参数
-    # grads[1] 对应 withgradient 第一个参数 (agent.model) 的梯度
     Flux.update!(agent.opt_state, agent.model, grads[1])
 end
 
@@ -247,6 +180,7 @@ begin
 	
 	input_dim = length(state(env)) # 4
 	n_actions = length(action_space(env)) # 2
+	@show input_dim, n_actions
 	agent = A2CAgent(input_dim, n_actions)
 	
 	max_episodes = 500
@@ -258,6 +192,7 @@ begin
 	    # RLE 注意点：state(env) 返回的是引用或 View，
 	    # 为了存入 memory，建议 copy 一份，或者转为 Float32
 	    curr_state = Float32.(state(env))
+		# @show curr_state
 	    
 	    done = false
 	    episode_reward = 0.0
@@ -301,6 +236,96 @@ begin
 	end
 end
 
+# ╔═╡ 50ad4e0a-066d-49b1-8160-689f9ae8c8e2
+begin
+	
+	# 假设你已经定义并训练好了 agent 和 env
+	# 这里的 render 函数是专门针对 CartPole 的状态定义的
+	# CartPole State: [x, x_dot, theta, theta_dot]
+	
+	function get_cartpole_coords(state_vec)
+	    x = state_vec[1]      # 小车位置
+	    theta = state_vec[3]  # 杆子角度 (弧度)
+	    
+	    # 定义视觉参数
+	    pole_len = 1.0
+	    cart_width = 0.4
+	    cart_height = 0.2
+	    
+	    # 杆子末端坐标 (注意：theta 是垂直偏移角，0度是直立)
+	    # 在 RL Env 中，通常 0 是垂直向上。如果画出来不对，尝试调整 sin/cos
+	    pole_x = x + pole_len * sin(theta)
+	    pole_y = cart_height + pole_len * cos(theta)
+	    
+	    return (x, cart_width, cart_height), (pole_x, pole_y)
+	end
+	
+	function visualize_cartpole(agent, env; filename="cartpole_run.gif", max_steps=200)
+	    reset!(env)
+	    
+	    # 使用 Plots 的 @animate 宏来创建动画
+	    anim = @animate for t in 1:max_steps
+	        # 1. 获取当前状态用于绘图
+	        s = Float32.(state(env))
+	        
+	        # 2. 决策与交互
+	        # 注意：这里我们只评估，不训练，所以不需要 epsilon 也不需要 grad
+	        # 如果是 A2C/DQN，根据你的 get_action 接口调整
+	        # 这里假设你有一个 choose_action(agent, state) 函数
+	        # 如果没有，用下面的逻辑：
+	        if hasproperty(agent, :model) # A2C
+				# A2C 选取概率最大的动作
+	            logits = agent.model(reshape(s, :, 1)).logits
+	            action = argmax(vec(logits))
+				@show action
+	        else # DQN / Sarsa
+	             # 假设是 Q 网络
+	             q = agent.q_network(s)
+	             action = argmax(vec(q))
+	        end
+	        
+	        act!(env, action)
+	        
+	        # 3. 绘图逻辑
+	        (cx, cw, ch), (px, py) = get_cartpole_coords(s)
+	        
+	        # 创建画布
+	        p = plot(
+	            xlim=(-3, 3), ylim=(-0.5, 2.0), 
+	            aspect_ratio=:equal, 
+	            legend=false, 
+	            grid=false,
+	            axis=false,
+	            title="Step: $t"
+	        )
+	        
+	        # 画地面
+	        plot!(p, [-3, 3], [0, 0], color=:black, linewidth=1)
+	        
+	        # 画小车 (用 Shape 矩形)
+	        cart_shape = Shape(
+	            [cx - cw/2, cx + cw/2, cx + cw/2, cx - cw/2], 
+	            [0, 0, ch, ch]
+	        )
+	        plot!(p, cart_shape, color=:blue, opacity=0.8)
+	        
+	        # 画杆子 (线段: 从小车中心顶部 -> 杆子末端)
+	        plot!(p, [cx, px], [ch, py], color=:red, linewidth=4, label="Pole")
+	        
+	        # 检查是否结束
+	        if is_terminated(env)
+	            annotate!(p, 0, 1.0, text("Game Over", :red, 20))
+	            # 即使结束也把这一帧画完
+	            break
+	        end
+	    end
+	    
+	    # 保存 GIF (fps 控制播放速度)
+	    gif(anim, filename, fps = 10)
+	    println("动画已保存至: $filename")
+	end
+end
+
 # ╔═╡ bfe69e14-8316-4366-9ee1-f63a2bab951d
 begin
 	# 1. 创建环境 (CartPole)
@@ -309,7 +334,7 @@ begin
 	# 2. 运行可视化
 	# 确保你的 agent 实现了对 state 向量的预测
 	# 如果是之前的 NoisyAgent 或 RainbowAgent，直接传进去即可
-	visualize_cartpole(agent, env_viz, filename="my_agent_play.gif")
+	visualize_cartpole(agent, env_viz, filename="agent_play.gif")
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -326,7 +351,7 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 [compat]
 Distributions = "~0.25.122"
 Flux = "~0.16.7"
-Plots = "~1.41.2"
+Plots = "~1.41.3"
 PlutoUI = "~0.7.76"
 ReinforcementLearningBase = "~0.13.1"
 ReinforcementLearningEnvironments = "~0.9.1"
@@ -336,9 +361,9 @@ ReinforcementLearningEnvironments = "~0.9.1"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.10.10"
+julia_version = "1.11.7"
 manifest_format = "2.0"
-project_hash = "b4096ce087bcd4f5f9e9e7548b5b862dd32d0772"
+project_hash = "8a6fa0909bddb765461b1f45570a55236b2516b9"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -410,10 +435,11 @@ version = "2.5.0"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
-version = "1.1.1"
+version = "1.1.2"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
+version = "1.11.0"
 
 [[deps.Atomix]]
 deps = ["UnsafeAtomics"]
@@ -457,6 +483,7 @@ version = "0.4.6"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
 
 [[deps.Baselet]]
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
@@ -524,12 +551,10 @@ deps = ["FixedPointNumbers", "Random"]
 git-tree-sha1 = "67e11ee83a43eb71ddc950302c53bf33f0690dfe"
 uuid = "3da002f7-5984-5a60-b8a6-cbb66c0b333f"
 version = "0.12.1"
+weakdeps = ["StyledStrings"]
 
     [deps.ColorTypes.extensions]
     StyledStringsExt = "StyledStrings"
-
-    [deps.ColorTypes.weakdeps]
-    StyledStrings = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
 
 [[deps.ColorVectorSpace]]
 deps = ["ColorTypes", "FixedPointNumbers", "LinearAlgebra", "Requires", "Statistics", "TensorCore"]
@@ -646,6 +671,7 @@ version = "1.0.0"
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
+version = "1.11.0"
 
 [[deps.Dbus_jll]]
 deps = ["Artifacts", "Expat_jll", "JLLWrappers", "Libdl"]
@@ -679,6 +705,7 @@ version = "1.15.1"
 [[deps.Distributed]]
 deps = ["Random", "Serialization", "Sockets"]
 uuid = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+version = "1.11.0"
 
 [[deps.Distributions]]
 deps = ["AliasTables", "FillArrays", "LinearAlgebra", "PDMats", "Printf", "QuadGK", "Random", "SpecialFunctions", "Statistics", "StatsAPI", "StatsBase", "StatsFuns"]
@@ -784,6 +811,7 @@ version = "0.1.1"
 
 [[deps.FileWatching]]
 uuid = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
+version = "1.11.0"
 
 [[deps.FillArrays]]
 deps = ["LinearAlgebra"]
@@ -867,6 +895,7 @@ version = "0.5.2"
 [[deps.Future]]
 deps = ["Random"]
 uuid = "9fa8497b-333b-5362-9e8d-4d0656e87820"
+version = "1.11.0"
 
 [[deps.GLFW_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "Libglvnd_jll", "Xorg_libXcursor_jll", "Xorg_libXi_jll", "Xorg_libXinerama_jll", "Xorg_libXrandr_jll", "libdecor_jll", "xkbcommon_jll"]
@@ -994,6 +1023,7 @@ version = "0.3.1"
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
 uuid = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+version = "1.11.0"
 
 [[deps.IntervalSets]]
 git-tree-sha1 = "d966f85b3b7a8e49d034d27a189e9a4874b4391a"
@@ -1052,9 +1082,9 @@ version = "1.3.0"
 
 [[deps.JpegTurbo_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "4255f0032eafd6451d707a51d5f0248b8a165e4d"
+git-tree-sha1 = "b6893345fd6658c8e475d40155789f4860ac3b21"
 uuid = "aacddb02-875f-59d6-b918-886e6ef4fbf8"
-version = "3.1.3+0"
+version = "3.1.4+0"
 
 [[deps.JuliaVariables]]
 deps = ["MLStyle", "NameResolution"]
@@ -1142,6 +1172,7 @@ version = "0.16.10"
 [[deps.LazyArtifacts]]
 deps = ["Artifacts", "Pkg"]
 uuid = "4af54fe1-eca0-43a8-85a7-787d91b784e3"
+version = "1.11.0"
 
 [[deps.LibCURL]]
 deps = ["LibCURL_jll", "MozillaCACerts_jll"]
@@ -1151,16 +1182,17 @@ version = "0.6.4"
 [[deps.LibCURL_jll]]
 deps = ["Artifacts", "LibSSH2_jll", "Libdl", "MbedTLS_jll", "Zlib_jll", "nghttp2_jll"]
 uuid = "deac9b47-8bc7-5906-a0fe-35ac56dc84c0"
-version = "8.4.0+0"
+version = "8.6.0+0"
 
 [[deps.LibGit2]]
 deps = ["Base64", "LibGit2_jll", "NetworkOptions", "Printf", "SHA"]
 uuid = "76f85450-5226-5b5a-8eaa-529ad045b433"
+version = "1.11.0"
 
 [[deps.LibGit2_jll]]
 deps = ["Artifacts", "LibSSH2_jll", "Libdl", "MbedTLS_jll"]
 uuid = "e37daf67-58a4-590a-8e99-b0245dd2ffc5"
-version = "1.6.4+0"
+version = "1.7.2+0"
 
 [[deps.LibSSH2_jll]]
 deps = ["Artifacts", "Libdl", "MbedTLS_jll"]
@@ -1169,6 +1201,7 @@ version = "1.11.0+1"
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
+version = "1.11.0"
 
 [[deps.Libffi_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
@@ -1209,6 +1242,7 @@ version = "2.41.2+0"
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+version = "1.11.0"
 
 [[deps.LogExpFunctions]]
 deps = ["DocStringExtensions", "IrrationalConstants", "LinearAlgebra"]
@@ -1228,6 +1262,7 @@ version = "0.3.29"
 
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
+version = "1.11.0"
 
 [[deps.LoggingExtras]]
 deps = ["Dates", "Logging"]
@@ -1313,6 +1348,7 @@ version = "0.5.16"
 [[deps.Markdown]]
 deps = ["Base64"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
+version = "1.11.0"
 
 [[deps.MbedTLS]]
 deps = ["Dates", "MbedTLS_jll", "MozillaCACerts_jll", "NetworkOptions", "Random", "Sockets"]
@@ -1323,7 +1359,7 @@ version = "1.1.9"
 [[deps.MbedTLS_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "c8ffd9c3-330d-5841-b78e-0817d7145fa1"
-version = "2.28.2+1"
+version = "2.28.6+0"
 
 [[deps.Measures]]
 git-tree-sha1 = "b513cedd20d9c914783d8ad83d08120702bf2c77"
@@ -1344,10 +1380,11 @@ version = "1.2.0"
 
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
+version = "1.11.0"
 
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2023.1.10"
+version = "2023.12.12"
 
 [[deps.NNlib]]
 deps = ["Adapt", "Atomix", "ChainRulesCore", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Random", "ScopedValues", "Statistics"]
@@ -1427,7 +1464,7 @@ version = "1.7.1"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.23+4"
+version = "0.3.27+1"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -1513,9 +1550,13 @@ uuid = "30392449-352a-5448-841d-b1acce4e97dc"
 version = "0.44.2+0"
 
 [[deps.Pkg]]
-deps = ["Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Printf", "REPL", "Random", "SHA", "Serialization", "TOML", "Tar", "UUIDs", "p7zip_jll"]
+deps = ["Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Printf", "Random", "SHA", "TOML", "Tar", "UUIDs", "p7zip_jll"]
 uuid = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-version = "1.10.0"
+version = "1.11.0"
+weakdeps = ["REPL"]
+
+    [deps.Pkg.extensions]
+    REPLExt = "REPL"
 
 [[deps.PlotThemes]]
 deps = ["PlotUtils", "Statistics"]
@@ -1531,9 +1572,9 @@ version = "1.4.4"
 
 [[deps.Plots]]
 deps = ["Base64", "Contour", "Dates", "Downloads", "FFMPEG", "FixedPointNumbers", "GR", "JLFzf", "JSON", "LaTeXStrings", "Latexify", "LinearAlgebra", "Measures", "NaNMath", "Pkg", "PlotThemes", "PlotUtils", "PrecompileTools", "Printf", "REPL", "Random", "RecipesBase", "RecipesPipeline", "Reexport", "RelocatableFolders", "Requires", "Scratch", "Showoff", "SparseArrays", "Statistics", "StatsBase", "TOML", "UUIDs", "UnicodeFun", "Unzip"]
-git-tree-sha1 = "7b990898534ea9797bf9bf21bd086850e5d9f817"
+git-tree-sha1 = "459d8913a8b83c7222eb629664283653dadfe2b6"
 uuid = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
-version = "1.41.2"
+version = "1.41.3"
 
     [deps.Plots.extensions]
     FileIOExt = "FileIO"
@@ -1575,6 +1616,7 @@ version = "0.2.0"
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+version = "1.11.0"
 
 [[deps.ProgressLogging]]
 deps = ["Logging", "SHA", "UUIDs"]
@@ -1630,12 +1672,14 @@ version = "2.11.2"
     Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 
 [[deps.REPL]]
-deps = ["InteractiveUtils", "Markdown", "Sockets", "Unicode"]
+deps = ["InteractiveUtils", "Markdown", "Sockets", "StyledStrings", "Unicode"]
 uuid = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
+version = "1.11.0"
 
 [[deps.Random]]
 deps = ["SHA"]
 uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+version = "1.11.0"
 
 [[deps.RealDot]]
 deps = ["LinearAlgebra"]
@@ -1737,6 +1781,7 @@ version = "1.3.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+version = "1.11.0"
 
 [[deps.Setfield]]
 deps = ["ConstructionBase", "Future", "MacroTools", "StaticArraysCore"]
@@ -1768,6 +1813,7 @@ version = "0.9.5"
 
 [[deps.Sockets]]
 uuid = "6462fe0b-24de-5631-8697-dd941f90decc"
+version = "1.11.0"
 
 [[deps.SortingAlgorithms]]
 deps = ["DataStructures"]
@@ -1778,7 +1824,7 @@ version = "1.2.2"
 [[deps.SparseArrays]]
 deps = ["Libdl", "LinearAlgebra", "Random", "Serialization", "SuiteSparse_jll"]
 uuid = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-version = "1.10.0"
+version = "1.11.0"
 
 [[deps.SparseInverseSubset]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
@@ -1831,9 +1877,14 @@ uuid = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 version = "1.4.4"
 
 [[deps.Statistics]]
-deps = ["LinearAlgebra", "SparseArrays"]
+deps = ["LinearAlgebra"]
+git-tree-sha1 = "ae3bb1eb3bba077cd276bc5cfc337cc65c3075c0"
 uuid = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-version = "1.10.0"
+version = "1.11.1"
+weakdeps = ["SparseArrays"]
+
+    [deps.Statistics.extensions]
+    SparseArraysExt = ["SparseArrays"]
 
 [[deps.StatsAPI]]
 deps = ["LinearAlgebra"]
@@ -1886,6 +1937,10 @@ version = "2.6.0"
     Measurements = "eff96d63-e80a-5855-80a2-b1b0885c5ab7"
     Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 
+[[deps.StyledStrings]]
+uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
+version = "1.11.0"
+
 [[deps.SuiteSparse]]
 deps = ["Libdl", "LinearAlgebra", "Serialization", "SparseArrays"]
 uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
@@ -1893,7 +1948,7 @@ uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
 [[deps.SuiteSparse_jll]]
 deps = ["Artifacts", "Libdl", "libblastrampoline_jll"]
 uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
-version = "7.2.1+1"
+version = "7.7.0+0"
 
 [[deps.TOML]]
 deps = ["Dates"]
@@ -1926,6 +1981,7 @@ version = "0.1.1"
 [[deps.Test]]
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+version = "1.11.0"
 
 [[deps.TimerOutputs]]
 deps = ["ExprTools", "Printf"]
@@ -1979,9 +2035,11 @@ version = "1.6.1"
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
+version = "1.11.0"
 
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
+version = "1.11.0"
 
 [[deps.UnicodeFun]]
 deps = ["REPL"]
@@ -2268,7 +2326,7 @@ version = "1.1.7+0"
 [[deps.nghttp2_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "8e850ede-7688-5339-a07c-302acd2aaf8d"
-version = "1.52.0+1"
+version = "1.59.0+0"
 
 [[deps.p7zip_jll]]
 deps = ["Artifacts", "Libdl"]
