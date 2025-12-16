@@ -58,10 +58,10 @@ begin
 		    function A2CAgent(input_dim, n_actions)
 		        model = ACNetwork(input_dim, n_actions)
 				
-				opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(0.5), Optimisers.Adam(0.0003))
+				opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(0.5), Optimisers.Adam(0.0001))
 				
 		        opt_state = Flux.setup(opt_rule, model)
-		        new(model, opt_state, 0.99f0, 0.01f0, 0.5f0, 20)
+		        new(model, opt_state, 0.99f0, 0.01f0, 0.25f0, 20)
 		    end
 		end
 		
@@ -101,71 +101,134 @@ begin
 end
 
 # ╔═╡ a8365216-2760-46e1-bbee-2c01e5e77413
-function update!(agent::A2CAgent, states, actions, rewards, next_state, done)
-    # 1. 预处理数据
-    R = 0.0f0
-    if !done
-        out = agent.model(reshape(next_state, :, 1))
-        R = out.value[1]
-    end
-    
-    T = length(rewards)
-    returns = zeros(Float32, T)
-    
-    # 计算 Returns (Target Value)
-    for t in T:-1:1
-        R = rewards[t] + agent.γ * R 
-        returns[t] = R
-    end
-    
-    # === 修改 1: 移除这里的 Returns 归一化 ===
-    # Returns 是 Critic 学习的靶子，频繁改变靶子的量纲会导致 Critic 无法收敛
-    
-    batch_states = hcat(states...)
-    batch_returns = reshape(returns, 1, :) 
-    
-    # 2. 计算梯度
-    loss, grads = Flux.withgradient(agent.model) do m
-        out = m(batch_states)
-        values = out.value
-        logits = out.logits
-        
-        # 计算 Advantage
-        advantages = batch_returns .- values
-        
-        # === 修改 2: 在这里做 Advantage Normalization ===
-        # 这能显著稳定 Policy Gradient
-        # 使用 ignore_derivatives/dropgrad 防止对统计量求导 (虽然 Zygote 对 mean/std 通常处理得很好，但这是最佳实践)
-        adv_mean = mean(advantages)
-        adv_std = std(advantages)
-        # 加上 1e-8 防止除以零
-        normalized_advantages = (advantages .- adv_mean) ./ (adv_std + 1e-8)
-        
-        # Policy Loss
-        log_probs_all = logsoftmax(logits, dims=1)
-        indices = [CartesianIndex(actions[t], t) for t in 1:T]
-        log_probs = log_probs_all[indices]
-        
-        # 使用归一化后的 advantage，并且停止梯度传播
-        adv_no_grad = Flux.Zygote.dropgrad(normalized_advantages)
-        
-        policy_loss = -mean(log_probs .* adv_no_grad)
-        
-        # Value Loss
-        # Critic 依然要去拟合真实的 returns，所以这里用原始的 advantages (即 returns - values)
-        # 或者直接 mean((values .- batch_returns).^2) 也是一样的
-        value_loss = mean((batch_returns .- values) .^ 2)
-        
-        # Entropy Loss
-        probs = softmax(logits, dims=1)
-        entropy = -sum(probs .* log_probs_all, dims=1)
-        entropy_loss = -mean(entropy)
-        
-        total_loss = policy_loss + agent.value_coef * value_loss - agent.entropy_coef * entropy_loss
-        return total_loss
-    end
-    
-    Flux.update!(agent.opt_state, agent.model, grads[1])
+begin
+	huber(x; δ=1f0) = abs(x) ≤ δ ? 0.5f0*x^2 : δ*(abs(x) - 0.5f0*δ)
+	
+	# 打印矩阵/向量范围的小工具
+	stats(name, x) = println(
+	    name, ": eltype=", eltype(x),
+	    " size=", size(x),
+	    " min=", minimum(x),
+	    " max=", maximum(x),
+	    " anyNaN=", any(isnan, x),
+	    " anyInf=", any(isinf, x)
+	)
+	
+	function allfinite_model(m)
+	    for p in Flux.params(m)
+	        if any(!isfinite, p)
+	            return false
+	        end
+	    end
+	    return true
+	end
+	
+	function update!(agent::A2CAgent, states, actions, rewards, next_state, done)
+	    # --- bootstrap ---
+	    R = 0.0f0
+	    if !done
+	        out_next = agent.model(reshape(next_state, :, 1))
+	        R = out_next.value[1]
+	        if !isfinite(R)
+	            stats("next_state", next_state)
+	            stats("bootstrap value", out_next.value)
+	            error("Bootstrap value not finite: $R")
+	        end
+	    end
+	
+	    T = length(rewards)
+	    returns = zeros(Float32, T)
+	    for t in T:-1:1
+	        R = rewards[t] + agent.γ * R
+	        returns[t] = R
+	    end
+	
+	    batch_states  = hcat(states...)
+	    batch_returns = reshape(returns, 1, :)
+	
+	    # 关键：update 前检查参数是否已经坏了
+	    if !allfinite_model(agent.model)
+	        error("Model params non-finite BEFORE update")
+	    end
+	
+	    loss, grads = Flux.withgradient(agent.model) do m
+	        out = m(batch_states)
+	        values = out.value
+	        logits = out.logits
+	
+	        if any(!isfinite, logits) || any(!isfinite, values)
+	            stats("logits", logits)
+	            stats("values", values)
+	            stats("batch_returns", batch_returns)
+	            error("Non-finite in forward outputs")
+	        end
+	
+			advantages = batch_returns .- values
+			
+			adv_mean = mean(advantages)
+			adv_std  = std(advantages; corrected=false)   # 关键修复：避免 T=1 -> NaN
+			adv_norm = (advantages .- adv_mean) ./ (adv_std + 1f-8)
+			
+			adv_norm = clamp.(adv_norm, -5f0, 5f0)
+			adv_ng = Flux.Zygote.dropgrad(adv_norm)
+	
+	        logp_all = logsoftmax(logits; dims=1)
+	        if any(!isfinite, logp_all)
+	            stats("logits", logits)
+	            stats("logp_all", logp_all)
+	            error("Non-finite logsoftmax")
+	        end
+	
+	        idx = [CartesianIndex(actions[t], t) for t in 1:T]
+	        logp = logp_all[idx]
+	        if any(!isfinite, logp)
+	            stats("logp", logp)
+	            error("Non-finite chosen logp")
+	        end
+	
+	        policy_loss = -mean(logp .* vec(adv_ng))
+	
+	        td = batch_returns .- values
+	        value_loss = mean(huber.(td))
+	
+	        p = exp.(logp_all)
+	        if any(!isfinite, p)
+	            stats("logp_all", logp_all)
+	            stats("p", p)
+	            error("Non-finite exp(logp_all)")
+	        end
+	
+	        entropy = -sum(p .* logp_all; dims=1)
+	        entropy_bonus = mean(entropy)
+	
+	        total_loss = policy_loss + agent.value_coef * value_loss - agent.entropy_coef * entropy_bonus
+	
+	        if !isfinite(total_loss)
+	            println("policy_loss=$policy_loss value_loss=$value_loss entropy_bonus=$entropy_bonus")
+	            stats("advantages", advantages)
+	            stats("adv_norm", adv_norm)
+	            stats("td", td)
+	            stats("values", values)
+	            stats("batch_returns", batch_returns)
+	            stats("logits", logits)
+	            stats("logp_all", logp_all)
+	            stats("p", p)
+	            error("total_loss not finite")
+	        end
+	
+	        return total_loss
+	    end
+	
+	    Flux.update!(agent.opt_state, agent.model, grads[1])
+	
+	    # update 后检查参数是否被打坏
+	    if !allfinite_model(agent.model)
+	        error("Model params became non-finite AFTER update")
+	    end
+	
+	    # println("total_loss = ", loss)
+	    return loss
+	end
 end
 
 # ╔═╡ 59fe7496-d82c-11f0-1f76-279b51e32ffe
