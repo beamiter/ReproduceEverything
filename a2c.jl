@@ -12,7 +12,7 @@ begin
 		using ReinforcementLearningBase
 		using ReinforcementLearningEnvironments
 	    using Plots
-	    plotly()
+	    # plotly()
 end
 
 # ╔═╡ dc748d1d-3c3f-44d5-8be4-c4b842bd68c6
