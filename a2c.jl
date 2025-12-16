@@ -12,291 +12,226 @@ begin
 		using ReinforcementLearningBase
 		using ReinforcementLearningEnvironments
 	    using Plots
-end
-
-# ╔═╡ 64c7a708-38df-4177-89ca-3193a02e7cac
-begin
-	using PlutoUI
-	
-	# 显示当前目录下的 GIF
-	LocalResource("agent_play.gif")
+	    plotly()
 end
 
 # ╔═╡ dc748d1d-3c3f-44d5-8be4-c4b842bd68c6
 begin
-	    # ==========================================
-		# 1. 模型与 Agent 定义 (保持不变)
-		# ==========================================
-		struct ACNetwork
-		    common::Chain
-		    actor::Chain
-		    critic::Chain
-		end
-		
-		Flux.@layer ACNetwork
-		
-		function ACNetwork(input_dim::Int, n_actions::Int)
-		    common = Chain(Dense(input_dim, 128, relu), Dense(128, 128, relu))
-		    actor = Chain(Dense(128, n_actions))
-		    critic = Chain(Dense(128, 1))
-		    return ACNetwork(common, actor, critic)
-		end
-		
-		function (m::ACNetwork)(state)
-		    x = m.common(state)
-		    return (logits = m.actor(x), value = m.critic(x))
-		end
-		
-		mutable struct A2CAgent
-		    model::ACNetwork
-		    opt_state::Any 
-		    γ::Float32
-		    entropy_coef::Float32
-		    value_coef::Float32
-		    n_steps::Int
-		    
-		    function A2CAgent(input_dim, n_actions)
-		        model = ACNetwork(input_dim, n_actions)
-				
-				opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(0.5), Optimisers.Adam(0.0001))
-				
-		        opt_state = Flux.setup(opt_rule, model)
-		        new(model, opt_state, 0.99f0, 0.01f0, 0.25f0, 20)
-		    end
-		end
-		
-		function get_action(agent::A2CAgent, state)
-		    state_in = reshape(state, :, 1) 
-		    out = agent.model(state_in)
-		    
-		    # 检查 logits 是否爆了
-		    if any(isnan, out.logits)
-		        println("!!! 警告: Logits 出现 NaN !!!")
-		        println("State: ", state)
-		        println("Logits: ", out.logits)
-		        # 遇到这种情况，通常只能重置环境或抛出错误停止训练
-		        error("Model collapsed to NaN")
-		    end
-		
-		    probs = softmax(out.logits, dims=1)
-		    
-		    # 再次检查 probs (双重保险)
-		    if any(isnan, probs)
-		        println("!!! 警告: Probs 出现 NaN (Logits可能过大溢出) !!!")
-		        println("Logits: ", out.logits)
-		        # 紧急修复：如果是溢出导致的，通常意味着某一个 logit 极大，设为均匀分布或采取 argmax 仅为了不报错
-		        # 但这里我们选择报错，因为模型已经废了
-		        error("Probs contains NaN")
-		    end
-		    
-		    # 为了数值稳定性，Categorical 有时对 sum != 1 非常敏感（虽然 softmax 保证了和为1）
-		    # 加上 clamp 保证数值在合法范围内
-		    clean_probs = clamp.(vec(probs), 1e-6, 1.0)
-		    # 重新归一化一下，防止精度误差导致 sum > 1 或 sum < 1
-		    clean_probs = clean_probs ./ sum(clean_probs)
-		    
-		    action = rand(Categorical(clean_probs))
-		    return action, out.value[1]
-		end
+    # ==========================================
+    # 1. 模型与 Agent 定义 (修复版)
+    # ==========================================
+    struct ACNetwork
+        common::Chain
+        actor::Chain
+        critic::Chain
+    end
+    
+    Flux.@layer ACNetwork
+    
+    function ACNetwork(input_dim::Int, n_actions::Int)
+        # 稍微简化网络，一层 128 足够解决 CartPole
+        common = Chain(Dense(input_dim, 128, relu)) 
+        actor = Chain(Dense(128, n_actions))
+        critic = Chain(Dense(128, 1))
+        return ACNetwork(common, actor, critic)
+    end
+    
+    function (m::ACNetwork)(state)
+        x = m.common(state)
+        return (logits = m.actor(x), value = m.critic(x))
+    end
+    
+    mutable struct A2CAgent
+        model::ACNetwork
+        opt_state::Any 
+        γ::Float32
+        entropy_coef::Float32
+        value_coef::Float32
+        n_steps::Int
+        
+        function A2CAgent(input_dim, n_actions)
+            model = ACNetwork(input_dim, n_actions)
+            
+            # 修复 1: 提高学习率到 1e-3
+            # 修复 2: 既然有 entropy，梯度裁剪可以稍微放宽或保持
+            opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(1.0), Optimisers.Adam(1.0f-3))
+            
+            opt_state = Flux.setup(opt_rule, model)
+            # entropy_coef 0.01 是 ok 的，但如果是简单任务，0.001 可能收敛更快
+            new(model, opt_state, 0.99f0, 0.001f0, 0.5f0, 20)
+        end
+    end
+    
+    # get_action 保持原逻辑，只需确保数值稳定
+    function get_action(agent::A2CAgent, state)
+        state_in = reshape(state, :, 1) 
+        out = agent.model(state_in)
+        
+        probs = softmax(out.logits, dims=1)
+        clean_probs = clamp.(vec(probs), 1e-6, 1.0)
+        clean_probs = clean_probs ./ sum(clean_probs)
+        
+        action = rand(Categorical(clean_probs))
+        return action, out.value[1]
+    end
 end
 
 # ╔═╡ a8365216-2760-46e1-bbee-2c01e5e77413
 begin
-	huber(x; δ=1f0) = abs(x) ≤ δ ? 0.5f0*x^2 : δ*(abs(x) - 0.5f0*δ)
-	
-	# 打印矩阵/向量范围的小工具
-	stats(name, x) = println(
-	    name, ": eltype=", eltype(x),
-	    " size=", size(x),
-	    " min=", minimum(x),
-	    " max=", maximum(x),
-	    " anyNaN=", any(isnan, x),
-	    " anyInf=", any(isinf, x)
-	)
-	
-	function allfinite_model(m)
-	    for p in Flux.params(m)
-	        if any(!isfinite, p)
-	            return false
-	        end
-	    end
-	    return true
-	end
-	
-	function update!(agent::A2CAgent, states, actions, rewards, next_state, done)
-	    # --- bootstrap ---
-	    R = 0.0f0
-	    if !done
-	        out_next = agent.model(reshape(next_state, :, 1))
-	        R = out_next.value[1]
-	        if !isfinite(R)
-	            stats("next_state", next_state)
-	            stats("bootstrap value", out_next.value)
-	            error("Bootstrap value not finite: $R")
-	        end
-	    end
-	
-	    T = length(rewards)
-	    returns = zeros(Float32, T)
-	    for t in T:-1:1
-	        R = rewards[t] + agent.γ * R
-	        returns[t] = R
-	    end
-	
-	    batch_states  = hcat(states...)
-	    batch_returns = reshape(returns, 1, :)
-	
-	    # 关键：update 前检查参数是否已经坏了
-	    if !allfinite_model(agent.model)
-	        error("Model params non-finite BEFORE update")
-	    end
-	
-	    loss, grads = Flux.withgradient(agent.model) do m
-	        out = m(batch_states)
-	        values = out.value
-	        logits = out.logits
-	
-	        if any(!isfinite, logits) || any(!isfinite, values)
-	            stats("logits", logits)
-	            stats("values", values)
-	            stats("batch_returns", batch_returns)
-	            error("Non-finite in forward outputs")
-	        end
-	
-			advantages = batch_returns .- values
-			
-			adv_mean = mean(advantages)
-			adv_std  = std(advantages; corrected=false)   # 关键修复：避免 T=1 -> NaN
-			adv_norm = (advantages .- adv_mean) ./ (adv_std + 1f-8)
-			
-			adv_norm = clamp.(adv_norm, -5f0, 5f0)
-			adv_ng = Flux.Zygote.dropgrad(adv_norm)
-	
-	        logp_all = logsoftmax(logits; dims=1)
-	        if any(!isfinite, logp_all)
-	            stats("logits", logits)
-	            stats("logp_all", logp_all)
-	            error("Non-finite logsoftmax")
-	        end
-	
-	        idx = [CartesianIndex(actions[t], t) for t in 1:T]
-	        logp = logp_all[idx]
-	        if any(!isfinite, logp)
-	            stats("logp", logp)
-	            error("Non-finite chosen logp")
-	        end
-	
-	        policy_loss = -mean(logp .* vec(adv_ng))
-	
-	        td = batch_returns .- values
-	        value_loss = mean(huber.(td))
-	
-	        p = exp.(logp_all)
-	        if any(!isfinite, p)
-	            stats("logp_all", logp_all)
-	            stats("p", p)
-	            error("Non-finite exp(logp_all)")
-	        end
-	
-	        entropy = -sum(p .* logp_all; dims=1)
-	        entropy_bonus = mean(entropy)
-	
-	        total_loss = policy_loss + agent.value_coef * value_loss - agent.entropy_coef * entropy_bonus
-	
-	        if !isfinite(total_loss)
-	            println("policy_loss=$policy_loss value_loss=$value_loss entropy_bonus=$entropy_bonus")
-	            stats("advantages", advantages)
-	            stats("adv_norm", adv_norm)
-	            stats("td", td)
-	            stats("values", values)
-	            stats("batch_returns", batch_returns)
-	            stats("logits", logits)
-	            stats("logp_all", logp_all)
-	            stats("p", p)
-	            error("total_loss not finite")
-	        end
-	
-	        return total_loss
-	    end
-	
-	    Flux.update!(agent.opt_state, agent.model, grads[1])
-	
-	    # update 后检查参数是否被打坏
-	    if !allfinite_model(agent.model)
-	        error("Model params became non-finite AFTER update")
-	    end
-	
-	    # println("total_loss = ", loss)
-	    return loss
-	end
+    huber(x; δ=1f0) = abs(x) ≤ δ ? 0.5f0*x^2 : δ*(abs(x) - 0.5f0*δ)
+
+    function update!(agent::A2CAgent, states, actions, rewards, next_state, done)
+        # --- 1. 计算 Returns (Bootstrap) ---
+        R = 0.0f0
+        if !done
+            # 注意：这就不用求导，只取值
+            out_next = agent.model(reshape(next_state, :, 1))
+            R = out_next.value[1]
+        end
+    
+        T = length(rewards)
+        returns = zeros(Float32, T)
+        for t in T:-1:1
+            R = rewards[t] + agent.γ * R
+            returns[t] = R
+        end
+    
+        batch_states  = hcat(states...)
+        # 变成 1xT 矩阵方便广播
+        batch_returns = reshape(returns, 1, :) 
+    
+        loss, grads = Flux.withgradient(agent.model) do m
+            out = m(batch_states)
+            values = out.value     # (1, T)
+            logits = out.logits    # (n_actions, T)
+            
+            # --- 2. 计算 Advantage ---
+            # Advantage = Target - Baseline
+            # 这里 values 是网络输出，需要梯度流过它来计算 value_loss，
+            # 但在计算 advantage 给 actor 用时，要把 values 视为常量（detach/dropgrad）
+            # 不过标准的 A2C 实现通常让 advantage 作为一个整体常数乘在这个 policy loss 上
+            
+            advantages = batch_returns .- values
+            
+            # 修复 3: 移除 Advantage Normalization
+            # 在小 batch (20) 下，std 极不稳定。
+            # adv_mean = mean(advantages)
+            # adv_std  = std(advantages; corrected=false)
+            # adv_norm = (advantages .- adv_mean) ./ (adv_std + 1f-8)
+            
+            # 直接使用原始 advantage，或者仅减均值不除方差
+            adv_used = Flux.Zygote.dropgrad(advantages) # 阻断梯度流向 Critic
+            
+            # --- 3. Policy Loss ---
+            logp_all = logsoftmax(logits; dims=1)
+            
+            # 提取采取动作的 log_prob
+            # 使用 CartesianIndex 是一种高效的方法
+            idx = [CartesianIndex(actions[t], t) for t in 1:T]
+            logp_chosen = logp_all[idx]
+            
+            # Loss = - sum( log_prob * advantage )
+            policy_loss = -mean(logp_chosen .* vec(adv_used))
+    
+            # --- 4. Value Loss ---
+            # 也就是预测值与真实回报的差距
+            # td = batch_returns .- values
+            # value_loss = mean(huber.(td)) 
+            # 简单使用 MSE 往往收敛更快，huber 也可以
+            value_loss = mean(abs2, batch_returns .- values)
+    
+            # --- 5. Entropy Loss ---
+            p = exp.(logp_all)
+            entropy = -sum(p .* logp_all; dims=1)
+            entropy_bonus = mean(entropy)
+    
+            # 最大化熵 => 最小化 -entropy
+            total_loss = policy_loss + agent.value_coef * value_loss - agent.entropy_coef * entropy_bonus
+            
+            return total_loss
+        end
+    
+        Flux.update!(agent.opt_state, agent.model, grads[1])
+        return loss
+    end
 end
 
 # ╔═╡ 59fe7496-d82c-11f0-1f76-279b51e32ffe
 begin
-	# ==========================================
-	# 3. 适配 RLE 的主循环
-	# ==========================================
-	
-	# 初始化环境
-	# RLE 的 CartPole 默认 state 是 Vector{Float64}, action 是 1 或 2
-	env = CartPoleEnv() 
-	
-	input_dim = length(state(env)) # 4
-	n_actions = length(action_space(env)) # 2
-	@show input_dim, n_actions
-	agent = A2CAgent(input_dim, n_actions)
-	
-	max_episodes = 500
-	running_reward = 0.0
-	
-	for episode in 1:max_episodes
-	    reset!(env) # 重置环境
-	    
-	    # RLE 注意点：state(env) 返回的是引用或 View，
-	    # 为了存入 memory，建议 copy 一份，或者转为 Float32
-	    curr_state = Float32.(state(env))
-		# @show curr_state
-	    
-	    done = false
-	    episode_reward = 0.0
-	    
-	    mem_states = Vector{Vector{Float32}}()
-	    mem_actions = Vector{Int}()
-	    mem_rewards = Vector{Float32}()
-	    
-	    while !done
-	        # 1. 交互
-	        action, _ = get_action(agent, curr_state)
-	        act!(env, action) # 执行动作
-	        
-	        # 2. 获取反馈
-	        r = Float32(reward(env))
-	        next_s = Float32.(state(env))
-	        done = is_terminated(env)
-	        
-	        # 3. 存数据
-	        push!(mem_states, curr_state)
-	        push!(mem_actions, action)
-	        push!(mem_rewards, r)
-	        
-	        curr_state = next_s
-	        episode_reward += r
-	        
-	        # 4. N-Step 更新
-	        if length(mem_states) >= agent.n_steps || done
-	            update!(agent, mem_states, mem_actions, mem_rewards, next_s, done)
-	            
-	            empty!(mem_states)
-	            empty!(mem_actions)
-	            empty!(mem_rewards)
-	        end
-	    end
-	    
-	    global running_reward = running_reward * 0.95 + episode_reward * 0.05
-	    if episode % 10 == 0
-	        println("Episode $episode: Reward = $episode_reward, Avg = $(round(running_reward, digits=2))")
-	    end
-	end
+    env = CartPoleEnv() 
+    
+    input_dim = length(state(env))
+    n_actions = length(action_space(env))
+    
+    # 使用新定义的 Agent
+    agent = A2CAgent(input_dim, n_actions)
+    
+    # 增加一点训练量，因为 A2C 比 DQN 稍微慢热一点点
+    max_episodes = 1000 
+    local running_reward = 0.0
+    
+    # 用于绘图的数据
+    reward_history = Float64[]
+    
+    for episode in 1:max_episodes
+        reset!(env)
+        curr_state = Float32.(state(env))
+        
+        done = false
+        episode_reward = 0.0
+        
+        mem_states = Vector{Vector{Float32}}()
+        mem_actions = Vector{Int}()
+        mem_rewards = Vector{Float32}()
+        
+        step_count = 0
+        
+        while !done
+            action, _ = get_action(agent, curr_state)
+            act!(env, action)
+            
+            r = Float32(reward(env))
+            next_s = Float32.(state(env))
+            done = is_terminated(env)
+            step_count += 1
+            
+            push!(mem_states, curr_state)
+            push!(mem_actions, action)
+            push!(mem_rewards, r)
+            
+            curr_state = next_s
+            episode_reward += r
+            
+            # N-Step Update
+            if length(mem_states) >= agent.n_steps || done
+                update!(agent, mem_states, mem_actions, mem_rewards, next_s, done)
+                
+                empty!(mem_states)
+                empty!(mem_actions)
+                empty!(mem_rewards)
+            end
+        end
+        
+        # 简单的平滑处理
+        if running_reward == 0
+            running_reward = episode_reward
+        else
+            running_reward = running_reward * 0.95 + episode_reward * 0.05
+        end
+        
+        push!(reward_history, episode_reward)
+        
+        if episode % 20 == 0
+            println("Ep $episode | Reward: $episode_reward | Avg: $(round(running_reward, digits=2))")
+        end
+        
+        # 提前停止：如果已经解决问题
+        if running_reward > 195
+            break
+        end
+    end
+    
+    plot(reward_history, label="Reward", title="A2C Training Process", xlabel="Episode", ylabel="Total Reward")
 end
 
 # ╔═╡ 50ad4e0a-066d-49b1-8160-689f9ae8c8e2
@@ -340,7 +275,7 @@ begin
 				# A2C 选取概率最大的动作
 	            logits = agent.model(reshape(s, :, 1)).logits
 	            action = argmax(vec(logits))
-				@show action
+				# @show action
 	        else # DQN / Sarsa
 	             # 假设是 Q 网络
 	             q = agent.q_network(s)
@@ -384,7 +319,7 @@ begin
 	    end
 	    
 	    # 保存 GIF (fps 控制播放速度)
-	    gif(anim, filename, fps = 10)
+	    gif(anim, filename, fps = 5)
 	    println("动画已保存至: $filename")
 	end
 end
@@ -398,6 +333,10 @@ begin
 	# 确保你的 agent 实现了对 state 向量的预测
 	# 如果是之前的 NoisyAgent 或 RainbowAgent，直接传进去即可
 	visualize_cartpole(agent, env_viz, filename="agent_play.gif")
+	
+	using PlutoUI
+	# 显示当前目录下的 GIF
+	LocalResource("agent_play.gif")
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2422,6 +2361,5 @@ version = "1.13.0+0"
 # ╠═59fe7496-d82c-11f0-1f76-279b51e32ffe
 # ╠═50ad4e0a-066d-49b1-8160-689f9ae8c8e2
 # ╠═bfe69e14-8316-4366-9ee1-f63a2bab951d
-# ╠═64c7a708-38df-4177-89ca-3193a02e7cac
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
