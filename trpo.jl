@@ -151,7 +151,7 @@ begin
 end
 
 # ╔═╡ 6aef4a66-ac86-440a-ac87-ba560af12e05
-function train_trpo!(agent::TRPOAgent, env, max_steps=1000)
+function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
     # --- 步骤 1: 收集数据 (保持不变) ---
     states, actions, rewards, values, log_probs_old = [], [], [], [], []
     
@@ -260,7 +260,7 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=1000)
         hvp_grads = Flux.gradient(dot_prod_kl_grad, ps)
         hvp_flat = flatten_grads(hvp_grads, ps_list)
         
-        return hvp_flat .+ 0.1f0 .* v_flat # 阻尼
+        return hvp_flat .+ 0.01f0 .* v_flat # 阻尼
     end
     
     # 3.3 共轭梯度
@@ -319,14 +319,14 @@ begin
 	
 	println("开始 TRPO 训练...")
 	# 简单的训练循环
-	episodes = 1000
+	episodes = 400
 	for ep in 1:episodes
 	    # TRPO 是 On-Policy，每次更新都会收集一批数据
 	    # 这里我们简化为每个 episode 更新一次，或者每 N 步更新一次
 	    # 为了演示效果，我们让其运行多一点步数来收集足够的数据
 	    
 	    # 训练一步 (包含数据收集)
-	    train_trpo!(agent, env, 500) 
+	    train_trpo!(agent, env, 500)
 	    
 	    # 简单的评估日志
 	    if ep % 10 == 0
