@@ -107,20 +107,20 @@ begin
 	    # 输出维度变大：动作数 * 原子数
 	    # 使用标准 Dense 层
 	    model_builder = () -> Chain(
-	        Dense(input_dim, 64, relu),
-	        Dense(64, 64, relu),
-	        Dense(64, n_actions * n_atoms) 
+	        Dense(input_dim, 128, relu),
+	        Dense(128, 128, relu),
+	        Dense(128, n_actions * n_atoms) 
 	        # 这里没有 softmax，我们在计算 loss 和选取动作时手动处理
 	    )
 	    
 	    q_net = model_builder()
 	    target_net = model_builder()
-	    opt = Flux.setup(Flux.Adam(0.0005), q_net)
+	    opt = Flux.setup(Flux.Adam(0.001), q_net)
 	    
 	    support = range(v_min, v_max, length=n_atoms) |> collect |> Vector{Float32}
 	    Δz = Float32(support[2] - support[1])
 	    
-	    return C51Agent(q_net, target_net, CircularBuffer{Any}(1000), opt, 32, 0.99f0, 0.5, 
+	    return C51Agent(q_net, target_net, CircularBuffer{Any}(1000), opt, 32, 0.99f0, 1.0, 
 	                    n_atoms, v_min, v_max, support, Δz, n_actions)
 	end
 end
@@ -240,6 +240,8 @@ function train_c51_step!(agent::C51Agent)
         # 提取当前 action 对应的 log_prob
         # log_probs[:, actions[b], b]
         picked_log_probs = hcat([log_probs[:, actions[b], b] for b in 1:batch_size]...)
+		# @show size(picked_log_probs)
+		# @show size(target_dist)
         
         # Cross Entropy Loss: - sum( target * log_pred )
         loss = -sum(target_dist .* picked_log_probs) / batch_size
@@ -250,12 +252,7 @@ function train_c51_step!(agent::C51Agent)
     
     # 衰减 Epsilon
     if agent.epsilon > 0.05
-        agent.epsilon -= 0.0005
-    end
-    
-    # 软更新或硬更新 Target
-    if rand() < 0.01 # 简单起见每步小概率更新，或者用 step_counter
-        Flux.loadmodel!(agent.target_network, agent.q_network)
+        agent.epsilon *= 0.9995
     end
 end
 
@@ -268,8 +265,10 @@ function train_dqn!(agent, env, episodes)
         raw_state = reset!(env)
         state_vec = state_to_vector(raw_state, env.size) # 预处理
         total_reward = 0.0
+		step_count = 0
         
         while true
+			step_count += 1
             # 1. 选动作
             action = choose_action_c51(agent, state_vec)
             
@@ -282,6 +281,10 @@ function train_dqn!(agent, env, episodes)
             
             # 4. 训练一步
             train_c51_step!(agent)
+
+            if step_count % 50 == 0
+                 Flux.loadmodel!(agent.target_network, agent.q_network)
+            end
             
             state_vec = next_state_vec
             total_reward += reward
@@ -292,7 +295,7 @@ function train_dqn!(agent, env, episodes)
         end
         
         if ep % 50 == 0
-            println("Episode $ep: Total Reward = $total_reward")
+            println("Ep $ep: Reward=$total_reward, Epsilon=$(round(agent.epsilon, digits=3))")
         end
     end
 end
@@ -314,24 +317,26 @@ begin
 	println("DQN 训练完成！")
 	
 	# 4. 可视化策略
-	# 我们稍微修改一下之前的 print_policy，因为它现在要调网络
 	function print_dqn_policy(agent, env_size)
 	    rows, cols = env_size
 	    println("\nDQN 最终策略:")
 	    
 	    for r in 1:rows
 	        for c in 1:cols
-	            if (r, c) == (4, 4)
+	            if (r, c) == env.goal # 假设能访问到 goal，或者硬编码 (4,4)
 	                print(" [ G ] ")
-	            elseif (r, c) == (2, 2)
-	                print(" [ T ] ")
+	            elseif (r, c) == env.trap # 同上 (2,2)
+	                print(" [ X ] ") # X 代表陷阱
 	            else
 	                vec_s = state_to_vector((r,c), env_size)
-	                q_vals = agent.q_network(vec_s)
+	                # 注意：这里需要调用 reshape 和计算 expected Q
+	                probs = get_probs(agent.q_network, vec_s, agent.n_atoms, agent.n_actions)
+	                q_vals = get_expected_q(probs, agent.support)
 	                best_a = argmax(vec(q_vals))
+	                print("  $(ACTION_NAMES[best_a])  ")
 	            end
 	        end
-	        println()
+	        println() # 换行
 	    end
 	end
 	
