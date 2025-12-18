@@ -18,10 +18,6 @@ begin
 	using ForwardDiff
 end
 
-# ╔═╡ 4085ceda-6203-4aa3-8dc6-0aad51a6722f
-md"""
-"""
-
 # ╔═╡ 12f62dc8-da84-11f0-22f9-7d523662773f
 begin
 	# --- 工具函数：广义优势估计 (GAE) ---
@@ -64,408 +60,340 @@ begin
 	end
 end
 
-# ╔═╡ 7b8e434f-93e1-4d43-99ef-a6b157600a03
+# ╔═╡ cb7e0254-ca31-4c98-96f8-73d13dcb1fbc
 begin
+
+    # --- 1. 修复后的正交初始化 (防止 DimensionMismatch) ---
+    function orthogonal_weight(out_d, in_d; std=Float32(sqrt(2)))
+        if out_d < in_d
+            W_temp = randn(Float32, in_d, out_d)
+            Q, R = qr(W_temp)
+            W = Matrix(Q)' * std 
+        else
+            W_temp = randn(Float32, out_d, in_d)
+            Q, R = qr(W_temp)
+            W = Matrix(Q) * std
+        end
+        return Float32.(W)
+    end
+
+    function layer_init(in_d, out_d; std=Float32(sqrt(2)))
+        W = orthogonal_weight(out_d, in_d; std=std)
+        return Dense(W, zeros(Float32, out_d), tanh)
+    end
+
+    function layer_init_final(in_d, out_d; std=0.01f0)
+        W = orthogonal_weight(out_d, in_d; std=std)
+        return Dense(W, zeros(Float32, out_d)) # 无激活
+    end
+
+    # --- 2. TRPO Agent ---
 	mutable struct TRPOAgent
-	    actor           # 策略网络 (输出 Logits)
-	    critic          # 价值网络 (输出 V值)
+	    actor           # 策略网络
+	    critic          # 价值网络
+        
+        # 优化器只用于 Critic，Actor 用共轭梯度手动更新
+	    critic_state    
 	    
-	    # 超参数
-	    gamma::Float32          # 折扣因子
-	    lambda::Float32         # GAE 参数
-	    kl_target::Float32      # KL 散度约束阈值 (delta)
-	    cg_steps::Int           # 共轭梯度迭代次数
-	    backtrack_steps::Int    # 线搜索回溯次数
-	    backtrack_coeff::Float32 # 线搜索衰减系数
+	    # TRPO 超参数
+	    gamma::Float32          
+	    lambda::Float32         
+	    kl_target::Float32      # KL 约束 (delta)
+        cg_steps::Int           # 共轭梯度步数
+        backtrack_steps::Int    # 线搜索步数
+        backtrack_coeff::Float32
 	    
-	    critic_opt      # Critic 使用常规的一阶优化器 (如 ADAM)
-	    
-	    function TRPOAgent(input_dim::Int, action_dim::Int; 
-	                       gamma=0.99f0, lambda=0.95f0, kl_target=0.01f0)
-	        actor = Chain(
-	            Dense(input_dim, 64, tanh),
-	            Dense(64, action_dim) # 输出 Logits
-	        )
-	        
+	    function TRPOAgent(input_dim::Int, action_dim::Int; gamma=0.99f0)
+            # Critic
 	        critic = Chain(
-	            Dense(input_dim, 64, tanh),
-	            Dense(64, 1)
+	            layer_init(input_dim, 64),
+	            layer_init(64, 64),
+	            layer_init_final(64, 1; std=1.0f0)
 	        )
 	        
-	        new(actor, critic, gamma, lambda, kl_target, 10, 10, 0.5f0, Flux.setup(Adam(1e-3), critic))
+            # Actor
+            actor = Chain(
+	            layer_init(input_dim, 64),
+	            layer_init(64, 64),
+	            layer_init_final(64, action_dim; std=0.01f0)
+	        )
+	        
+            # Critic 使用 Adam
+	        critic_state = Flux.setup(Adam(1e-3), critic)
+	        
+	        new(actor, critic, critic_state, 
+	            gamma, 0.95f0, 0.01f0, 10, 10, 0.8f0) 
 	    end
 	end
 	
-	# 辅助函数：根据 logits 获取动作概率分布
-	function get_probs(model, s)
-	    logits = model(s)
-	    return softmax(logits, dims=1)
-	end
-	
-	# 辅助函数：获取动作
-	function choose_action(agent::TRPOAgent, state)
-	    # 增加维度适配 Flux: [dim] -> [dim, 1]
-	    s = reshape(Float32.(state), :, 1)
-	    probs = get_probs(agent.actor, s)
-	    # 根据概率采样 (Categorical)
-	    p = vec(probs)
-	    return rand(Categorical(p))
-	end
-end
-
-# ╔═╡ f2fee011-58a5-46ed-a4cf-d6c83468d85d
-begin
-	# 辅助：获取模型参数的扁平向量
-	function get_flat_params(model)
-	    # 使用 Flux.params 获取所有参数，并按顺序展平
-	    ps = Flux.params(model)
-	    return reduce(vcat, vec(p) for p in ps)
-	end
-	
-	# 辅助：将扁平向量赋值回模型
-	function set_flat_params!(model, flat_params)
-	    ps = Flux.params(model)
-	    offset = 1
-	    for p in ps
-	        len = length(p)
-	        # 将对应片段 reshape 并赋值
-	        p .= reshape(flat_params[offset:offset+len-1], size(p))
-	        offset += len
-	    end
-	end
-	
-	# 辅助：将 Grads 对象（梯度字典）展平为向量
-	# 必须依赖一个参考的 params 列表来保证顺序一致
-	function flatten_grads(grads, params_list)
-	    # 如果梯度是 nothing (无梯度)，用 0 填充
-	    vals = []
-	    for p in params_list
-	        g = grads[p]
-	        if g === nothing
-	            push!(vals, zeros(eltype(p), length(p)))
-	        else
-	            push!(vals, vec(g))
-	        end
-	    end
-	    return reduce(vcat, vals)
-	end
-end
-
-# ╔═╡ 3fabac0d-9257-4ebb-a292-e86371166591
-function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
-    # --- 步骤 1: 收集数据 ---
-    states, actions, rewards, values, log_probs_old = [], [], [], [], []
-    
-    reset!(env)
-    s = Float32.(state(env))
-    
-    for _ in 1:max_steps
-        s_batch = reshape(s, :, 1)
-        logits = agent.actor(s_batch)
-        probs = softmax(logits)
-        v = agent.critic(s_batch)[1]
+    # 获取动作、LogProb 和 Value (用于收集数据)
+    function get_action_and_value(agent, state)
+        s = reshape(Float32.(state), :, 1)
         
+        # Actor 推理
+        logits = agent.actor(s)
+        probs = softmax(logits, dims=1)
         p_vec = vec(probs)
-        a = rand(Categorical(p_vec))
+        p_vec = clamp.(p_vec, 1e-7, 1.0f0 - 1e-7)
+        p_vec = p_vec ./ sum(p_vec)
         
-        push!(states, s)
-        push!(actions, a)
-        push!(values, v)
-        push!(log_probs_old, log(p_vec[a] + 1e-10))
+        dist = Categorical(p_vec)
+        action = rand(dist)
+        log_prob = log(p_vec[action])
         
-        act!(env, a)
-        r = reward(env)
-        push!(rewards, r)
+        # Critic 推理
+        value = agent.critic(s)[1]
         
-        if is_terminated(env) break end
-        s = Float32.(state(env))
+        return action, log_prob, value
+    end
+end
+
+# ╔═╡ 6bc3bb05-182f-4479-9e7c-8843c1e1889c
+function train_trpo!(agent::TRPOAgent, env, min_steps=2000)
+    # ====================================================
+    # Phase 1: 高效数据收集 (按 Episode 收集，攒够 min_steps)
+    # ====================================================
+    all_states = Vector{Vector{Float32}}()
+    all_actions = Vector{Int}()
+    all_logprobs = Vector{Float32}()
+    all_returns = Vector{Float32}()
+    all_values = Vector{Float32}()
+    all_advs = Vector{Float32}()
+    
+    steps_collected = 0
+    
+    while steps_collected < min_steps
+        reset!(env)
+        ep_states, ep_actions, ep_rewards, ep_values, ep_logprobs = [], [], [], [], []
+        done = false
+        
+        while !done
+            s = Float32.(state(env))
+            a, logp, v = get_action_and_value(agent, s)
+            
+            act!(env, a)
+            r = reward(env)
+            done = is_terminated(env)
+            
+            push!(ep_states, s)
+            push!(ep_actions, a)
+            push!(ep_rewards, r)
+            push!(ep_values, v)
+            push!(ep_logprobs, logp)
+        end
+        
+        len = length(ep_rewards)
+        steps_collected += len
+        
+        # 正确计算当前 Episode 的 GAE
+        ep_advs = zeros(Float32, len)
+        gae = 0.0f0
+        next_value = 0.0f0 # 结束时 Value 为 0
+        
+        for t in len:-1:1
+            delta = ep_rewards[t] + agent.gamma * next_value - ep_values[t]
+            gae = delta + agent.gamma * agent.lambda * gae
+            ep_advs[t] = gae
+            next_value = ep_values[t]
+        end
+        
+        append!(all_states, ep_states)
+        append!(all_actions, ep_actions)
+        append!(all_logprobs, ep_logprobs)
+        append!(all_returns, ep_advs .+ ep_values)
+        append!(all_values, ep_values)
+        append!(all_advs, ep_advs)
     end
     
-    T = length(rewards)
-    if T == 0 return end
+    # 转换为 Tensor 格式
+    N = length(all_states)
+    S = hcat(all_states...) # [state_dim, N]
+    A = all_actions
+    LogP_old = Float32.(all_logprobs)
+    Returns = Float32.(all_returns)
+    Advs = Float32.(all_advs)
     
-    S = hcat(states...)
+    # Advantage 归一化 (对 TRPO 同样重要)
+    Advs = (Advs .- mean(Advs)) ./ (std(Advs) .+ 1e-8)
     
-    # GAE 计算
-    last_v = is_terminated(env) ? 0.0f0 : agent.critic(reshape(Float32.(state(env)), :, 1))[1]
-    advs = compute_gae(rewards, values, last_v, agent.gamma, agent.lambda)
-    returns = advs .+ values
-    advs = (advs .- mean(advs)) ./ (std(advs) .+ 1e-8)
-    
-    # --- 步骤 2: 更新 Critic (一阶导) ---
-    val_loss, val_grads = Flux.withgradient(agent.critic) do m
-        v_pred = vec(m(S))
-        Flux.mse(v_pred, returns)
+    # ====================================================
+    # Phase 2: 更新 Critic (标准的回归问题)
+    # ====================================================
+    # 可以多训练几轮 Critic 以获得更好的 Baseline
+    for _ in 1:5 
+        val_loss, val_grads = Flux.withgradient(agent.critic) do m
+            v_pred = vec(m(S))
+            Flux.mse(v_pred, Returns)
+        end
+        Flux.update!(agent.critic_state, agent.critic, val_grads[1])
     end
-    Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
     
-    # --- 步骤 3: 更新 Actor (TRPO - ForwardDiff over Zygote) ---
-    # 3.0: 拆解模型
+    # ====================================================
+    # Phase 3: 更新 Actor (TRPO 核心算法)
+    # ====================================================
+    
+    # 3.0 准备工作
     theta_flat, re = Flux.destructure(agent.actor)
-    probs_old_fixed = softmax(agent.actor(S))
     
-    # 3.1 Surrogate Loss 函数
-    function get_surrogate_loss(theta)
+    # 计算旧策略的完整概率分布 (用于 KL 散度)
+    # 注意：LogP_old 只是采取动作的概率，而 KL 需要整个分布
+    probs_old_dist = softmax(agent.actor(S)) # [action_dim, N]
+    
+    # 3.1 定义 Surrogate Loss (目标是最大化，所以 minimize 负值)
+    function get_loss(theta::Vector)
         tmp_model = re(theta)
         logits = tmp_model(S)
         probs = softmax(logits)
-        idx = [CartesianIndex(actions[t], t) for t in 1:T]
-        prob_selected = probs[idx]
-        ratios = exp.(log.(prob_selected .+ 1e-10) .- log_probs_old)
-        return mean(ratios .* advs)
+        
+        # 提取选中动作的概率
+        idx = [CartesianIndex(A[i], i) for i in 1:N]
+        probs_chosen = probs[idx]
+        log_probs_new = log.(probs_chosen .+ 1e-10)
+        
+        ratios = exp.(log_probs_new .- LogP_old)
+        return -mean(ratios .* Advs) # 负号因为我们要 Minimize
     end
     
-    # 3.2 KL 散度函数
-    function get_kl_mean(theta)
+    # 3.2 定义 KL Divergence
+    function get_kl(theta::Vector)
         tmp_model = re(theta)
-        # 注意: 如果 input 是 Dual 数，re 生成的模型必须能处理 Dual
-        logits = tmp_model(S)
-        probs_new = softmax(logits)
-        kl = sum(probs_old_fixed .* (log.(probs_old_fixed .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
+        probs_new = softmax(tmp_model(S))
+        # KL(P_old || P_new)
+        kl = sum(probs_old_dist .* (log.(probs_old_dist .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
         return mean(kl)
     end
     
-    # 3.3 计算梯度 g (Base Gradient)
-    g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
+    # 3.3 计算 Loss 梯度 (g)
+    g = Zygote.gradient(get_loss, theta_flat)[1]
     
     if g === nothing || all(iszero, g)
-        println("Gradient is zero, skipping update.")
         return
     end
-
+    
+    # 3.4 定义 Hessian-Vector Product (有限差分法，稳定不报错)
+    function fvp(v::Vector)
+        damping = 0.1f0
+        eps = 1e-2 / (norm(v) + 1e-8)
+        
+        g1 = Zygote.gradient(get_kl, theta_flat)[1]
+        
+        theta_perturbed = theta_flat .+ eps .* v
+        g2 = Zygote.gradient(get_kl, theta_perturbed)[1]
+        
+        hvp = (g2 .- g1) ./ eps
+        return hvp .+ damping .* v
+    end
     # --- 3.4 关键优化: ForwardDiff over Zygote 计算 HvP ---
     function fisher_vector_product(v::Vector)
-        # 定义一个闭包函数，输入是标量 epsilon (Dual number)
-        # 输出是 梯度向量 (Vector of Duals)
         function gradient_at_perturbed(epsilon)
             # 1. 对参数进行微扰
             # 注意: theta_flat 是 Float32, epsilon 是 Dual
             # theta_perturbed 会自动变为 Vector{Dual}
             theta_perturbed = theta_flat .+ epsilon .* v
-            
             # 2. 内层: Zygote 求梯度 (Reverse Mode)
             # Zygote 可以对接受 Dual 数的函数求导
             grads = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
             return grads
         end
-        
         # 3. 外层: ForwardDiff 对 epsilon 求导 (Forward Mode)
         # 计算 d/d(eps) [ ∇KL(θ + eps*v) ] 在 eps=0 处的值
         # 结果直接就是 Hv
         hvp = ForwardDiff.derivative(gradient_at_perturbed, 0.0f0)
-        
         return hvp .+ 0.1f0 .* v # 阻尼
     end
     
-    # 3.5 共轭梯度
-    search_dir = conjugate_gradient(fisher_vector_product, g; nsteps=10)
+    # 3.5 共轭梯度求解 search_direction = H^{-1} * (-g)
+    # 注意：TRPO 是最大化目标，所以梯度是 +g (对应 minimize -loss 的 -g)
+    # 这里我们定义 loss 为负值，所以我们要下降 g
+    step_dir = conjugate_gradient(fvp, -g; nsteps=10)
     
-    # 3.6 计算步长
-    H_s = fisher_vector_product(search_dir)
-    sHs = dot(search_dir, H_s)
+    # 3.6 计算最大步长 beta
+    # s^T * H * s
+    Hs = fvp(step_dir)
+    shs = dot(step_dir, Hs)
     
-    if sHs <= 0
-        println("Hessian is not positive definite ($sHs). Skipping.")
+    if shs <= 0
+        println("Hessian not positive definite. Skipping.")
         return
     end
     
-    beta = sqrt(2 * agent.kl_target / sHs)
-    full_step = beta .* search_dir
+    max_step_len = sqrt(2 * agent.kl_target / shs)
+    full_step = max_step_len .* step_dir
     
-    # 3.7 线搜索
-    old_loss = get_surrogate_loss(theta_flat)
+    # 3.7 线搜索 (Backtracking Line Search)
+    old_loss = get_loss(theta_flat)
     final_theta = theta_flat
     
     for k in 0:agent.backtrack_steps
         step_frac = agent.backtrack_coeff ^ k
         test_theta = theta_flat .+ step_frac .* full_step
         
-        test_kl = get_kl_mean(test_theta)
-        test_loss = get_surrogate_loss(test_theta)
+        test_kl = get_kl(test_theta)
+        test_loss = get_loss(test_theta)
         
-        if test_loss > old_loss && test_kl <= agent.kl_target * 1.5
+        # TRPO 条件：Loss 必须下降 (也就是 Reward 提升) 且 KL 满足约束
+        if test_loss < old_loss && test_kl <= agent.kl_target * 1.5
             final_theta = test_theta
+            # println("TRPO update accepted at step $k")
             break
         end
     end
     
-    # 3.8 应用新参数
-    new_model = re(final_theta)
-    agent.actor = new_model
+    # 3.8 应用更新
+    agent.actor = re(final_theta)
 end
 
-# ╔═╡ 4ebdeb32-5368-4571-ba3c-634cc4d39b04
-function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
-    # --- 步骤 1: 收集数据 ---
-    states, actions, rewards, values, log_probs_old = [], [], [], [], []
-    
-    reset!(env)
-    s = Float32.(state(env))
-    
-    for _ in 1:max_steps
-        s_batch = reshape(s, :, 1)
-        logits = agent.actor(s_batch)
-        probs = softmax(logits)
-        v = agent.critic(s_batch)[1]
-        
-        p_vec = vec(probs)
-        a = rand(Categorical(p_vec))
-        
-        push!(states, s)
-        push!(actions, a)
-        push!(values, v)
-        push!(log_probs_old, log(p_vec[a] + 1e-10))
-        
-        act!(env, a)
-        r = reward(env)
-        push!(rewards, r)
-        
-        if is_terminated(env) break end
-        s = Float32.(state(env))
-    end
-    
-    T = length(rewards)
-    if T == 0 return end
-    
-    S = hcat(states...)
-    
-    # GAE 计算
-    last_v = is_terminated(env) ? 0.0f0 : agent.critic(reshape(Float32.(state(env)), :, 1))[1]
-    advs = compute_gae(rewards, values, last_v, agent.gamma, agent.lambda)
-    returns = advs .+ values
-    advs = (advs .- mean(advs)) ./ (std(advs) .+ 1e-8)
-    
-    # --- 步骤 2: 更新 Critic (Flux.withgradient 一阶导，稳定) ---
-    val_loss, val_grads = Flux.withgradient(agent.critic) do m
-        v_pred = vec(m(S))
-        Flux.mse(v_pred, returns)
-    end
-    Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
-    
-    # --- 步骤 3: 更新 Actor (TRPO) ---
-    # 3.0: 拆解模型
-    theta_flat, re = Flux.destructure(agent.actor)
-    probs_old_fixed = softmax(agent.actor(S))
-    
-    # 3.1 Surrogate Loss 函数
-    function get_surrogate_loss(theta::Vector)
-        tmp_model = re(theta)
-        logits = tmp_model(S)
-        probs = softmax(logits)
-        idx = [CartesianIndex(actions[t], t) for t in 1:T]
-        prob_selected = probs[idx]
-        ratios = exp.(log.(prob_selected .+ 1e-10) .- log_probs_old)
-        return mean(ratios .* advs)
-    end
-    
-    # 3.2 KL 散度函数
-    function get_kl_mean(theta::Vector)
-        tmp_model = re(theta)
-        probs_new = softmax(tmp_model(S))
-        kl = sum(probs_old_fixed .* (log.(probs_old_fixed .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
-        return mean(kl)
-    end
-    
-    # 3.3 计算梯度 g (一阶导)
-    g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
-    
-    if g === nothing || all(iszero, g)
-        println("Gradient is zero, skipping update.")
-        return
-    end
-
-    # --- 使用有限差分计算 Fisher Vector Product ---
-    function fisher_vector_product(v::Vector)
-        # 扰动系数 epsilon
-        # 经验值：1e-2 / ||v||，保证扰动在合理范围内
-        damping = 0.1f0
-        eps = 1e-2 / (norm(v) + 1e-8)
-        
-        # 1. 计算当前点的 KL 梯度 (这通常接近 0，但在数学上需要计算)
-        # g1 = ∇KL(θ)
-        g1 = Zygote.gradient(get_kl_mean, theta_flat)[1]
-
-        # 2. 计算扰动点的 KL 梯度
-        # g2 = ∇KL(θ + εv)
-        theta_perturbed = theta_flat .+ eps .* v
-        g2 = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
-        
-        # 3. 有限差分公式: Hv ≈ (g2 - g1) / ε
-        hvp = (g2 .- g1) ./ eps
-        
-        return hvp .+ damping .* v 
-    end
-    
-    # 3.5 共轭梯度 (现在它调用的是上面的有限差分版函数)
-    search_dir = conjugate_gradient(fisher_vector_product, g; nsteps=10)
-    
-    # 3.6 计算步长
-    H_s = fisher_vector_product(search_dir)
-    sHs = dot(search_dir, H_s)
-    
-    if sHs <= 0
-        println("Hessian is not positive definite ($sHs). Skipping.")
-        return
-    end
-    
-    beta = sqrt(2 * agent.kl_target / sHs)
-    full_step = beta .* search_dir
-    
-    # 3.7 线搜索
-    old_loss = get_surrogate_loss(theta_flat)
-    final_theta = theta_flat
-    
-    for k in 0:agent.backtrack_steps
-        step_frac = agent.backtrack_coeff ^ k
-        test_theta = theta_flat .+ step_frac .* full_step
-        
-        test_kl = get_kl_mean(test_theta)
-        test_loss = get_surrogate_loss(test_theta)
-        
-        # 只有当 KL 满足约束 且 Loss 提升时才更新
-        if test_loss > old_loss && test_kl <= agent.kl_target * 1.5
-            final_theta = test_theta
-            break
-        end
-    end
-    
-    # 3.8 应用新参数
-    new_model = re(final_theta)
-    agent.actor = new_model
-end
-
-# ╔═╡ e7c07b57-6216-4e39-8fe6-53868965b2e8
+# ╔═╡ f6fdc816-75b5-4b9d-8e21-4f2200da256e
 begin
-	# 1. 初始化
-	env = CartPoleEnv() # 确保你有这个环境
+	env = CartPoleEnv()
 	state_dim = length(state(env))
 	action_dim = length(action_space(env))
 	
-	agent = TRPOAgent(state_dim, action_dim; kl_target=0.01)
+	agent = TRPOAgent(state_dim, action_dim)
 	
-	println("开始 TRPO 训练...")
-	# 简单的训练循环
-	episodes = 200
-	for ep in 1:episodes
-	    # TRPO 是 On-Policy，每次更新都会收集一批数据
-	    # 这里我们简化为每个 episode 更新一次，或者每 N 步更新一次
-	    # 为了演示效果，我们让其运行多一点步数来收集足够的数据
+	println("开始 Optimized TRPO 训练...")
+	
+	reward_history = Float64[]
+	avg_history = Float64[]
+	
+	local total_steps = 0
+    max_steps = 100_000
+    steps_per_round = 2048
+    
+	while total_steps < max_steps
+        # 每次收集 2000+ 步数据进行一次 TRPO 更新
+	    train_trpo!(agent, env, steps_per_round)
+        total_steps += steps_per_round
 	    
-	    # 训练一步 (包含数据收集)
-	    train_trpo!(agent, env, 2000)
+	    # 评估
+	    eval_reward = 0.0
+        for _ in 1:5
+            reset!(env)
+            ep_r = 0.0
+            while !is_terminated(env)
+                s = Float32.(state(env))
+                logits = agent.actor(reshape(s, :, 1))
+                a = argmax(vec(logits))
+                act!(env, a)
+                ep_r += reward(env)
+            end
+            eval_reward += ep_r
+        end
+        eval_reward /= 5.0
 	    
-	    # 简单的评估日志
-	    if ep % 10 == 0
-	        reset!(env)
-	        total_r = 0
-	        while !is_terminated(env)
-	            a = choose_action(agent, state(env))
-	            act!(env, a)
-	            total_r += reward(env)
-	        end
-	        println("Episode $ep: Reward = $total_r")
-	    end
+	    push!(reward_history, eval_reward)
+	    avg_r = mean(reward_history[max(1, end-10):end])
+	    push!(avg_history, avg_r)
+	    
+	    println("Steps $total_steps | Eval Reward: $eval_reward | Avg10: $avg_r")
+		
+		if avg_r > 195
+			println("Solved at step $total_steps")
+			break
+		end
 	end
+	
+	plot(avg_history, label="Avg Reward", title="TRPO Training (Optimized)", xlabel="Round", ylabel="Reward")
 end
 
 # ╔═╡ 54ca71a3-a539-4039-b31f-4738d28aa7ff
@@ -2585,13 +2513,10 @@ version = "1.13.0+0"
 
 # ╔═╡ Cell order:
 # ╠═c00c68b9-fedc-4f3b-9fb0-3a51115fc7ed
-# ╠═4085ceda-6203-4aa3-8dc6-0aad51a6722f
 # ╠═12f62dc8-da84-11f0-22f9-7d523662773f
-# ╠═7b8e434f-93e1-4d43-99ef-a6b157600a03
-# ╠═f2fee011-58a5-46ed-a4cf-d6c83468d85d
-# ╠═3fabac0d-9257-4ebb-a292-e86371166591
-# ╠═4ebdeb32-5368-4571-ba3c-634cc4d39b04
-# ╠═e7c07b57-6216-4e39-8fe6-53868965b2e8
+# ╠═cb7e0254-ca31-4c98-96f8-73d13dcb1fbc
+# ╠═6bc3bb05-182f-4479-9e7c-8843c1e1889c
+# ╠═f6fdc816-75b5-4b9d-8e21-4f2200da256e
 # ╠═54ca71a3-a539-4039-b31f-4738d28aa7ff
 # ╠═7d656eca-cd2e-4a73-a939-7c8505428f60
 # ╟─00000000-0000-0000-0000-000000000001
