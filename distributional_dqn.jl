@@ -300,6 +300,21 @@ function train_dqn!(agent, env, episodes)
     end
 end
 
+# ╔═╡ 8d54d56c-d048-4988-9ea8-b1b4ba2b6736
+begin
+	logits = [1.0, 2.0, 3.0]
+	# 方式 A: 朴素写法 (不推荐，容易溢出)
+	@show p = softmax(logits)      # [0.09, 0.24, 0.66]
+	@show log_p_bad = log.(p)      # [-2.4, -1.4, -0.4]
+	
+	# 方式 B: logsoftmax (推荐)
+	@show log_p_good = logsoftmax(logits)
+	
+	batch_logits = randn(3, 5)
+	# 对第一维 (features) 进行 logsoftmax
+	result = logsoftmax(batch_logits, dims=1)
+end
+
 # ╔═╡ 5b6d64d2-34d2-4cee-8cb0-19b86617d216
 begin
 	# 1. 环境准备
@@ -315,32 +330,103 @@ begin
 	# 因为它需要先填满 buffer，还要从随机权重开始学
 	train_dqn!(agent, env, 500) 
 	println("DQN 训练完成！")
-	
-	# 4. 可视化策略
-	function print_dqn_policy(agent, env_size)
-	    rows, cols = env_size
-	    println("\nDQN 最终策略:")
-	    
-	    for r in 1:rows
-	        for c in 1:cols
-	            if (r, c) == env.goal # 假设能访问到 goal，或者硬编码 (4,4)
-	                print(" [ G ] ")
-	            elseif (r, c) == env.trap # 同上 (2,2)
-	                print(" [ X ] ") # X 代表陷阱
-	            else
-	                vec_s = state_to_vector((r,c), env_size)
-	                # 注意：这里需要调用 reshape 和计算 expected Q
-	                probs = get_probs(agent.q_network, vec_s, agent.n_atoms, agent.n_actions)
-	                q_vals = get_expected_q(probs, agent.support)
-	                best_a = argmax(vec(q_vals))
-	                print("  $(ACTION_NAMES[best_a])  ")
-	            end
-	        end
-	        println() # 换行
-	    end
-	end
-	
-	print_dqn_policy(agent, env.size)
+end
+
+# ╔═╡ 64688724-12f8-417f-94f7-6598a05dac46
+agent
+
+# ╔═╡ 64510449-49ac-4e08-a62a-8042561fe551
+begin
+    using Printf
+
+    # 辅助函数：绘制迷你直方图 (Sparkline)
+    # 输入: probs 向量 (长度51)
+    # 输出: 类似 "  ▂▃▅▆▇▆▅▃  " 的字符串
+    function draw_sparkline(probs::Vector{Float32}; width=10)
+        # 这种字符画符号： 0= , 1=▂, 2=▃, 3=▄, 4=▅, 5=▆, 6=▇, 7=█
+        bars = [" ", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+        # 为了显示效果，我们将 51 个原子聚合(Binning)成 width 个柱子
+        n = length(probs)
+        chunk_size = ceil(Int, n / width)
+		@show n, chunk_size
+        spark_str = ""
+        max_val = 0.0
+        # 1. 先计算聚合后的值
+        binned_vals = zeros(Float32, width)
+        for i in 1:width
+            start_idx = (i-1)*chunk_size + 1
+            end_idx = min(i*chunk_size, n)
+            if start_idx <= n
+                binned_vals[i] = sum(probs[start_idx:end_idx])
+            end
+        end
+        max_val = maximum(binned_vals)
+        # 2. 映射到字符
+        for v in binned_vals
+            if max_val == 0
+                idx = 1
+            else
+                # 归一化到 1-8
+                idx = clamp(floor(Int, (v / max_val) * 8) + 1, 1, 8)
+            end
+            spark_str *= bars[idx]
+        end
+        return spark_str
+    end
+
+    function print_c51_policy_detailed(agent, env::SimpleGridWorld)
+        rows, cols = env.size
+        println("\n=== C51 价值分布可视化 ===")
+        println("图例:")
+        println("  ↑ : 最优动作")
+        println("  Expected Q : 期望价值")
+        println("  Dist : 价值分布直方图 (左边是-10，右边是+10)")
+        println("-"^60)
+        for r in 1:rows
+            row_str_top = ""    # 第一行：动作 + 期望Q
+            row_str_bot = ""    # 第二行：直方图
+            for c in 1:cols
+                pos = (r, c)
+                # 单元格边框
+                prefix = "| "
+                if pos == env.goal
+                    info_top = "  🏁 GOAL  "
+                    info_bot = " [WIN!!!]  "
+                elseif pos == env.trap
+                    info_top = "  💀 TRAP  "
+                    info_bot = " [DEAD!!]  "
+                else
+                    # 1. 获取分布
+                    vec_s = state_to_vector(pos, env.size)
+                    # probs: (n_atoms, n_actions, 1)
+                    probs = get_probs(agent.q_network, vec_s, agent.n_atoms, agent.n_actions)
+                    # 2. 计算期望 Q
+                    q_vals = get_expected_q(probs, agent.support)
+                    best_a_idx = argmax(vec(q_vals))
+                    best_q = q_vals[best_a_idx]
+                    # 3. 获取最优动作的概率分布向量
+                    best_dist = vec(probs[:, best_a_idx, 1])
+                    # 4. 格式化输出
+                    arrow = ACTION_NAMES[best_a_idx]
+                    q_str = @sprintf("%5.1f", best_q) # 保留1位小数
+                    info_top = "$arrow Q:$q_str"
+                    # 绘制直方图 (长度10)
+                    dist_graph = draw_sparkline(best_dist, width=10)
+                    info_bot = "$dist_graph"
+                end
+                # 拼接字符串，保持固定宽度
+                # 每个格子宽度 12
+                row_str_top *= prefix * rpad(info_top, 12)
+                row_str_bot *= prefix * rpad(info_bot, 12)
+            end
+            println(row_str_top * "|")
+            println(row_str_bot * "|")
+            println("-"^(cols * 14 + 1))
+        end
+    end
+
+    # 测试打印
+    print_c51_policy_detailed(agent, env)
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -349,6 +435,7 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 Optimisers = "3bd65402-5787-11e9-1adc-39752487f4e2"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
@@ -362,9 +449,9 @@ Optimisers = "~0.4.6"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.10.10"
+julia_version = "1.11.7"
 manifest_format = "2.0"
-project_hash = "5bbf5469027af827ec4d3b01384aed19370bf282"
+project_hash = "b73c1b0c96dcc2d0c52b30537c9ea48c6f02593b"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -425,6 +512,7 @@ version = "2.5.0"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
+version = "1.11.0"
 
 [[deps.Atomix]]
 deps = ["UnsafeAtomics"]
@@ -468,6 +556,7 @@ version = "0.4.6"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
 
 [[deps.Baselet]]
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
@@ -560,6 +649,7 @@ version = "1.0.0"
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
+version = "1.11.0"
 
 [[deps.DefineSingletons]]
 git-tree-sha1 = "0fba8b706d0178b4dc7fd44a96a92382c9065c2c"
@@ -587,6 +677,7 @@ version = "1.15.1"
 [[deps.Distributed]]
 deps = ["Random", "Serialization", "Sockets"]
 uuid = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+version = "1.11.0"
 
 [[deps.DocStringExtensions]]
 git-tree-sha1 = "7442a5dfe1ebb773c29cc2962a8980f47221d76c"
@@ -671,6 +762,7 @@ version = "0.5.2"
 [[deps.Future]]
 deps = ["Random"]
 uuid = "9fa8497b-333b-5362-9e8d-4d0656e87820"
+version = "1.11.0"
 
 [[deps.GPUArraysCore]]
 deps = ["Adapt"]
@@ -697,6 +789,7 @@ version = "0.3.1"
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
 uuid = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+version = "1.11.0"
 
 [[deps.InverseFunctions]]
 git-tree-sha1 = "a779299d77cd080bf77b97535acecd73e1c5e5cb"
@@ -744,10 +837,12 @@ weakdeps = ["EnzymeCore", "LinearAlgebra", "SparseArrays"]
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
+version = "1.11.0"
 
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+version = "1.11.0"
 
 [[deps.LogExpFunctions]]
 deps = ["DocStringExtensions", "IrrationalConstants", "LinearAlgebra"]
@@ -767,6 +862,7 @@ version = "0.3.29"
 
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
+version = "1.11.0"
 
 [[deps.MLCore]]
 deps = ["DataAPI", "SimpleTraits", "Tables"]
@@ -841,6 +937,7 @@ version = "0.5.16"
 [[deps.Markdown]]
 deps = ["Base64"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
+version = "1.11.0"
 
 [[deps.MicroCollections]]
 deps = ["Accessors", "BangBang", "InitialValues"]
@@ -856,6 +953,7 @@ version = "1.2.0"
 
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
+version = "1.11.0"
 
 [[deps.NNlib]]
 deps = ["Adapt", "Atomix", "ChainRulesCore", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Random", "ScopedValues", "Statistics"]
@@ -904,7 +1002,7 @@ version = "0.2.10"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.23+4"
+version = "0.3.27+1"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -958,6 +1056,7 @@ version = "0.2.0"
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+version = "1.11.0"
 
 [[deps.ProgressLogging]]
 deps = ["Logging", "SHA", "UUIDs"]
@@ -973,6 +1072,7 @@ version = "1.3.0"
 [[deps.Random]]
 deps = ["SHA"]
 uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+version = "1.11.0"
 
 [[deps.RealDot]]
 deps = ["LinearAlgebra"]
@@ -1008,6 +1108,7 @@ version = "1.5.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+version = "1.11.0"
 
 [[deps.Setfield]]
 deps = ["ConstructionBase", "Future", "MacroTools", "StaticArraysCore"]
@@ -1028,6 +1129,7 @@ version = "0.9.5"
 
 [[deps.Sockets]]
 uuid = "6462fe0b-24de-5631-8697-dd941f90decc"
+version = "1.11.0"
 
 [[deps.SortingAlgorithms]]
 deps = ["DataStructures"]
@@ -1038,7 +1140,7 @@ version = "1.2.2"
 [[deps.SparseArrays]]
 deps = ["Libdl", "LinearAlgebra", "Random", "Serialization", "SuiteSparse_jll"]
 uuid = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-version = "1.10.0"
+version = "1.11.0"
 
 [[deps.SparseInverseSubset]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
@@ -1079,9 +1181,14 @@ uuid = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 version = "1.4.4"
 
 [[deps.Statistics]]
-deps = ["LinearAlgebra", "SparseArrays"]
+deps = ["LinearAlgebra"]
+git-tree-sha1 = "ae3bb1eb3bba077cd276bc5cfc337cc65c3075c0"
 uuid = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-version = "1.10.0"
+version = "1.11.1"
+weakdeps = ["SparseArrays"]
+
+    [deps.Statistics.extensions]
+    SparseArraysExt = ["SparseArrays"]
 
 [[deps.StatsAPI]]
 deps = ["LinearAlgebra"]
@@ -1116,7 +1223,7 @@ uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
 [[deps.SuiteSparse_jll]]
 deps = ["Artifacts", "Libdl", "libblastrampoline_jll"]
 uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
-version = "7.2.1+1"
+version = "7.7.0+0"
 
 [[deps.TOML]]
 deps = ["Dates"]
@@ -1138,6 +1245,7 @@ version = "1.12.1"
 [[deps.Test]]
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+version = "1.11.0"
 
 [[deps.Transducers]]
 deps = ["Accessors", "ArgCheck", "BangBang", "Baselet", "CompositionsBase", "ConstructionBase", "DefineSingletons", "Distributed", "InitialValues", "Logging", "Markdown", "MicroCollections", "SplittablesBase", "Tables"]
@@ -1164,9 +1272,11 @@ version = "0.4.85"
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
+version = "1.11.0"
 
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
+version = "1.11.0"
 
 [[deps.UnsafeAtomics]]
 git-tree-sha1 = "b13c4edda90890e5b04ba24e20a310fbe6f249ff"
@@ -1219,6 +1329,9 @@ version = "5.11.0+0"
 # ╠═d449f7b5-ee35-4e54-a949-a0e18f2b83be
 # ╠═cd8c7c6e-2835-42a8-b4e5-a48fdad85365
 # ╠═61b6066b-996a-4658-91bf-89b9ffb89786
+# ╠═64688724-12f8-417f-94f7-6598a05dac46
+# ╠═8d54d56c-d048-4988-9ea8-b1b4ba2b6736
 # ╠═5b6d64d2-34d2-4cee-8cb0-19b86617d216
+# ╠═64510449-49ac-4e08-a62a-8042561fe551
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002

@@ -51,18 +51,12 @@ begin
         
         function A2CAgent(input_dim, n_actions)
             model = ACNetwork(input_dim, n_actions)
-            
-            # 修复 1: 提高学习率到 1e-3
-            # 修复 2: 既然有 entropy，梯度裁剪可以稍微放宽或保持
             opt_rule = Optimisers.OptimiserChain(Optimisers.ClipGrad(1.0), Optimisers.Adam(1.0f-3))
-            
             opt_state = Flux.setup(opt_rule, model)
-            # entropy_coef 0.01 是 ok 的，但如果是简单任务，0.001 可能收敛更快
             new(model, opt_state, 0.99f0, 0.001f0, 0.5f0, 20)
         end
     end
     
-    # get_action 保持原逻辑，只需确保数值稳定
     function get_action(agent::A2CAgent, state)
         state_in = reshape(state, :, 1) 
         out = agent.model(state_in)
@@ -84,7 +78,6 @@ begin
         # --- 1. 计算 Returns (Bootstrap) ---
         R = 0.0f0
         if !done
-            # 注意：这就不用求导，只取值
             out_next = agent.model(reshape(next_state, :, 1))
             R = out_next.value[1]
         end
@@ -110,14 +103,7 @@ begin
             # 这里 values 是网络输出，需要梯度流过它来计算 value_loss，
             # 但在计算 advantage 给 actor 用时，要把 values 视为常量（detach/dropgrad）
             # 不过标准的 A2C 实现通常让 advantage 作为一个整体常数乘在这个 policy loss 上
-            
             advantages = batch_returns .- values
-            
-            # 修复 3: 移除 Advantage Normalization
-            # 在小 batch (20) 下，std 极不稳定。
-            # adv_mean = mean(advantages)
-            # adv_std  = std(advantages; corrected=false)
-            # adv_norm = (advantages .- adv_mean) ./ (adv_std + 1f-8)
             
             # 直接使用原始 advantage，或者仅减均值不除方差
             adv_used = Flux.Zygote.dropgrad(advantages) # 阻断梯度流向 Critic
@@ -236,9 +222,6 @@ end
 
 # ╔═╡ 50ad4e0a-066d-49b1-8160-689f9ae8c8e2
 begin
-	
-	# 假设你已经定义并训练好了 agent 和 env
-	# 这里的 render 函数是专门针对 CartPole 的状态定义的
 	# CartPole State: [x, x_dot, theta, theta_dot]
 	
 	function get_cartpole_coords(state_vec)
@@ -331,7 +314,6 @@ begin
 	
 	# 2. 运行可视化
 	# 确保你的 agent 实现了对 state 向量的预测
-	# 如果是之前的 NoisyAgent 或 RainbowAgent，直接传进去即可
 	visualize_cartpole(agent, env_viz, filename="agent_play.gif")
 	
 	using PlutoUI
