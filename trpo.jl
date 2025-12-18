@@ -15,6 +15,7 @@ begin
 	using Random
 	using Distributions
 	using Plots
+	using ForwardDiff
 end
 
 # ╔═╡ 4085ceda-6203-4aa3-8dc6-0aad51a6722f
@@ -150,7 +151,7 @@ begin
 	end
 end
 
-# ╔═╡ a3844eaa-fd14-4a2f-a5ac-3a7dff85f208
+# ╔═╡ 3fabac0d-9257-4ebb-a292-e86371166591
 function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
     # --- 步骤 1: 收集数据 ---
     states, actions, rewards, values, log_probs_old = [], [], [], [], []
@@ -191,21 +192,20 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
     returns = advs .+ values
     advs = (advs .- mean(advs)) ./ (std(advs) .+ 1e-8)
     
-    # --- 步骤 2: 更新 Critic (Flux.withgradient 一阶导，稳定) ---
+    # --- 步骤 2: 更新 Critic (一阶导) ---
     val_loss, val_grads = Flux.withgradient(agent.critic) do m
         v_pred = vec(m(S))
         Flux.mse(v_pred, returns)
     end
     Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
     
-    # --- 步骤 3: 更新 Actor (TRPO) ---
-    
+    # --- 步骤 3: 更新 Actor (TRPO - ForwardDiff over Zygote) ---
     # 3.0: 拆解模型
     theta_flat, re = Flux.destructure(agent.actor)
     probs_old_fixed = softmax(agent.actor(S))
     
     # 3.1 Surrogate Loss 函数
-    function get_surrogate_loss(theta::Vector)
+    function get_surrogate_loss(theta)
         tmp_model = re(theta)
         logits = tmp_model(S)
         probs = softmax(logits)
@@ -216,14 +216,16 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
     end
     
     # 3.2 KL 散度函数
-    function get_kl_mean(theta::Vector)
+    function get_kl_mean(theta)
         tmp_model = re(theta)
-        probs_new = softmax(tmp_model(S))
+        # 注意: 如果 input 是 Dual 数，re 生成的模型必须能处理 Dual
+        logits = tmp_model(S)
+        probs_new = softmax(logits)
         kl = sum(probs_old_fixed .* (log.(probs_old_fixed .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
         return mean(kl)
     end
     
-    # 3.3 计算梯度 g (一阶导，Zygote 处理这个没问题)
+    # 3.3 计算梯度 g (Base Gradient)
     g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
     
     if g === nothing || all(iszero, g)
@@ -231,30 +233,31 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
         return
     end
 
-    # --- 关键修复：使用有限差分计算 Fisher Vector Product ---
-    # 这完全避免了嵌套求导错误
+    # --- 3.4 关键优化: ForwardDiff over Zygote 计算 HvP ---
     function fisher_vector_product(v::Vector)
-        # 扰动系数 epsilon
-        # 经验值：1e-2 / ||v||，保证扰动在合理范围内
-        damping = 0.1f0
-        eps = 1e-2 / (norm(v) + 1e-8)
+        # 定义一个闭包函数，输入是标量 epsilon (Dual number)
+        # 输出是 梯度向量 (Vector of Duals)
+        function gradient_at_perturbed(epsilon)
+            # 1. 对参数进行微扰
+            # 注意: theta_flat 是 Float32, epsilon 是 Dual
+            # theta_perturbed 会自动变为 Vector{Dual}
+            theta_perturbed = theta_flat .+ epsilon .* v
+            
+            # 2. 内层: Zygote 求梯度 (Reverse Mode)
+            # Zygote 可以对接受 Dual 数的函数求导
+            grads = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
+            return grads
+        end
         
-        # 1. 计算当前点的 KL 梯度 (这通常接近 0，但在数学上需要计算)
-        # g1 = ∇KL(θ)
-        g1 = Zygote.gradient(get_kl_mean, theta_flat)[1]
+        # 3. 外层: ForwardDiff 对 epsilon 求导 (Forward Mode)
+        # 计算 d/d(eps) [ ∇KL(θ + eps*v) ] 在 eps=0 处的值
+        # 结果直接就是 Hv
+        hvp = ForwardDiff.derivative(gradient_at_perturbed, 0.0f0)
         
-        # 2. 计算扰动点的 KL 梯度
-        # g2 = ∇KL(θ + εv)
-        theta_perturbed = theta_flat .+ eps .* v
-        g2 = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
-        
-        # 3. 有限差分公式: Hv ≈ (g2 - g1) / ε
-        hvp = (g2 .- g1) ./ eps
-        
-        return hvp .+ damping .* v 
+        return hvp .+ 0.1f0 .* v # 阻尼
     end
     
-    # 3.5 共轭梯度 (现在它调用的是上面的有限差分版函数)
+    # 3.5 共轭梯度
     search_dir = conjugate_gradient(fisher_vector_product, g; nsteps=10)
     
     # 3.6 计算步长
@@ -280,7 +283,6 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
         test_kl = get_kl_mean(test_theta)
         test_loss = get_surrogate_loss(test_theta)
         
-        # 只有当 KL 满足约束 且 Loss 提升时才更新
         if test_loss > old_loss && test_kl <= agent.kl_target * 1.5
             final_theta = test_theta
             break
@@ -341,7 +343,6 @@ function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
     Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
     
     # --- 步骤 3: 更新 Actor (TRPO) ---
-    
     # 3.0: 拆解模型
     theta_flat, re = Flux.destructure(agent.actor)
     probs_old_fixed = softmax(agent.actor(S))
@@ -365,7 +366,7 @@ function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
         return mean(kl)
     end
     
-    # 3.3 计算梯度 g (一阶导，Zygote 处理这个没问题)
+    # 3.3 计算梯度 g (一阶导)
     g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
     
     if g === nothing || all(iszero, g)
@@ -373,8 +374,7 @@ function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
         return
     end
 
-    # --- 关键修复：使用有限差分计算 Fisher Vector Product ---
-    # 这完全避免了嵌套求导错误
+    # --- 使用有限差分计算 Fisher Vector Product ---
     function fisher_vector_product(v::Vector)
         # 扰动系数 epsilon
         # 经验值：1e-2 / ||v||，保证扰动在合理范围内
@@ -384,7 +384,7 @@ function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
         # 1. 计算当前点的 KL 梯度 (这通常接近 0，但在数学上需要计算)
         # g1 = ∇KL(θ)
         g1 = Zygote.gradient(get_kl_mean, theta_flat)[1]
-        
+
         # 2. 计算扰动点的 KL 梯度
         # g2 = ∇KL(θ + εv)
         theta_perturbed = theta_flat .+ eps .* v
@@ -445,14 +445,14 @@ begin
 	
 	println("开始 TRPO 训练...")
 	# 简单的训练循环
-	episodes = 400
+	episodes = 200
 	for ep in 1:episodes
 	    # TRPO 是 On-Policy，每次更新都会收集一批数据
 	    # 这里我们简化为每个 episode 更新一次，或者每 N 步更新一次
 	    # 为了演示效果，我们让其运行多一点步数来收集足够的数据
 	    
 	    # 训练一步 (包含数据收集)
-	    train_trpo!(agent, env, 1000)
+	    train_trpo!(agent, env, 2000)
 	    
 	    # 简单的评估日志
 	    if ep % 10 == 0
@@ -470,8 +470,6 @@ end
 
 # ╔═╡ 54ca71a3-a539-4039-b31f-4738d28aa7ff
 begin
-	# 假设你已经定义并训练好了 agent 和 env
-	# 这里的 render 函数是专门针对 CartPole 的状态定义的
 	# CartPole State: [x, x_dot, theta, theta_dot]
 	
 	function get_cartpole_coords(state_vec)
@@ -500,10 +498,6 @@ begin
 	        s = Float32.(state(env))
 	        
 	        # 2. 决策与交互
-	        # 注意：这里我们只评估，不训练，所以不需要 epsilon 也不需要 grad
-	        # 如果是 A2C/DQN，根据你的 get_action 接口调整
-	        # 这里假设你有一个 choose_action(agent, state) 函数
-	        # 如果没有，用下面的逻辑：
 	        if hasproperty(agent, :model) # A2C
 				# A2C 选取概率最大的动作
 	            logits = agent.model(reshape(s, :, 1)).logits
@@ -573,6 +567,7 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
 PlutoUI = "7f904dfe-b85e-4ff6-b463-dae2292396a8"
@@ -585,6 +580,7 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 [compat]
 Distributions = "~0.25.122"
 Flux = "~0.16.7"
+ForwardDiff = "~1.3.0"
 Plots = "~1.41.2"
 PlutoUI = "~0.7.76"
 ReinforcementLearningBase = "~0.13.1"
@@ -598,7 +594,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.11.7"
 manifest_format = "2.0"
-project_hash = "f9ef2db39647ab70cc0892edfcbbd5ffcde83523"
+project_hash = "5664752082a7cfa7f0c0e2469c49d9116c9eb8b9"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -2593,7 +2589,7 @@ version = "1.13.0+0"
 # ╠═12f62dc8-da84-11f0-22f9-7d523662773f
 # ╠═7b8e434f-93e1-4d43-99ef-a6b157600a03
 # ╠═f2fee011-58a5-46ed-a4cf-d6c83468d85d
-# ╠═a3844eaa-fd14-4a2f-a5ac-3a7dff85f208
+# ╠═3fabac0d-9257-4ebb-a292-e86371166591
 # ╠═4ebdeb32-5368-4571-ba3c-634cc4d39b04
 # ╠═e7c07b57-6216-4e39-8fe6-53868965b2e8
 # ╠═54ca71a3-a539-4039-b31f-4738d28aa7ff
