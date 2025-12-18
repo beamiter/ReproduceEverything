@@ -108,7 +108,7 @@ begin
 	    probs = get_probs(agent.actor, s)
 	    # 根据概率采样 (Categorical)
 	    p = vec(probs)
-	    return rand(Categorical(p)) # 需要 using Distributions，或者自己写采样
+	    return rand(Categorical(p))
 	end
 end
 
@@ -150,9 +150,9 @@ begin
 	end
 end
 
-# ╔═╡ 6aef4a66-ac86-440a-ac87-ba560af12e05
+# ╔═╡ a3844eaa-fd14-4a2f-a5ac-3a7dff85f208
 function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
-    # --- 步骤 1: 收集数据 (保持不变) ---
+    # --- 步骤 1: 收集数据 ---
     states, actions, rewards, values, log_probs_old = [], [], [], [], []
     
     reset!(env)
@@ -170,7 +170,7 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
         push!(states, s)
         push!(actions, a)
         push!(values, v)
-        push!(log_probs_old, log(p_vec[a]))
+        push!(log_probs_old, log(p_vec[a] + 1e-10))
         
         act!(env, a)
         r = reward(env)
@@ -191,125 +191,251 @@ function train_trpo!(agent::TRPOAgent, env, max_steps=2000)
     returns = advs .+ values
     advs = (advs .- mean(advs)) ./ (std(advs) .+ 1e-8)
     
-    # --- 步骤 2: 更新 Critic (保持不变) ---
+    # --- 步骤 2: 更新 Critic (Flux.withgradient 一阶导，稳定) ---
     val_loss, val_grads = Flux.withgradient(agent.critic) do m
         v_pred = vec(m(S))
         Flux.mse(v_pred, returns)
     end
     Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
     
-    # --- 步骤 3: 更新 Actor (TRPO 核心修复版) ---
+    # --- 步骤 3: 更新 Actor (TRPO) ---
     
-    # 锁定当前参数列表，保证顺序一致
-    ps = Flux.params(agent.actor)
-    ps_list = collect(ps) # 转换为数组固定顺序
+    # 3.0: 拆解模型
+    theta_flat, re = Flux.destructure(agent.actor)
+    probs_old_fixed = softmax(agent.actor(S))
     
-    # 获取旧的概率分布 (固定值，不参与求导)
-    probs_old_fixed = Zygote.ignore() do 
-        softmax(agent.actor(S)) 
-    end
-    
-    # 定义 Loss 函数 (直接使用 agent.actor，不需要传入 theta)
-    # 这里的各种中间变量 (S, actions, advs) 被闭包捕获
-    function get_surrogate_loss()
-        logits = agent.actor(S)
+    # 3.1 Surrogate Loss 函数
+    function get_surrogate_loss(theta::Vector)
+        tmp_model = re(theta)
+        logits = tmp_model(S)
         probs = softmax(logits)
-        prob_selected = [probs[actions[t], t] for t in 1:T]
+        idx = [CartesianIndex(actions[t], t) for t in 1:T]
+        prob_selected = probs[idx]
         ratios = exp.(log.(prob_selected .+ 1e-10) .- log_probs_old)
         return mean(ratios .* advs)
     end
     
-    # 定义 KL 函数
-    function get_kl_divergence()
-        probs_new = softmax(agent.actor(S))
-        # KL = sum(p_old * (log_old - log_new))
+    # 3.2 KL 散度函数
+    function get_kl_mean(theta::Vector)
+        tmp_model = re(theta)
+        probs_new = softmax(tmp_model(S))
         kl = sum(probs_old_fixed .* (log.(probs_old_fixed .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
         return mean(kl)
     end
     
-    # 3.1 计算 Loss 的梯度 (g)
-    # 注意：这里计算的是相对于隐式参数 ps 的梯度
-    loss_grad_objs = Flux.gradient(get_surrogate_loss, ps)
-    loss_grad_flat = flatten_grads(loss_grad_objs, ps_list)
+    # 3.3 计算梯度 g (一阶导，Zygote 处理这个没问题)
+    g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
     
-    # 3.2 定义 Fisher-Vector Product (Hv)
-    # H * v = ∇_θ ( (∇_θ KL)^T * v )
-    function fisher_vector_product(v_flat)
-        # 1. 定义一个辅助函数：计算 "KL梯度 与 向量v 的点积"
-        # 这是一个标量，我们之后要对它求导
-        function dot_prod_kl_grad()
-            # 这里的 gradient 是求 KL 对 ps 的导数
-            kl_grads = Flux.gradient(get_kl_divergence, ps)
-            
-            # 手动计算点积： sum( dot(g_i, v_i) )
-            val = 0.0f0
-            offset = 1
-            for p in ps_list
-                len = length(p)
-                v_part = reshape(v_flat[offset:offset+len-1], size(p))
-                g_part = kl_grads[p]
-                if g_part !== nothing
-                    val += dot(g_part, v_part)
-                end
-                offset += len
-            end
-            return val
-        end
+    if g === nothing || all(iszero, g)
+        println("Gradient is zero, skipping update.")
+        return
+    end
+
+    # --- 关键修复：使用有限差分计算 Fisher Vector Product ---
+    # 这完全避免了嵌套求导错误
+    function fisher_vector_product(v::Vector)
+        # 扰动系数 epsilon
+        # 经验值：1e-2 / ||v||，保证扰动在合理范围内
+        damping = 0.1f0
+        eps = 1e-2 / (norm(v) + 1e-8)
         
-        # 2. 对这个标量再次求导，得到 Hv
-        hvp_grads = Flux.gradient(dot_prod_kl_grad, ps)
-        hvp_flat = flatten_grads(hvp_grads, ps_list)
+        # 1. 计算当前点的 KL 梯度 (这通常接近 0，但在数学上需要计算)
+        # g1 = ∇KL(θ)
+        g1 = Zygote.gradient(get_kl_mean, theta_flat)[1]
         
-        return hvp_flat .+ 0.01f0 .* v_flat # 阻尼
+        # 2. 计算扰动点的 KL 梯度
+        # g2 = ∇KL(θ + εv)
+        theta_perturbed = theta_flat .+ eps .* v
+        g2 = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
+        
+        # 3. 有限差分公式: Hv ≈ (g2 - g1) / ε
+        hvp = (g2 .- g1) ./ eps
+        
+        return hvp .+ damping .* v 
     end
     
-    # 3.3 共轭梯度
-    search_dir = conjugate_gradient(fisher_vector_product, loss_grad_flat)
+    # 3.5 共轭梯度 (现在它调用的是上面的有限差分版函数)
+    search_dir = conjugate_gradient(fisher_vector_product, g; nsteps=10)
     
-    # 3.4 计算步长
-    H_search_dir = fisher_vector_product(search_dir)
-    denom = dot(search_dir, H_search_dir)
+    # 3.6 计算步长
+    H_s = fisher_vector_product(search_dir)
+    sHs = dot(search_dir, H_s)
     
-    if denom <= 0
-        println("Hessian 不正定")
+    if sHs <= 0
+        println("Hessian is not positive definite ($sHs). Skipping.")
         return
     end
     
-    beta = sqrt(2 * agent.kl_target / denom)
+    beta = sqrt(2 * agent.kl_target / sHs)
     full_step = beta .* search_dir
     
-    # 3.5 线搜索
-    old_loss = get_surrogate_loss()
-    old_params_flat = get_flat_params(agent.actor)
+    # 3.7 线搜索
+    old_loss = get_surrogate_loss(theta_flat)
+    final_theta = theta_flat
     
     for k in 0:agent.backtrack_steps
         step_frac = agent.backtrack_coeff ^ k
-        new_params_flat = old_params_flat .+ step_frac .* full_step
+        test_theta = theta_flat .+ step_frac .* full_step
         
-        # 手动更新模型参数
-        set_flat_params!(agent.actor, new_params_flat)
+        test_kl = get_kl_mean(test_theta)
+        test_loss = get_surrogate_loss(test_theta)
         
-        # 检查
-        new_kl = get_kl_divergence()
-        new_loss = get_surrogate_loss()
-        
-        if new_kl <= agent.kl_target * 1.5 && new_loss > old_loss
-            # print("TRPO 更新成功: KL=$new_kl\n")
-            return
+        # 只有当 KL 满足约束 且 Loss 提升时才更新
+        if test_loss > old_loss && test_kl <= agent.kl_target * 1.5
+            final_theta = test_theta
+            break
         end
     end
     
-    # 如果失败，回滚参数
-    set_flat_params!(agent.actor, old_params_flat)
-    # println("线搜索失败")
+    # 3.8 应用新参数
+    new_model = re(final_theta)
+    agent.actor = new_model
+end
+
+# ╔═╡ 4ebdeb32-5368-4571-ba3c-634cc4d39b04
+function train_trpo_fd!(agent::TRPOAgent, env, max_steps=2000)
+    # --- 步骤 1: 收集数据 ---
+    states, actions, rewards, values, log_probs_old = [], [], [], [], []
+    
+    reset!(env)
+    s = Float32.(state(env))
+    
+    for _ in 1:max_steps
+        s_batch = reshape(s, :, 1)
+        logits = agent.actor(s_batch)
+        probs = softmax(logits)
+        v = agent.critic(s_batch)[1]
+        
+        p_vec = vec(probs)
+        a = rand(Categorical(p_vec))
+        
+        push!(states, s)
+        push!(actions, a)
+        push!(values, v)
+        push!(log_probs_old, log(p_vec[a] + 1e-10))
+        
+        act!(env, a)
+        r = reward(env)
+        push!(rewards, r)
+        
+        if is_terminated(env) break end
+        s = Float32.(state(env))
+    end
+    
+    T = length(rewards)
+    if T == 0 return end
+    
+    S = hcat(states...)
+    
+    # GAE 计算
+    last_v = is_terminated(env) ? 0.0f0 : agent.critic(reshape(Float32.(state(env)), :, 1))[1]
+    advs = compute_gae(rewards, values, last_v, agent.gamma, agent.lambda)
+    returns = advs .+ values
+    advs = (advs .- mean(advs)) ./ (std(advs) .+ 1e-8)
+    
+    # --- 步骤 2: 更新 Critic (Flux.withgradient 一阶导，稳定) ---
+    val_loss, val_grads = Flux.withgradient(agent.critic) do m
+        v_pred = vec(m(S))
+        Flux.mse(v_pred, returns)
+    end
+    Flux.update!(agent.critic_opt, agent.critic, val_grads[1])
+    
+    # --- 步骤 3: 更新 Actor (TRPO) ---
+    
+    # 3.0: 拆解模型
+    theta_flat, re = Flux.destructure(agent.actor)
+    probs_old_fixed = softmax(agent.actor(S))
+    
+    # 3.1 Surrogate Loss 函数
+    function get_surrogate_loss(theta::Vector)
+        tmp_model = re(theta)
+        logits = tmp_model(S)
+        probs = softmax(logits)
+        idx = [CartesianIndex(actions[t], t) for t in 1:T]
+        prob_selected = probs[idx]
+        ratios = exp.(log.(prob_selected .+ 1e-10) .- log_probs_old)
+        return mean(ratios .* advs)
+    end
+    
+    # 3.2 KL 散度函数
+    function get_kl_mean(theta::Vector)
+        tmp_model = re(theta)
+        probs_new = softmax(tmp_model(S))
+        kl = sum(probs_old_fixed .* (log.(probs_old_fixed .+ 1e-10) .- log.(probs_new .+ 1e-10)), dims=1)
+        return mean(kl)
+    end
+    
+    # 3.3 计算梯度 g (一阶导，Zygote 处理这个没问题)
+    g = Zygote.gradient(get_surrogate_loss, theta_flat)[1]
+    
+    if g === nothing || all(iszero, g)
+        println("Gradient is zero, skipping update.")
+        return
+    end
+
+    # --- 关键修复：使用有限差分计算 Fisher Vector Product ---
+    # 这完全避免了嵌套求导错误
+    function fisher_vector_product(v::Vector)
+        # 扰动系数 epsilon
+        # 经验值：1e-2 / ||v||，保证扰动在合理范围内
+        damping = 0.1f0
+        eps = 1e-2 / (norm(v) + 1e-8)
+        
+        # 1. 计算当前点的 KL 梯度 (这通常接近 0，但在数学上需要计算)
+        # g1 = ∇KL(θ)
+        g1 = Zygote.gradient(get_kl_mean, theta_flat)[1]
+        
+        # 2. 计算扰动点的 KL 梯度
+        # g2 = ∇KL(θ + εv)
+        theta_perturbed = theta_flat .+ eps .* v
+        g2 = Zygote.gradient(get_kl_mean, theta_perturbed)[1]
+        
+        # 3. 有限差分公式: Hv ≈ (g2 - g1) / ε
+        hvp = (g2 .- g1) ./ eps
+        
+        return hvp .+ damping .* v 
+    end
+    
+    # 3.5 共轭梯度 (现在它调用的是上面的有限差分版函数)
+    search_dir = conjugate_gradient(fisher_vector_product, g; nsteps=10)
+    
+    # 3.6 计算步长
+    H_s = fisher_vector_product(search_dir)
+    sHs = dot(search_dir, H_s)
+    
+    if sHs <= 0
+        println("Hessian is not positive definite ($sHs). Skipping.")
+        return
+    end
+    
+    beta = sqrt(2 * agent.kl_target / sHs)
+    full_step = beta .* search_dir
+    
+    # 3.7 线搜索
+    old_loss = get_surrogate_loss(theta_flat)
+    final_theta = theta_flat
+    
+    for k in 0:agent.backtrack_steps
+        step_frac = agent.backtrack_coeff ^ k
+        test_theta = theta_flat .+ step_frac .* full_step
+        
+        test_kl = get_kl_mean(test_theta)
+        test_loss = get_surrogate_loss(test_theta)
+        
+        # 只有当 KL 满足约束 且 Loss 提升时才更新
+        if test_loss > old_loss && test_kl <= agent.kl_target * 1.5
+            final_theta = test_theta
+            break
+        end
+    end
+    
+    # 3.8 应用新参数
+    new_model = re(final_theta)
+    agent.actor = new_model
 end
 
 # ╔═╡ e7c07b57-6216-4e39-8fe6-53868965b2e8
 begin
-	# 假设 Env 已经有了
-	# using ReinforcementLearning
-	# env = CartPoleEnv()
-	
 	# 1. 初始化
 	env = CartPoleEnv() # 确保你有这个环境
 	state_dim = length(state(env))
@@ -326,7 +452,7 @@ begin
 	    # 为了演示效果，我们让其运行多一点步数来收集足够的数据
 	    
 	    # 训练一步 (包含数据收集)
-	    train_trpo!(agent, env, 500)
+	    train_trpo!(agent, env, 1000)
 	    
 	    # 简单的评估日志
 	    if ep % 10 == 0
@@ -470,9 +596,9 @@ Zygote = "~0.7.10"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.10.10"
+julia_version = "1.11.7"
 manifest_format = "2.0"
-project_hash = "931154c8a85d13f6f9fd4315b7f733b1ac9e95f5"
+project_hash = "f9ef2db39647ab70cc0892edfcbbd5ffcde83523"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -544,10 +670,11 @@ version = "2.5.0"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
-version = "1.1.1"
+version = "1.1.2"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
+version = "1.11.0"
 
 [[deps.Atomix]]
 deps = ["UnsafeAtomics"]
@@ -591,6 +718,7 @@ version = "0.4.6"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+version = "1.11.0"
 
 [[deps.Baselet]]
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
@@ -658,12 +786,10 @@ deps = ["FixedPointNumbers", "Random"]
 git-tree-sha1 = "67e11ee83a43eb71ddc950302c53bf33f0690dfe"
 uuid = "3da002f7-5984-5a60-b8a6-cbb66c0b333f"
 version = "0.12.1"
+weakdeps = ["StyledStrings"]
 
     [deps.ColorTypes.extensions]
     StyledStringsExt = "StyledStrings"
-
-    [deps.ColorTypes.weakdeps]
-    StyledStrings = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
 
 [[deps.ColorVectorSpace]]
 deps = ["ColorTypes", "FixedPointNumbers", "LinearAlgebra", "Requires", "Statistics", "TensorCore"]
@@ -780,6 +906,7 @@ version = "1.0.0"
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
+version = "1.11.0"
 
 [[deps.Dbus_jll]]
 deps = ["Artifacts", "Expat_jll", "JLLWrappers", "Libdl"]
@@ -813,6 +940,7 @@ version = "1.15.1"
 [[deps.Distributed]]
 deps = ["Random", "Serialization", "Sockets"]
 uuid = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+version = "1.11.0"
 
 [[deps.Distributions]]
 deps = ["AliasTables", "FillArrays", "LinearAlgebra", "PDMats", "Printf", "QuadGK", "Random", "SpecialFunctions", "Statistics", "StatsAPI", "StatsBase", "StatsFuns"]
@@ -918,6 +1046,7 @@ version = "0.1.1"
 
 [[deps.FileWatching]]
 uuid = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
+version = "1.11.0"
 
 [[deps.FillArrays]]
 deps = ["LinearAlgebra"]
@@ -1001,6 +1130,7 @@ version = "0.5.2"
 [[deps.Future]]
 deps = ["Random"]
 uuid = "9fa8497b-333b-5362-9e8d-4d0656e87820"
+version = "1.11.0"
 
 [[deps.GLFW_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "Libglvnd_jll", "Xorg_libXcursor_jll", "Xorg_libXi_jll", "Xorg_libXinerama_jll", "Xorg_libXrandr_jll", "libdecor_jll", "xkbcommon_jll"]
@@ -1128,6 +1258,7 @@ version = "0.3.1"
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
 uuid = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+version = "1.11.0"
 
 [[deps.IntervalSets]]
 git-tree-sha1 = "d966f85b3b7a8e49d034d27a189e9a4874b4391a"
@@ -1276,6 +1407,7 @@ version = "0.16.10"
 [[deps.LazyArtifacts]]
 deps = ["Artifacts", "Pkg"]
 uuid = "4af54fe1-eca0-43a8-85a7-787d91b784e3"
+version = "1.11.0"
 
 [[deps.LibCURL]]
 deps = ["LibCURL_jll", "MozillaCACerts_jll"]
@@ -1285,16 +1417,17 @@ version = "0.6.4"
 [[deps.LibCURL_jll]]
 deps = ["Artifacts", "LibSSH2_jll", "Libdl", "MbedTLS_jll", "Zlib_jll", "nghttp2_jll"]
 uuid = "deac9b47-8bc7-5906-a0fe-35ac56dc84c0"
-version = "8.4.0+0"
+version = "8.6.0+0"
 
 [[deps.LibGit2]]
 deps = ["Base64", "LibGit2_jll", "NetworkOptions", "Printf", "SHA"]
 uuid = "76f85450-5226-5b5a-8eaa-529ad045b433"
+version = "1.11.0"
 
 [[deps.LibGit2_jll]]
 deps = ["Artifacts", "LibSSH2_jll", "Libdl", "MbedTLS_jll"]
 uuid = "e37daf67-58a4-590a-8e99-b0245dd2ffc5"
-version = "1.6.4+0"
+version = "1.7.2+0"
 
 [[deps.LibSSH2_jll]]
 deps = ["Artifacts", "Libdl", "MbedTLS_jll"]
@@ -1303,6 +1436,7 @@ version = "1.11.0+1"
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
+version = "1.11.0"
 
 [[deps.Libffi_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
@@ -1343,6 +1477,7 @@ version = "2.41.2+0"
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+version = "1.11.0"
 
 [[deps.LogExpFunctions]]
 deps = ["DocStringExtensions", "IrrationalConstants", "LinearAlgebra"]
@@ -1362,6 +1497,7 @@ version = "0.3.29"
 
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
+version = "1.11.0"
 
 [[deps.LoggingExtras]]
 deps = ["Dates", "Logging"]
@@ -1447,6 +1583,7 @@ version = "0.5.16"
 [[deps.Markdown]]
 deps = ["Base64"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
+version = "1.11.0"
 
 [[deps.MbedTLS]]
 deps = ["Dates", "MbedTLS_jll", "MozillaCACerts_jll", "NetworkOptions", "Random", "Sockets"]
@@ -1457,7 +1594,7 @@ version = "1.1.9"
 [[deps.MbedTLS_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "c8ffd9c3-330d-5841-b78e-0817d7145fa1"
-version = "2.28.2+1"
+version = "2.28.6+0"
 
 [[deps.Measures]]
 git-tree-sha1 = "b513cedd20d9c914783d8ad83d08120702bf2c77"
@@ -1478,10 +1615,11 @@ version = "1.2.0"
 
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
+version = "1.11.0"
 
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2023.1.10"
+version = "2023.12.12"
 
 [[deps.NNlib]]
 deps = ["Adapt", "Atomix", "ChainRulesCore", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Random", "ScopedValues", "Statistics"]
@@ -1561,7 +1699,7 @@ version = "1.7.1"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.23+4"
+version = "0.3.27+1"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -1647,9 +1785,13 @@ uuid = "30392449-352a-5448-841d-b1acce4e97dc"
 version = "0.44.2+0"
 
 [[deps.Pkg]]
-deps = ["Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Printf", "REPL", "Random", "SHA", "Serialization", "TOML", "Tar", "UUIDs", "p7zip_jll"]
+deps = ["Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Printf", "Random", "SHA", "TOML", "Tar", "UUIDs", "p7zip_jll"]
 uuid = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-version = "1.10.0"
+version = "1.11.0"
+weakdeps = ["REPL"]
+
+    [deps.Pkg.extensions]
+    REPLExt = "REPL"
 
 [[deps.PlotThemes]]
 deps = ["PlotUtils", "Statistics"]
@@ -1709,6 +1851,7 @@ version = "0.2.0"
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+version = "1.11.0"
 
 [[deps.ProgressLogging]]
 deps = ["Logging", "SHA", "UUIDs"]
@@ -1764,12 +1907,14 @@ version = "2.11.2"
     Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 
 [[deps.REPL]]
-deps = ["InteractiveUtils", "Markdown", "Sockets", "Unicode"]
+deps = ["InteractiveUtils", "Markdown", "Sockets", "StyledStrings", "Unicode"]
 uuid = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
+version = "1.11.0"
 
 [[deps.Random]]
 deps = ["SHA"]
 uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+version = "1.11.0"
 
 [[deps.RealDot]]
 deps = ["LinearAlgebra"]
@@ -1871,6 +2016,7 @@ version = "1.3.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+version = "1.11.0"
 
 [[deps.Setfield]]
 deps = ["ConstructionBase", "Future", "MacroTools", "StaticArraysCore"]
@@ -1902,6 +2048,7 @@ version = "0.9.5"
 
 [[deps.Sockets]]
 uuid = "6462fe0b-24de-5631-8697-dd941f90decc"
+version = "1.11.0"
 
 [[deps.SortingAlgorithms]]
 deps = ["DataStructures"]
@@ -1912,7 +2059,7 @@ version = "1.2.2"
 [[deps.SparseArrays]]
 deps = ["Libdl", "LinearAlgebra", "Random", "Serialization", "SuiteSparse_jll"]
 uuid = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-version = "1.10.0"
+version = "1.11.0"
 
 [[deps.SparseInverseSubset]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
@@ -1965,9 +2112,14 @@ uuid = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 version = "1.4.4"
 
 [[deps.Statistics]]
-deps = ["LinearAlgebra", "SparseArrays"]
+deps = ["LinearAlgebra"]
+git-tree-sha1 = "ae3bb1eb3bba077cd276bc5cfc337cc65c3075c0"
 uuid = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
-version = "1.10.0"
+version = "1.11.1"
+weakdeps = ["SparseArrays"]
+
+    [deps.Statistics.extensions]
+    SparseArraysExt = ["SparseArrays"]
 
 [[deps.StatsAPI]]
 deps = ["LinearAlgebra"]
@@ -2020,6 +2172,10 @@ version = "2.6.0"
     Measurements = "eff96d63-e80a-5855-80a2-b1b0885c5ab7"
     Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 
+[[deps.StyledStrings]]
+uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
+version = "1.11.0"
+
 [[deps.SuiteSparse]]
 deps = ["Libdl", "LinearAlgebra", "Serialization", "SparseArrays"]
 uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
@@ -2027,7 +2183,7 @@ uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
 [[deps.SuiteSparse_jll]]
 deps = ["Artifacts", "Libdl", "libblastrampoline_jll"]
 uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
-version = "7.2.1+1"
+version = "7.7.0+0"
 
 [[deps.TOML]]
 deps = ["Dates"]
@@ -2060,6 +2216,7 @@ version = "0.1.1"
 [[deps.Test]]
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+version = "1.11.0"
 
 [[deps.TimerOutputs]]
 deps = ["ExprTools", "Printf"]
@@ -2113,9 +2270,11 @@ version = "1.6.1"
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
+version = "1.11.0"
 
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
+version = "1.11.0"
 
 [[deps.UnicodeFun]]
 deps = ["REPL"]
@@ -2402,7 +2561,7 @@ version = "1.1.7+0"
 [[deps.nghttp2_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "8e850ede-7688-5339-a07c-302acd2aaf8d"
-version = "1.52.0+1"
+version = "1.59.0+0"
 
 [[deps.p7zip_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -2434,7 +2593,8 @@ version = "1.13.0+0"
 # ╠═12f62dc8-da84-11f0-22f9-7d523662773f
 # ╠═7b8e434f-93e1-4d43-99ef-a6b157600a03
 # ╠═f2fee011-58a5-46ed-a4cf-d6c83468d85d
-# ╠═6aef4a66-ac86-440a-ac87-ba560af12e05
+# ╠═a3844eaa-fd14-4a2f-a5ac-3a7dff85f208
+# ╠═4ebdeb32-5368-4571-ba3c-634cc4d39b04
 # ╠═e7c07b57-6216-4e39-8fe6-53868965b2e8
 # ╠═54ca71a3-a539-4039-b31f-4738d28aa7ff
 # ╠═7d656eca-cd2e-4a73-a939-7c8505428f60

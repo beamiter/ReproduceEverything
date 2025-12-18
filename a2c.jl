@@ -127,6 +127,7 @@ begin
             value_loss = mean(abs2, batch_returns .- values)
     
             # --- 5. Entropy Loss ---
+			# 把“对数概率”还原成“概率”，因为计算熵的公式不仅需要对数项，还需要原始概率项作为权重乘上去。
             p = exp.(logp_all)
             entropy = -sum(p .* logp_all; dims=1)
             entropy_bonus = mean(entropy)
