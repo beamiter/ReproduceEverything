@@ -104,7 +104,7 @@ begin
 	end
     
     # 动作+价值 (Training用)
-    function get_action_and_value(agent, state)
+    function get_action_and_value(agent::PPOAgent, state)
         s = reshape(Float32.(state), :, 1)
         
         # Actor
@@ -113,9 +113,8 @@ begin
         p_vec = vec(probs)
         p_vec = clamp.(p_vec, 1e-7, 1.0f0 - 1e-7)
         p_vec = p_vec ./ sum(p_vec)
-        
-        dist = Categorical(p_vec)
-        action = rand(dist)
+
+        action = rand(Categorical(p_vec))
         log_prob = log(p_vec[action])
         
         # Critic
@@ -136,11 +135,10 @@ function train_ppo!(agent::PPOAgent, env, min_steps=2048)
     all_advs = Vector{Float32}()
     
     steps_collected = 0
-    
     # --- 1. 数据收集 Loop (按 Episode 收集，保证 GAE 正确) ---
     while steps_collected < min_steps
         reset!(env)
-        
+
         ep_states = []
         ep_actions = []
         ep_rewards = []
@@ -148,15 +146,12 @@ function train_ppo!(agent::PPOAgent, env, min_steps=2048)
         ep_logprobs = []
         
         done = false
-        
         while !done
             s = Float32.(state(env))
             a, logp, v = get_action_and_value(agent, s)
-            
             act!(env, a)
             r = reward(env)
             done = is_terminated(env)
-            
             push!(ep_states, s)
             push!(ep_actions, a)
             push!(ep_rewards, r)
@@ -171,11 +166,9 @@ function train_ppo!(agent::PPOAgent, env, min_steps=2048)
         # 这种方式避免了跨 Episode 的边界问题
         ep_advs = zeros(Float32, len)
         gae = 0.0f0
-        
         # CartPole 结束时 Value 视为 0 (因为是失败终止)
         # 如果是 TimeLimit 终止，需要 bootstrap，但在 CartPoleEnv 中通常是倒杆失败
         next_value = 0.0f0 
-        
         for t in len:-1:1
             delta = ep_rewards[t] + agent.gamma * next_value - ep_values[t]
             gae = delta + agent.gamma * agent.lambda * gae
@@ -232,9 +225,7 @@ function train_ppo!(agent::PPOAgent, env, min_steps=2048)
                 # 使用高效索引
                 indices = [CartesianIndex(mb_a[i], i) for i in 1:length(mb_idxs)]
                 probs_chosen = probs[indices]
-                
                 logprobs = log.(probs_chosen .+ 1e-10)
-                
                 ratios = exp.(logprobs .- mb_logp_old)
                 
                 surr1 = ratios .* mb_adv
@@ -281,18 +272,15 @@ begin
 	agent = PPOAgent(state_dim, action_dim; lr=3e-4)
 	
 	println("开始 High Performance PPO 训练...")
-	
+
 	reward_history = Float64[]
 	avg_history = Float64[]
-	
     # PPO 是 On-policy，需要大量交互
     # 我们增加总 Steps 数，但减少打印频率
 	max_training_steps = 100_000 
     steps_per_round = 2048 # PPO 标准 buffer 大小
-    
     local total_steps = 0
     local round = 0
-    
 	while total_steps < max_training_steps
         round += 1
 	    
