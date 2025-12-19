@@ -322,24 +322,6 @@ begin
 	plot(avg_history, label="Avg Reward", title="PPO Training (Optimized)", xlabel="Round", ylabel="Reward")
 end
 
-# ╔═╡ 123ee3f5-fbe2-48a3-b451-d0349dfd5f35
-	function get_cartpole_coords(state_vec)
-	    x = state_vec[1]      # 小车位置
-	    theta = state_vec[3]  # 杆子角度 (弧度)
-	    
-	    # 定义视觉参数
-	    pole_len = 1.0
-	    cart_width = 0.4
-	    cart_height = 0.2
-	    
-	    # 杆子末端坐标 (注意：theta 是垂直偏移角，0度是直立)
-	    # 在 RL Env 中，通常 0 是垂直向上。如果画出来不对，尝试调整 sin/cos
-	    pole_x = x + pole_len * sin(theta)
-	    pole_y = cart_height + pole_len * cos(theta)
-	    
-	    return (x, cart_width, cart_height), (pole_x, pole_y)
-	end
-
 # ╔═╡ 9cd6c9cf-60fc-4081-bc0f-758380441c0b
 begin
 	println("生成 PPO 演示动画...")
@@ -369,6 +351,24 @@ begin
 	using PlutoUI
 	LocalResource("ppo_cartpole.gif")
 end
+
+# ╔═╡ 123ee3f5-fbe2-48a3-b451-d0349dfd5f35
+	function get_cartpole_coords(state_vec)
+	    x = state_vec[1]      # 小车位置
+	    theta = state_vec[3]  # 杆子角度 (弧度)
+	    
+	    # 定义视觉参数
+	    pole_len = 1.0
+	    cart_width = 0.4
+	    cart_height = 0.2
+	    
+	    # 杆子末端坐标 (注意：theta 是垂直偏移角，0度是直立)
+	    # 在 RL Env 中，通常 0 是垂直向上。如果画出来不对，尝试调整 sin/cos
+	    pole_x = x + pole_len * sin(theta)
+	    pole_y = cart_height + pole_len * cos(theta)
+	    
+	    return (x, cart_width, cart_height), (pole_x, pole_y)
+	end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
