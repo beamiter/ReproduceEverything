@@ -4,123 +4,133 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 1ba0c7fc-f692-4a29-8f6d-88cbfb398ad3
+# ╔═╡ 80ef8b1d-35a9-4b94-8dc4-91f0d919e290
 begin
-	using Flux
-	using Zygote
-	using Statistics
-	using ReinforcementLearningBase
-	using ReinforcementLearningEnvironments
-	using Random
-	using Distributions
-	using LinearAlgebra
-	using Plots
+		using Flux
+		using Zygote
+		using Statistics
+		using ReinforcementLearningBase
+		using ReinforcementLearningEnvironments
+		using Random
+		using Distributions
+		using LinearAlgebra
+		using Plots
 end
 
-# ╔═╡ 349bed8c-dceb-11f0-1351-b75b260fd6cb
+# ╔═╡ abadb93a-55f6-409f-8b21-7ef5bc102baa
 begin
-    # 复用之前的初始化函数
-    function orthogonal_weight(out_d, in_d; std=Float32(sqrt(2)))
-        if out_d < in_d
-            W_temp = randn(Float32, in_d, out_d)
-            Q, R = qr(W_temp)
-            W = Matrix(Q)' * std
-        else
-            W_temp = randn(Float32, out_d, in_d)
-            Q, R = qr(W_temp)
-            W = Matrix(Q) * std
-        end
-        return Float32.(W)
-    end
-
-    function layer_init(in_d, out_d; std=Float32(sqrt(2)))
-        return Dense(orthogonal_weight(out_d, in_d; std=std), zeros(Float32, out_d), tanh)
-    end
-
-    function layer_init_final(in_d, out_d; std=0.01f0)
-        return Dense(orthogonal_weight(out_d, in_d; std=std), zeros(Float32, out_d)) 
-    end
-
-	mutable struct RetraceAgent
-	    actor           # Input -> Action Probabilities
-	    critic          # Input -> Q-values (Action Dim)
-	    
-	    actor_state     
-	    critic_state    
-	    
-	    gamma::Float32          
-	    lambda::Float32         # Retrace 的 lambda 参数 (类似于 GAE 的 lambda)
-	    
-	    function RetraceAgent(input_dim::Int, action_dim::Int; lr_a=3e-4, lr_c=1e-3)
-            # Critic 输出 Q(s, a) for all actions
-	        critic = Chain(
-	            layer_init(input_dim, 64),
-	            layer_init(64, 64),
-	            layer_init_final(64, action_dim; std=1.0f0) 
-	        )
-	        
-            # Actor 输出 Logits
-            actor = Chain(
-	            layer_init(input_dim, 64),
-	            layer_init(64, 64),
-	            layer_init_final(64, action_dim; std=0.01f0)
-	        )
-	        
-	        opt_a = Adam(lr_a)
-            opt_c = Adam(lr_c)
-            
-	        actor_state = Flux.setup(opt_a, actor)
-	        critic_state = Flux.setup(opt_c, critic)
-	        
-	        new(actor, critic, actor_state, critic_state, 0.99f0, 0.95f0) 
-	    end
-	end
-
-    # 获取动作和行为策略概率 (Behavior Prob)
-    function get_action_prob(agent::RetraceAgent, state)
-        s = reshape(Float32.(state), :, 1)
-        logits = agent.actor(s)
-        probs = softmax(logits, dims=1)
-        p_vec = vec(probs)
-        # 避免概率为 0
-        p_vec = clamp.(p_vec, 1e-6, 1.0f0 - 1e-6)
-        p_vec = p_vec ./ sum(p_vec)
-        
-        action = rand(Categorical(p_vec))
-        return action, p_vec[action]
-    end
+		# --- 1. 网络初始化工具 ---
+		function orthogonal_weight(out_d, in_d; std=Float32(sqrt(2)))
+		    if out_d < in_d
+		        W_temp = randn(Float32, in_d, out_d)
+		        Q, R = qr(W_temp)
+		        W = Matrix(Q)' * std
+		    else
+		        W_temp = randn(Float32, out_d, in_d)
+		        Q, R = qr(W_temp)
+		        W = Matrix(Q) * std
+		    end
+		    return Float32.(W)
+		end
+		
+		function layer_init(in_d, out_d; std=Float32(sqrt(2)))
+		    return Dense(orthogonal_weight(out_d, in_d; std=std), zeros(Float32, out_d), tanh)
+		end
+		
+		function layer_init_final(in_d, out_d; std=0.01f0)
+		    return Dense(orthogonal_weight(out_d, in_d; std=std), zeros(Float32, out_d)) 
+		end
 end
 
-# ╔═╡ a3fadb4d-b104-4f01-b43a-d23c6fbbe49c
+# ╔═╡ 8041a0b2-2466-47e3-a879-746e14365226
 begin
-	# 经验回放 Buffer (存储完整轨迹)
-	mutable struct EpisodeBuffer
-	    episodes::Vector{Dict} # 每一个 Dict 是一条完整的轨迹
-	    max_size::Int
-	    current_size::Int
-	    
-	    function EpisodeBuffer(max_size=1000)
-	        new(Vector{Dict}(), max_size, 0)
-	    end
-	end
-	
-	function push_episode!(b::EpisodeBuffer, traj::Dict)
-	    if b.current_size >= b.max_size
-	        popfirst!(b.episodes) # 移除最旧的轨迹
-	    else
-	        b.current_size += 1
-	    end
-	    push!(b.episodes, traj)
-	end
-	
-	function sample_episodes(b::EpisodeBuffer, batch_size::Int)
-	    # 随机采样 batch_size 条轨迹
-	    indices = rand(1:length(b.episodes), min(length(b.episodes), batch_size))
-	    return b.episodes[indices]
-	end
-	
-	# 计算 Retrace 目标的核心函数
-	function compute_retrace_loss(agent::RetraceAgent, episode::Dict)
+		# --- 2. Agent 定义 ---
+		mutable struct RetraceAgent
+		    actor           # Input -> Logits
+		    critic          # Input -> Q-values (Action Dim)
+		    
+		    actor_state     # Flux 优化器状态
+		    critic_state    
+		    
+		    gamma::Float32          
+		    lambda::Float32 # Retrace 截断系数
+		    
+		    function RetraceAgent(input_dim::Int, action_dim::Int; lr_a=3e-4, lr_c=1e-3)
+		        # Critic: 输出每个动作的 Q 值
+		        critic = Chain(
+		            layer_init(input_dim, 64),
+		            layer_init(64, 64),
+		            layer_init_final(64, action_dim; std=1.0f0) 
+		        )
+		        
+		        # Actor: 输出 Logits
+		        actor = Chain(
+		            layer_init(input_dim, 64),
+		            layer_init(64, 64),
+		            layer_init_final(64, action_dim; std=0.01f0)
+		        )
+		        
+		        opt_a = Adam(lr_a)
+		        opt_c = Adam(lr_c)
+		        
+		        # Explicit Flux Setup
+		        actor_state = Flux.setup(opt_a, actor)
+		        critic_state = Flux.setup(opt_c, critic)
+		        
+		        new(actor, critic, actor_state, critic_state, 0.99f0, 0.95f0) 
+		    end
+		end
+		
+		# 采样动作，返回 action 和 行为策略概率 mu
+		function get_action_prob(agent::RetraceAgent, state)
+		    s = reshape(Float32.(state), :, 1)
+		    logits = agent.actor(s)
+		    probs = softmax(logits, dims=1)
+		    p_vec = vec(probs)
+		    # 数值稳定性处理
+		    p_vec = clamp.(p_vec, 1e-6, 1.0f0 - 1e-6)
+		    p_vec = p_vec ./ sum(p_vec)
+		    
+		    action = rand(Categorical(p_vec))
+		    return action, p_vec[action]
+		end
+end
+
+# ╔═╡ 3abdaff0-cfd3-4f7e-aec7-b2d6d2e90829
+begin
+		# --- 3. 经验回放 Buffer ---
+		mutable struct EpisodeBuffer
+		    episodes::Vector{Dict}
+		    max_size::Int
+		    current_size::Int
+		    
+		    function EpisodeBuffer(max_size=2000)
+		        new(Vector{Dict}(), max_size, 0)
+		    end
+		end
+		
+		function push_episode!(b::EpisodeBuffer, traj::Dict)
+		    if b.current_size >= b.max_size
+		        popfirst!(b.episodes)
+		    else
+		        b.current_size += 1
+		    end
+		    push!(b.episodes, traj)
+		end
+		
+		function sample_episodes(b::EpisodeBuffer, batch_size::Int)
+		    indices = rand(1:length(b.episodes), min(length(b.episodes), batch_size))
+		    return b.episodes[indices]
+		end
+end
+
+# ╔═╡ e2524145-2936-450d-8ef9-2f888c38facc
+	# --- 4. 核心损失计算函数 (Retrace Logic) ---
+	"""
+	计算单条轨迹的 Loss。
+	该函数需在 withgradient 内部调用，传入当前的 model 以追踪梯度。
+	"""
+	function compute_trajectory_loss(actor_model, critic_model, episode::Dict, gamma::Float32, lambda::Float32)
 	    # 解包数据
 	    states = episode[:states]       # Matrix: [dim, T]
 	    actions = episode[:actions]     # Vector: T
@@ -128,104 +138,105 @@ begin
 	    mus = episode[:mus]             # Vector: T (行为策略概率)
 	    T = length(rewards)
 	    
-	    # 1. 前向传播：使用当前网络计算所有时刻的 Q(s) 和 π(s)
-	    # 注意：这里我们不希望梯度反向传播到 Target 计算中，所以用 Zygote.ignore 或者分开计算
-	    # 但在 Flux 中，我们需要在这里保留计算图以更新 Actor/Critic
+	    # --- 1. 网络前向传播 (在追踪上下文中) ---
 	    
-	    # 获取 Q 值 [Action_dim, T]
-	    q_values_all = agent.critic(states) 
+	    # Critic: 获取所有动作的 Q 值 [Action_dim, T]
+	    q_values_all = critic_model(states) 
 	    
-	    # 获取 π 值 [Action_dim, T]
-	    logits = agent.actor(states)
+	    # Actor: 获取 Logits 和 Probs [Action_dim, T]
+	    logits = actor_model(states)
 	    probs = softmax(logits, dims=1)
 	    
-	    # 提取选定动作的 Q(s, a) 和 π(a|s)
-	    q_preds = [q_values_all[actions[t], t] for t in 1:T]
-	    pi_probs = [probs[actions[t], t] for t in 1:T]
+	    # 提取被执行动作的 Q(s,a) 和 π(a|s)
+	    # 使用 CartesianIndex 高效提取对角线元素
+	    # actions 是 1-based 索引
+	    indices = [CartesianIndex(actions[t], t) for t in 1:T]
 	    
-	    # 计算 V(s) = sum(π(a|s) * Q(s,a))
-	    # 这是当前策略下的期望价值
-	    v_preds = sum(probs .* q_values_all, dims=1) |> vec # [T]
+	    q_preds = q_values_all[indices]
+	    pi_probs = probs[indices]
 	    
-	    # --- 开始 Retrace 递归计算 (这部分不需要梯度) ---
-	    retrace_targets = Zygote.ignore() do 
-	        targets = zeros(Float32, T)
+	    # 计算当前策略下的 V(s) = Σ π(a|s) * Q(s,a)
+	    # sum(..., dims=1) 结果是 [1, T]，转为 [T]
+	    v_preds = vec(sum(probs .* q_values_all, dims=1))
+	    
+	    # --- 2. 计算 Retrace Target (阻断梯度) ---
+	    targets = Zygote.ignore() do 
+	        ts = zeros(Float32, T)
 	        next_q_ret = 0.0f0 # 终止状态 Q_ret 为 0
 	        
 	        for t in T:-1:1
 	            r = rewards[t]
+	            # 行为策略概率 mu (加上 epsilon 防止除0)
 	            mu = mus[t] + 1e-8
 	            pi = pi_probs[t]
 	            
 	            # 重要性采样比率
 	            rho = pi / mu
+	            
 	            # Retrace 截断系数 c
-	            c = agent.lambda * min(1.0f0, rho)
+	            # min(1, rho) 保证了方差缩减
+	            c = lambda * min(1.0f0, rho)
 	            
 	            # 下一时刻的 Value
-	            # 如果是最后一步，next_v 为 0 (假设 CartPole 倒下结束)
 	            next_v = (t < T) ? v_preds[t+1] : 0.0f0
 	            
 	            # Retrace 递推公式:
 	            # Q_ret = r + gamma * (c * Next_Q_ret + (1-c) * Next_V)
-	            target = r + agent.gamma * (c * next_q_ret + (1.0f0 - c) * next_v)
+	            target = r + gamma * (c * next_q_ret + (1.0f0 - c) * next_v)
 	            
-	            targets[t] = target
+	            ts[t] = target
 	            next_q_ret = target
 	        end
-	        return targets
+	        return ts
 	    end
 	    
-	    # --- Loss 计算 ---
+	    # --- 3. Loss 计算 ---
 	    
-	    # 1. Critic Loss: MSE(Q(s,a), Target)
-	    loss_critic = mean((q_preds .- retrace_targets).^2)
+	    # Critic Loss: MSE(Q(s,a), Target)
+	    loss_critic = mean(abs2, q_preds .- targets)
 	    
-	    # 2. Actor Loss: Policy Gradient with Bias Correction
-	    # 这里使用简单的优势函数形式: A = Q_ret - V
-	    # 实际上 Retrace 论文中 Actor 更新通常配合 ACER 等算法，这里简化为 Off-policy PG
-	    advantages = retrace_targets .- v_preds
+	    # Actor Loss: Off-policy Policy Gradient
+	    # 优势函数 A = Q_ret - V
+	    advantages = targets .- v_preds
 	    
-	    # 选取对应动作的 log_prob
-	    # 为了数值稳定性
 	    log_probs = log.(pi_probs .+ 1e-8)
-	    
-	    # Entropy 正则化
 	    entropy = -sum(probs .* log.(probs .+ 1e-8), dims=1)
-	    mean_entropy = mean(entropy)
 	    
-	    # Actor Loss = -mean(log_prob * Advantage) - entropy_coef * entropy
-	    loss_actor = -mean(log_probs .* advantages) - 0.01f0 * mean_entropy
+	    # Loss = -Policy_Loss - Entropy_Regularization
+	    loss_actor = -mean(log_probs .* advantages) - 0.01f0 * mean(entropy)
 	    
 	    return loss_actor, loss_critic
 	end
-end
 
-# ╔═╡ 191ad048-90dd-4847-9ed4-1e0a73dbc771
-begin
-	# retrace_train
-	function train_retrace!(agent::RetraceAgent, env; max_steps=100000, buffer_size=2000, batch_size=4)
+# ╔═╡ b82ab917-0f2a-4864-9b39-8b39c797f276
+
+	# --- 5. 训练主循环 ---
+	function train_retrace!(agent::RetraceAgent, env; max_steps=100000, buffer_size=2000, batch_size=4, updates_per_step=4)
 	    buffer = EpisodeBuffer(buffer_size)
 	    
 	    reward_history = Float64[]
 	    avg_history = Float64[]
 	    
 	    total_steps = 0
+	    episode_count = 0
+	    
+	    println("Starting Training with Batch Size $batch_size...")
 	    
 	    while total_steps < max_steps
-	        # --- 1. 数据收集 (Rollout) ---
+	        # --- A. 数据收集 (Rollout) ---
 	        reset!(env)
+	        episode_count += 1
 	        
 	        ep_states = Vector{Float32}[]
 	        ep_actions = Int[]
 	        ep_rewards = Float32[]
-	        ep_mus = Float32[] # 记录行为策略的概率
+	        ep_mus = Float32[] 
 	        
 	        while !is_terminated(env)
 	            s = Float32.(state(env))
 	            push!(ep_states, s)
 	            
-	            # 使用当前策略采样，记录 μ (mu)
+	            # 采样动作并记录 mu
 	            a, mu = get_action_prob(agent, s)
 	            act!(env, a)
 	            r = Float32(reward(env))
@@ -237,8 +248,8 @@ begin
 	            total_steps += 1
 	        end
 	        
-	        # 整理成 Dict 存入 Buffer
-	        # 转置 states 以适应 Flux (input_dim, T)
+	        # 整理轨迹数据
+	        # states 需要转置为 [Input_Dim, T]
 	        s_matrix = hcat(ep_states...) 
 	        episode_data = Dict(
 	            :states => s_matrix,
@@ -248,163 +259,80 @@ begin
 	        )
 	        push_episode!(buffer, episode_data)
 	        
+	        # 记录奖励
 	        ep_reward = sum(ep_rewards)
 	        push!(reward_history, ep_reward)
-	        avg_r = mean(reward_history[max(1, end-20):end])
+	        avg_r = mean(reward_history[max(1, end-50):end])
 	        push!(avg_history, avg_r)
 	        
-	        if total_steps % 1000 == 0
-	             println("Step $total_steps | Avg Reward: $avg_r")
+	        if episode_count % 50 == 0
+	             println("Step $total_steps | Episode $episode_count | Avg Reward: $(round(avg_r, digits=2))")
 	        end
 	        
 	        if avg_r > 195
-	            println("Solved at step $total_steps")
+	            println("Solved at step $total_steps! Avg Reward: $avg_r")
 	            break
 	        end
 	        
-	        # --- 2. 训练 (Replay & Update) ---
-	        # 只有 Buffer 里有足够数据才训练
+	        # --- B. 参数更新 (Training) ---
 	        if buffer.current_size >= batch_size
-	            # 这里我们每收集一条轨迹，就进行几次更新 (提升样本效率)
-	            for _ in 1:4 
-	                # 采样一个 Batch 的轨迹
+	            for _ in 1:updates_per_step
 	                sampled_eps = sample_episodes(buffer, batch_size)
 	                
-	                # 对每条轨迹分别计算梯度并累积
-	                # 注意：由于每条轨迹长度不同，无法简单的 stack 成 tensor，
-	                # 所以我们在这里简单的循环叠加梯度 (或者 batch_size=1)
+	                # 使用 Flux.withgradient 同时计算 Actor 和 Critic 的梯度
+	                # 并对 Batch 中的多条轨迹进行梯度累积（平均 Loss）
 	                
-	                grads_a_acc = nothing
-	                grads_c_acc = nothing
-	                
-	                loss_a_total = 0.0
-	                loss_c_total = 0.0
-	                
-	                for ep in sampled_eps
-	                    # 计算梯度
-	                    loss_tuple, grads = Flux.withgradient(agent.actor, agent.critic) do m_a, m_c
-	                        # 为了 withgradient 能追踪，我们需要把 model 传进去或者由 agent 持有
-	                        # 这里稍微 hack 一下，把 agent 的网络临时替换成追踪对象，或者直接用 params
-	                        # 更优雅的方式是重构 compute_retrace_loss 接受 actor/critic 作为参数
-	                        
-	                        # 在 Julia Flux 中，withgradient(agent.actor) 只能追踪 actor
-	                        # 如果要同时追踪两个，需要 withgradient(params(agent.actor, agent.critic)) 
-	                        # 但新版 Explicit Flux 推荐分别处理。
-	                        
-	                        # 简化方案：我们分开更新 Actor 和 Critic，虽然数学上略有偏差（共享参数时），
-	                        # 但这里两个网络是分离的，完全可以分开算。
-	                        return 0.0 # 占位
-	                    end
-	                end
-	                
-	                # --- 实用的分别更新策略 ---
-	                for ep in sampled_eps
-	                    # 1. Update Critic
-	                    l_c, g_c = Flux.withgradient(agent.critic) do c_model
-	                        # 临时构造一个带有新 critic 的 agent 副本，或者重构函数
-	                        # 为了性能，我们把 compute_retrace_loss 里的 forward 逻辑提取出来
-	                        
-	                        s_mat = ep[:states]
-	                        as = ep[:actions]
-	                        rs = ep[:rewards]
-	                        mus = ep[:mus]
-	                        
-	                        # Critic Forward
-	                        qs = c_model(s_mat) # (act_dim, T)
-	                        
-	                        # Actor Forward (Treat as constant for Critic update)
-	                        # 我们不需要 actor 的梯度来更新 critic
-	                        probs = softmax(agent.actor(s_mat), dims=1) 
-	                        
-	                        T = length(rs)
-	                        q_preds = [qs[as[t], t] for t in 1:T]
-	                        v_preds = sum(probs .* qs, dims=1) |> vec
-	                        pi_probs = [probs[as[t], t] for t in 1:T]
-	                        
-	                        # Recalculate Target (Zygote.ignore)
-	                        target = Zygote.ignore() do
-	                            ts = zeros(Float32, T)
-	                            next_q = 0.0f0
-	                            for t in T:-1:1
-	                                rho = pi_probs[t] / (mus[t] + 1e-8)
-	                                c = agent.lambda * min(1.0f0, rho)
-	                                next_v = (t<T) ? v_preds[t+1] : 0.0f0
-	                                # Q_ret formula
-	                                tgt = rs[t] + agent.gamma * (c * next_q + (1-c) * next_v)
-	                                ts[t] = tgt
-	                                next_q = tgt
-	                            end
-	                            return ts
-	                        end
-	                        
-	                        return mean((q_preds .- target).^2)
-	                    end
-	                    Flux.update!(agent.critic_state, agent.critic, g_c[1])
+	                val, grads = Flux.withgradient(agent.actor, agent.critic) do m_a, m_c
+	                    total_loss_a = 0.0f0
+	                    total_loss_c = 0.0f0
 	                    
-	                    # 2. Update Actor
-	                    l_a, g_a = Flux.withgradient(agent.actor) do a_model
-	                        s_mat = ep[:states]
-	                        as = ep[:actions]
-	                        rs = ep[:rewards]
-	                        mus = ep[:mus]
-	                        
-	                        # Critic Forward (Constant for Actor update)
-	                        qs = agent.critic(s_mat)
-	                        
-	                        # Actor Forward
-	                        logits = a_model(s_mat)
-	                        probs = softmax(logits, dims=1)
-	                        
-	                        T = length(rs)
-	                        # V(s) depends on Actor probs
-	                        v_preds = sum(probs .* qs, dims=1) |> vec 
-	                        pi_probs = [probs[as[t], t] for t in 1:T]
-	                        
-	                        # Re-calculate Target? 
-	                        # 严格来说，Actor 改变会导致 Target (V) 改变。
-	                        # 这里通常假设 Target 是固定的 (基于 Critic 的评估)。
-	                        # 我们使用 Retrace Target 作为 Advantage 的基准。
-	                        
-	                        targets = Zygote.ignore() do
-	                           # ... 重复上面的计算，或者缓存下来 ...
-	                           # 为简洁，重新计算一遍，开销不大
-	                            ts = zeros(Float32, T)
-	                            next_q = 0.0f0
-	                            real_v = sum(softmax(agent.actor(s_mat), dims=1) .* qs, dims=1) |> vec
-	                            real_pi = [softmax(agent.actor(s_mat), dims=1)[as[t], t] for t in 1:T]
-	                            
-	                            for t in T:-1:1
-	                                rho = real_pi[t] / (mus[t] + 1e-8)
-	                                c = agent.lambda * min(1.0f0, rho)
-	                                next_v = (t<T) ? real_v[t+1] : 0.0f0
-	                                tgt = rs[t] + agent.gamma * (c * next_q + (1-c) * next_v)
-	                                ts[t] = tgt
-	                                next_q = tgt
-	                            end
-	                            return ts
-	                        end
-	                        
-	                        log_probs = log.(pi_probs .+ 1e-8)
-	                        adv = targets .- v_preds
-	                        entropy = -sum(probs .* log.(probs .+ 1e-8), dims=1)
-	                        
-	                        return -mean(log_probs .* adv) - 0.01f0 * mean(entropy)
+	                    for ep in sampled_eps
+	                        l_a, l_c = compute_trajectory_loss(m_a, m_c, ep, agent.gamma, agent.lambda)
+	                        total_loss_a += l_a
+	                        total_loss_c += l_c
 	                    end
-	                    Flux.update!(agent.actor_state, agent.actor, g_a[1])
+	                    
+	                    # 返回加权总 Loss
+	                    # 通常 Actor 和 Critic 的 Loss 量级不同，这里简单相加，
+	                    # 也可以给 Critic Loss 乘系数 (如 0.5)
+	                    return (total_loss_a / batch_size) + 0.5f0 * (total_loss_c / batch_size)
 	                end
+	                
+	                # 应用梯度
+	                # grads[1] 对应 agent.actor, grads[2] 对应 agent.critic
+	                Flux.update!(agent.actor_state, agent.actor, grads[1])
+	                Flux.update!(agent.critic_state, agent.critic, grads[2])
 	            end
 	        end
 	    end
 	    
 	    return avg_history
 	end
-	
-	# --- 运行 Retrace ---
+
+# ╔═╡ 5705ee66-f201-43cc-bcf5-aa5403a9b559
+begin
+# --- 6. 执行训练 ---
+
+	# 创建环境
 	env = CartPoleEnv()
-	agent_retrace = RetraceAgent(4, 2)
-	println("Start Retrace Training...")
-	history = train_retrace!(agent_retrace, env)
-	plot(history, title="Retrace(lambda) on CartPole", label="Avg Reward", xlabel="Episode", ylabel="Reward")
+	
+	# 动作空间为 Discrete(2)，输入维度为 4
+	# 注意：Julia RL 的环境参数可能随版本变化，CartPole 通常 Input=4, Action=2
+	action_space_size = length(action_space(env))
+	state_space_size = length(state(env))
+	
+	agent = RetraceAgent(state_space_size, action_space_size)
+	
+	history = train_retrace!(agent, env; max_steps=20000, buffer_size=1000, batch_size=8)
+	
+	# 绘图
+	p = plot(history, 
+		title="Retrace(lambda) on CartPole", 
+		label="Avg Reward (Last 50)", 
+		xlabel="Episode", 
+		ylabel="Reward",
+		lw=2, color=:blue, legend=:bottomright)
+	p
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2390,9 +2318,12 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═1ba0c7fc-f692-4a29-8f6d-88cbfb398ad3
-# ╠═349bed8c-dceb-11f0-1351-b75b260fd6cb
-# ╠═a3fadb4d-b104-4f01-b43a-d23c6fbbe49c
-# ╠═191ad048-90dd-4847-9ed4-1e0a73dbc771
+# ╠═80ef8b1d-35a9-4b94-8dc4-91f0d919e290
+# ╠═abadb93a-55f6-409f-8b21-7ef5bc102baa
+# ╠═8041a0b2-2466-47e3-a879-746e14365226
+# ╠═3abdaff0-cfd3-4f7e-aec7-b2d6d2e90829
+# ╠═e2524145-2936-450d-8ef9-2f888c38facc
+# ╠═b82ab917-0f2a-4864-9b39-8b39c797f276
+# ╠═5705ee66-f201-43cc-bcf5-aa5403a9b559
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
