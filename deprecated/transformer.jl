@@ -421,6 +421,7 @@ begin
 end
 
 # ╔═╡ 5b8bc2a4-c4ea-4729-8d08-46ec177e0dfd
+#=╠═╡
 begin
 	enc_inputs, dec_inputs, target_batch = make_batch(corpus, 1, true) |> gpu
 	greedy_dec_inputs = greedy_decoder(model, enc_inputs, corpus.tgt_vocab["<sos>"])
@@ -429,6 +430,7 @@ begin
 	enc_inputs_words = [corpus.src_idx2word[c] for c in enc_inputs]
 	@show enc_inputs_words, "->", greedy_dec_output_words
 end
+  ╠═╡ =#
 
 # ╔═╡ 704e46ff-9870-479f-b347-3d87c4ac6e7a
 # ╠═╡ disabled = true
