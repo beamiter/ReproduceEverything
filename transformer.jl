@@ -242,7 +242,197 @@ begin
 	end
 end
 
+# ╔═╡ a8a01c64-4d1f-4ab9-b50c-9142abf7d711
+begin
+# ==========================================
+# 7. 辅助函数：生成因果掩码 (Causal Mask)
+# ==========================================
+"""
+生成一个上三角矩阵掩码（对角线以上为 -Inf，其余为 0）。
+用于防止 Decoder 在 Self-Attention 中看到未来的位置。
+"""
+function make_causal_mask(seq_len::Int)
+	# 1. 创建全 1 矩阵
+	# 2. triu(..., 1) 取上三角（不含对角线），其余位置变 0
+	# 3. 乘以 -1f9
+	# - 上三角位置变成 -1e9
+	# - 下三角和对角线位置 (0) 变成 -0.0
+	# 整个过程都是创建新数组，没有修改原数组
+	return triu(ones(Float32, seq_len, seq_len), 1) .* -1.0f9
+end
+end
+
+# ╔═╡ d01b7b63-afc0-45a8-96f3-3e525ce8286b
+make_causal_mask(4)
+
+# ╔═╡ 275ead05-e3e0-47a2-8be0-15b2c9edafed
+begin
+# ==========================================
+# 8. Transformer 解码器层 (Decoder Layer)
+# ==========================================
+struct DecoderLayer
+self_attn::MultiHeadAttention # Masked Self-Attention
+cross_attn::MultiHeadAttention # Encoder-Decoder Attention
+ffn::Chain
+norm1::LayerNorm
+norm2::LayerNorm
+norm3::LayerNorm
+dropout::Dropout
+end
+
+function DecoderLayer(d_model::Int, n_head::Int, d_ff::Int; dropout_prob=0.1)
+    return DecoderLayer(
+        MultiHeadAttention(d_model, n_head), # Self-Attention
+        MultiHeadAttention(d_model, n_head), # Cross-Attention
+        Chain(
+            Dense(d_model, d_ff, relu),
+            Dense(d_ff, d_model),
+            Dropout(dropout_prob)
+        ),
+        LayerNorm(d_model),
+        LayerNorm(d_model),
+        LayerNorm(d_model),
+        Dropout(dropout_prob)
+    )
+end
+
+Flux.@layer DecoderLayer
+
+function (l::DecoderLayer)(x, enc_output; look_ahead_mask=nothing, padding_mask=nothing)
+    # x: Decoder 输入 (d_model, target_seq_len, batch_size)
+    # enc_output: Encoder 输出 (d_model, source_seq_len, batch_size)
+    
+    # 1. Masked Self-Attention 子层
+    # Query=x, Key=x, Value=x (加上 look_ahead_mask 防止作弊)
+    attn1 = l.self_attn(x, x, x; mask=look_ahead_mask)
+    x = l.norm1(x + l.dropout(attn1))
+    
+    # 2. Cross-Attention (Encoder-Decoder Attention) 子层
+    # Query = 来自 Decoder 的 x
+    # Key, Value = 来自 Encoder 的 output
+    attn2 = l.cross_attn(x, enc_output, enc_output; mask=padding_mask)
+    x = l.norm2(x + l.dropout(attn2))
+    
+    # 3. Feed Forward 子层
+    ffn_out = l.ffn(x)
+    x = l.norm3(x + l.dropout(ffn_out))
+    
+    return x
+end
+end
+
+# ╔═╡ 2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
+begin
+# ==========================================
+# 9. 完整的 Transformer 解码器模型
+# ==========================================
+struct TransformerDecoder
+embedding::Embedding
+pos_encoding::PositionalEncoding
+layers::Vector{DecoderLayer}
+norm::LayerNorm
+end
+
+function TransformerDecoder(; vocab_size::Int, d_model::Int, n_layers::Int, n_head::Int, d_ff::Int, max_len::Int=100, dropout_prob=0.1)
+    return TransformerDecoder(
+        Embedding(vocab_size, d_model),
+        PositionalEncoding(d_model, max_len),
+        [DecoderLayer(d_model, n_head, d_ff; dropout_prob=dropout_prob) for _ in 1:n_layers],
+        LayerNorm(d_model)
+    )
+end
+
+Flux.@layer TransformerDecoder
+
+function (m::TransformerDecoder)(x, enc_output; look_ahead_mask=nothing, padding_mask=nothing)
+    # x: target input (tgt_seq_len, batch_size) -> 整数索引
+    
+    # Embedding
+    embeds = m.embedding(x) # (d_model, seq_len, batch)
+    
+    # Positional Encoding
+    x_out = m.pos_encoding(embeds)
+    
+    # 通过 Decoder Layers
+    for layer in m.layers
+        x_out = layer(x_out, enc_output; look_ahead_mask=look_ahead_mask, padding_mask=padding_mask)
+    end
+    
+    return m.norm(x_out)
+end
+end
+
+# ╔═╡ 22ae535d-3b91-44eb-b322-eda773be6180
+begin
+# ==========================================
+# 10. 完整的 Seq2Seq Transformer
+# ==========================================
+struct Seq2SeqTransformer
+encoder::TransformerEncoder
+decoder::TransformerDecoder
+final_projection::Dense # 将 decoder 输出映射回词表大小
+end
+
+function Seq2SeqTransformer(; 
+    src_vocab_size::Int, 
+    tgt_vocab_size::Int, 
+    d_model::Int, 
+    n_layers::Int, 
+    n_head::Int, 
+    d_ff::Int, 
+    max_len::Int=100, 
+    dropout_prob=0.1
+)
+    encoder = TransformerEncoder(
+        vocab_size=src_vocab_size, d_model=d_model, n_layers=n_layers, 
+        n_head=n_head, d_ff=d_ff, max_len=max_len, dropout_prob=dropout_prob
+    )
+    
+    decoder = TransformerDecoder(
+        vocab_size=tgt_vocab_size, d_model=d_model, n_layers=n_layers, 
+        n_head=n_head, d_ff=d_ff, max_len=max_len, dropout_prob=dropout_prob
+    )
+    
+    # 最后的线性层，将维度从 d_model 变换到 tgt_vocab_size
+    final_projection = Dense(d_model, tgt_vocab_size)
+    
+    return Seq2SeqTransformer(encoder, decoder, final_projection)
+end
+
+Flux.@layer Seq2SeqTransformer
+
+function (m::Seq2SeqTransformer)(src, tgt; src_mask=nothing, tgt_mask=nothing, cross_mask=nothing)
+    # src: (src_len, batch)
+    # tgt: (tgt_len, batch) - 通常是 Teacher Forcing 输入 (shifted right)
+    
+    # 1. 编码
+    enc_output = m.encoder(src; mask=src_mask)
+    
+    # 2. 解码
+    # 注意：这里需要生成因果掩码 (Causal Mask)
+    tgt_seq_len = size(tgt, 1)
+    causal_mask = make_causal_mask(tgt_seq_len)
+    
+    # 如果传入了外部 mask (如 padding mask)，则叠加
+    if tgt_mask !== nothing
+        causal_mask = causal_mask .+ tgt_mask
+    end
+    
+    # 解码器前向传播
+    dec_output = m.decoder(tgt, enc_output; look_ahead_mask=causal_mask, padding_mask=cross_mask)
+    
+    # 3. 投影到词汇表
+    # dec_output: (d_model, tgt_len, batch)
+    logits = m.final_projection(dec_output) 
+    # logits: (tgt_vocab_size, tgt_len, batch)
+    
+    return logits
+end
+end
+
 # ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
+# ╠═╡ disabled = true
+#=╠═╡
 begin
 	# ==========================================
 	# 6. 运行测试
@@ -310,6 +500,79 @@ begin
 	# 再次计算 Loss 验证下降
 	final_loss = loss_fn(input_data, target_onehot)
 	println("当前 Loss: ", final_loss)
+end
+  ╠═╡ =#
+
+# ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
+begin
+# ==========================================
+# 11. Seq2Seq 运行测试
+# ==========================================
+println("\n=== 开始 Seq2Seq Transformer 测试 ===")
+
+# 参数设置
+src_vocab = 100
+tgt_vocab = 100
+d_model = 32
+seq_len = 10
+batch_size = 4
+
+# 实例化模型
+seq2seq = Seq2SeqTransformer(
+    src_vocab_size=src_vocab,
+    tgt_vocab_size=tgt_vocab,
+    d_model=d_model,
+    n_layers=2,
+    n_head=4,
+    d_ff=64
+)
+
+# 模拟数据
+# src: 输入序列
+src_data = rand(1:src_vocab, seq_len, batch_size)
+# tgt_input: 解码器输入 (Decoder input, shifted right), e.g., <SOS> w1 w2 ...
+tgt_input = rand(1:tgt_vocab, seq_len, batch_size) 
+# tgt_real: 真实标签 (Expected output), e.g., w1 w2 ... <EOS>
+tgt_real = rand(1:tgt_vocab, seq_len, batch_size)
+
+# 转换为 OneHot 用于 Loss 计算
+tgt_real_onehot = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab) # Flatten for easy loss
+
+println("模型创建成功。")
+println("Source shape: ", size(src_data))
+println("Target Input shape: ", size(tgt_input))
+
+# --- 前向传播 ---
+# 输出形状应该是 (tgt_vocab_size, seq_len, batch_size)
+logits = seq2seq(src_data, tgt_input)
+println("Logits shape: ", size(logits))
+
+# --- Loss 计算与反向传播 ---
+# 我们需要 reshape logits 以匹配 crossentropy 的输入要求 (Classes, Total_Samples)
+# Total_Samples = seq_len * batch_size
+
+function compute_loss(m, x_src, x_tgt_in, x_tgt_out_flat)
+    pred_logits = m(x_src, x_tgt_in)
+    # Flatten: (Vocab, Seq, Batch) -> (Vocab, Seq*Batch)
+    pred_flat = reshape(pred_logits, size(pred_logits, 1), :)
+    return Flux.logitcrossentropy(pred_flat, x_tgt_out_flat)
+end
+
+loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
+println("初始 Loss: ", loss)
+
+# 梯度更新测试
+opt_state = Flux.setup(Flux.Adam(0.001), seq2seq)
+grads = Flux.gradient(m -> compute_loss(m, src_data, tgt_input, tgt_real_onehot), seq2seq)
+
+if !isnothing(grads[1])
+    Flux.update!(opt_state, seq2seq, grads[1])
+    println("Seq2Seq 梯度更新成功！")
+    new_loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
+    println("更新后 Loss: ", new_loss)
+else
+    println("Seq2Seq 梯度计算失败。")
+end
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1206,6 +1469,12 @@ version = "5.11.0+0"
 # ╠═a34ccd36-7ec1-44ef-8edf-ade21b026b87
 # ╠═a7d90ef1-d71a-4805-b04c-a58cfcf8a4af
 # ╠═1c545262-deff-11f0-35ee-3f5d38c2bc69
+# ╠═a8a01c64-4d1f-4ab9-b50c-9142abf7d711
+# ╠═d01b7b63-afc0-45a8-96f3-3e525ce8286b
+# ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
+# ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
+# ╠═22ae535d-3b91-44eb-b322-eda773be6180
+# ╠═3cab419d-0355-43ff-967d-544ab9aa2363
 # ╠═cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
