@@ -430,6 +430,79 @@ function (m::Seq2SeqTransformer)(src, tgt; src_mask=nothing, tgt_mask=nothing, c
 end
 end
 
+# ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
+begin
+# ==========================================
+# 11. Seq2Seq 运行测试
+# ==========================================
+println("\n=== 开始 Seq2Seq Transformer 测试 ===")
+
+# 参数设置
+src_vocab = 100
+tgt_vocab = 100
+d_model = 32
+seq_len = 10
+batch_size = 4
+
+# 实例化模型
+seq2seq = Seq2SeqTransformer(
+    src_vocab_size=src_vocab,
+    tgt_vocab_size=tgt_vocab,
+    d_model=d_model,
+    n_layers=2,
+    n_head=4,
+    d_ff=64
+)
+
+# 模拟数据
+# src: 输入序列
+src_data = rand(1:src_vocab, seq_len, batch_size)
+# tgt_input: 解码器输入 (Decoder input, shifted right), e.g., <SOS> w1 w2 ...
+tgt_input = rand(1:tgt_vocab, seq_len, batch_size) 
+# tgt_real: 真实标签 (Expected output), e.g., w1 w2 ... <EOS>
+tgt_real = rand(1:tgt_vocab, seq_len, batch_size)
+
+# 转换为 OneHot 用于 Loss 计算
+tgt_real_onehot = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab) # Flatten for easy loss
+println("Target Real shape: ", size(tgt_real_onehot))
+
+println("模型创建成功。")
+println("Source shape: ", size(src_data))
+println("Target Input shape: ", size(tgt_input))
+
+# --- 前向传播 ---
+# 输出形状应该是 (tgt_vocab_size, seq_len, batch_size)
+logits = seq2seq(src_data, tgt_input)
+println("Logits shape: ", size(logits))
+
+# --- Loss 计算与反向传播 ---
+# 我们需要 reshape logits 以匹配 crossentropy 的输入要求 (Classes, Total_Samples)
+# Total_Samples = seq_len * batch_size
+
+function compute_loss(m, x_src, x_tgt_in, x_tgt_out_flat)
+    pred_logits = m(x_src, x_tgt_in)
+    # Flatten: (Vocab, Seq, Batch) -> (Vocab, Seq*Batch)
+    pred_flat = reshape(pred_logits, size(pred_logits, 1), :)
+    return Flux.logitcrossentropy(pred_flat, x_tgt_out_flat)
+end
+
+loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
+println("初始 Loss: ", loss)
+
+# 梯度更新测试
+opt_state = Flux.setup(Flux.Adam(0.001), seq2seq)
+grads = Flux.gradient(m -> compute_loss(m, src_data, tgt_input, tgt_real_onehot), seq2seq)
+
+if !isnothing(grads[1])
+    Flux.update!(opt_state, seq2seq, grads[1])
+    println("Seq2Seq 梯度更新成功！")
+    new_loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
+    println("更新后 Loss: ", new_loss)
+else
+    println("Seq2Seq 梯度计算失败。")
+end
+end
+
 # ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╠═╡ disabled = true
 #=╠═╡
@@ -502,78 +575,6 @@ begin
 	println("当前 Loss: ", final_loss)
 end
   ╠═╡ =#
-
-# ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
-begin
-# ==========================================
-# 11. Seq2Seq 运行测试
-# ==========================================
-println("\n=== 开始 Seq2Seq Transformer 测试 ===")
-
-# 参数设置
-src_vocab = 100
-tgt_vocab = 100
-d_model = 32
-seq_len = 10
-batch_size = 4
-
-# 实例化模型
-seq2seq = Seq2SeqTransformer(
-    src_vocab_size=src_vocab,
-    tgt_vocab_size=tgt_vocab,
-    d_model=d_model,
-    n_layers=2,
-    n_head=4,
-    d_ff=64
-)
-
-# 模拟数据
-# src: 输入序列
-src_data = rand(1:src_vocab, seq_len, batch_size)
-# tgt_input: 解码器输入 (Decoder input, shifted right), e.g., <SOS> w1 w2 ...
-tgt_input = rand(1:tgt_vocab, seq_len, batch_size) 
-# tgt_real: 真实标签 (Expected output), e.g., w1 w2 ... <EOS>
-tgt_real = rand(1:tgt_vocab, seq_len, batch_size)
-
-# 转换为 OneHot 用于 Loss 计算
-tgt_real_onehot = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab) # Flatten for easy loss
-
-println("模型创建成功。")
-println("Source shape: ", size(src_data))
-println("Target Input shape: ", size(tgt_input))
-
-# --- 前向传播 ---
-# 输出形状应该是 (tgt_vocab_size, seq_len, batch_size)
-logits = seq2seq(src_data, tgt_input)
-println("Logits shape: ", size(logits))
-
-# --- Loss 计算与反向传播 ---
-# 我们需要 reshape logits 以匹配 crossentropy 的输入要求 (Classes, Total_Samples)
-# Total_Samples = seq_len * batch_size
-
-function compute_loss(m, x_src, x_tgt_in, x_tgt_out_flat)
-    pred_logits = m(x_src, x_tgt_in)
-    # Flatten: (Vocab, Seq, Batch) -> (Vocab, Seq*Batch)
-    pred_flat = reshape(pred_logits, size(pred_logits, 1), :)
-    return Flux.logitcrossentropy(pred_flat, x_tgt_out_flat)
-end
-
-loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
-println("初始 Loss: ", loss)
-
-# 梯度更新测试
-opt_state = Flux.setup(Flux.Adam(0.001), seq2seq)
-grads = Flux.gradient(m -> compute_loss(m, src_data, tgt_input, tgt_real_onehot), seq2seq)
-
-if !isnothing(grads[1])
-    Flux.update!(opt_state, seq2seq, grads[1])
-    println("Seq2Seq 梯度更新成功！")
-    new_loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
-    println("更新后 Loss: ", new_loss)
-else
-    println("Seq2Seq 梯度计算失败。")
-end
-end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
