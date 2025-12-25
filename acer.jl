@@ -4,9 +4,9 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 0a333032-2967-4507-8ee7-443ade570348
+# ╔═╡ 02cc36c9-4b4b-4fd5-bb77-287c570602a2
 begin
-	using Flux
+    using Flux
 	using Zygote
 	using Statistics
 	using ReinforcementLearningBase
@@ -17,72 +17,82 @@ begin
 	using Plots
 end
 
-# ╔═╡ 1a125237-c7c8-428a-a4ff-13e7f62c2601
+# ╔═╡ 39891e8a-5452-48f5-add1-c4c9b31f36e9
 begin
-end
-
-# ╔═╡ 394dc0b2-e00b-11f0-0e2c-537b7550afd5
-begin
-	# --- 1. 模型与工具 ---
+    # --- 1. 模型定义 ---
 	function layer_init(in_d, out_d; std=Float32(sqrt(2)))
-		init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
 	    return Dense(in_d => out_d, tanh; init=init_func)
 	end
 	
 	function layer_init_final(in_d, out_d; std=0.01f0)
-		init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
 	    return Dense(in_d => out_d; init=init_func)
 	end
-	
-	# --- 2. ACER Agent 定义 ---
+end
+
+# ╔═╡ 8643668e-7ec4-4acf-ab48-1eaf920bea90
+begin
+    # --- 2. ACER Agent ---
 	mutable struct ACERAgent
-	    actor           # 当前 Actor
-	    critic          # 当前 Critic (Q-net)
-	    avg_actor       # 平均 Actor (用于稳定性/Trust Region)
+	    actor           
+	    critic          
+	    avg_actor       
 	    
 	    actor_state
 	    critic_state
 	    
 	    gamma::Float32
-	    lambda::Float32 # Retrace 系数
-	    c::Float32      # 梯度截断系数 (通常为 1.0)
-	    alpha::Float32  # 平均网络更新速率
+	    lambda::Float32 # Retrace parameter
+	    c::Float32      # Truncation parameter
+	    alpha::Float32  # Avg model update rate
+	    beta::Float32   # Entropy coefficient
 	    
 	    function ACERAgent(input_dim::Int, action_dim::Int; lr_a=7e-4, lr_c=7e-4)
-	        # Critic: Input -> Q(s, a) for all a
 	        critic = Chain(
 	            layer_init(input_dim, 64),
 	            layer_init(64, 64),
 	            layer_init_final(64, action_dim; std=1.0f0)
 	        )
 	        
-	        # Actor: Input -> Logits
 	        actor = Chain(
 	            layer_init(input_dim, 64),
 	            layer_init(64, 64),
 	            layer_init_final(64, action_dim; std=0.01f0)
 	        )
 	        
-	        # 平均网络 (PolyAk Averaging)
 	        avg_actor = deepcopy(actor)
 	        
-	        # 优化器
-	        opt_a = Flux.Optimiser(ClipNorm(10.0), Adam(lr_a)) # 添加梯度裁剪
-	        opt_c = Flux.Optimiser(ClipNorm(10.0), Adam(lr_c))
+	        # 使用 ClipNorm 防止梯度爆炸
+	        opt_a = Flux.OptimiserChain(ClipNorm(10.0), Adam(lr_a))
+	        opt_c = Flux.OptimiserChain(ClipNorm(10.0), Adam(lr_c))
 	        
 	        actor_state = Flux.setup(opt_a, actor)
 	        critic_state = Flux.setup(opt_c, critic)
 	        
-	        new(actor, critic, avg_actor, actor_state, critic_state, 0.99f0, 0.95f0, 1.0f0, 0.99f0)
+	        # 参数: gamma, lambda, c, alpha, entropy_beta
+	        new(actor, critic, avg_actor, actor_state, critic_state, 0.99f0, 0.95f0, 1.0f0, 0.99f0, 1e-3)
+	    end
+	end
+
+	# 新版 Flux 不能用 params()，需要递归遍历 trainable 结构
+	function soft_update_recursive!(target, source, alpha)
+	    # 遍历当前层/模型的训练参数
+	    for (p_t, p_s) in zip(Flux.trainable(target), Flux.trainable(source))
+	        if p_t isa AbstractArray
+	            # 如果是数组（权重/偏置），执行软更新
+	            p_t .= alpha .* p_t .+ (1.0f0 - alpha) .* p_s
+	        else
+	            # 如果是层（如 Dense, Chain），递归进入
+	            soft_update_recursive!(p_t, p_s, alpha)
+	        end
 	    end
 	end
 	
-	# 软更新平均网络
 	function update_avg_network!(agent::ACERAgent)
 	    # θ_avg = α * θ_avg + (1-α) * θ
-	    for (p_avg, p) in zip(Flux.params(agent.avg_actor), Flux.params(agent.actor))
-	        p_avg .= agent.alpha .* p_avg .+ (1.0f0 - agent.alpha) .* p
-	    end
+	    # 使用递归函数替代原来的 flat params 循环
+	    soft_update_recursive!(agent.avg_actor, agent.actor, agent.alpha)
 	end
 	
 	function get_action_prob(agent::ACERAgent, state)
@@ -90,88 +100,104 @@ begin
 	    logits = agent.actor(s)
 	    probs = softmax(logits, dims=1)
 	    p_vec = vec(probs)
-	    # 避免数值问题
+	    # 保证数值稳定性
 	    p_vec = clamp.(p_vec, 1e-6, 1.0f0 - 1e-6)
 	    p_vec = p_vec ./ sum(p_vec)
 	    
 	    action = rand(Categorical(p_vec))
-	    return action, p_vec[action]
+	    return action, p_vec[action], p_vec
+	end
+end
+
+# ╔═╡ 8d9215c4-bbc2-4a22-a775-8459ee2a2e13
+begin
+    # --- 3. 经验回放 (支持 N-step) ---
+	# 使用更紧凑的结构存储
+	struct Trajectory
+	    states::Matrix{Float32}
+	    actions::Vector{Int}
+	    rewards::Vector{Float32}
+	    mus::Vector{Float32} # 仅存储执行动作的概率
+	    dones::Vector{Float32}
 	end
 	
-	# --- 3. 经验回放 (复用) ---
 	mutable struct EpisodeBuffer
-	    episodes::Vector{Dict}
+	    buffer::Vector{Trajectory}
 	    max_size::Int
-	    current_size::Int
-	    function EpisodeBuffer(max_size=5000)
-	        new(Vector{Dict}(), max_size, 0)
+	    function EpisodeBuffer(max_size=2000)
+	        new(Vector{Trajectory}(), max_size)
 	    end
 	end
 	
-	function push_episode!(b::EpisodeBuffer, traj::Dict)
-	    if b.current_size >= b.max_size
-	        popfirst!(b.episodes)
-	    else
-	        b.current_size += 1
+	function push_traj!(b::EpisodeBuffer, traj::Trajectory)
+	    if length(b.buffer) >= b.max_size
+	        popfirst!(b.buffer)
 	    end
-	    push!(b.episodes, traj)
+	    push!(b.buffer, traj)
 	end
 	
-	function sample_episodes(b::EpisodeBuffer, batch_size::Int)
-	    indices = rand(1:length(b.episodes), min(length(b.episodes), batch_size))
-	    return b.episodes[indices]
+	function sample_trajs(b::EpisodeBuffer, batch_size::Int)
+	    indices = rand(1:length(b.buffer), min(length(b.buffer), batch_size))
+	    return b.buffer[indices]
 	end
-	
-	# --- 4. 核心 ACER Loss 计算 ---
-	"""
-	ACER Loss 包括:
-	1. Critic Loss: 基于 Retrace 的 MSE。
-	2. Actor Loss: 包含两部分
-	   - 截断的重要性采样梯度 (Truncated Importance Sampling)
-	   - 偏差修正项 (Bias Correction)
-	"""
-	function compute_acer_loss(agent::ACERAgent, actor_model, critic_model, episode::Dict)
-	    states = episode[:states]       # [Dim, T]
-	    actions = episode[:actions]     # [T]
-	    rewards = episode[:rewards]     # [T]
-	    mus = episode[:mus]             # [T]
+end
+
+# ╔═╡ c0ec9f7b-3970-4a88-add4-4661a8538ff9
+begin
+    # --- 4. 核心 ACER Loss ---
+	function compute_acer_loss(agent::ACERAgent, actor_model, critic_model, traj::Trajectory)
+	    states = traj.states       # [Dim, T+1] (多一个 Next State 用于计算 Value)
+	    actions = traj.actions     # [T]
+	    rewards = traj.rewards     # [T]
+	    mus = traj.mus             # [T]
+	    dones = traj.dones         # [T]
 	    T = length(rewards)
 	    
-	    # 1. 前向传播
-	    q_values_all = critic_model(states)    # [Action_Dim, T]
-	    logits = actor_model(states)
-	    probs = softmax(logits, dims=1)        # [Action_Dim, T] π(a|s)
+	    # 1. 前向传播 (一次性处理所有步)
+	    # Critic 输出: [Action_Dim, T+1]
+	    q_values_all = critic_model(states) 
 	    
-	    # 提取实际执行动作的数据
+	    # Actor 输出: [Action_Dim, T] (只需计算前 T 步的策略)
+	    logits = actor_model(states[:, 1:T])
+	    probs = softmax(logits, dims=1)        # π(a|s)
+	    
+	    # 获取 Q(s, a_t) 和 π(a_t|s)
 	    indices = [CartesianIndex(actions[t], t) for t in 1:T]
-	    q_taken = q_values_all[indices]        # Q(s, a_t)
-	    pi_taken = probs[indices]              # π(a_t|s)
+	    q_taken = q_values_all[indices]
+	    pi_taken = probs[indices]
 	    
-	    # Value V(s) = E[Q]
-	    v_preds = vec(sum(probs .* q_values_all, dims=1))
+	    # V(s) = Σ π(a)Q(a)
+	    # 注意: q_values_all 有 T+1 列，这里分别取前 T 列和后 T 列
+	    v_all = vec(sum(softmax(actor_model(states), dims=1) .* q_values_all, dims=1))
+	    v_curr = v_all[1:T]
+	    v_next = v_all[2:T+1]
 	    
-	    # 2. 计算 Retrace Target (Q_ret)
-	    # 为了计算梯度，Target 应视为常量 (Zygote.ignore)
+	    # 2. 计算 Retrace Target (Recursive)
 	    targets, rhos = Zygote.ignore() do
 	        ts = zeros(Float32, T)
 	        rho_vec = zeros(Float32, T)
 	        next_q_ret = 0.0f0
 	        
+	        # 如果不是 done，使用 Bootstrap Value (v_next[end])
+	        # 如果是 replay buffer 里的片段，最后一步可能是 done 也可能不是
+	        if dones[end] == 0.0f0
+	            next_q_ret = v_next[end]
+	        else
+	            next_q_ret = 0.0f0
+	        end
+	
 	        for t in T:-1:1
 	            r = rewards[t]
 	            mu = mus[t] + 1e-10
 	            pi = pi_taken[t]
-	            
 	            rho = pi / mu
 	            rho_vec[t] = rho
 	            
-	            # Retrace 截断系数
+	            # Retrace weight
 	            c_retrace = agent.lambda * min(1.0f0, rho)
 	            
-	            next_v = (t < T) ? v_preds[t+1] : 0.0f0
-	            
-	            # Q_ret = r + γ * (c * Q_ret_next + (1-c) * V_next)
-	            target = r + agent.gamma * (c_retrace * next_q_ret + (1.0f0 - c_retrace) * next_v)
+	            # Q_ret 公式
+	            target = r + agent.gamma * ((1.0f0 - dones[t]) * (c_retrace * next_q_ret + (1.0f0 - c_retrace) * v_next[t]))
 	            
 	            ts[t] = target
 	            next_q_ret = target
@@ -180,165 +206,159 @@ begin
 	    end
 	    
 	    # --- Critic Loss ---
+	    # Min(1, rho) * (Q_ret - Q(s,a))^2 ? 标准 ACER 其实常直接用 MSE
+	    # 但为了稳定性，可加截断。此处保持标准 MSE。
 	    loss_critic = 0.5f0 * mean(abs2, q_taken .- targets)
 	    
-	    # --- Actor Loss (ACER 核心) ---
+	    # --- Actor Loss ---
 	    
-	    # A. 截断重要性采样部分 (针对被执行的动作 a_t)
-	    # g = min(c, ρ) * (Q_ret - V) * ∇lnπ(a_t)
-	    # 在 Loss 形式下: - min(c, ρ) * (Q_ret - V).stop_gradient * lnπ(a_t)
+	    # A. Truncated Importance Sampling
+	    rho_bar = min.(agent.c, rhos) 
+	    adv = targets .- v_curr
+	    log_pi = log.(pi_taken .+ 1e-10)
 	    
-	    rho_bar = min.(agent.c, rhos) # 截断权重，默认 c=1
-	    advantages = targets .- v_preds 
+	    # g = - rho_bar * (Q_ret - V) * log_pi
+	    loss_actor_tis = -mean(rho_bar .* Zygote.dropgrad(adv) .* log_pi)
 	    
-	    log_pi_taken = log.(pi_taken .+ 1e-10)
-	    loss_actor_1 = -mean(rho_bar .* Zygote.dropgrad(advantages) .* log_pi_taken)
+	    # B. Bias Correction (仅针对执行的动作 a_t)
+	    # 因为我们只存了 a_t 的 mu，无法计算其他动作的修正项。
+	    # 修正项: max(0, 1 - c/rho) * (Q(a_t) - V) * log_pi(a_t)
+	    # 当 rho > c 时生效，补偿截断带来的损失
+	    bias_corr_weight = max.(0.0f0, 1.0f0 .- agent.c ./ (rhos .+ 1e-10))
+	    loss_actor_bc = -mean(bias_corr_weight .* Zygote.dropgrad(adv) .* log_pi)
 	    
-	    # B. 偏差修正部分 (Bias Correction, 针对所有动作)
-	    # 这一项修正了因截断 ρ 而丢失的梯度信息
-	    # g_corr = Σ_a [max(0, ρ(a) - c) * (Q(s,a) - V(s)) * ∇lnπ(a|s)]
-	    # 注意：这里的 ρ(a) = π(a|s) / μ(a|s)，但我们只有执行动作的 μ。
-	    # ACER 论文中，对于非执行动作，无法直接计算 ρ(a)。
-	    # 但 ACER 的偏差修正公式通常写为对所有动作求和。
-	    # 实际实现技巧：
-	    # 只有当 a == a_t 时，μ 才是已知的。
-	    # 标准 ACER 实现通常只在 Off-policy 数据上做 Replay，
-	    # 而偏差修正项需要 μ(a)。
-	    # *简化处理*：在很多单线实现中，偏差修正项只针对"当前策略与行为策略差异巨大"时生效。
-	    # 这里我们完整实现针对 *所有动作* 的修正，假设 μ 对非选中动作缺失时的处理：
-	    # 实际上 Episode 中只存了 a_t 的 μ。
-	    # 然而，Bias Correction 的原始推导依赖全概率分布。
-	    # 既然我们无法获知当时非选动作的概率 μ，标准的近似是只计算 a_t 的修正（这会被 max(0, rho-c) 过滤掉，因为通常 c=1, rho被截断）。
-	    # *但在 DeepMind 的 ACER 中*，修正项是：
-	    # E [ max(0, ρ_t - c) * (Q_ret - V) * ∇lnπ(a_t) ] <-- 这是针对 a_t 的修正？
-	    # 不，公式是 sum_a ...
-	    # 鉴于无法获取未执行动作的 μ，最实用的 ACER 变体（如 OpenAI Baselines）
-	    # 实际上只对 *当前轨迹* 做修正，或者如果 μ 是均匀分布/已知分布才能全计算。
-	    # 这里我们采用 OpenAI Baselines 的方式：只计算主 Loss，但在 Loss 中加入 Trust Region 约束。
-	    # 为了演示 Bias Correction 的代码逻辑（假设我们能近似 ρ），我们仅对 `a_t` 维度做额外的 max(0, rho-c) 处理是数学上不完整的。
-	    # **为了代码的准确性和可运行性，这里实现核心的 Truncated Policy Gradient**，
-	    # 并加入 Entropy。Bias Correction 在 continuous control 中更重要，离散动作中 Truncation 已经很强。
-	    
-	    # 实际上，完整的偏差修正项写为：
-	    # term2 = sum_a ( max(0, 1 - c/rho_a) * pi(a) * (Q(a)-V) * ∇ln pi(a) ) 
-	    # 如果 rho_a < c (即 pi/mu < 1)， max 激活。
-	    # 由于 mu 仅在 a_t 有定义，我们仅能计算 a_t 的修正项？
-	    # 不，正确的做法是仅计算 Loss_1 (Truncated) + Trust Region。
-	    
-	    # 添加熵正则化
+	    # C. Entropy & Trust Region
 	    entropy = -sum(probs .* log.(probs .+ 1e-10), dims=1)
 	    
-	    # 最终 Actor Loss
-	    # loss_actor = loss_actor_1 - 0.01 * entropy
-	    loss_actor = loss_actor_1 - 0.001f0 * mean(entropy)
-	    
-	    # Trust Region Loss (近似):
-	    # 惩罚 KL(avg_pi || pi)
-	    # 这是一个软约束，比复杂的计算几何投影更易实现且有效
-	    # KL = Σ avg_pi * log(avg_pi / pi)
-	    # 我们希望最小化 KL，即最大化 Σ avg_pi * log(pi)
-	    
-	    logits_avg = agent.avg_actor(states) # 使用平均网络
+	    # Soft Trust Region (KL Penalty)
+	    logits_avg = agent.avg_actor(states[:, 1:T])
 	    probs_avg = softmax(logits_avg, dims=1)
-	    # 注意：probs_avg 视为常量
 	    kl_div = sum(Zygote.dropgrad(probs_avg) .* (log.(Zygote.dropgrad(probs_avg) .+ 1e-10) .- log.(probs .+ 1e-10)), dims=1)
 	    
-	    # 如果 KL 超过阈值，增加 Loss (Lagrangian 形式的简化)
-	    loss_tr = 1.0f0 * mean(kl_div) # 权重可调
+	    loss_tr = 1.0f0 * mean(kl_div)
 	    
-	    total_loss_actor = loss_actor + loss_tr
+	    total_loss_actor = loss_actor_tis + loss_actor_bc + loss_tr - agent.beta * mean(entropy)
 	    
 	    return total_loss_actor, loss_critic
 	end
-	
-	# --- 5. 训练主循环 ---
-	function train_acer!(agent::ACERAgent, env; max_steps=50000, buffer_size=2000, batch_size=16)
-	    buffer = EpisodeBuffer(buffer_size)
+end
+
+# ╔═╡ e9dbef11-2638-4d6c-be3c-0265b62c7853
+begin
+    # --- 5. 训练主循环 (N-step Online + Replay) ---
+	function train_acer_nstep!(agent::ACERAgent, env; max_steps=50000, n_steps=20, batch_size=16, replay_ratio=4)
+	    buffer = EpisodeBuffer(5000)
 	    reward_history = Float64[]
 	    total_steps = 0
+	    episode_reward = 0.0
 	    episode_count = 0
 	    
-	    println("Starting ACER Training...")
+	    reset!(env)
+	    
+	    # 临时存储 n-step 数据
+	    temp_states, temp_actions, temp_rewards, temp_mus, temp_dones = [], Int[], Float32[], Float32[], Float32[]
+	    
+	    println("Starting ACER Training (N-step)...")
 	    
 	    while total_steps < max_steps
-	        reset!(env)
-	        episode_count += 1
-	        ep_states, ep_actions, ep_rewards, ep_mus = [], Int[], Float32[], Float32[]
+	        s = Float32.(state(env))
+	        push!(temp_states, s)
 	        
-	        while !is_terminated(env)
-	            s = Float32.(state(env))
-	            push!(ep_states, s)
-	            
-	            # 使用当前 Actor 采样
-	            a, mu = get_action_prob(agent, s)
-	            act!(env, a)
-	            r = Float32(reward(env))
-	            
-	            push!(ep_actions, a)
-	            push!(ep_rewards, r)
-	            push!(ep_mus, mu)
-	            
-	            total_steps += 1
-	            
-	            # 在 ACER 中，通常也支持 On-policy 更新，这里为了简单只做 Replay 更新
-	        end
+	        # 采样动作
+	        a, mu, _ = get_action_prob(agent, s)
+	        act!(env, a)
+	        r = Float32(reward(env))
+	        done = is_terminated(env)
 	        
-	        # 存入 Buffer
-	        push_episode!(buffer, Dict(
-	            :states => hcat(ep_states...),
-	            :actions => ep_actions,
-	            :rewards => ep_rewards,
-	            :mus => ep_mus
-	        ))
+	        push!(temp_actions, a)
+	        push!(temp_rewards, r)
+	        push!(temp_mus, mu)
+	        push!(temp_dones, done ? 1.0f0 : 0.0f0)
 	        
-	        # 记录
-	        ep_reward = sum(ep_rewards)
-	        push!(reward_history, ep_reward)
-	        if length(reward_history) > 100
-	            avg_r = mean(reward_history[end-99:end])
-	            if episode_count % 10 == 0
-	                println("Step $total_steps | Ep $episode_count | Avg Reward: $(round(avg_r, digits=2))")
+	        episode_reward += r
+	        total_steps += 1
+	        
+	        # --- N-step 更新触发条件: 达到 n 步 或 Episode 结束 ---
+	        if length(temp_actions) >= n_steps || done
+	            # 获取 Next State (用于 Bootstrap)
+	            next_s = Float32.(state(env))
+	            
+	            # 构造 Trajectory: States 需要包含 next_s
+	            traj_states = hcat(temp_states..., next_s)
+	            
+	            traj = Trajectory(
+	                traj_states,
+	                copy(temp_actions),
+	                copy(temp_rewards),
+	                copy(temp_mus),
+	                copy(temp_dones)
+	            )
+	            
+	            # 存入 Buffer
+	            push_traj!(buffer, traj)
+	            
+	            # 1. On-Policy Update (可选，ACER 通常是纯 Replay，但加上这个收敛更快)
+	            val, grads = Flux.withgradient(agent.actor, agent.critic) do m_a, m_c
+	                compute_acer_loss(agent, m_a, m_c, traj)
 	            end
-	            if avg_r > 195
-	                println("Solved at step $total_steps! Avg Reward: $avg_r")
-	                break
-	            end
-	        end
-	        
-	        # --- ACER 更新 ---
-	        if buffer.current_size >= batch_size
-	            # 每个 Step 更新多次以提高样本利用率
-	            for _ in 1:4 
-	                sampled_eps = sample_episodes(buffer, batch_size)
-	                
-	                val, grads = Flux.withgradient(agent.actor, agent.critic) do m_a, m_c
-	                    loss_a_sum = 0.0f0
-	                    loss_c_sum = 0.0f0
-	                    for ep in sampled_eps
-	                        l_a, l_c = compute_acer_loss(agent, m_a, m_c, ep)
-	                        loss_a_sum += l_a
-	                        loss_c_sum += l_c
+	            Flux.update!(agent.actor_state, agent.actor, grads[1])
+	            Flux.update!(agent.critic_state, agent.critic, grads[2])
+	            update_avg_network!(agent)
+	            
+	            # 2. Off-Policy Replay Updates
+	            if length(buffer.buffer) > batch_size
+	                for _ in 1:replay_ratio
+	                    sampled_trajs = sample_trajs(buffer, batch_size)
+	                    
+	                    val, grads = Flux.withgradient(agent.actor, agent.critic) do m_a, m_c
+	                        loss_a_sum = 0.0f0
+	                        loss_c_sum = 0.0f0
+	                        # 批量计算 Loss 均值
+	                        for t_sample in sampled_trajs
+	                            l_a, l_c = compute_acer_loss(agent, m_a, m_c, t_sample)
+	                            loss_a_sum += l_a
+	                            loss_c_sum += l_c
+	                        end
+	                        return (loss_a_sum + loss_c_sum) / batch_size
 	                    end
-	                    return (loss_a_sum / batch_size) + 0.5f0 * (loss_c_sum / batch_size)
+	                    Flux.update!(agent.actor_state, agent.actor, grads[1])
+	                    Flux.update!(agent.critic_state, agent.critic, grads[2])
+	                    update_avg_network!(agent)
 	                end
-	                
-	                Flux.update!(agent.actor_state, agent.actor, grads[1])
-	                Flux.update!(agent.critic_state, agent.critic, grads[2])
-	                
-	                # 更新平均网络 (Soft Update)
-	                update_avg_network!(agent)
 	            end
+	            
+	            # 清空临时存储
+	            empty!(temp_states)
+	            empty!(temp_actions)
+	            empty!(temp_rewards)
+	            empty!(temp_mus)
+	            empty!(temp_dones)
+	        end
+	        
+	        if done
+	            push!(reward_history, episode_reward)
+	            episode_count += 1
+	            if episode_count % 10 == 0
+	                avg_r = mean(reward_history[max(1, end-99):end])
+	                println("Step $total_steps | Ep $episode_count | Reward: $episode_reward | Avg100: $(round(avg_r, digits=2))")
+	            end
+	            episode_reward = 0.0
+	            reset!(env)
 	        end
 	    end
 	    return reward_history
 	end
-	
+end
+
+# ╔═╡ d6205426-9356-4292-89be-8cf407bc7135
+begin
 	# --- 6. 运行 ---
 	env = CartPoleEnv()
 	agent = ACERAgent(length(state(env)), length(action_space(env)))
-	history = train_acer!(agent, env; max_steps=20000, batch_size=8)
+	# 使用 n-step 模式，步长20，replay比率4
+	history = train_acer_nstep!(agent, env; max_steps=50000, n_steps=20, replay_ratio=4)
 	
-	plot(history, title="ACER on CartPole", label="Reward", xlabel="Episode", ylabel="Reward")
+	plot(history, title="ACER (N-step) on CartPole", label="Reward", xlabel="Episode", ylabel="Reward")
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -2324,8 +2344,12 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═0a333032-2967-4507-8ee7-443ade570348
-# ╠═1a125237-c7c8-428a-a4ff-13e7f62c2601
-# ╠═394dc0b2-e00b-11f0-0e2c-537b7550afd5
+# ╠═02cc36c9-4b4b-4fd5-bb77-287c570602a2
+# ╠═39891e8a-5452-48f5-add1-c4c9b31f36e9
+# ╠═8643668e-7ec4-4acf-ab48-1eaf920bea90
+# ╠═8d9215c4-bbc2-4a22-a775-8459ee2a2e13
+# ╠═c0ec9f7b-3970-4a88-add4-4661a8538ff9
+# ╠═e9dbef11-2638-4d6c-be3c-0265b62c7853
+# ╠═d6205426-9356-4292-89be-8cf407bc7135
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
