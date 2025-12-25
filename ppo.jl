@@ -4,380 +4,305 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 6ca27c70-d510-4809-9b15-9078c1b0e7cf
+# ╔═╡ b60d774c-e19f-11f0-0e26-bfe7a88d4b44
 begin
-	using Flux
+	using Flux # 必须引用
 	using Zygote
 	using Statistics
-	using LinearAlgebra
 	using ReinforcementLearningBase
 	using ReinforcementLearningEnvironments
 	using Random
 	using Distributions
 	using Plots
-end
-
-# ╔═╡ fb3f4d90-fd19-4cc7-8a18-99799c3a7eeb
-begin
-    # --- 正交初始化函数 ---
-    function orthogonal_weight(out_d, in_d; std=Float32(sqrt(2)))
-        # 如果 输出维度 < 输入维度 (例如最后一层 2x64)
-        # 直接 QR 会得到 (2,2) 矩阵，导致维度丢失
-        # 此时需要对转置矩阵 (64,2) 做 QR，得到 (64,2) 的 Q，再转置回来
-        if out_d < in_d
-            W_temp = randn(Float32, in_d, out_d)
-            Q, R = qr(W_temp)
-            W = Matrix(Q)' * std # 转置回来: (2, 64)
-        else
-            W_temp = randn(Float32, out_d, in_d)
-            Q, R = qr(W_temp)
-            W = Matrix(Q) * std
-        end
-        return Float32.(W)
-    end
-
-    function layer_init(in_d, out_d; std=Float32(sqrt(2)))
-        W = orthogonal_weight(out_d, in_d; std=std)
-        return Dense(W, zeros(Float32, out_d), tanh)
-    end
-
-    # 最后一层：无激活函数，且权重很小
-    function layer_init_final(in_d, out_d; std=0.01f0)
-        W = orthogonal_weight(out_d, in_d; std=std)
-        return Dense(W, zeros(Float32, out_d)) # 注意这里没有 tanh
-    end
-
+	
+	# --- 1. 辅助函数 ---
+	function layer_init(in_d, out_d; std=Float32(sqrt(2)))
+	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+	    return Dense(in_d => out_d, tanh; init=init_func)
+	end
+	
+	function layer_init_final(in_d, out_d; std=0.01f0)
+	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+	    return Dense(in_d => out_d; init=init_func)
+	end
+	
+	# --- 2. PPO Agent ---
 	mutable struct PPOAgent
-	    actor           # 策略网络
-	    critic          # 价值网络
+	    actor           # 策略网络: State -> Logits
+	    critic          # 价值网络: State -> Value
 	    
-	    actor_state     
-	    critic_state    
+	    actor_state     # Flux Trainable State
+	    critic_state    # Flux Trainable State
 	    
-	    # PPO 超参数
-	    gamma::Float32          
-	    lambda::Float32         
-	    clip_ratio::Float32     
-	    entropy_coef::Float32   
-	    target_kl::Float32
-        
-        # 训练参数
-	    update_epochs::Int      
-        batch_size::Int
+	    gamma::Float32  # 折扣因子
+	    lambda::Float32 # GAE 参数
+	    clip::Float32   # PPO Clip 阈值 (通常 0.1 ~ 0.2)
+	    entropy_coef::Float32
 	    
 	    function PPOAgent(input_dim::Int, action_dim::Int; lr=3e-4)
+	        # Actor
+	        actor = Chain(
+	            layer_init(input_dim, 64),
+	            layer_init(64, 64),
+	            layer_init_final(64, action_dim; std=0.01f0)
+	        )
 	        
-            # Critic (输入 -> 64 -> 64 -> 1)
+	        # Critic
 	        critic = Chain(
 	            layer_init(input_dim, 64),
 	            layer_init(64, 64),
 	            layer_init_final(64, 1; std=1.0f0)
 	        )
 	        
-            # Actor (输入 -> 64 -> 64 -> Action)
-            actor = Chain(
-	            layer_init(input_dim, 64),
-	            layer_init(64, 64),
-	            layer_init_final(64, action_dim; std=0.01f0)
-	        )
+	        # 优化器
+	        opt = OptimiserChain(ClipNorm(0.5), Adam(lr))
 	        
-	        opt = Adam(lr)
 	        actor_state = Flux.setup(opt, actor)
 	        critic_state = Flux.setup(opt, critic)
 	        
-            # 参数说明：gamma=0.99, lambda=0.95, clip=0.2, entropy=0.0, target_kl=0.015
-	        new(actor, critic, actor_state, critic_state, 
-	            0.99f0, 0.95f0, 0.2f0, 0.0f0, 0.015f0, 
-                10, 64) 
+	        new(actor, critic, actor_state, critic_state, 0.99f0, 0.95f0, 0.2f0, 0.01f0)
 	    end
 	end
 	
-    # 动作选择 (Evaluation用)
-	function choose_action(agent::PPOAgent, state)
+	# 获取动作、Log概率和当前Value
+	function get_action_value(agent::PPOAgent, state)
 	    s = reshape(Float32.(state), :, 1)
+	    
+	    # Actor Forward
 	    logits = agent.actor(s)
 	    probs = softmax(logits, dims=1)
 	    p_vec = vec(probs)
-        p_vec = clamp.(p_vec, 1e-7, 1.0f0 - 1e-7)
-        p_vec = p_vec ./ sum(p_vec)
-	    return rand(Categorical(p_vec))
+	    # 采样
+	    action = rand(Categorical(p_vec))
+	    log_prob = log(p_vec[action] + 1e-10)
+	    
+	    # Critic Forward
+	    val = agent.critic(s)[1]
+	    
+	    return action, log_prob, val
 	end
-    
-    # 动作+价值 (Training用)
-    function get_action_and_value(agent::PPOAgent, state)
-        s = reshape(Float32.(state), :, 1)
-        
-        # Actor
-        logits = agent.actor(s)
-        probs = softmax(logits, dims=1)
-        p_vec = vec(probs)
-        p_vec = clamp.(p_vec, 1e-7, 1.0f0 - 1e-7)
-        p_vec = p_vec ./ sum(p_vec)
-
-        action = rand(Categorical(p_vec))
-        log_prob = log(p_vec[action])
-        
-        # Critic
-        value = agent.critic(s)[1]
-        
-        return action, log_prob, value
-    end
-end
-
-# ╔═╡ b546e3d5-51a7-4fd8-88e8-a8a62a04f4d8
-function train_ppo!(agent::PPOAgent, env, min_steps=2048)
-    # 容器
-    all_states = Vector{Vector{Float32}}()
-    all_actions = Vector{Int}()
-    all_logprobs = Vector{Float32}()
-    all_returns = Vector{Float32}()
-    all_values = Vector{Float32}()
-    all_advs = Vector{Float32}()
-    
-    steps_collected = 0
-    # --- 1. 数据收集 Loop (按 Episode 收集，保证 GAE 正确) ---
-    while steps_collected < min_steps
-        reset!(env)
-
-        ep_states = []
-        ep_actions = []
-        ep_rewards = []
-        ep_values = []
-        ep_logprobs = []
-        
-        done = false
-        while !done
-            s = Float32.(state(env))
-            a, logp, v = get_action_and_value(agent, s)
-            act!(env, a)
-            r = reward(env)
-            done = is_terminated(env)
-            push!(ep_states, s)
-            push!(ep_actions, a)
-            push!(ep_rewards, r)
-            push!(ep_values, v)
-            push!(ep_logprobs, logp)
-        end
-        
-        len = length(ep_rewards)
-        steps_collected += len
-        
-        # --- 2. 立即计算当前 Episode 的 GAE ---
-        # 这种方式避免了跨 Episode 的边界问题
-        ep_advs = zeros(Float32, len)
-        gae = 0.0f0
-        # CartPole 结束时 Value 视为 0 (因为是失败终止)
-        # 如果是 TimeLimit 终止，需要 bootstrap，但在 CartPoleEnv 中通常是倒杆失败
-        next_value = 0.0f0 
-        for t in len:-1:1
-            delta = ep_rewards[t] + agent.gamma * next_value - ep_values[t]
-            gae = delta + agent.gamma * agent.lambda * gae
-            ep_advs[t] = gae
-            next_value = ep_values[t]
-        end
-        
-        ep_returns = ep_advs .+ ep_values
-        
-        append!(all_states, ep_states)
-        append!(all_actions, ep_actions)
-        append!(all_logprobs, ep_logprobs)
-        append!(all_returns, ep_returns)
-        append!(all_values, ep_values)
-        append!(all_advs, ep_advs)
-    end
-    
-    # 转换为大矩阵
-    N = length(all_states)
-    S_tensor = hcat(all_states...) # [state_dim, N]
-    A_tensor = all_actions
-    LogP_tensor = Float32.(all_logprobs)
-    Ret_tensor = Float32.(all_returns)
-    Val_tensor = Float32.(all_values)
-    Adv_tensor = Float32.(all_advs)
-    
-    # Advantage 归一化 (Critical for PPO)
-    Adv_tensor = (Adv_tensor .- mean(Adv_tensor)) ./ (std(Adv_tensor) .+ 1e-8)
-    
-    # --- 3. PPO Update with Mini-batches ---
-    idxs = collect(1:N)
-    batch_size = agent.batch_size
-    
-    for _ in 1:agent.update_epochs
-        shuffle!(idxs) # 打乱数据
-        
-        for start_i in 1:batch_size:N
-            end_i = min(start_i + batch_size - 1, N)
-            mb_idxs = idxs[start_i:end_i]
-            
-            # Mini-batch Data
-            mb_s = S_tensor[:, mb_idxs]
-            mb_a = A_tensor[mb_idxs]
-            mb_logp_old = LogP_tensor[mb_idxs]
-            mb_adv = Adv_tensor[mb_idxs]
-            mb_ret = Ret_tensor[mb_idxs]
-            
-            # === Update Actor ===
-            loss_a, grads_a = Flux.withgradient(agent.actor) do m
-                logits = m(mb_s)
-                probs = softmax(logits, dims=1)
-                
-                # 获取选中动作的概率
-                # 使用高效索引
-                indices = [CartesianIndex(mb_a[i], i) for i in 1:length(mb_idxs)]
-                probs_chosen = probs[indices]
-                logprobs = log.(probs_chosen .+ 1e-10)
-                ratios = exp.(logprobs .- mb_logp_old)
-                
-                surr1 = ratios .* mb_adv
-                surr2 = clamp.(ratios, 1f0 - agent.clip_ratio, 1f0 + agent.clip_ratio) .* mb_adv
-                
-                # Policy Loss
-                l_clip = -mean(min.(surr1, surr2))
-                
-                # Entropy Loss (Bonus)
-                dist_entropy = -sum(probs .* log.(probs .+ 1e-10), dims=1)
-                l_ent = -mean(dist_entropy)
-                
-                return l_clip - agent.entropy_coef * l_ent
-            end
-            Flux.update!(agent.actor_state, agent.actor, grads_a[1])
-            
-            # === Update Critic ===
-            loss_c, grads_c = Flux.withgradient(agent.critic) do m
-                v_pred = vec(m(mb_s))
-                
-                # Value Clipped Loss (Optional but recommended)
-                # 限制 Value 更新幅度不要偏离原始 Value 太多
-                v_clipped = Val_tensor[mb_idxs] .+ clamp.(v_pred .- Val_tensor[mb_idxs], -agent.clip_ratio, agent.clip_ratio)
-                loss_v1 = (v_pred .- mb_ret).^2
-                loss_v2 = (v_clipped .- mb_ret).^2
-                return 0.5f0 * mean(max.(loss_v1, loss_v2))
-                
-                # 或者简单的 MSE:
-                # return Flux.mse(v_pred, mb_ret)
-            end
-            Flux.update!(agent.critic_state, agent.critic, grads_c[1])
-        end
-    end
-end
-
-# ╔═╡ e3b90277-9ee5-4ce4-8987-1b02ca1833d6
-begin
-	env = CartPoleEnv()
-	state_dim = length(state(env))
-	action_dim = length(action_space(env))
 	
-    # 学习率 3e-4 是 PPO 的经典值
-    # 如果 CartPole 这种简单环境，5e-4 也可以
-	agent = PPOAgent(state_dim, action_dim; lr=3e-4)
+	# --- 3. 经验收集 (Buffer) ---
+	mutable struct PPOBuffer
+	    states::Vector{Vector{Float32}}
+	    actions::Vector{Int}
+	    rewards::Vector{Float32}
+	    dones::Vector{Bool}
+	    log_probs::Vector{Float32}
+	    values::Vector{Float32}
+	    
+	    function PPOBuffer()
+	        new([], [], [], [], [], [])
+	    end
+	end
 	
-	println("开始 High Performance PPO 训练...")
-
-	reward_history = Float64[]
-	avg_history = Float64[]
-    # PPO 是 On-policy，需要大量交互
-    # 我们增加总 Steps 数，但减少打印频率
-	max_training_steps = 100_000 
-    steps_per_round = 2048 # PPO 标准 buffer 大小
-    local total_steps = 0
-    local round = 0
-	while total_steps < max_training_steps
-        round += 1
+	function clear!(b::PPOBuffer)
+	    empty!(b.states)
+	    empty!(b.actions)
+	    empty!(b.rewards)
+	    empty!(b.dones)
+	    empty!(b.log_probs)
+	    empty!(b.values)
+	end
+	
+	function push_step!(b::PPOBuffer, s, a, r, d, lp, v)
+	    push!(b.states, s)
+	    push!(b.actions, a)
+	    push!(b.rewards, r)
+	    push!(b.dones, d)
+	    push!(b.log_probs, lp)
+	    push!(b.values, v)
+	end
+	
+	# --- 4. GAE 计算 ---
+	function compute_gae(agent::PPOAgent, buffer::PPOBuffer, next_val::Float32, next_done::Bool)
+	    T = length(buffer.rewards)
+	    advantages = zeros(Float32, T)
+	    returns = zeros(Float32, T)
 	    
-        # 训练一步 (包含收集 2048 步数据 + 多轮更新)
-	    train_ppo!(agent, env, steps_per_round)
-        total_steps += steps_per_round
+	    gae = 0.0f0
 	    
-	    # 评估 (使用 argmax)
+	    for t in T:-1:1
+	        r = buffer.rewards[t]
+	        d = buffer.dones[t]
+	        val = buffer.values[t]
+	        
+	        # 下一步的 Value (如果是最后一步，用传入的 next_val)
+	        next_v = (t == T) ? next_val : buffer.values[t+1]
+	        mask = (t == T) ? (1.0f0 - Float32(next_done)) : (1.0f0 - Float32(buffer.dones[t])) # 注意：这里的 mask 逻辑稍微简化，通常 done 存在 step 之后
+	        
+	        # TD Error (delta)
+	        delta = r + agent.gamma * next_v * mask - val
+	        
+	        # GAE
+	        gae = delta + agent.gamma * agent.lambda * mask * gae
+	        advantages[t] = gae
+	        
+	        # Return = Advantage + Value
+	        returns[t] = advantages[t] + val
+	    end
+	    
+	    return advantages, returns
+	end
+	
+	# --- 5. PPO Update (训练核心) ---
+	function update_ppo!(agent::PPOAgent, buffer::PPOBuffer, advantages, returns; batch_size=64, epochs=4)
+	    # 将 Buffer 数据转为 Tensor 格式
+	    all_states = hcat(buffer.states...) # [Dim, N]
+	    all_actions = buffer.actions
+	    all_old_log_probs = Float32.(buffer.log_probs)
+	    all_returns = returns
+	    all_advantages = advantages
+	    
+	    # 优势函数归一化 (非常重要!)
+	    all_advantages = (all_advantages .- mean(all_advantages)) ./ (std(all_advantages) .+ 1e-8)
+	    
+	    N = length(all_actions)
+	    
+	    for _ in 1:epochs
+	        # 随机打乱索引
+	        indices = shuffle(1:N)
+	        
+	        for start_idx in 1:batch_size:N
+	            end_idx = min(start_idx + batch_size - 1, N)
+	            batch_idx = indices[start_idx:end_idx]
+	            
+	            # 取出 Mini-batch 数据
+	            b_states = all_states[:, batch_idx]
+	            b_actions = all_actions[batch_idx]
+	            b_old_log_probs = all_old_log_probs[batch_idx]
+	            b_returns = all_returns[batch_idx]
+	            b_advs = all_advantages[batch_idx]
+	            
+	            # --- 梯度计算 ---
+	            val, grads = Flux.withgradient(agent.actor, agent.critic) do m_actor, m_critic
+	                # 1. 前向传播
+	                logits = m_actor(b_states)
+	                new_values = vec(m_critic(b_states))
+	                
+	                # 2. 计算新策略的 Log Probs
+	                # log_softmax 更稳定
+	                log_probs_all = logsoftmax(logits, dims=1)
+	                
+	                # 提取对应动作的 log_prob
+	                # 使用 CartesianIndex 高效提取
+	                idx_cart = [CartesianIndex(b_actions[i], i) for i in 1:length(b_actions)]
+	                new_log_probs = log_probs_all[idx_cart]
+	                
+	                # 计算 Entropy (用于正则化)
+	                probs = softmax(logits, dims=1)
+	                entropy = -sum(probs .* log_probs_all, dims=1)
+	                mean_entropy = mean(entropy)
+	                
+	                # 3. 计算 Policy Loss (Ratio & Clip)
+	                ratio = exp.(new_log_probs .- b_old_log_probs)
+	                
+	                surr1 = ratio .* b_advs
+	                surr2 = clamp.(ratio, 1.0f0 - agent.clip, 1.0f0 + agent.clip) .* b_advs
+	                
+	                policy_loss = -mean(min.(surr1, surr2))
+	                
+	                # 4. 计算 Value Loss
+	                value_loss = 0.5f0 * mean(abs2, new_values .- b_returns)
+	                
+	                # 5. 总 Loss
+	                total_loss = policy_loss + 0.5f0 * value_loss - agent.entropy_coef * mean_entropy
+	                return total_loss
+	            end
+	            
+	            # 更新参数
+	            Flux.update!(agent.actor_state, agent.actor, grads[1])
+	            Flux.update!(agent.critic_state, agent.critic, grads[2])
+	        end
+	    end
+	end
+	
+	# --- 6. 训练主循环 ---
+	function train_ppo!(agent::PPOAgent, env; max_steps=50000, steps_per_rollout=2048)
+	    buffer = PPOBuffer()
+	    reward_history = Float64[]
+	    total_steps = 0
+	    episode_reward = 0.0
+	    episode_count = 0
+	    
 	    reset!(env)
-	    eval_reward = 0.0
-        # 运行 5 次取平均，评估更准确
-        for _ in 1:5
-            reset!(env)
-            ep_r = 0.0
-            while !is_terminated(env)
-                s = Float32.(state(env))
-                logits = agent.actor(reshape(s, :, 1))
-                a = argmax(vec(logits))
-                act!(env, a)
-                ep_r += reward(env)
-            end
-            eval_reward += ep_r
-        end
-        eval_reward /= 5.0
+	    s = Float32.(state(env))
 	    
-	    push!(reward_history, eval_reward)
-	    avg_r = mean(reward_history[max(1, end-10):end])
-	    push!(avg_history, avg_r)
+	    println("Starting PPO Training...")
 	    
-	    println("Steps $total_steps | Eval Reward: $eval_reward | Avg10: $avg_r")
-		
-		# CartPole 200 分即为解决
-		if avg_r > 195
-			println("Solved at step $total_steps")
-			break
-		end
+	    while total_steps < max_steps
+	        # --- 1. Rollout (收集数据) ---
+	        for _ in 1:steps_per_rollout
+	            a, lp, v = get_action_value(agent, s)
+	            
+	            act!(env, a)
+	            r = Float32(reward(env))
+	            d = is_terminated(env)
+	            
+	            push_step!(buffer, s, a, r, d, lp, v)
+	            
+	            s = Float32.(state(env))
+	            episode_reward += r
+	            total_steps += 1
+	            
+	            if d
+	                push!(reward_history, episode_reward)
+	                episode_count += 1
+	                episode_reward = 0.0
+	                reset!(env)
+	                s = Float32.(state(env))
+	            end
+	            
+	            if total_steps >= max_steps
+	                break
+	            end
+	        end
+	        
+	        # --- 2. 处理最后一步 ---
+	        # 如果 rollout 结束时环境没 done，需要用 Critic 估算最后一个状态的价值
+	        # 来计算 Advantage (Bootstrap)
+	        _, _, next_val = get_action_value(agent, s)
+	        next_done = is_terminated(env)
+	        
+	        # --- 3. 计算 GAE ---
+	        advantages, returns = compute_gae(agent, buffer, next_val, next_done)
+	        
+	        # --- 4. 更新网络 ---
+	        update_ppo!(agent, buffer, advantages, returns; batch_size=64, epochs=10)
+	        
+	        # --- 5. 清理 Buffer ---
+	        clear!(buffer)
+	        
+	        # --- 6. 打印进度 ---
+	        if length(reward_history) > 0
+	            avg_r = mean(reward_history[max(1, end-50):end])
+	            println("Step $total_steps | Ep $episode_count | Avg Reward: $(round(avg_r, digits=2))")
+	            
+	            if avg_r > 195
+	                println("Solved!")
+	                break
+	            end
+	        end
+	    end
+	    return reward_history
 	end
 	
-	plot(avg_history, label="Avg Reward", title="PPO Training (Optimized)", xlabel="Round", ylabel="Reward")
-end
-
-# ╔═╡ 9cd6c9cf-60fc-4081-bc0f-758380441c0b
-begin
-	println("生成 PPO 演示动画...")
-	function visualize_ppo(agent, env; filename="ppo_cartpole.gif")
-		reset!(env)
-		anim = @animate for t in 1:200
-			s = Float32.(state(env))
-			# 确定性选择
-			logits = agent.actor(reshape(s, :, 1))
-			a = argmax(vec(logits))
-			
-			act!(env, a)
-			
-			(cx, cw, ch), (px, py) = get_cartpole_coords(s)
-	        p = plot(xlim=(-3, 3), ylim=(-0.5, 2.0), aspect_ratio=:equal, legend=false, grid=false, axis=false, title="Step: $t")
-			plot!(p, [-3, 3], [0, 0], color=:black)
-			cart = Shape([cx-cw/2, cx+cw/2, cx+cw/2, cx-cw/2], [0, 0, ch, ch])
-			plot!(p, cart, color=:green, opacity=0.8)
-			plot!(p, [cx, px], [ch, py], color=:orange, linewidth=4)
-			
-			if is_terminated(env) break end
-		end
-		gif(anim, filename, fps=15)
-	end
+	# --- 7. 运行 ---
+	env = CartPoleEnv()
+	# 输入维度=4, 动作维度=2
+	agent = PPOAgent(length(state(env)), length(action_space(env)); lr=3e-4)
 	
-	visualize_ppo(agent, env; filename="ppo_cartpole.gif")
-	using PlutoUI
-	LocalResource("ppo_cartpole.gif")
+	history = train_ppo!(agent, env; max_steps=50000, steps_per_rollout=1000)
+	
+	plot(history, title="PPO on CartPole", label="Reward", xlabel="Episode", ylabel="Reward")
 end
-
-# ╔═╡ 123ee3f5-fbe2-48a3-b451-d0349dfd5f35
-	function get_cartpole_coords(state_vec)
-	    x = state_vec[1]      # 小车位置
-	    theta = state_vec[3]  # 杆子角度 (弧度)
-	    
-	    # 定义视觉参数
-	    pole_len = 1.0
-	    cart_width = 0.4
-	    cart_height = 0.2
-	    
-	    # 杆子末端坐标 (注意：theta 是垂直偏移角，0度是直立)
-	    # 在 RL Env 中，通常 0 是垂直向上。如果画出来不对，尝试调整 sin/cos
-	    pole_x = x + pole_len * sin(theta)
-	    pole_y = cart_height + pole_len * cos(theta)
-	    
-	    return (x, cart_width, cart_height), (pole_x, pole_y)
-	end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
-LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
-PlutoUI = "7f904dfe-b85e-4ff6-b463-dae2292396a8"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 ReinforcementLearningBase = "e575027e-6cd6-5018-9292-cdc6200d2b44"
 ReinforcementLearningEnvironments = "25e41dd2-4622-11e9-1641-f1adca772921"
@@ -388,7 +313,6 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 Distributions = "~0.25.122"
 Flux = "~0.16.7"
 Plots = "~1.41.3"
-PlutoUI = "~0.7.76"
 ReinforcementLearningBase = "~0.13.1"
 ReinforcementLearningEnvironments = "~0.9.1"
 Zygote = "~0.7.10"
@@ -400,7 +324,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.11.7"
 manifest_format = "2.0"
-project_hash = "1e7caa6e2b795574d7bea50e97aac60e9fd89078"
+project_hash = "9bfd2bfc5c87d8cc9ddaca87b7d7152a13260a5c"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -412,12 +336,6 @@ weakdeps = ["ChainRulesCore", "Test"]
     [deps.AbstractFFTs.extensions]
     AbstractFFTsChainRulesCoreExt = "ChainRulesCore"
     AbstractFFTsTestExt = "Test"
-
-[[deps.AbstractPlutoDingetjes]]
-deps = ["Pkg"]
-git-tree-sha1 = "6e1d2a35f2f90a4bc7c2ed98079b2ba09c35b83a"
-uuid = "6e696c72-6542-2067-7265-42206c756150"
-version = "1.3.2"
 
 [[deps.AbstractTrees]]
 git-tree-sha1 = "2d9c9a55f9c93e8887ad391fbae72f8ef55e1177"
@@ -1028,24 +946,6 @@ git-tree-sha1 = "68c173f4f449de5b438ee67ed0c9c748dc31a2ec"
 uuid = "34004b35-14d8-5ef3-9330-4cdb6864b03a"
 version = "0.3.28"
 
-[[deps.Hyperscript]]
-deps = ["Test"]
-git-tree-sha1 = "179267cfa5e712760cd43dcae385d7ea90cc25a4"
-uuid = "47d2ed2b-36de-50cf-bf87-49c2cf4b8b91"
-version = "0.0.5"
-
-[[deps.HypertextLiteral]]
-deps = ["Tricks"]
-git-tree-sha1 = "7134810b1afce04bbc1045ca1985fbe81ce17653"
-uuid = "ac1192a8-f4b3-4bfe-ba22-af5b92cd3ab2"
-version = "0.9.5"
-
-[[deps.IOCapture]]
-deps = ["Logging", "Random"]
-git-tree-sha1 = "0ee181ec08df7d7c911901ea38baf16f755114dc"
-uuid = "b5f81e59-6552-4d32-b1f0-c071b021bf89"
-version = "1.0.0"
-
 [[deps.IRTools]]
 deps = ["InteractiveUtils", "MacroTools"]
 git-tree-sha1 = "57e9ce6cf68d0abf5cb6b3b4abf9bedf05c939c0"
@@ -1306,11 +1206,6 @@ deps = ["Dates", "Logging"]
 git-tree-sha1 = "f00544d95982ea270145636c181ceda21c4e2575"
 uuid = "e6f89c97-d47a-5376-807f-9c37f3926c36"
 version = "1.2.0"
-
-[[deps.MIMEs]]
-git-tree-sha1 = "c64d943587f7187e751162b3b84445bbbd79f691"
-uuid = "6c6e2e6c-3030-632d-7369-2d6c69616d65"
-version = "1.1.0"
 
 [[deps.MLCore]]
 deps = ["DataAPI", "SimpleTraits", "Tables"]
@@ -1626,12 +1521,6 @@ version = "1.41.3"
     IJulia = "7073ff75-c697-5162-941a-fcdaad2a7d2a"
     ImageInTerminal = "d8c32880-2388-543b-8c61-d9f865259254"
     Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
-
-[[deps.PlutoUI]]
-deps = ["AbstractPlutoDingetjes", "Base64", "ColorTypes", "Dates", "Downloads", "FixedPointNumbers", "Hyperscript", "HypertextLiteral", "IOCapture", "InteractiveUtils", "Logging", "MIMEs", "Markdown", "Random", "Reexport", "URIs", "UUIDs"]
-git-tree-sha1 = "0d751d4ceb9dbd402646886332c2f99169dc1cfd"
-uuid = "7f904dfe-b85e-4ff6-b463-dae2292396a8"
-version = "0.7.76"
 
 [[deps.PrecompileTools]]
 deps = ["Preferences"]
@@ -2390,11 +2279,6 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═6ca27c70-d510-4809-9b15-9078c1b0e7cf
-# ╠═fb3f4d90-fd19-4cc7-8a18-99799c3a7eeb
-# ╠═b546e3d5-51a7-4fd8-88e8-a8a62a04f4d8
-# ╠═e3b90277-9ee5-4ce4-8987-1b02ca1833d6
-# ╠═123ee3f5-fbe2-48a3-b451-d0349dfd5f35
-# ╠═9cd6c9cf-60fc-4081-bc0f-758380441c0b
+# ╠═b60d774c-e19f-11f0-0e26-bfe7a88d4b44
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
