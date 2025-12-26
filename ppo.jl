@@ -4,9 +4,9 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ b60d774c-e19f-11f0-0e26-bfe7a88d4b44
+# ╔═╡ 5b552dc5-24ce-4ac3-bd60-ea806572bc40
 begin
-	using Flux # 必须引用
+	using Flux
 	using Zygote
 	using Statistics
 	using ReinforcementLearningBase
@@ -14,7 +14,10 @@ begin
 	using Random
 	using Distributions
 	using Plots
-	
+end
+
+# ╔═╡ 965f01cf-2c78-420b-8db3-ef70f4a9aec0
+begin
 	# --- 1. 辅助函数 ---
 	function layer_init(in_d, out_d; std=Float32(sqrt(2)))
 	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
@@ -25,7 +28,10 @@ begin
 	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
 	    return Dense(in_d => out_d; init=init_func)
 	end
-	
+end
+
+# ╔═╡ b69acfd7-b471-49f8-a1b6-8ecfa51a992e
+begin
 	# --- 2. PPO Agent ---
 	mutable struct PPOAgent
 	    actor           # 策略网络: State -> Logits
@@ -81,8 +87,11 @@ begin
 	    
 	    return action, log_prob, val
 	end
-	
-	# --- 3. 经验收集 (Buffer) ---
+end
+
+# ╔═╡ 591de461-f6e8-4aa2-9e0c-15ff2ef74e01
+begin
+    # --- 3. 经验收集 (Buffer) ---
 	mutable struct PPOBuffer
 	    states::Vector{Vector{Float32}}
 	    actions::Vector{Int}
@@ -113,8 +122,11 @@ begin
 	    push!(b.log_probs, lp)
 	    push!(b.values, v)
 	end
-	
-	# --- 4. GAE 计算 ---
+end
+
+# ╔═╡ b1e9b702-64ee-45e9-9601-9141a20941c7
+begin
+    # --- 4. GAE 计算 ---
 	function compute_gae(agent::PPOAgent, buffer::PPOBuffer, next_val::Float32, next_done::Bool)
 	    T = length(buffer.rewards)
 	    advantages = zeros(Float32, T)
@@ -144,7 +156,10 @@ begin
 	    
 	    return advantages, returns
 	end
-	
+end
+
+# ╔═╡ cf5af665-0aca-4eec-aa10-4bd48d186ebb
+begin
 	# --- 5. PPO Update (训练核心) ---
 	function update_ppo!(agent::PPOAgent, buffer::PPOBuffer, advantages, returns; batch_size=64, epochs=4)
 	    # 将 Buffer 数据转为 Tensor 格式
@@ -216,7 +231,10 @@ begin
 	        end
 	    end
 	end
-	
+end
+
+# ╔═╡ 46ade421-3b3a-47ad-a554-a383c1f06bde
+begin
 	# --- 6. 训练主循环 ---
 	function train_ppo!(agent::PPOAgent, env; max_steps=50000, steps_per_rollout=2048)
 	    buffer = PPOBuffer()
@@ -286,13 +304,16 @@ begin
 	    end
 	    return reward_history
 	end
-	
+end
+
+# ╔═╡ b60d774c-e19f-11f0-0e26-bfe7a88d4b44
+begin
 	# --- 7. 运行 ---
 	env = CartPoleEnv()
 	# 输入维度=4, 动作维度=2
 	agent = PPOAgent(length(state(env)), length(action_space(env)); lr=3e-4)
 	
-	history = train_ppo!(agent, env; max_steps=50000, steps_per_rollout=1000)
+	history = train_ppo!(agent, env; max_steps=50000, steps_per_rollout=2048)
 	
 	plot(history, title="PPO on CartPole", label="Reward", xlabel="Episode", ylabel="Reward")
 end
@@ -2279,6 +2300,13 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
+# ╠═5b552dc5-24ce-4ac3-bd60-ea806572bc40
+# ╠═965f01cf-2c78-420b-8db3-ef70f4a9aec0
+# ╠═b69acfd7-b471-49f8-a1b6-8ecfa51a992e
+# ╠═591de461-f6e8-4aa2-9e0c-15ff2ef74e01
+# ╠═b1e9b702-64ee-45e9-9601-9141a20941c7
+# ╠═cf5af665-0aca-4eec-aa10-4bd48d186ebb
+# ╠═46ade421-3b3a-47ad-a554-a383c1f06bde
 # ╠═b60d774c-e19f-11f0-0e26-bfe7a88d4b44
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
