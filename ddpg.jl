@@ -4,7 +4,7 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ cd2cc45e-e1a0-11f0-0f13-6d03b781cfb0
+# ╔═╡ 1fec11c6-9f84-4fa4-9b7d-f21715513c59
 begin
 	using Flux
 	using Optimisers
@@ -17,7 +17,16 @@ begin
 	using LinearAlgebra
 	using Plots
 	using IntervalSets
-	
+end
+
+# ╔═╡ b3dda883-218b-4ad5-84e3-e5d7a25b7c6c
+begin
+	using PlutoUI
+	LocalResource("pendulum_result.gif")
+end
+
+# ╔═╡ a01f8c6e-982a-45ed-a846-6324fdc5677c
+begin
 	# --- 1. 探索噪声: Ornstein-Uhlenbeck Noise ---
 	# DDPG 的策略是确定性的，必须手动加噪声来探索
 	mutable struct OUNoise
@@ -40,8 +49,11 @@ begin
 	function reset_noise!(noise::OUNoise)
 	    noise.state = noise.mu
 	end
-	
-	# --- 2. 模型定义 ---
+end
+
+# ╔═╡ 7e3363c8-4338-4311-8861-1bfb706a15ad
+begin
+# --- 2. 模型定义 ---
 	function create_actor(input_dim, action_dim, max_action)
 	    # Actor: S -> Action (Value)
 	    return Chain(
@@ -61,8 +73,11 @@ begin
 	        Dense(128 => 1)
 	    )
 	end
-	
-	# --- 3. DDPG Agent ---
+end
+
+# ╔═╡ d807d7ca-a57b-4c30-b050-f1588708f765
+begin
+# --- 3. DDPG Agent ---
 	mutable struct DDPGAgent
 	    actor           # 当前 Actor
 	    target_actor    # 目标 Actor
@@ -131,7 +146,10 @@ begin
 	    end
 	    return action
 	end
-	
+end
+
+# ╔═╡ bffba0be-55db-4e08-99b9-0e8462cc31de
+begin
 	# --- 4. 经验回放 Buffer ---
 	mutable struct ReplayBuffer
 	    states::Matrix{Float32}
@@ -175,7 +193,10 @@ begin
 	        reshape(b.dones[indices], 1, :)
 	    )
 	end
-	
+end
+
+# ╔═╡ 7a7e7adc-76b9-47d0-9d68-ef21a23a0b00
+begin
 	# --- 5. 更新逻辑 (DDPG 核心) ---
 	function update_ddpg!(agent::DDPGAgent, buffer::ReplayBuffer)
 	    if buffer.size < agent.batch_size
@@ -224,8 +245,11 @@ begin
 	    # 3. 软更新 Target 网络
 	    update_targets!(agent)
 	end
-	
-	# --- 6. 训练循环 (修正版) ---
+end
+
+# ╔═╡ cd2cc45e-e1a0-11f0-0f13-6d03b781cfb0
+begin
+	# --- 6. 训练循环 ---
 	function train_ddpg!(agent, env; max_episodes=200, max_steps=200)
 	    buffer = ReplayBuffer(length(state(env)), 50000)
 	    history = Float64[]
@@ -276,18 +300,10 @@ begin
 	end
 end
 
-# ╔═╡ b3dda883-218b-4ad5-84e3-e5d7a25b7c6c
-begin
-	using PlutoUI
-	LocalResource("pendulum_result.gif")
-end
-
 # ╔═╡ 77ae5862-7c2f-40de-843b-e28bd07b016a
 begin
 	# --- 7. 运行 ---
-	
 	env = PendulumEnv() 
-	
 	s_dim = length(state(env))
 	
 	# 获取动作空间
@@ -306,11 +322,8 @@ begin
 	end
 	
 	println("State Dim: $s_dim, Action Dim: $a_dim, Max Action: $max_action")
-	
 	agent = DDPGAgent(s_dim, a_dim, max_action)
-	
 	history = train_ddpg!(agent, env; max_episodes=200, max_steps=200)
-	
 	plot(history, title="DDPG on Pendulum", xlabel="Episode", ylabel="Reward", label="Reward")
 end
 
@@ -2417,6 +2430,12 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
+# ╠═1fec11c6-9f84-4fa4-9b7d-f21715513c59
+# ╠═a01f8c6e-982a-45ed-a846-6324fdc5677c
+# ╠═7e3363c8-4338-4311-8861-1bfb706a15ad
+# ╠═d807d7ca-a57b-4c30-b050-f1588708f765
+# ╠═bffba0be-55db-4e08-99b9-0e8462cc31de
+# ╠═7a7e7adc-76b9-47d0-9d68-ef21a23a0b00
 # ╠═cd2cc45e-e1a0-11f0-0f13-6d03b781cfb0
 # ╠═77ae5862-7c2f-40de-843b-e28bd07b016a
 # ╠═15d9af88-c5a1-4e0e-93e7-e5af4827f687
