@@ -579,7 +579,161 @@ else
 end
 end
 
+# ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
+begin
+	# ==========================================
+	# 13. 基于 RL 的自回归训练 (Policy Gradient) 完善版
+	# ==========================================
+	using CategoricalArrays # 如果需要可以用 Distributions.Categorical，这里我们手动实现简单的采样
+	
+	"""
+	计算序列的奖励 (Reward)。
+	这里为了简单，使用基于 Token 匹配的奖励：
+	- 匹配正确: +1.0
+	- 匹配错误: -0.0
+	"""
+	function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
+	    len = min(length(gen_seq), length(target_seq))
+	    if len == 0
+	        return 0.0f0
+	    end
+	    matches = sum(gen_seq[1:len] .== target_seq[1:len])
+	    return Float32(matches / length(target_seq))
+	end
+	
+	"""
+	根据概率分布进行采样
+	"""
+	function sample_action(probs::AbstractVector)
+	    # 累积概率采样
+	    c = cumsum(probs)
+	    r = rand(Float32)
+	    idx = findfirst(x -> x >= r, c)
+	    return isnothing(idx) ? length(probs) : idx
+	end
+	
+	"""
+	执行一步 RL 训练 (REINFORCE 算法)
+	"""
+	function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20, start_token=1, end_token=2)
+	    # 确保 src 是矩阵格式 (seq_len, batch_size=1)
+	    if ndims(src) == 1
+	        src = reshape(src, :, 1)
+	    end
+	    tgt_real_vec = vec(tgt_real)
+	
+	    # ==========================================
+	    # 阶段 1：无梯度采样，生成动作轨迹
+	    # ==========================================
+	    gen_tokens = Int[]
+	    
+	    # 这一阶段不需要计算梯度
+	    Flux.Zygote.ignore() do
+	        enc_output = model.encoder(src)
+	        ys = reshape([start_token], 1, 1)
+	        
+	        for i in 1:max_len
+	            curr_len = size(ys, 1)
+	            mask = make_causal_mask(curr_len)
+	            
+	            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
+	            logits = model.final_projection(dec_out) # (vocab, curr_len, 1)
+	            
+	            # 获取最后一步并转为概率
+	            last_logits = logits[:, end, 1]
+	            probs = softmax(last_logits)
+	            
+	            # 采样动作 (增加探索性，不能只用 argmax)
+	            next_token = sample_action(probs)
+	            push!(gen_tokens, next_token)
+	            
+	            ys = vcat(ys, reshape([next_token], 1, 1))
+	            
+	            if next_token == end_token
+	                break
+	            end
+	        end
+	    end
+	
+	    # ==========================================
+	    # 阶段 2：计算 Reward
+	    # ==========================================
+	    reward = compute_reward_simple(gen_tokens, tgt_real_vec)
+	    # 减去 Baseline 以减少方差（这里简单设为 0.5）
+	    advantage = Float32(reward - 0.5f0)
+	
+	    # ==========================================
+	    # 阶段 3：有梯度计算 Loss 并更新
+	    # ==========================================
+	    # 如果没有生成任何内容，直接返回
+	    if isempty(gen_tokens)
+	        return 0.0f0
+	    end
+	
+	    # 构建 decoder 的完整输入: [start_token, gen_token_1, gen_token_2, ...]
+	    # 注意去掉最后一个生成的 token 以匹配 shifted-right 格式
+	    dec_input_seq = vcat([start_token], gen_tokens[1:end-1])
+	    dec_input = reshape(dec_input_seq, :, 1)
+	
+	    loss_val, grads = Flux.withgradient(model) do m
+	        # 1. 前向传播计算整条轨迹的 logits
+	        enc_out = m.encoder(src)
+	        curr_len = size(dec_input, 1)
+	        mask = make_causal_mask(curr_len)
+	        
+	        dec_out = m.decoder(dec_input, enc_out; look_ahead_mask=mask)
+	        logits = m.final_projection(dec_out) # (vocab, curr_len, 1)
+	        
+	        # 2. 提取所选动作的 log 概率
+	        # logits shape: (vocab, seq_len)
+	        logits_flat = dropdims(logits, dims=3) 
+	        log_probs_all = logsoftmax(logits_flat, dims=1)
+	        
+	        # 收集每一步我们实际采样的那个 token 的 log_prob
+	        total_log_prob = 0.0f0
+	        for t in 1:length(gen_tokens)
+	            action = gen_tokens[t]
+	            total_log_prob += log_probs_all[action, t]
+	        end
+	        
+	        # 3. REINFORCE Loss = - log_prob * advantage
+	        return -(total_log_prob * advantage)
+	    end
+	
+	    # 更新模型参数
+	    Flux.update!(opt_state, model, grads[1])
+	
+	    return loss_val
+	end
+	
+	# === 测试 RL 训练 ===
+	println("\n=== 测试 RL Policy Gradient 训练 ===")
+	# 假设已经定义了 seq2seq 模型和 opt_state (从前面第11节继承)
+	rl_opt_state = Flux.setup(Flux.Adam(1e-4), seq2seq)
+	
+	sample_src = rand(3:20, 5, 1) # 源句子
+	sample_tgt_real = rand(3:20, 6, 1) # 期望生成的目标句子
+	
+	println("目标序列: ", vec(sample_tgt_real))
+	
+	# 运行几步 RL 看 Loss 变化
+	for step in 1:5
+	    rl_loss = train_step_rl!(seq2seq, sample_src, sample_tgt_real, rl_opt_state; max_len=10)
+	    println("RL Step $step - Loss: $rl_loss")
+	end
+end
+
+# ╔═╡ 15219309-e8e5-4276-a176-8bf4db385ebd
+begin
+	@show size(tgt_real)
+	@show size(reshape(tgt_real, :))
+	tgt_real_onehot0 = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab)
+	@show size(tgt_real_onehot0)
+end
+
 # ╔═╡ ebb04223-4de5-4bc3-b129-8b5b6893967d
+# ╠═╡ disabled = true
+#=╠═╡
 begin
     println("\n=== 自回归解码测试 ===")
     
@@ -607,121 +761,7 @@ begin
     
     println("测试完成。")
 end
-
-# ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
-begin
-    # ==========================================
-    # 13. 基于 RL 的自回归训练 (Policy Gradient)
-    # ==========================================
-
-    """
-    计算序列的奖励 (Reward)。
-    这里为了简单，使用基于 Token 匹配的奖励：
-    - 匹配正确: +1.0
-    - 匹配错误: -1.0
-    在实际 NLP 中通常使用 BLEU 分数。
-    """
-    function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
-        # 截断到相同长度进行比较
-        len = min(length(gen_seq), length(target_seq))
-        matches = sum(gen_seq[1:len] .== target_seq[1:len])
-        
-        # 简单的归一化奖励
-        return Float32(matches / length(target_seq))
-    end
-
-    """
-    执行一步 RL 训练 (REINFORCE 算法)
-    """
-    function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20)
-        # src: (seq_len, 1) - 单个样本
-        # tgt_real: (seq_len, 1) - 真实标签用于计算 Reward
-        
-        # 开启梯度记录
-        grads = Flux.gradient(model) do m
-            # --- 1. 编码器前向 ---
-            enc_output = m.encoder(src) # (d_model, src_len, 1)
-            
-            # --- 2. 自回归解码 (Sampling) ---
-            # 我们需要在 Zygote (Flux的自动微分引擎) 上下文中运行循环
-            # 并收集 log_probs
-            
-            # 初始化
-            # 假设 1 是 <SOS>, 2 是 <EOS>
-            start_token = 1
-            current_token = start_token
-            
-            # 必须用 reshape 保持维度 (seq_len, batch)
-            ys = reshape([start_token], 1, 1) 
-            
-            total_log_prob = 0.0f0
-            gen_tokens = Int[]
-            
-            # 循环生成
-            for i in 1:max_len
-                # 生成 Mask
-                curr_len = size(ys, 1)
-                mask = make_causal_mask(curr_len)
-                
-                # 解码器前向
-                dec_out = m.decoder(ys, enc_output; look_ahead_mask=mask)
-                logits = m.final_projection(dec_out) # (vocab, curr_len, 1)
-                
-                # 获取最后一步的 logits
-                last_step_logits = logits[:, end, 1] 
-                
-                # --- 关键点：采样并保留梯度图 ---
-                probs = softmax(last_step_logits)
-                
-                # 为了能够反向传播，我们必须基于 probabilities 计算 log_prob
-                # 但我们需要一个离散的动作来进行下一步。
-                # Zygote.ignore 用于在这个代码块中阻断梯度，因为采样本身不可导
-                next_token_idx = Zygote.ignore() do 
-                    # 根据概率分布采样 (Multinomial sampling)
-                    # 这里为了简单演示，我们用 argmax (Greedy)，
-                    # 在实际 RL 中应该用 rand(Categorical(probs)) 来保持探索性
-                    argmax(probs) 
-                end
-                
-                # 记录被选中动作的 log_prob
-                # 这是梯度反向传播的“锚点”
-                log_p = log(probs[next_token_idx] + 1e-10)
-                total_log_prob = total_log_prob + log_p
-                
-                # 更新序列用于下一步输入 (这部分仅作为数值输入，不需要梯度)
-                ys = vcat(ys, reshape([next_token_idx], 1, 1))
-                Zygote.ignore() do
-                    push!(gen_tokens, next_token_idx)
-                end
-                
-                if next_token_idx == 2 # EOS
-                    break
-                end
-            end
-            
-            # --- 3. 计算奖励 (Reward) ---
-            # 奖励计算不需要梯度，视作常数
-            reward = Zygote.ignore() do
-                 # 把 tgt_real 转为 vector
-                 real_vec = vec(tgt_real)
-                 r = compute_reward_simple(gen_tokens, real_vec)
-                 # 减去一个 baseline (例如 0.5) 可以减少方差
-                 return r - 0.5f0
-            end
-            
-            # --- 4. 策略梯度 Loss ---
-            # Loss = - E[ log P(action) * Reward ]
-            # 我们希望最大化 Reward，即最小化 -Reward
-            loss = -(total_log_prob * reward)
-            
-            return loss
-        end
-        
-        # 更新权重
-        Flux.update!(opt_state, model, grads[1])
-        return grads[1] # 返回梯度用于检查
-    end
-end
+  ╠═╡ =#
 
 # ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╠═╡ disabled = true
@@ -799,12 +839,14 @@ end
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
+CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 NNlib = "872c559c-99b0-510c-b3b7-b6c96a88d5cd"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
 [compat]
+CategoricalArrays = "~1.0.2"
 Flux = "~0.16.7"
 NNlib = "~0.9.32"
 """
@@ -815,7 +857,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "d9e38a2f8fa2ab70b16b544f464134b3757b677b"
+project_hash = "550d6f73933f162fc06650a8ae9b455228596bb5"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -926,6 +968,28 @@ version = "1.11.0"
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
 uuid = "9718e550-a3fa-408a-8086-8db961cd8217"
 version = "0.1.1"
+
+[[deps.CategoricalArrays]]
+deps = ["Compat", "DataAPI", "Future", "Missings", "Printf", "Requires", "Statistics", "Unicode"]
+git-tree-sha1 = "73acb4ed51b1855e1b5ce5c610334363a98d13f1"
+uuid = "324d7699-5711-5eae-9e2f-1d82baa6b597"
+version = "1.0.2"
+
+    [deps.CategoricalArrays.extensions]
+    CategoricalArraysArrowExt = "Arrow"
+    CategoricalArraysJSONExt = "JSON"
+    CategoricalArraysRecipesBaseExt = "RecipesBase"
+    CategoricalArraysSentinelArraysExt = "SentinelArrays"
+    CategoricalArraysStatsBaseExt = "StatsBase"
+    CategoricalArraysStructTypesExt = "StructTypes"
+
+    [deps.CategoricalArrays.weakdeps]
+    Arrow = "69666777-d1a9-59fb-9406-91d4454c9d45"
+    JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+    RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
+    SentinelArrays = "91c51154-3ec4-41a3-a24f-3f23e20d615c"
+    StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
+    StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
 
 [[deps.ChainRules]]
 deps = ["Adapt", "ChainRulesCore", "Compat", "Distributed", "GPUArraysCore", "IrrationalConstants", "LinearAlgebra", "Random", "RealDot", "SparseArrays", "SparseInverseSubset", "Statistics", "StructArrays", "SuiteSparse"]
@@ -1706,6 +1770,7 @@ version = "5.15.0+0"
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
 # ╠═50f3b2b4-fa63-4250-b1e6-5fe1311131ce
 # ╠═3cab419d-0355-43ff-967d-544ab9aa2363
+# ╠═15219309-e8e5-4276-a176-8bf4db385ebd
 # ╠═ebb04223-4de5-4bc3-b129-8b5b6893967d
 # ╠═8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
 # ╠═cf43cc45-6356-44ab-9e7f-d4d04d6feab5
