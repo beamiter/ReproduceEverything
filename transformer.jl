@@ -430,6 +430,82 @@ function (m::Seq2SeqTransformer)(src, tgt; src_mask=nothing, tgt_mask=nothing, c
 end
 end
 
+# ╔═╡ 50f3b2b4-fa63-4250-b1e6-5fe1311131ce
+begin
+    # ==========================================
+    # 12. 自回归推理 / 贪婪解码 (Greedy Decoding)
+    # ==========================================
+    
+    """
+        greedy_decode(model, src, start_symbol, end_symbol; max_len=50)
+    
+    对单个样本进行自回归解码。
+    
+    参数:
+    - model: 训练好的 Seq2SeqTransformer
+    - src: 源序列输入，维度为 (seq_len, 1) 或 (seq_len,)
+    - start_symbol: 起始符索引 (<SOS>)
+    - end_symbol: 结束符索引 (<EOS>)
+    - max_len: 生成的最大长度
+    
+    返回:
+    - result: 生成的整数索引序列
+    """
+    function greedy_decode(model::Seq2SeqTransformer, src, start_symbol::Int, end_symbol::Int; max_len::Int=50)
+        # 1. 确保输入是 (seq_len, batch_size) 格式，这里 batch_size = 1
+        if ndims(src) == 1
+            src = reshape(src, :, 1)
+        end
+        
+        # 2. 编码器前向传播 (只计算一次)
+        # 我们可以传入 src_mask 如果需要的话，这里简化处理
+        memory = model.encoder(src) # -> (d_model, src_len, 1)
+        
+        # 3. 初始化解码器输入 (Start Token)
+        #ys = [start_symbol]
+        # Flux/Julia 通常处理矩阵，所以保持 (seq_len, batch) 格式
+        ys = reshape([start_symbol], 1, 1) 
+        
+        for i in 1:max_len-1
+            # 4. 准备掩码
+            # 自回归推理时，我们依然需要掩码来保证 Transformer 结构的正确性，
+            # 尽管实际上我们没有未来的 token，但函数接口需要。
+            tgt_seq_len = size(ys, 1)
+            causal_mask = make_causal_mask(tgt_seq_len)
+            
+            # 5. 解码器前向传播
+            # 注意：这里我们每次都重新计算整个序列的 Attention。
+            # 生产级实现通常使用 KV-Caching 来加速，但这需要修改 Attention 层内部结构。
+            out = model.decoder(ys, memory; look_ahead_mask=causal_mask)
+            
+            # 6. 投影到词表空间
+            # out shape: (d_model, curr_seq_len, 1)
+            # prob shape: (vocab_size, curr_seq_len, 1)
+            prob = model.final_projection(out)
+            
+            # 7. 获取最后一个时间步的预测
+            # 我们只需要序列中最后一个 token 的输出
+            last_token_logits = prob[:, end, 1] 
+            
+            # 8. 贪婪选择 (Argmax)
+            # 找到概率最大的索引
+            next_word = argmax(last_token_logits)
+            
+            # 9. 拼接到输入序列
+            # vcat 用于在第一维 (seq_len) 拼接
+            ys = vcat(ys, reshape([next_word], 1, 1))
+            
+            # 10. 检查是否遇到结束符
+            if next_word == end_symbol
+                break
+            end
+        end
+        
+        # 返回扁平化的结果向量
+        return vec(ys)
+    end
+end
+
 # ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
 begin
 # ==========================================
@@ -501,6 +577,150 @@ if !isnothing(grads[1])
 else
     println("Seq2Seq 梯度计算失败。")
 end
+end
+
+# ╔═╡ ebb04223-4de5-4bc3-b129-8b5b6893967d
+begin
+    println("\n=== 自回归解码测试 ===")
+    
+    # 假设我们已经有了一个训练好的 seq2seq 模型
+    # 这里定义特殊 token 的索引
+    SOS_TOKEN = 1  # 假设 1 是 Start of Sentence
+    EOS_TOKEN = 2  # 假设 2 是 End of Sentence
+    
+    # 创建一个简单的单样本输入
+    # 假设源序列长度为 5
+    sample_src = rand(3:100, 5) # 避开特殊 token
+    println("输入序列: ", sample_src)
+    
+    # 执行生成
+    # 注意：由于模型未训练，输出是随机的
+    generated_seq = greedy_decode(
+        seq2seq,         # 之前实例化的模型
+        sample_src, 
+        SOS_TOKEN, 
+        EOS_TOKEN; 
+        max_len=15
+    )
+    
+    println("生成序列: ", generated_seq)
+    
+    println("测试完成。")
+end
+
+# ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
+begin
+    # ==========================================
+    # 13. 基于 RL 的自回归训练 (Policy Gradient)
+    # ==========================================
+
+    """
+    计算序列的奖励 (Reward)。
+    这里为了简单，使用基于 Token 匹配的奖励：
+    - 匹配正确: +1.0
+    - 匹配错误: -1.0
+    在实际 NLP 中通常使用 BLEU 分数。
+    """
+    function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
+        # 截断到相同长度进行比较
+        len = min(length(gen_seq), length(target_seq))
+        matches = sum(gen_seq[1:len] .== target_seq[1:len])
+        
+        # 简单的归一化奖励
+        return Float32(matches / length(target_seq))
+    end
+
+    """
+    执行一步 RL 训练 (REINFORCE 算法)
+    """
+    function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20)
+        # src: (seq_len, 1) - 单个样本
+        # tgt_real: (seq_len, 1) - 真实标签用于计算 Reward
+        
+        # 开启梯度记录
+        grads = Flux.gradient(model) do m
+            # --- 1. 编码器前向 ---
+            enc_output = m.encoder(src) # (d_model, src_len, 1)
+            
+            # --- 2. 自回归解码 (Sampling) ---
+            # 我们需要在 Zygote (Flux的自动微分引擎) 上下文中运行循环
+            # 并收集 log_probs
+            
+            # 初始化
+            # 假设 1 是 <SOS>, 2 是 <EOS>
+            start_token = 1
+            current_token = start_token
+            
+            # 必须用 reshape 保持维度 (seq_len, batch)
+            ys = reshape([start_token], 1, 1) 
+            
+            total_log_prob = 0.0f0
+            gen_tokens = Int[]
+            
+            # 循环生成
+            for i in 1:max_len
+                # 生成 Mask
+                curr_len = size(ys, 1)
+                mask = make_causal_mask(curr_len)
+                
+                # 解码器前向
+                dec_out = m.decoder(ys, enc_output; look_ahead_mask=mask)
+                logits = m.final_projection(dec_out) # (vocab, curr_len, 1)
+                
+                # 获取最后一步的 logits
+                last_step_logits = logits[:, end, 1] 
+                
+                # --- 关键点：采样并保留梯度图 ---
+                probs = softmax(last_step_logits)
+                
+                # 为了能够反向传播，我们必须基于 probabilities 计算 log_prob
+                # 但我们需要一个离散的动作来进行下一步。
+                # Zygote.ignore 用于在这个代码块中阻断梯度，因为采样本身不可导
+                next_token_idx = Zygote.ignore() do 
+                    # 根据概率分布采样 (Multinomial sampling)
+                    # 这里为了简单演示，我们用 argmax (Greedy)，
+                    # 在实际 RL 中应该用 rand(Categorical(probs)) 来保持探索性
+                    argmax(probs) 
+                end
+                
+                # 记录被选中动作的 log_prob
+                # 这是梯度反向传播的“锚点”
+                log_p = log(probs[next_token_idx] + 1e-10)
+                total_log_prob = total_log_prob + log_p
+                
+                # 更新序列用于下一步输入 (这部分仅作为数值输入，不需要梯度)
+                ys = vcat(ys, reshape([next_token_idx], 1, 1))
+                Zygote.ignore() do
+                    push!(gen_tokens, next_token_idx)
+                end
+                
+                if next_token_idx == 2 # EOS
+                    break
+                end
+            end
+            
+            # --- 3. 计算奖励 (Reward) ---
+            # 奖励计算不需要梯度，视作常数
+            reward = Zygote.ignore() do
+                 # 把 tgt_real 转为 vector
+                 real_vec = vec(tgt_real)
+                 r = compute_reward_simple(gen_tokens, real_vec)
+                 # 减去一个 baseline (例如 0.5) 可以减少方差
+                 return r - 0.5f0
+            end
+            
+            # --- 4. 策略梯度 Loss ---
+            # Loss = - E[ log P(action) * Reward ]
+            # 我们希望最大化 Reward，即最小化 -Reward
+            loss = -(total_log_prob * reward)
+            
+            return loss
+        end
+        
+        # 更新权重
+        Flux.update!(opt_state, model, grads[1])
+        return grads[1] # 返回梯度用于检查
+    end
 end
 
 # ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
@@ -593,9 +813,9 @@ NNlib = "~0.9.32"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.11.7"
+julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "7bc204476c8e04efe77945de79a254d80bd26d22"
+project_hash = "d9e38a2f8fa2ab70b16b544f464134b3757b677b"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -742,7 +962,7 @@ weakdeps = ["Dates", "LinearAlgebra"]
 [[deps.CompilerSupportLibraries_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
-version = "1.1.1+0"
+version = "1.3.0+1"
 
 [[deps.CompositionsBase]]
 git-tree-sha1 = "802bb88cd69dfd1509f6670416bd4434015693ad"
@@ -961,6 +1181,11 @@ git-tree-sha1 = "0533e564aae234aff59ab625543145446d8b6ec2"
 uuid = "692b3bcd-3c85-4b1f-b108-f13ce0eb3210"
 version = "1.7.1"
 
+[[deps.JuliaSyntaxHighlighting]]
+deps = ["StyledStrings"]
+uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
+version = "1.12.0"
+
 [[deps.JuliaVariables]]
 deps = ["MLStyle", "NameResolution"]
 git-tree-sha1 = "49fb3cb53362ddadb4415e9b73926d6b40709e70"
@@ -986,7 +1211,7 @@ version = "1.11.0"
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-version = "1.11.0"
+version = "1.12.0"
 
 [[deps.LogExpFunctions]]
 deps = ["DocStringExtensions", "IrrationalConstants", "LinearAlgebra"]
@@ -1079,7 +1304,7 @@ uuid = "1914dd2f-81c6-5fcd-8719-6d5c9610ff09"
 version = "0.5.16"
 
 [[deps.Markdown]]
-deps = ["Base64"]
+deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
 version = "1.11.0"
 
@@ -1146,12 +1371,12 @@ version = "0.2.10"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.27+1"
+version = "0.3.29+0"
 
 [[deps.OpenLibm_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "05823500-19ac-5b8b-9628-191a04bc5112"
-version = "0.8.5+0"
+version = "0.8.7+0"
 
 [[deps.OpenSpecFun_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "JLLWrappers", "Libdl"]
@@ -1284,7 +1509,7 @@ version = "1.2.2"
 [[deps.SparseArrays]]
 deps = ["Libdl", "LinearAlgebra", "Random", "Serialization", "SuiteSparse_jll"]
 uuid = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-version = "1.11.0"
+version = "1.12.0"
 
 [[deps.SparseInverseSubset]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
@@ -1360,6 +1585,10 @@ weakdeps = ["Adapt", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Sp
     StructArraysSparseArraysExt = "SparseArrays"
     StructArraysStaticArraysExt = "StaticArrays"
 
+[[deps.StyledStrings]]
+uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
+version = "1.11.0"
+
 [[deps.SuiteSparse]]
 deps = ["Libdl", "LinearAlgebra", "Serialization", "SparseArrays"]
 uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
@@ -1367,7 +1596,7 @@ uuid = "4607b0f0-06f3-5cda-b6b1-a6196a1729e9"
 [[deps.SuiteSparse_jll]]
 deps = ["Artifacts", "Libdl", "libblastrampoline_jll"]
 uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
-version = "7.7.0+0"
+version = "7.8.3+2"
 
 [[deps.TOML]]
 deps = ["Dates"]
@@ -1460,7 +1689,7 @@ version = "0.2.7"
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "8e850b90-86db-534c-a0d3-1478176c7d93"
-version = "5.11.0+0"
+version = "5.15.0+0"
 """
 
 # ╔═╡ Cell order:
@@ -1475,7 +1704,10 @@ version = "5.11.0+0"
 # ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
 # ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
+# ╠═50f3b2b4-fa63-4250-b1e6-5fe1311131ce
 # ╠═3cab419d-0355-43ff-967d-544ab9aa2363
+# ╠═ebb04223-4de5-4bc3-b129-8b5b6893967d
+# ╠═8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
 # ╠═cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
