@@ -108,74 +108,6 @@ begin
 	end
 end
 
-# ╔═╡ 552cfd8b-0c4a-47fb-ad7a-e23cf18b51eb
-begin
-	# 定义模型结构
-	struct BEVQueryGenerator
-	    bev_h::Int
-	    bev_w::Int
-	    query_dim::Int
-	    grid_embed::Matrix{Float32}
-	    row_embed::Matrix{Float32}
-	    col_embed::Matrix{Float32}
-	end
-	
-	# 【核心修复点】：使用 @layer 替代 @functor
-	# 自动实现友好的打印格式、GPU 迁移 (Adapt.jl) 以及默认的参数收集
-	Flux.@layer BEVQueryGenerator
-	
-	# 构造函数：初始化可学习参数
-	function BEVQueryGenerator(bev_h::Int, bev_w::Int, query_dim::Int)
-	    @assert query_dim % 2 == 0 "query_dim 必须是偶数"
-	    
-	    # 在 Flux 中，特征维度通常放在第一维
-	    # grid_embed: [query_dim, bev_h * bev_w]
-	    grid_embed = randn(Float32, query_dim, bev_h * bev_w) .* 0.02f0
-	    
-	    # row_embed: [query_dim // 2, bev_h]
-	    row_embed = randn(Float32, query_dim ÷ 2, bev_h) .* 0.02f0
-	    
-	    # col_embed: [query_dim // 2, bev_w]
-	    col_embed = randn(Float32, query_dim ÷ 2, bev_w) .* 0.02f0
-	    
-	    return BEVQueryGenerator(bev_h, bev_w, query_dim, grid_embed, row_embed, col_embed)
-	end
-	
-	# 前向传播逻辑
-	function (m::BEVQueryGenerator)(batch_size::Int)
-	    h, w, d = m.bev_h, m.bev_w, m.query_dim
-	    d_half = d ÷ 2
-	    
-	    # 步骤1 & 2 & 3: 获取行列嵌入并扩展为2D网格
-	    # row_embed: [d_half, h] -> 变为 [d_half, h, 1] 以便沿 w 维度广播
-	    row_expanded = reshape(m.row_embed, d_half, h, 1)
-	    
-	    # col_embed: [d_half, w] -> 变为 [d_half, 1, w] 以便沿 h 维度广播
-	    col_expanded = reshape(m.col_embed, d_half, 1, w)
-	    
-	    # 使用 repeat 扩展到完整网格大小: [d_half, h, w]
-	    row_grid = repeat(row_expanded, 1, 1, w)
-	    col_grid = repeat(col_expanded, 1, h, 1)
-	    
-	    # 步骤4: 拼接行列嵌入 
-	    # vcat 沿着第一维度 (特征维) 拼接 -> [d, h, w]
-	    cr_embed = vcat(col_grid, row_grid)
-	    
-	    # 展平为 [d, h*w]
-	    cr_embed_flat = reshape(cr_embed, d, h * w)
-	    
-	    # 步骤5: 添加全局网格嵌入
-	    # grid_embed 和 cr_embed_flat 维度均为 [d, h*w]
-	    query = m.grid_embed .+ cr_embed_flat
-	    
-	    # 步骤6: 扩展到 Batch
-	    # 转换为 [d, h*w, Batch]，符合 Flux 的习惯 (Features, SequenceLength, Batch)
-	    query_batched = repeat(query, 1, 1, batch_size)
-	    
-	    return query_batched
-	end
-end
-
 # ╔═╡ 269f438d-08bf-48c2-a511-d152533069f6
 begin
 	# ==========================================
@@ -242,6 +174,74 @@ begin
 	    println("\n❌ 测试异常，Loss 未下降。")
 	end
 	println("================ 测试结束 ================")
+end
+
+# ╔═╡ 552cfd8b-0c4a-47fb-ad7a-e23cf18b51eb
+begin
+	# 定义模型结构
+	struct BEVQueryGenerator
+	    bev_h::Int
+	    bev_w::Int
+	    query_dim::Int
+	    grid_embed::Matrix{Float32}
+	    row_embed::Matrix{Float32}
+	    col_embed::Matrix{Float32}
+	end
+	
+	# 【核心修复点】：使用 @layer 替代 @functor
+	# 自动实现友好的打印格式、GPU 迁移 (Adapt.jl) 以及默认的参数收集
+	Flux.@layer BEVQueryGenerator
+	
+	# 构造函数：初始化可学习参数
+	function BEVQueryGenerator(bev_h::Int, bev_w::Int, query_dim::Int)
+	    @assert query_dim % 2 == 0 "query_dim 必须是偶数"
+	    
+	    # 在 Flux 中，特征维度通常放在第一维
+	    # grid_embed: [query_dim, bev_h * bev_w]
+	    grid_embed = randn(Float32, query_dim, bev_h * bev_w) .* 0.02f0
+	    
+	    # row_embed: [query_dim // 2, bev_h]
+	    row_embed = randn(Float32, query_dim ÷ 2, bev_h) .* 0.02f0
+	    
+	    # col_embed: [query_dim // 2, bev_w]
+	    col_embed = randn(Float32, query_dim ÷ 2, bev_w) .* 0.02f0
+	    
+	    return BEVQueryGenerator(bev_h, bev_w, query_dim, grid_embed, row_embed, col_embed)
+	end
+	
+	# 前向传播逻辑
+	function (m::BEVQueryGenerator)(batch_size::Int)
+	    h, w, d = m.bev_h, m.bev_w, m.query_dim
+	    d_half = d ÷ 2
+	    
+	    # 步骤1 & 2 & 3: 获取行列嵌入并扩展为2D网格
+	    # row_embed: [d_half, h] -> 变为 [d_half, h, 1] 以便沿 w 维度广播
+	    row_expanded = reshape(m.row_embed, d_half, h, 1)
+	    
+	    # col_embed: [d_half, w] -> 变为 [d_half, 1, w] 以便沿 h 维度广播
+	    col_expanded = reshape(m.col_embed, d_half, 1, w)
+	    
+	    # 使用 repeat 扩展到完整网格大小: [d_half, h, w]
+	    row_grid = repeat(row_expanded, 1, 1, w)
+	    col_grid = repeat(col_expanded, 1, h, 1)
+	    
+	    # 步骤4: 拼接行列嵌入 
+	    # vcat 沿着第一维度 (特征维) 拼接 -> [d, h, w]
+	    cr_embed = vcat(col_grid, row_grid)
+	    
+	    # 展平为 [d, h*w]
+	    cr_embed_flat = reshape(cr_embed, d, h * w)
+	    
+	    # 步骤5: 添加全局网格嵌入
+	    # grid_embed 和 cr_embed_flat 维度均为 [d, h*w]
+	    query = m.grid_embed .+ cr_embed_flat
+	    
+	    # 步骤6: 扩展到 Batch
+	    # 转换为 [d, h*w, Batch]，符合 Flux 的习惯 (Features, SequenceLength, Batch)
+	    query_batched = repeat(query, 1, 1, batch_size)
+	    
+	    return query_batched
+	end
 end
 
 # ╔═╡ 9b762762-a42d-49cf-9245-c742a92ef3e9
