@@ -506,7 +506,16 @@ begin
     end
 end
 
+# ╔═╡ 15219309-e8e5-4276-a176-8bf4db385ebd
+begin
+	@show size(tgt_real)
+	@show size(reshape(tgt_real, :))
+	tgt_real_onehot0 = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab)
+	@show size(tgt_real_onehot0)
+end
+
 # ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
+#=╠═╡
 begin
 # ==========================================
 # 11. Seq2Seq 运行测试
@@ -578,8 +587,10 @@ else
     println("Seq2Seq 梯度计算失败。")
 end
 end
+  ╠═╡ =#
 
 # ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
+#=╠═╡
 begin
 	# ==========================================
 	# 13. 基于 RL 的自回归训练 (Policy Gradient) 完善版
@@ -722,14 +733,7 @@ begin
 	    println("RL Step $step - Loss: $rl_loss")
 	end
 end
-
-# ╔═╡ 15219309-e8e5-4276-a176-8bf4db385ebd
-begin
-	@show size(tgt_real)
-	@show size(reshape(tgt_real, :))
-	tgt_real_onehot0 = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab)
-	@show size(tgt_real_onehot0)
-end
+  ╠═╡ =#
 
 # ╔═╡ ebb04223-4de5-4bc3-b129-8b5b6893967d
 # ╠═╡ disabled = true
