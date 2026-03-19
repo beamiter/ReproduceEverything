@@ -4,12 +4,15 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ bb8dd92d-496e-4869-ae04-ac303853b74d
+# ╔═╡ 8ddd32d3-21da-4548-9895-fd3fdc572698
 begin
 	using Flux
 	using NNlib
 	using LinearAlgebra
-	
+end
+
+# ╔═╡ bb8dd92d-496e-4869-ae04-ac303853b74d
+begin	
 	# ==========================================
 	# 1. 定义模块结构与构造函数
 	# ==========================================
@@ -1102,6 +1105,7 @@ version = "5.15.0+0"
 """
 
 # ╔═╡ Cell order:
+# ╠═8ddd32d3-21da-4548-9895-fd3fdc572698
 # ╠═bb8dd92d-496e-4869-ae04-ac303853b74d
 # ╠═6ce21826-e680-4607-adca-55c51deeae7b
 # ╟─00000000-0000-0000-0000-000000000001
