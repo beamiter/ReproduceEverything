@@ -4,11 +4,14 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ efd39667-60de-4446-9801-97b2eeecf1a1
+# ╔═╡ 0029f682-f80d-4d4f-a4f0-cf3f2457261d
 begin
 	using Flux
 	using LinearAlgebra
-	
+end
+
+# ╔═╡ efd39667-60de-4446-9801-97b2eeecf1a1
+begin
 	# ==========================================
 	# 辅助模块 1: 为序列处理专门适配的 BatchNorm
 	# ==========================================
@@ -1085,6 +1088,7 @@ version = "5.15.0+0"
 """
 
 # ╔═╡ Cell order:
+# ╠═0029f682-f80d-4d4f-a4f0-cf3f2457261d
 # ╠═efd39667-60de-4446-9801-97b2eeecf1a1
 # ╠═5efbd0f9-6529-4f2f-80c0-8c4bc2fcd255
 # ╟─00000000-0000-0000-0000-000000000001
