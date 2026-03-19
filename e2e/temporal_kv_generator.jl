@@ -4,38 +4,42 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 8d5e2b4e-22d0-11f1-8e0c-a3a7f4305932
+# ╔═╡ bb8dd92d-496e-4869-ae04-ac303853b74d
 begin
 	using Flux
 	using NNlib
 	using LinearAlgebra
 	
-	# 1. 先定义普通的 struct
+	# ==========================================
+	# 1. 定义模块结构与构造函数
+	# ==========================================
 	struct TemporalKVGenerator
 	    mlp_3blocks
 	    mlp_2blocks
 	    bev_w::Int
 	    bev_h::Int
-	    xbound::Tuple{Float32, Float32, Float32} # [min, max, step]
-	    ybound::Tuple{Float32, Float32, Float32} # [min, max, step]
-	    timestamp_scale::Float32
+	    xbound::Tuple{Float32, Float32, Float32} # BEV X轴边界 [最大值, 最小值, 步长]
+	    ybound::Tuple{Float32, Float32, Float32} # BEV Y轴边界 [最大值, 最小值, 步长]
+	    timestamp_scale::Float32                 # 时间戳缩放因子
 	end
 	
+	# 将其注册为 Flux 层，使其参数参与反向传播和模型保存
 	Flux.@layer TemporalKVGenerator
 	
-	# 构造函数保持不变
 	function TemporalKVGenerator(;
 	    bev_w=16, bev_h=40,
 	    xbound=(-50.0f0, 50.0f0, 4.0f0), 
 	    ybound=(-32.0f0, 32.0f0, 4.0f0),
-	    timestamp_scale=1e-6f0
+	    timestamp_scale=1f-6
 	)
+	    # 用于将 16 维的时空位置编码升维到 256 维的 MLP
 	    mlp_3blocks = Chain(
 	        Dense(16 => 256, relu),
 	        Dense(256 => 256, relu),
 	        Dense(256 => 256, relu)
 	    )
 	    
+	    # 用于融合后的深层特征提取的 MLP
 	    mlp_2blocks = Chain(
 	        Dense(256 => 256, relu),
 	        Dense(256 => 256, relu)
@@ -47,21 +51,25 @@ begin
 	    )
 	end
 	
-	# 前向传播逻辑保持不变
+	# ==========================================
+	# 2. 前向传播逻辑
+	# ==========================================
 	function (m::TemporalKVGenerator)(bev_feat::AbstractArray, egopose::AbstractArray, timestamp::AbstractArray)
-	    # 输入维度假设:
-	    # bev_feat: [C=256, N=640, T=5, B]
-	    # egopose:  [4, 4, T=5, B]
-	    # timestamp:[T=5, B]
+	    # 输入维度说明:
+	    # bev_feat:  [C=256, N_grid=640(W*H), T, B] (多帧 BEV 特征)
+	    # egopose:   [4, 4, T, B] (自车 3D 位姿变换矩阵)
+	    # timestamp: [T, B] (各帧时间戳)
 	    
 	    C, N, T, B = size(bev_feat)
 	    H, W = m.bev_h, m.bev_w
 	    
 	    # ===== Step 1: 空间位置编码生成 =====
+	    # 生成网格的顶点坐标。W个格子需要W+1个顶点。
 	    x_coords = Float32.(m.xbound[2] .- (0:H) .* m.xbound[3]) # [H+1]
 	    y_coords = Float32.(m.ybound[2] .- (0:W) .* m.ybound[3]) # [W+1]
 	    
-	    # [4, W+1, H+1]
+	    # 构建 3D 齐次坐标网格: [4, W+1, H+1]
+	    # 第 1,2 维是 X, Y 坐标；第 3 维是 Z(BEV设为0)；第 4 维是齐次项 1.0
 	    grid = zeros(Float32, 4, W+1, H+1)
 	    for i in 1:H+1, j in 1:W+1
 	        grid[1, j, i] = x_coords[i]
@@ -70,17 +78,17 @@ begin
 	        grid[4, j, i] = 1.0f0
 	    end
 	    
-	    # 变换到当前坐标系 -> [2, W+1, H+1, T, B]
+	    # 利用位姿矩阵将网格转换到每帧的局部坐标系 -> [2, W+1, H+1, T, B]
 	    grid_flat = reshape(grid, 4, :) 
 	    xy_grid = zeros(Float32, 2, W+1, H+1, T, B)
 	    for b in 1:B, t in 1:T
-	        pose_t = egopose[:, :, t, b] 
-	        grid_t_flat = pose_t * grid_flat 
+	        pose_t = egopose[:, :, t, b]              # 获取 4x4 位姿矩阵
+	        grid_t_flat = pose_t * grid_flat          # 坐标变换计算
 	        grid_t = reshape(grid_t_flat, 4, W+1, H+1)
-	        xy_grid[:, :, :, t, b] .= grid_t[1:2, :, :]
+	        xy_grid[:, :, :, t, b] .= grid_t[1:2, :, :] # 仅保留 X, Y 坐标
 	    end
 	    
-	    # Corner Mode处理 -> [8, W, H, T, B]
+	    # Corner Mode: 提取每个网格的 4 个角点坐标拼接 -> [8, W, H, T, B]
 	    xy_coor = zeros(Float32, 8, W, H, T, B)
 	    for b in 1:B, t in 1:T, i in 1:H, j in 1:W
 	        top_left  = xy_grid[:, j, i, t, b]
@@ -90,7 +98,7 @@ begin
 	        xy_coor[:, j, i, t, b] .= vcat(top_left, top_right, bot_left, bot_right)
 	    end
 	    
-	    # 添加车辆位置 -> [10, W, H, T, B]
+	    # 添加自车当前位置 (从位姿矩阵提取平移向量的 x,y) -> 最终空间编码 [10, W, H, T, B]
 	    pose_origin = egopose[1:2, 4, :, :] 
 	    pose_origin_expand = reshape(pose_origin, 2, 1, 1, T, B)
 	    pose_origin_repeat = repeat(pose_origin_expand, 1, W, H, 1, 1)
@@ -99,40 +107,100 @@ begin
 	    
 	    # ===== Step 2: 时间位置编码生成 =====
 	    time_sec = timestamp .* m.timestamp_scale 
-	    time_current = time_sec[T:T, :] 
-	    delta_t = time_sec .- time_current 
+	    time_current = time_sec[T:T, :]        # 以最后一帧为当前时间基准
+	    delta_t = time_sec .- time_current     # 计算历史帧到当前帧的时间差
 	    
-	    kernel_k_list = Float32[-1, -2, -4]
+	    kernel_k_list = Float32[-1, -2, -4]    # 不同的时间感受野
 	    time_encodings = Matrix{Float32}[]
 	    
+	    # 生成多尺度时间特征
 	    for k in kernel_k_list
-	        t_clip = clamp.(delta_t ./ k, 0.0f0, 1.0f0)
-	        t_exp = 1.0f0 .- exp.(delta_t ./ k)
+	        t_clip = clamp.(delta_t ./ k, 0.0f0, 1.0f0) # 截断处理
+	        t_exp = 1.0f0 .- exp.(delta_t ./ k)         # 指数衰减处理
 	        push!(time_encodings, t_clip)
 	        push!(time_encodings, t_exp)
 	    end
 	    
+	    # 拼接并广播到所有网格 -> [6, W, H, T, B]
 	    time_enc_flat = cat(time_encodings..., dims=1) 
 	    time_enc_expand = reshape(time_enc_flat, 6, 1, 1, T, B)
 	    time_enc = repeat(time_enc_expand, 1, W, H, 1, 1)
 	    
 	    # ===== Step 3: 融合时空编码 =====
+	    # 10维空间 + 6维时间 = 16维时空位置编码
 	    pe_xy_coor_time = cat(spatial_enc, time_enc, dims=1)
 	    
+	    # 用 MLP 将 16 维升至 256 维，与 bev_feat 通道数对齐
 	    pe_flat = reshape(pe_xy_coor_time, 16, :) 
 	    pe = m.mlp_3blocks(pe_flat)
 	    pe = reshape(pe, 256, W, H, T, B)
 	    
 	    # ===== Step 4: 特征融合与输出 =====
+	    # 还原 bev_feat 空间形状，并加上位置编码（残差连接）
 	    bev_feat_reshaped = reshape(bev_feat, 256, W, H, T, B)
 	    feat = bev_feat_reshaped .+ pe
 	    
+	    # 送入最终的 MLP 提取特征
 	    feat_flat = reshape(feat, 256, :)
 	    feat_out = m.mlp_2blocks(feat_flat)
 	    
+	    # 展平空间与时间维度，供 Transformer Attention 使用
+	    # 输出维度: [通道=256, 序列长度=W*H*T, 批次=B]
 	    key_value = reshape(feat_out, 256, W*H*T, B)
 	    
 	    return key_value
+	end
+end
+
+# ╔═╡ 6ce21826-e680-4607-adca-55c51deeae7b
+begin
+	# ==========================================
+	# 3. 测试代码 (Test Case)
+	# ==========================================
+	println("开始运行测试用例...")
+	
+	# 设置超参数
+	B = 2       # Batch size
+	T = 5       # Time frames (时间帧数)
+	C = 256     # Feature channels (特征通道数)
+	W = 16      # BEV Width
+	H = 40      # BEV Height
+	N = W * H   # Total grid cells (640)
+	
+	# 1. 构造 Dummy 输入数据
+	# bev_feat: [C, N, T, B]
+	dummy_bev_feat = randn(Float32, C, N, T, B)
+	
+	# egopose: [4, 4, T, B] (用单位矩阵模拟自车位姿)
+	dummy_egopose = zeros(Float32, 4, 4, T, B)
+	for b in 1:B, t in 1:T
+	    dummy_egopose[:, :, t, b] = Matrix{Float32}(I, 4, 4)
+	end
+	
+	# timestamp: [T, B] (模拟连续的时间戳)
+	dummy_timestamp = Float32.(repeat(1:T, 1, B)) .* 100000.0f0
+	
+	# 2. 实例化模型
+	model = TemporalKVGenerator(bev_w=W, bev_h=H)
+	
+	# 3. 前向传播
+	println("输入 BEV Feature 维度: ", size(dummy_bev_feat))
+	println("输入 EgoPose 维度: ", size(dummy_egopose))
+	println("输入 Timestamp 维度: ", size(dummy_timestamp))
+	
+	# 运行模型
+	output_kv = model(dummy_bev_feat, dummy_egopose, dummy_timestamp)
+	
+	# 4. 验证输出
+	expected_shape = (256, W * H * T, B)
+	println("-------------------------------------")
+	println("输出 Key-Value 维度: ", size(output_kv))
+	println("期望输出维度应为: ", expected_shape)
+	
+	if size(output_kv) == expected_shape
+	    println("✅ 测试通过！输出维度符合预期。")
+	else
+	    println("❌ 测试失败！输出维度不匹配。")
 	end
 end
 
@@ -1034,6 +1102,7 @@ version = "5.15.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═8d5e2b4e-22d0-11f1-8e0c-a3a7f4305932
+# ╠═bb8dd92d-496e-4869-ae04-ac303853b74d
+# ╠═6ce21826-e680-4607-adca-55c51deeae7b
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002

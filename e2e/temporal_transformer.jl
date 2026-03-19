@@ -4,48 +4,46 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 4c834ae6-fba8-4c38-b1e9-6d4b3c3c8b5a
+# ╔═╡ efd39667-60de-4446-9801-97b2eeecf1a1
 begin
 	using Flux
 	using LinearAlgebra
-end
-
-# ╔═╡ d0ce89f4-22d6-11f1-9cd6-afd5179ddf68
-begin
-
 	
 	# ==========================================
-	# 辅助模块: 为序列处理适配的 BatchNorm
+	# 辅助模块 1: 为序列处理专门适配的 BatchNorm
 	# ==========================================
-	# 自动处理 [C, L, B] 与 [L, C, B] 之间的转换
+	# Transformer 的标准输入是 [特征C, 序列L, 批次B]
+	# 但 Flux 的 BatchNorm 默认处理 3D 数据时期望的是 [空间L, 通道C, 批次B]
+	# 因此我们封装一个 SeqBatchNorm，在内部自动做维度置换(permutedims)
 	struct SeqBatchNorm
 	    bn::BatchNorm
 	end
+	
+	# 替换旧版的 @functor
+	Flux.@layer SeqBatchNorm
 	
 	function SeqBatchNorm(channels::Int)
 	    SeqBatchNorm(BatchNorm(channels))
 	end
 	
-	Flux.@layer SeqBatchNorm
-	
 	function (m::SeqBatchNorm)(x::AbstractArray{T, 3}) where T
-	    # x 输入为 [C, L, B]
-	    # 置换为 [L, C, B] 以适配 Flux BatchNorm
+	    # x 输入: [C, L, B] -> 置换为: [L, C, B]
 	    x_perm = permutedims(x, (2, 1, 3))
 	    out_perm = m.bn(x_perm)
-	    # 结果置换回 [C, L, B]
+	    # 结果置换回: [C, L, B]
 	    return permutedims(out_perm, (2, 1, 3))
 	end
 	
 	# ==========================================
-	# 辅助模块: FFN (Feed Forward Network)
+	# 辅助模块 2: FFN (前馈神经网络)
 	# ==========================================
 	struct FFN
 	    net::Chain
 	end
 	
+	Flux.@layer FFN
+	
 	function FFN(dim::Int, hidden_dim::Int=1024, dropout_rate::Float64=0.1)
-	    # Flux 的 Dense 天然支持 [C, L, B] 输入，将其视为 [C, L*B] 处理
 	    net = Chain(
 	        Dense(dim => hidden_dim, relu),
 	        Dropout(dropout_rate),
@@ -55,27 +53,32 @@ begin
 	    FFN(net)
 	end
 	
-	Flux.@layer FFN
 	(m::FFN)(x) = m.net(x)
 	
 	# ==========================================
-	# Temporal Transformer 核心模块
+	# 核心模块: Temporal Transformer
 	# ==========================================
 	struct TemporalTransformer
 	    dim::Int
 	    num_heads::Int
+	    
+	    # === 阶段 1 的组件 ===
 	    cross_attn_1::MultiHeadAttention
 	    self_attn_1::Vector{MultiHeadAttention}
 	    ffn_1::Vector{FFN}
-	    norm_1::Vector{SeqBatchNorm} # 使用适配后的 BatchNorm
+	    norm_1::Vector{SeqBatchNorm} 
 	    
+	    # === 阶段 2 的组件 ===
 	    cross_attn_2::MultiHeadAttention
 	    self_attn_2::Vector{MultiHeadAttention}
 	    ffn_2::Vector{FFN}
-	    norm_2::Vector{SeqBatchNorm} # 使用适配后的 BatchNorm
+	    norm_2::Vector{SeqBatchNorm} 
 	end
 	
+	Flux.@layer TemporalTransformer
+	
 	function TemporalTransformer(dim::Int=256, num_heads::Int=4, num_self_layers::Int=3)
+	    # 注意：新版 Flux 必须用关键字参数 nheads=num_heads
 	    cross_attn_1 = MultiHeadAttention(dim; nheads=num_heads)
 	    cross_attn_2 = MultiHeadAttention(dim; nheads=num_heads)
 	    
@@ -85,7 +88,6 @@ begin
 	    ffn_1 = [FFN(dim) for _ in 1:(num_self_layers + 1)]
 	    ffn_2 = [FFN(dim) for _ in 1:(num_self_layers + 1)]
 	    
-	    # 初始化我们封装的 SeqBatchNorm
 	    norm_1 = [SeqBatchNorm(dim) for _ in 1:(num_self_layers * 2 + 2)]
 	    norm_2 = [SeqBatchNorm(dim) for _ in 1:(num_self_layers * 2 + 2)]
 	    
@@ -93,30 +95,40 @@ begin
 	                        cross_attn_2, self_attn_2, ffn_2, norm_2)
 	end
 	
-	Flux.@layer TemporalTransformer
-	
-	# 前向传播逻辑
+	# 前向传播逻辑：完美对应两阶段的“侦探查案”逻辑
 	function (m::TemporalTransformer)(key_value, seq_valid=nothing)
+	    # 输入 key_value 维度: [特征C, 序列长度(T*N), 批次B]
 	    C, total_len, B = size(key_value)
-	    N = 640 
-	    T = total_len ÷ N 
+	    N = 640 # 每个时刻的 BEV 网格数
+	    T = total_len ÷ N # 总时间步长 (例如 5)
 	    
-	    # ===== Step 1: 分离 Query 和 Memory =====
+	    # ==========================================
+	    # 准备阶段：分离“当前(Query)”与“历史(Memory)”
+	    # ==========================================
+	    # 1. 按照网格和时间将一维序列重新 reshape
 	    kv_reshaped = reshape(key_value, C, N, T, B)
-	    query = kv_reshaped[:, :, end, :] # [C, N, B]
-	    memory = reshape(kv_reshaped[:, :, 1:end-1, :], C, N * (T - 1), B) # [C, N*(T-1), B]
+	    
+	    # 2. 提取当前时刻 t (最后一帧 end)，这就是我们去查阅历史的“侦探”
+	    query = kv_reshaped[:, :, end, :] # 维度: [C, N, B]
+	    
+	    # 3. 提取历史时刻 t-4 到 t-1，并把它们展平成一个长长的“历史档案库”
+	    memory = reshape(kv_reshaped[:, :, 1:end-1, :], C, N * (T - 1), B) # 维度: [C, N*(T-1), B]
 	
-	    # ===== 阶段 1: 第一次时序融合 =====
-	    # 1.1 Cross-Attention
+	    # ==========================================
+	    # 阶段 1：第一次时序融合（“粗略翻阅档案”）
+	    # ==========================================
+	    # 1.1 Cross-Attention: 带着初始疑问，去海量历史记忆里寻找线索
 	    ca_out_1, _ = m.cross_attn_1(query, memory, memory)
+	    # 残差连接 + 归一化 (将找到的线索记在脑海里)
 	    query = m.norm_1[1](query .+ ca_out_1)
 	    
-	    # 1.2 FFN
+	    # 1.2 FFN 进一步提炼特征
 	    query = m.norm_1[2](query .+ m.ffn_1[1](query))
 	    
-	    # 1.3 Self-Attention (3层)
+	    # 1.3 Self-Attention (3层): 当前 BEV 的各个网格开始内部交流（“侦探在现场走动思考”）
 	    norm_idx = 3
 	    for i in 1:length(m.self_attn_1)
+	        # Q, K, V 都是自己，意味着做空间逻辑推理
 	        sa_out, _ = m.self_attn_1[i](query, query, query)
 	        query = m.norm_1[norm_idx](query .+ sa_out)
 	        norm_idx += 1
@@ -124,16 +136,20 @@ begin
 	        query = m.norm_1[norm_idx](query .+ m.ffn_1[i+1](query))
 	        norm_idx += 1
 	    end
+	    # 阶段 1 结束，得到了一个变聪明的、包含初步上下文的特征 out_1
 	    out_1 = query
 	
-	    # ===== 阶段 2: 第二次时序融合 =====
-	    # 2.1 Cross-Attention
+	    # ==========================================
+	    # 阶段 2：第二次时序融合（“带着线索精准查阅”）
+	    # ==========================================
+	    # 2.1 Cross-Attention: 侦探变聪明了，用 out_1 再次去查阅同一个档案库 memory
+	    # 这一次 Attention Score 会高度聚焦在有运动物体等关键线索的网格上
 	    ca_out_2, _ = m.cross_attn_2(out_1, memory, memory)
 	    out_2 = m.norm_2[1](out_1 .+ ca_out_2)
 	    
 	    out_2 = m.norm_2[2](out_2 .+ m.ffn_2[1](out_2))
 	    
-	    # 2.2 Self-Attention (3层)
+	    # 2.2 Self-Attention (3层): 最终的全局推理总结，准备结案
 	    norm_idx = 3
 	    for i in 1:length(m.self_attn_2)
 	        sa_out, _ = m.self_attn_2[i](out_2, out_2, out_2)
@@ -144,28 +160,33 @@ begin
 	        norm_idx += 1
 	    end
 	
+	    # 返回最终的时序 BEV 特征，去跑下游的检测头或规划头
 	    return out_2
 	end
 end
 
-# ╔═╡ beb0e13c-9ec9-4269-8c16-b7f9143adc0f
+# ╔═╡ 5efbd0f9-6529-4f2f-80c0-8c4bc2fcd255
 begin
 	# ==========================================
 	# 测试运行
 	# ==========================================
-	B = 2      
-	C = 256    
-	T = 5      
-	N = 640    
+	B = 2      # Batch size
+	C = 256    # 特征通道数
+	T = 5      # 总时间步长 (1当前 + 4历史)
+	N = 640    # 当前时刻 BEV 网格数
 	
+	# 模拟输入特征 (假设是由 Temporal KV Generator 生成的)
 	key_value_input = randn(Float32, C, T*N, B)
 	
+	# 实例化带有最新 Flux.@layer 宏的模型
 	model = TemporalTransformer(C, 4, 3)
+	
+	# 运行前向传播
 	output = model(key_value_input)
 	
-	println("严格使用 BatchNorm 的模型测试通过！")
-	println("输入维度: ", size(key_value_input))
-	println("输出维度: ", size(output)) # [256, 640, 2]
+	println("模型运行成功！")
+	println("输入 key_value 维度: ", size(key_value_input))
+	println("输出 Temporal BEV 维度: ", size(output)) # 期望得到 [256, 640, 2]
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1064,8 +1085,7 @@ version = "5.15.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═4c834ae6-fba8-4c38-b1e9-6d4b3c3c8b5a
-# ╠═d0ce89f4-22d6-11f1-9cd6-afd5179ddf68
-# ╠═beb0e13c-9ec9-4269-8c16-b7f9143adc0f
+# ╠═efd39667-60de-4446-9801-97b2eeecf1a1
+# ╠═5efbd0f9-6529-4f2f-80c0-8c4bc2fcd255
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
