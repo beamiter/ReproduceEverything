@@ -376,6 +376,91 @@ begin
     end
 end
 
+# ╔═╡ 874470b7-79a8-417e-b1b0-1c13ea8399f6
+begin
+	# ---------------------------------------------------------
+	# 补全 3. ODE Function & Roll Out Impl (速度场预测器核心)
+	# ---------------------------------------------------------
+	
+	"""
+	连接 Flow Matching 和 GPT2 Decoder 的桥梁函数
+	"""
+	function roll_out_impl(model, x, t, encoding; traj_cache=nothing, path_cache=nothing)
+	    # 假设 Julia 中的维度习惯为 [Feature(2), Seq(40), Batch(B)]
+	    B = size(x, 3)
+	    
+	    # ═══ 1. 准备 Context (根据大纲拼接不同的条件特征) ═══
+	    # 假设 encoding 字典里的特征维度为 [FeatDim, Tokens, Batch]
+	    # 短期轨迹 Context: TFL(交通灯) + BEV + SDMap
+	    context_emb_traj = cat(
+	        encoding["tfl"],      # [256, 1, B]
+	        encoding["bev"],      # [256, 640, B]
+	        encoding["sdmap"],    # [256, 19, B]
+	        dims=2 # 在 Token 维度拼接
+	    ) 
+	    
+	    # 长期路径 Context: BEV + SDMap (不看交通灯)
+	    context_emb_path = cat(
+	        encoding["bev"], 
+	        encoding["sdmap"], 
+	        dims=2
+	    )
+	
+	    # ═══ 2. 分离轨迹和路径 ═══
+	    # 总长 40 帧 = 10 帧短期 + 30 帧长期
+	    x_traj = x[:, 1:10, :]   # [2, 10, B]
+	    x_path = x[:, 11:40, :]  # [2, 30, B]
+	    
+	    # ═══ 3. 双解码器前向传播 ═══
+	    # Trajectory Decoder (关注短期精细控制)
+	    v_traj = model.traj_transformer_decoder(
+	        x_traj, 
+	        t, 
+	        context_emb_traj; 
+	        cache=traj_cache
+	    ) # 返回 [2, 10, B]
+	    
+	    # Path Decoder (关注长期路径规划)
+	    v_path = model.path_transformer_decoder(
+	        x_path, 
+	        t, 
+	        context_emb_path; 
+	        cache=path_cache
+	    ) # 返回 [2, 30, B]
+	    
+	    # ═══ 4. 拼接输出速度场 ═══
+	    v_t = cat(v_traj, v_path, dims=2) # [2, 40, B]
+	    
+	    return Dict("action_pred" => v_t)
+	end
+	
+	"""
+	常微分方程 (ODE) 函数 - 神经网络参数化的速度场
+	"""
+	function ode_func(model, t, x, encoding; traj_cache=nothing, path_cache=nothing)
+	    B = size(x, 3)
+	    
+	    # 确保 t 是与 Batch 一致的向量格式
+	    if t isa Number
+	        t_vec = fill(Float32(t), B)
+	    else
+	        t_vec = t
+	    end
+	    
+	    # 调用核心 rollout 函数
+	    out = roll_out_impl(
+	        model, 
+	        x, 
+	        t_vec, 
+	        encoding, 
+	        traj_cache=traj_cache, 
+	        path_cache=path_cache
+	    )
+	    
+	    return out["action_pred"] # 返回预测的速度场 v_t
+	end
+end
+
 # ╔═╡ d58247df-8c65-4d06-a34f-bfa596713f04
 begin	
 	# ---------------------------------------------------------
@@ -390,7 +475,7 @@ begin
 	        t_val = fill(Float32(i * dt), B)
 	        
 	        # 预测当前时间步的速度场 v_θ(x_t, t, c)
-	        v_pred = decoder_net(x_current, t_val, context_emb)
+	        v_pred = ode_func(model, t_val, x_current, encoded_ctx)
 	        
 	        # Euler 积分更新步: x_{t+dt} = x_t + v_pred * dt
 	        x_current = x_current .+ v_pred .* dt
@@ -1388,6 +1473,7 @@ version = "5.15.0+0"
 # ╠═d18974f2-b680-429b-ba43-12ce5b1c1d6f
 # ╠═ee9b41af-0044-4dff-abce-a79bbe7cf867
 # ╠═e361ac21-3efc-4e43-9bcd-2aec519fff31
+# ╠═874470b7-79a8-417e-b1b0-1c13ea8399f6
 # ╠═d58247df-8c65-4d06-a34f-bfa596713f04
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
