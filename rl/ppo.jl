@@ -4,318 +4,348 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ 5b552dc5-24ce-4ac3-bd60-ea806572bc40
+# ╔═╡ 1378b22f-3dd5-48f1-8228-bd170c08bc9d
+# 1. 基础依赖
 begin
-	using Flux
-	using Zygote
-	using Statistics
-	using ReinforcementLearningBase
-	using ReinforcementLearningEnvironments
-	using Random
-	using Distributions
-	using Plots
+    using Flux            # Julia 深度学习核心库
+    using Zygote          # Flux 的自动微分后端
+    using Statistics      # 提供 mean, std 等统计函数
+    using ReinforcementLearningBase         # 强化学习基础接口
+    using ReinforcementLearningEnvironments # 提供 CartPole 等经典环境
+    using Random          # 随机数生成
+    using Distributions   # 概率分布库（用于动作采样）
+    using Plots           # 绘图库
 end
 
-# ╔═╡ 965f01cf-2c78-420b-8db3-ef70f4a9aec0
+# ╔═╡ 18375f10-8dc0-4171-8c1a-9c24ae2cd5f3
+# 2. 网络初始化与 Agent 定义
 begin
-	# --- 1. 辅助函数 ---
-	function layer_init(in_d, out_d; std=Float32(sqrt(2)))
-	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
-	    return Dense(in_d => out_d, tanh; init=init_func)
-	end
-	
-	function layer_init_final(in_d, out_d; std=0.01f0)
-	    init_func = (dims...) -> Flux.orthogonal(dims...) .* std
-	    return Dense(in_d => out_d; init=init_func)
-	end
+    # --- 正交初始化 ---
+    # 相比于随机初始化，正交初始化在深层网络中能更好地保持梯度范数，是强化学习的标准技巧
+    function layer_init(in_d, out_d; std=Float32(sqrt(2)))
+        init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+        return Dense(in_d => out_d, tanh; init=init_func) # 隐藏层使用 tanh 激活函数
+    end
+    
+    # 最后一层初始化：通常策略网络的输出层权重初始化得非常小 (std=0.01)，让初始动作概率接近均匀分布
+    function layer_init_final(in_d, out_d; std=0.01f0)
+        init_func = (dims...) -> Flux.orthogonal(dims...) .* std
+        return Dense(in_d => out_d; init=init_func)       # 输出层不加激活函数 (Logits)
+    end
+
+    # --- PPO 智能体结构体 ---
+    mutable struct PPOAgent
+        actor           # 策略网络：输入状态，输出各个动作的 Logits (未归一化的概率)
+        critic          # 价值网络：输入状态，输出该状态的预期总回报 (Value)
+        actor_state     # 存放 Actor 优化器状态的容器 (Flux API)
+        critic_state    # 存放 Critic 优化器状态的容器
+        
+        gamma::Float32  # 折扣因子 (Discount factor)，控制对远期奖励的重视程度
+        lambda::Float32 # GAE 平滑参数，权衡方差与偏差
+        clip::Float32   # PPO 截断阈值 (通常为 0.2)，限制单次策略更新的幅度
+        entropy_coef::Float32 # 熵系数，用于鼓励探索，防止策略过早陷入局部最优
+        
+        function PPOAgent(input_dim::Int, action_dim::Int; lr=3e-4)
+            # 构建 Actor 网络 (2 个隐藏层，每层 64 神经元)
+            actor = Chain(
+                layer_init(input_dim, 64),
+                layer_init(64, 64),
+                layer_init_final(64, action_dim; std=0.01f0)
+            )
+            
+            # 构建 Critic 网络 (输出维度为 1)
+            critic = Chain(
+                layer_init(input_dim, 64),
+                layer_init(64, 64),
+                layer_init_final(64, 1; std=1.0f0)
+            )
+            
+            # 优化器配置：使用 Adam，并加入全局梯度裁剪 (ClipNorm=0.5) 防止梯度爆炸
+            opt = OptimiserChain(ClipNorm(0.5), Adam(lr))
+            
+            actor_state = Flux.setup(opt, actor)
+            critic_state = Flux.setup(opt, critic)
+            
+            new(actor, critic, actor_state, critic_state, 0.99f0, 0.95f0, 0.2f0, 0.01f0)
+        end
+    end
+    
+    # --- 动作采样与价值评估 (用于收集经验) ---
+    function get_action_value(agent::PPOAgent, state)
+        # 将一维状态向量 reshape 为二维列矩阵 (Flux 要求的 [Features, BatchSize] 格式)
+        s = reshape(Float32.(state), :, 1)
+        
+        # 1. 经过 Actor 获取动作概率
+        logits = agent.actor(s)
+        probs = softmax(logits, dims=1)
+        p_vec = vec(probs) # 转回一维向量
+        
+        # 避免浮点数精度问题导致概率和不为 1
+        p_vec = p_vec ./ sum(p_vec) 
+        
+        # 2. 根据概率分布进行采样，而不是直接取最大值 (保证探索)
+        action = rand(Categorical(p_vec))
+        # 记录所选动作的对数概率 (加 1e-10 防止 log(0) 报错 NaN)
+        log_prob = log(p_vec[action] + 1e-10)
+        
+        # 3. 经过 Critic 估算当前状态的价值
+        val = agent.critic(s)[1]
+        
+        return action, log_prob, val
+    end
 end
 
-# ╔═╡ b69acfd7-b471-49f8-a1b6-8ecfa51a992e
+# ╔═╡ f2181534-9565-46d1-91dd-854f795ba8eb
+# 3. 经验收集 (Buffer) 与 GAE 计算
 begin
-	# --- 2. PPO Agent ---
-	mutable struct PPOAgent
-	    actor           # 策略网络: State -> Logits
-	    critic          # 价值网络: State -> Value
-	    
-	    actor_state     # Flux Trainable State
-	    critic_state    # Flux Trainable State
-	    
-	    gamma::Float32  # 折扣因子
-	    lambda::Float32 # GAE 参数
-	    clip::Float32   # PPO Clip 阈值 (通常 0.1 ~ 0.2)
-	    entropy_coef::Float32
-	    
-	    function PPOAgent(input_dim::Int, action_dim::Int; lr=3e-4)
-	        # Actor
-	        actor = Chain(
-	            layer_init(input_dim, 64),
-	            layer_init(64, 64),
-	            layer_init_final(64, action_dim; std=0.01f0)
-	        )
-	        
-	        # Critic
-	        critic = Chain(
-	            layer_init(input_dim, 64),
-	            layer_init(64, 64),
-	            layer_init_final(64, 1; std=1.0f0)
-	        )
-	        
-	        # 优化器
-	        opt = OptimiserChain(ClipNorm(0.5), Adam(lr))
-	        
-	        actor_state = Flux.setup(opt, actor)
-	        critic_state = Flux.setup(opt, critic)
-	        
-	        new(actor, critic, actor_state, critic_state, 0.99f0, 0.95f0, 0.2f0, 0.01f0)
-	    end
-	end
-	
-	# 获取动作、Log概率和当前Value
-	function get_action_value(agent::PPOAgent, state)
-	    s = reshape(Float32.(state), :, 1)
-	    
-	    # Actor Forward
-	    logits = agent.actor(s)
-	    probs = softmax(logits, dims=1)
-	    p_vec = vec(probs)
-	    # 采样
-	    action = rand(Categorical(p_vec))
-	    log_prob = log(p_vec[action] + 1e-10)
-	    
-	    # Critic Forward
-	    val = agent.critic(s)[1]
-	    
-	    return action, log_prob, val
-	end
+    # --- 经验回放池 ---
+    # 用于临时存储一个 Rollout 周期内收集的所有交互数据
+    mutable struct PPOBuffer
+        states::Vector{Vector{Float32}}
+        actions::Vector{Int}
+        rewards::Vector{Float32}
+        dones::Vector{Bool}
+        log_probs::Vector{Float32}
+        values::Vector{Float32}
+        
+        PPOBuffer() = new(Vector{Float32}[], Int[], Float32[], Bool[], Float32[], Float32[])
+    end
+    
+    # 清空 Buffer (每次模型更新后调用)
+    function clear!(b::PPOBuffer)
+        empty!(b.states); empty!(b.actions); empty!(b.rewards)
+        empty!(b.dones); empty!(b.log_probs); empty!(b.values)
+    end
+    
+    # 存入一步数据
+    function push_step!(b::PPOBuffer, s, a, r, d, lp, v)
+        push!(b.states, s); push!(b.actions, a); push!(b.rewards, r)
+        push!(b.dones, d); push!(b.log_probs, lp); push!(b.values, v)
+    end
+
+    # --- 广义优势估计 (Generalized Advantage Estimation, GAE) ---
+    # 用于计算 Advantage (优势函数)，评估某个动作比平均水平好多少
+    function compute_gae(agent::PPOAgent, buffer::PPOBuffer, next_val::Float32, next_done::Bool)
+        T = length(buffer.rewards)
+        advantages = zeros(Float32, T)
+        returns = zeros(Float32, T) # Return = Advantage + Value
+        
+        gae = 0.0f0
+        
+        # 逆向遍历时间步，利用动态规划计算 GAE
+        for t in T:-1:1
+            r = buffer.rewards[t]
+            val = buffer.values[t]
+            
+            # 获取 t+1 步的 Value 和 done 标志
+            # 如果是最后一步，则使用传入的 bootstrap 值 (next_val)
+            next_v = (t == T) ? next_val : buffer.values[t+1]
+            # 如果下一步游戏结束 (done)，则 mask 为 0，切断后续奖励的传递
+            mask = (t == T) ? (1.0f0 - Float32(next_done)) : (1.0f0 - Float32(buffer.dones[t]))
+            
+            # TD Error (单步时序差分误差)
+            delta = r + agent.gamma * next_v * mask - val
+            
+            # 累积 GAE：当前 TD Error 加上折扣后的后续 GAE
+            gae = delta + agent.gamma * agent.lambda * mask * gae
+            
+            advantages[t] = gae
+            returns[t] = gae + val
+        end
+        return advantages, returns
+    end
 end
 
-# ╔═╡ 591de461-f6e8-4aa2-9e0c-15ff2ef74e01
+# ╔═╡ 466a502e-2ad6-4740-ac92-f089d74772d2
+# 4. 核心 PPO 更新 (融入 Value Clipping)
 begin
-    # --- 3. 经验收集 (Buffer) ---
-	mutable struct PPOBuffer
-	    states::Vector{Vector{Float32}}
-	    actions::Vector{Int}
-	    rewards::Vector{Float32}
-	    dones::Vector{Bool}
-	    log_probs::Vector{Float32}
-	    values::Vector{Float32}
-	    
-	    function PPOBuffer()
-	        new([], [], [], [], [], [])
-	    end
-	end
-	
-	function clear!(b::PPOBuffer)
-	    empty!(b.states)
-	    empty!(b.actions)
-	    empty!(b.rewards)
-	    empty!(b.dones)
-	    empty!(b.log_probs)
-	    empty!(b.values)
-	end
-	
-	function push_step!(b::PPOBuffer, s, a, r, d, lp, v)
-	    push!(b.states, s)
-	    push!(b.actions, a)
-	    push!(b.rewards, r)
-	    push!(b.dones, d)
-	    push!(b.log_probs, lp)
-	    push!(b.values, v)
-	end
+    function update_ppo!(agent::PPOAgent, buffer::PPOBuffer, advantages, returns; batch_size=64, epochs=4)
+        # 将离散的向量列表合并为矩阵 [StateDim, BatchSize]，使用 reduce(hcat) 效率更高
+        all_states = reduce(hcat, buffer.states) 
+        all_actions = buffer.actions
+        all_old_log_probs = Float32.(buffer.log_probs)
+        all_old_values = Float32.(buffer.values) 
+        
+        # --- Advantage 归一化 (极其重要) ---
+        # 减去均值除以标准差，使得 Advantage 分布在 0 附近，极大提升训练稳定性和收敛速度
+        adv_mean = mean(advantages)
+        adv_std = std(advantages) .+ 1e-8
+        norm_advantages = Float32.((advantages .- adv_mean) ./ adv_std)
+        all_returns = Float32.(returns)
+        
+        N = length(all_actions)
+        
+        # PPO 可以在同一批数据上重复训练多个 Epoch
+        for _ in 1:epochs
+            indices = shuffle(1:N) # 打乱数据顺序
+            
+            # 遍历 Mini-batch
+            for start_idx in 1:batch_size:N
+                end_idx = min(start_idx + batch_size - 1, N)
+                mb = indices[start_idx:end_idx]
+                
+                # 提取当前 Batch 的数据
+                b_states = all_states[:, mb]
+                b_actions = all_actions[mb]
+                b_old_log_probs = all_old_log_probs[mb]
+                b_returns = all_returns[mb]
+                b_advs = norm_advantages[mb]
+                b_old_values = all_old_values[mb]
+                
+                # --- Zygote 自动微分：计算 Loss 并求梯度 ---
+                total_loss, grads = Flux.withgradient(agent.actor, agent.critic) do m_actor, m_critic
+                    
+                    # 1. 计算新策略下的 Log Probabilities
+                    logits = m_actor(b_states)
+                    log_probs_all = logsoftmax(logits, dims=1) # logsoftmax 数值更稳定
+                    
+                    # 提取实际执行动作对应的 log_prob (使用 CartesianIndex 高效索引矩阵)
+                    idx_cart = [CartesianIndex(b_actions[i], i) for i in 1:length(b_actions)]
+                    new_log_probs = log_probs_all[idx_cart]
+                    
+                    # 2. --- Actor Loss (PPO Clip Objective) ---
+                    # 重要性采样比率: ratio = exp(new_log_prob - old_log_prob) = new_prob / old_prob
+                    ratio = exp.(new_log_probs .- b_old_log_probs)
+                    
+                    surr1 = ratio .* b_advs
+                    # 限制 ratio 在 [1-clip, 1+clip] 范围内，防止新旧策略偏离过大
+                    surr2 = clamp.(ratio, 1.0f0 - agent.clip, 1.0f0 + agent.clip) .* b_advs
+                    # 取保守估计 (min)，并取负号 (因为 Flux 默认最小化 Loss，我们要最大化目标函数)
+                    policy_loss = -mean(min.(surr1, surr2))
+                    
+                    # 3. --- Entropy Bonus (信息熵正则化) ---
+                    # 鼓励策略输出均匀分布，增加探索行为，避免过早收敛到次优解
+                    probs = softmax(logits, dims=1)
+                    entropy = -mean(sum(probs .* log_probs_all, dims=1))
+                    
+                    # 4. --- Critic Loss (Value Clipping) ---
+                    new_values = vec(m_critic(b_states))
+                    
+                    # 限制 Value 网络的更新幅度，思想与 Actor Clip 类似
+                    v_clipped = b_old_values .+ clamp.(new_values .- b_old_values, -agent.clip, agent.clip)
+                    loss_v_unclipped = (new_values .- b_returns).^2
+                    loss_v_clipped = (v_clipped .- b_returns).^2
+                    
+                    # 取保守估计 (max) 作为最终的均方误差
+                    value_loss = 0.5f0 * mean(max.(loss_v_unclipped, loss_v_clipped))
+                    
+                    # 返回总 Loss，Zygote 会自动计算它对 m_actor 和 m_critic 的梯度
+                    return policy_loss + value_loss - agent.entropy_coef * entropy
+                end
+                
+                # --- 应用梯度更新参数 ---
+                Flux.update!(agent.actor_state, agent.actor, grads[1])
+                Flux.update!(agent.critic_state, agent.critic, grads[2])
+            end
+        end
+    end
 end
 
-# ╔═╡ b1e9b702-64ee-45e9-9601-9141a20941c7
+# ╔═╡ aa582e4d-d703-42d3-9a02-cf239c994c9b
+# 5. 独立的评估函数 (无探索)
 begin
-    # --- 4. GAE 计算 ---
-	function compute_gae(agent::PPOAgent, buffer::PPOBuffer, next_val::Float32, next_done::Bool)
-	    T = length(buffer.rewards)
-	    advantages = zeros(Float32, T)
-	    returns = zeros(Float32, T)
-	    
-	    gae = 0.0f0
-	    
-	    for t in T:-1:1
-	        r = buffer.rewards[t]
-	        d = buffer.dones[t]
-	        val = buffer.values[t]
-	        
-	        # 下一步的 Value (如果是最后一步，用传入的 next_val)
-	        next_v = (t == T) ? next_val : buffer.values[t+1]
-	        mask = (t == T) ? (1.0f0 - Float32(next_done)) : (1.0f0 - Float32(buffer.dones[t])) # 注意：这里的 mask 逻辑稍微简化，通常 done 存在 step 之后
-	        
-	        # TD Error (delta)
-	        delta = r + agent.gamma * next_v * mask - val
-	        
-	        # GAE
-	        gae = delta + agent.gamma * agent.lambda * mask * gae
-	        advantages[t] = gae
-	        
-	        # Return = Advantage + Value
-	        returns[t] = advantages[t] + val
-	    end
-	    
-	    return advantages, returns
-	end
+    # 评估模型真实水平时，应该关闭概率采样，直接选择概率最大的动作 (Greedy 策略)
+    function evaluate_agent(agent::PPOAgent, env, eval_episodes=10)
+        rewards = Float64[]
+        for _ in 1:eval_episodes
+            reset!(env)
+            ep_r = 0.0
+            while !is_terminated(env)
+                s = Float32.(state(env))
+                logits = agent.actor(reshape(s, :, 1))
+                # argmax: 取 logits 最大的索引作为动作
+                a = argmax(vec(logits)) 
+                
+                act!(env, a)
+                ep_r += reward(env)
+            end
+            push!(rewards, ep_r)
+        end
+        return mean(rewards) # 返回多个 Episode 的平均得分
+    end
 end
 
-# ╔═╡ cf5af665-0aca-4eec-aa10-4bd48d186ebb
+# ╔═╡ 02f1370f-b7f4-46eb-8cbb-7fb39540f0eb
+# 6. 训练主循环
 begin
-	# --- 5. PPO Update (训练核心) ---
-	function update_ppo!(agent::PPOAgent, buffer::PPOBuffer, advantages, returns; batch_size=64, epochs=4)
-	    # 将 Buffer 数据转为 Tensor 格式
-	    all_states = hcat(buffer.states...) # [Dim, N]
-	    all_actions = buffer.actions
-	    all_old_log_probs = Float32.(buffer.log_probs)
-	    all_returns = returns
-	    all_advantages = advantages
-	    
-	    # 优势函数归一化 (非常重要!)
-	    all_advantages = (all_advantages .- mean(all_advantages)) ./ (std(all_advantages) .+ 1e-8)
-	    
-	    N = length(all_actions)
-	    
-	    for _ in 1:epochs
-	        # 随机打乱索引
-	        indices = shuffle(1:N)
-	        
-	        for start_idx in 1:batch_size:N
-	            end_idx = min(start_idx + batch_size - 1, N)
-	            batch_idx = indices[start_idx:end_idx]
-	            
-	            # 取出 Mini-batch 数据
-	            b_states = all_states[:, batch_idx]
-	            b_actions = all_actions[batch_idx]
-	            b_old_log_probs = all_old_log_probs[batch_idx]
-	            b_returns = all_returns[batch_idx]
-	            b_advs = all_advantages[batch_idx]
-	            
-	            # --- 梯度计算 ---
-	            val, grads = Flux.withgradient(agent.actor, agent.critic) do m_actor, m_critic
-	                # 1. 前向传播
-	                logits = m_actor(b_states)
-	                new_values = vec(m_critic(b_states))
-	                
-	                # 2. 计算新策略的 Log Probs
-	                # log_softmax 更稳定
-	                log_probs_all = logsoftmax(logits, dims=1)
-	                
-	                # 提取对应动作的 log_prob
-	                # 使用 CartesianIndex 高效提取
-	                idx_cart = [CartesianIndex(b_actions[i], i) for i in 1:length(b_actions)]
-	                new_log_probs = log_probs_all[idx_cart]
-	                
-	                # 计算 Entropy (用于正则化)
-	                probs = softmax(logits, dims=1)
-	                entropy = -sum(probs .* log_probs_all, dims=1)
-	                mean_entropy = mean(entropy)
-	                
-	                # 3. 计算 Policy Loss (Ratio & Clip)
-	                ratio = exp.(new_log_probs .- b_old_log_probs)
-	                
-	                surr1 = ratio .* b_advs
-	                surr2 = clamp.(ratio, 1.0f0 - agent.clip, 1.0f0 + agent.clip) .* b_advs
-	                
-	                policy_loss = -mean(min.(surr1, surr2))
-	                
-	                # 4. 计算 Value Loss
-	                value_loss = 0.5f0 * mean(abs2, new_values .- b_returns)
-	                
-	                # 5. 总 Loss
-	                total_loss = policy_loss + 0.5f0 * value_loss - agent.entropy_coef * mean_entropy
-	                return total_loss
-	            end
-	            
-	            # 更新参数
-	            Flux.update!(agent.actor_state, agent.actor, grads[1])
-	            Flux.update!(agent.critic_state, agent.critic, grads[2])
-	        end
-	    end
-	end
+    function train_ppo!(agent::PPOAgent, env; max_steps=100_000, steps_per_rollout=2048)
+        buffer = PPOBuffer()
+        eval_history = Float64[]
+        steps_history = Int[]
+        total_steps = 0
+        
+        reset!(env)
+        s = Float32.(state(env))
+        
+        println("🚀 Starting Optimized PPO Training...")
+        
+        while total_steps < max_steps
+            # --- 步骤 1: 收集固定步数的数据 (Rollout) ---
+            for _ in 1:steps_per_rollout
+                a, lp, v = get_action_value(agent, s)
+                act!(env, a)
+                r = Float32(reward(env))
+                d = is_terminated(env)
+                
+                push_step!(buffer, s, a, r, d, lp, v)
+                total_steps += 1
+                
+                # 如果当前回合结束，重置环境；否则继续
+                if d
+                    reset!(env)
+                    s = Float32.(state(env))
+                else
+                    s = Float32.(state(env))
+                end
+            end
+            
+            # --- 步骤 2: Bootstrap 估算最后一步的 Value ---
+            # 如果截断时游戏没结束，用 Critic 预测未来的潜在奖励，用于 GAE 计算
+            _, _, next_val = get_action_value(agent, s)
+            next_done = is_terminated(env)
+            
+            # --- 步骤 3: 计算 Advantage 并更新网络 ---
+            advantages, returns = compute_gae(agent, buffer, next_val, next_done)
+            update_ppo!(agent, buffer, advantages, returns; batch_size=64, epochs=10)
+            clear!(buffer) # 必须清空 Buffer，PPO 是同策略 (On-policy) 算法，旧数据不能重复用
+            
+            # --- 步骤 4: 定期评估与打印进度 ---
+            avg_eval_reward = evaluate_agent(agent, env, 10)
+            push!(eval_history, avg_eval_reward)
+            push!(steps_history, total_steps)
+            
+            println("Step $total_steps | Eval Avg Reward: $(round(avg_eval_reward, digits=2))")
+            
+            # 早停机制 (CartPole-v0 满分为 200，超过 195 视为解决)
+            if avg_eval_reward >= 195.0
+                println("🎉 Solved! Target reached.")
+                break
+            end
+        end
+        return steps_history, eval_history
+    end
 end
 
-# ╔═╡ 46ade421-3b3a-47ad-a554-a383c1f06bde
+# ╔═╡ 2282f1b5-2fe1-429c-9f19-c4817dc9e0ae
+# 7. 运行与绘图
 begin
-	# --- 6. 训练主循环 ---
-	function train_ppo!(agent::PPOAgent, env; max_steps=50000, steps_per_rollout=2048)
-	    buffer = PPOBuffer()
-	    reward_history = Float64[]
-	    total_steps = 0
-	    episode_reward = 0.0
-	    episode_count = 0
-	    
-	    reset!(env)
-	    s = Float32.(state(env))
-	    
-	    println("Starting PPO Training...")
-	    
-	    while total_steps < max_steps
-	        # --- 1. Rollout (收集数据) ---
-	        for _ in 1:steps_per_rollout
-	            a, lp, v = get_action_value(agent, s)
-	            
-	            act!(env, a)
-	            r = Float32(reward(env))
-	            d = is_terminated(env)
-	            
-	            push_step!(buffer, s, a, r, d, lp, v)
-	            
-	            s = Float32.(state(env))
-	            episode_reward += r
-	            total_steps += 1
-	            
-	            if d
-	                push!(reward_history, episode_reward)
-	                episode_count += 1
-	                episode_reward = 0.0
-	                reset!(env)
-	                s = Float32.(state(env))
-	            end
-	            
-	            if total_steps >= max_steps
-	                break
-	            end
-	        end
-	        
-	        # --- 2. 处理最后一步 ---
-	        # 如果 rollout 结束时环境没 done，需要用 Critic 估算最后一个状态的价值
-	        # 来计算 Advantage (Bootstrap)
-	        _, _, next_val = get_action_value(agent, s)
-	        next_done = is_terminated(env)
-	        
-	        # --- 3. 计算 GAE ---
-	        advantages, returns = compute_gae(agent, buffer, next_val, next_done)
-	        
-	        # --- 4. 更新网络 ---
-	        update_ppo!(agent, buffer, advantages, returns; batch_size=64, epochs=10)
-	        
-	        # --- 5. 清理 Buffer ---
-	        clear!(buffer)
-	        
-	        # --- 6. 打印进度 ---
-	        if length(reward_history) > 0
-	            avg_r = mean(reward_history[max(1, end-50):end])
-	            println("Step $total_steps | Ep $episode_count | Avg Reward: $(round(avg_r, digits=2))")
-	            
-	            if avg_r > 195
-	                println("Solved!")
-	                break
-	            end
-	        end
-	    end
-	    return reward_history
-	end
-end
-
-# ╔═╡ b60d774c-e19f-11f0-0e26-bfe7a88d4b44
-begin
-	# --- 7. 运行 ---
-	env = CartPoleEnv()
-	# 输入维度=4, 动作维度=2
-	agent = PPOAgent(length(state(env)), length(action_space(env)); lr=3e-4)
-	
-	history = train_ppo!(agent, env; max_steps=50000, steps_per_rollout=2048)
-	
-	plot(history, title="PPO on CartPole", label="Reward", xlabel="Episode", ylabel="Reward")
+    env = CartPoleEnv()
+    s_dim = length(state(env))       # 状态维度: 4
+    a_dim = length(action_space(env)) # 动作维度: 2 (向左 / 向右)
+    
+    # 实例化 Agent，学习率设置为 3e-4 (PPO 标准学习率)
+    agent = PPOAgent(s_dim, a_dim; lr=3e-4)
+    
+    # 开始训练
+    steps_hist, reward_hist = train_ppo!(agent, env; max_steps=100_000, steps_per_rollout=2048)
+    
+    # 绘制学习曲线：X轴为总环境交互步数，Y轴为评估得分
+    plot(steps_hist, reward_hist, 
+         title="PPO Optimized on CartPole", 
+         label="Eval Reward", 
+         xlabel="Total Steps", 
+         ylabel="Avg Reward (10 eps)",
+         lw=2, color=:green, marker=:circle)
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -331,9 +361,9 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [compat]
-Distributions = "~0.25.122"
+Distributions = "~0.25.123"
 Flux = "~0.16.7"
-Plots = "~1.41.3"
+Plots = "~1.41.4"
 ReinforcementLearningBase = "~0.13.1"
 ReinforcementLearningEnvironments = "~0.9.1"
 Zygote = "~0.7.10"
@@ -345,7 +375,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "0e4576a5b5798b011ee5ff8fee937ecb41c70281"
+project_hash = "ca93e68cf165cb965dfe51ee86ab075071b80a78"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -685,9 +715,9 @@ version = "1.11.0"
 
 [[deps.Distributions]]
 deps = ["AliasTables", "FillArrays", "LinearAlgebra", "PDMats", "Printf", "QuadGK", "Random", "SpecialFunctions", "Statistics", "StatsAPI", "StatsBase", "StatsFuns"]
-git-tree-sha1 = "3bc002af51045ca3b47d2e1787d6ce02e68b943a"
+git-tree-sha1 = "fbcc7610f6d8348428f722ecbe0e6cfe22e672c6"
 uuid = "31c24e10-a181-5473-b8eb-7969acd0382f"
-version = "0.25.122"
+version = "0.25.123"
 
     [deps.Distributions.extensions]
     DistributionsChainRulesCoreExt = "ChainRulesCore"
@@ -730,13 +760,14 @@ uuid = "fdbdab4c-e67f-52f5-8c3f-e7b388dad3d4"
 version = "1.2.12"
 
 [[deps.EnzymeCore]]
-git-tree-sha1 = "820f06722a87d9544f42679182eb0850690f9b45"
+git-tree-sha1 = "990991b8aa76d17693a98e3a915ac7aa49f08d1a"
 uuid = "f151be2c-9106-41f4-ab19-57ee4f262869"
-version = "0.8.17"
-weakdeps = ["Adapt"]
+version = "0.8.18"
+weakdeps = ["Adapt", "ChainRulesCore"]
 
     [deps.EnzymeCore.extensions]
     AdaptExt = "Adapt"
+    EnzymeCoreChainRulesCoreExt = "ChainRulesCore"
 
 [[deps.EpollShim_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
@@ -769,9 +800,9 @@ version = "0.4.5"
 
 [[deps.FFMPEG_jll]]
 deps = ["Artifacts", "Bzip2_jll", "FreeType2_jll", "FriBidi_jll", "JLLWrappers", "LAME_jll", "Libdl", "Ogg_jll", "OpenSSL_jll", "Opus_jll", "PCRE2_jll", "Zlib_jll", "libaom_jll", "libass_jll", "libfdk_aac_jll", "libvorbis_jll", "x264_jll", "x265_jll"]
-git-tree-sha1 = "ccc81ba5e42497f4e76553a5545665eed577a663"
+git-tree-sha1 = "01ba9d15e9eae375dc1eb9589df76b3572acd3f2"
 uuid = "b22a6f82-2f65-5046-a5b2-351ab43fb4e5"
-version = "8.0.0+0"
+version = "8.0.1+0"
 
 [[deps.FLoops]]
 deps = ["BangBang", "Compat", "FLoopsBase", "InitialValues", "JuliaVariables", "MLStyle", "Serialization", "Setfield", "Transducers"]
@@ -842,9 +873,9 @@ version = "1.3.7"
 
 [[deps.ForwardDiff]]
 deps = ["CommonSubexpressions", "DiffResults", "DiffRules", "LinearAlgebra", "LogExpFunctions", "NaNMath", "Preferences", "Printf", "Random", "SpecialFunctions"]
-git-tree-sha1 = "cd33c7538e68650bd0ddbb3f5bd50a4a0fa95b50"
+git-tree-sha1 = "b2977f86ed76484de6f29d5b36f2fa686f085487"
 uuid = "f6369f11-7733-5829-9624-2563aa707210"
-version = "1.3.0"
+version = "1.3.1"
 weakdeps = ["StaticArrays"]
 
     [deps.ForwardDiff.extensions]
@@ -881,9 +912,9 @@ version = "3.4.1+0"
 
 [[deps.GPUArrays]]
 deps = ["Adapt", "GPUArraysCore", "KernelAbstractions", "LLVM", "LinearAlgebra", "Printf", "Random", "Reexport", "ScopedValues", "Serialization", "SparseArrays", "Statistics"]
-git-tree-sha1 = "18da8dd0b6aded0c47184e9d2a17573ae8257f36"
+git-tree-sha1 = "899fc3b90a75c4252367b7d0a4e4f5031e9453f2"
 uuid = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"
-version = "11.3.1"
+version = "11.3.3"
 
     [deps.GPUArrays.extensions]
     JLD2Ext = "JLD2"
@@ -1241,30 +1272,31 @@ version = "1.0.0"
 
 [[deps.MLDataDevices]]
 deps = ["Adapt", "Functors", "Preferences", "Random", "SciMLPublic"]
-git-tree-sha1 = "d080e82120cc82114b4437780e03773d86d01c45"
+git-tree-sha1 = "6e1063411e8ae5f72e1d8d5a1678042b936793d4"
 uuid = "7e8f7934-dd98-4c1a-8fe8-92b47a384d40"
-version = "1.16.0"
+version = "1.17.0"
 
     [deps.MLDataDevices.extensions]
-    MLDataDevicesAMDGPUExt = "AMDGPU"
-    MLDataDevicesCUDAExt = "CUDA"
-    MLDataDevicesChainRulesCoreExt = "ChainRulesCore"
-    MLDataDevicesChainRulesExt = "ChainRules"
-    MLDataDevicesComponentArraysExt = "ComponentArrays"
-    MLDataDevicesFillArraysExt = "FillArrays"
-    MLDataDevicesGPUArraysExt = "GPUArrays"
-    MLDataDevicesMLUtilsExt = "MLUtils"
-    MLDataDevicesMetalExt = ["GPUArrays", "Metal"]
-    MLDataDevicesOneHotArraysExt = "OneHotArrays"
-    MLDataDevicesOpenCLExt = ["GPUArrays", "OpenCL"]
-    MLDataDevicesReactantExt = "Reactant"
-    MLDataDevicesRecursiveArrayToolsExt = "RecursiveArrayTools"
-    MLDataDevicesReverseDiffExt = "ReverseDiff"
-    MLDataDevicesSparseArraysExt = "SparseArrays"
-    MLDataDevicesTrackerExt = "Tracker"
-    MLDataDevicesZygoteExt = "Zygote"
-    MLDataDevicescuDNNExt = ["CUDA", "cuDNN"]
-    MLDataDevicesoneAPIExt = ["GPUArrays", "oneAPI"]
+    AMDGPUExt = "AMDGPU"
+    CUDAExt = "CUDA"
+    ChainRulesCoreExt = "ChainRulesCore"
+    ChainRulesExt = "ChainRules"
+    ComponentArraysExt = "ComponentArrays"
+    FillArraysExt = "FillArrays"
+    GPUArraysExt = "GPUArrays"
+    GPUArraysSparseArraysExt = ["GPUArrays", "SparseArrays"]
+    MLUtilsExt = "MLUtils"
+    MetalExt = ["GPUArrays", "Metal"]
+    OneHotArraysExt = "OneHotArrays"
+    OpenCLExt = ["GPUArrays", "OpenCL"]
+    ReactantExt = "Reactant"
+    RecursiveArrayToolsExt = "RecursiveArrayTools"
+    ReverseDiffExt = "ReverseDiff"
+    SparseArraysExt = "SparseArrays"
+    TrackerExt = "Tracker"
+    ZygoteExt = "Zygote"
+    cuDNNExt = ["CUDA", "cuDNN"]
+    oneAPIExt = ["GPUArrays", "oneAPI"]
 
     [deps.MLDataDevices.weakdeps]
     AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
@@ -1316,9 +1348,9 @@ version = "1.1.9"
 
 [[deps.MbedTLS_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "926c6af3a037c68d02596a44c22ec3595f5f760b"
+git-tree-sha1 = "ff69a2b1330bcb730b9ac1ab7dd680176f5896b8"
 uuid = "c8ffd9c3-330d-5841-b78e-0817d7145fa1"
-version = "2.28.6+0"
+version = "2.28.1010+0"
 
 [[deps.Measures]]
 git-tree-sha1 = "b513cedd20d9c914783d8ad83d08120702bf2c77"
@@ -1465,9 +1497,9 @@ version = "0.4.7"
 
 [[deps.Opus_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "c392fc5dd032381919e3b22dd32d6443760ce7ea"
+git-tree-sha1 = "39a11854f0cba27aa41efaedf43c77c5daa6be51"
 uuid = "91d4177d-7536-5919-b921-800302f37372"
-version = "1.5.2+0"
+version = "1.6.0+0"
 
 [[deps.OrderedCollections]]
 git-tree-sha1 = "05868e21324cede2207c6f0f466b4bfef6d5e7ee"
@@ -1481,9 +1513,9 @@ version = "10.44.0+1"
 
 [[deps.PDMats]]
 deps = ["LinearAlgebra", "SparseArrays", "SuiteSparse"]
-git-tree-sha1 = "d922b4d80d1e12c658da7785e754f4796cc1d60d"
+git-tree-sha1 = "e4cff168707d441cd6bf3ff7e4832bdf34278e4a"
 uuid = "90014a1f-27ba-587c-ab20-58faa44d9150"
-version = "0.11.36"
+version = "0.11.37"
 weakdeps = ["StatsBase"]
 
     [deps.PDMats.extensions]
@@ -1530,9 +1562,9 @@ version = "1.4.4"
 
 [[deps.Plots]]
 deps = ["Base64", "Contour", "Dates", "Downloads", "FFMPEG", "FixedPointNumbers", "GR", "JLFzf", "JSON", "LaTeXStrings", "Latexify", "LinearAlgebra", "Measures", "NaNMath", "Pkg", "PlotThemes", "PlotUtils", "PrecompileTools", "Printf", "REPL", "Random", "RecipesBase", "RecipesPipeline", "Reexport", "RelocatableFolders", "Requires", "Scratch", "Showoff", "SparseArrays", "Statistics", "StatsBase", "TOML", "UUIDs", "UnicodeFun", "Unzip"]
-git-tree-sha1 = "459d8913a8b83c7222eb629664283653dadfe2b6"
+git-tree-sha1 = "063ef757a1e0e15af77bbe92be92da672793fd4e"
 uuid = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
-version = "1.41.3"
+version = "1.41.4"
 
     [deps.Plots.extensions]
     FileIOExt = "FileIO"
@@ -1550,15 +1582,15 @@ version = "1.41.3"
 
 [[deps.PrecompileTools]]
 deps = ["Preferences"]
-git-tree-sha1 = "5aa36f7049a63a1528fe8f7c3f2113413ffd4e1f"
+git-tree-sha1 = "07a921781cab75691315adc645096ed5e370cb77"
 uuid = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
-version = "1.2.1"
+version = "1.3.3"
 
 [[deps.Preferences]]
 deps = ["TOML"]
-git-tree-sha1 = "0f27480397253da18fe2c12a4ba4eb9eb208bf3d"
+git-tree-sha1 = "522f093a29b31a93e34eaea17ba055d850edea28"
 uuid = "21216c6a-2e73-6563-6e65-726566657250"
-version = "1.5.0"
+version = "1.5.1"
 
 [[deps.PrettyPrint]]
 git-tree-sha1 = "632eb4abab3449ab30c5e1afaa874f0b98b586e4"
@@ -1715,9 +1747,9 @@ uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 version = "0.7.0"
 
 [[deps.SciMLPublic]]
-git-tree-sha1 = "ed647f161e8b3f2973f24979ec074e8d084f1bee"
+git-tree-sha1 = "0ba076dbdce87ba230fff48ca9bca62e1f345c9b"
 uuid = "431bcebd-1456-4ced-9d72-93c2757fff0b"
-version = "1.0.0"
+version = "1.0.1"
 
 [[deps.ScopedValues]]
 deps = ["HashArrayMappedTries", "Logging"]
@@ -1814,9 +1846,9 @@ version = "0.1.2"
 
 [[deps.StaticArrays]]
 deps = ["LinearAlgebra", "PrecompileTools", "Random", "StaticArraysCore"]
-git-tree-sha1 = "b8693004b385c842357406e3af647701fe783f98"
+git-tree-sha1 = "eee1b9ad8b29ef0d936e3ec9838c7ec089620308"
 uuid = "90137ffa-7385-5640-81b9-e52037218182"
-version = "1.9.15"
+version = "1.9.16"
 weakdeps = ["ChainRulesCore", "Statistics"]
 
     [deps.StaticArrays.extensions]
@@ -1877,9 +1909,9 @@ weakdeps = ["Adapt", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Sp
 
 [[deps.StructUtils]]
 deps = ["Dates", "UUIDs"]
-git-tree-sha1 = "79529b493a44927dd5b13dde1c7ce957c2d049e4"
+git-tree-sha1 = "b0290a55d9e047841d7f5c472edbdc39c72cd0ce"
 uuid = "ec057cc2-7a8d-4b58-b3b3-92acb9f63b42"
-version = "2.6.0"
+version = "2.6.1"
 
     [deps.StructUtils.extensions]
     StructUtilsMeasurementsExt = ["Measurements"]
@@ -2027,9 +2059,9 @@ version = "1.24.0+0"
 
 [[deps.XZ_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "fee71455b0aaa3440dfdd54a9a36ccef829be7d4"
+git-tree-sha1 = "9cce64c0fdd1960b597ba7ecda2950b5ed957438"
 uuid = "ffd25f8a-64ca-5728-b0f7-c24cf3aae800"
-version = "5.8.1+0"
+version = "5.8.2+0"
 
 [[deps.Xorg_libICE_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
@@ -2305,13 +2337,12 @@ version = "1.13.0+0"
 """
 
 # ╔═╡ Cell order:
-# ╠═5b552dc5-24ce-4ac3-bd60-ea806572bc40
-# ╠═965f01cf-2c78-420b-8db3-ef70f4a9aec0
-# ╠═b69acfd7-b471-49f8-a1b6-8ecfa51a992e
-# ╠═591de461-f6e8-4aa2-9e0c-15ff2ef74e01
-# ╠═b1e9b702-64ee-45e9-9601-9141a20941c7
-# ╠═cf5af665-0aca-4eec-aa10-4bd48d186ebb
-# ╠═46ade421-3b3a-47ad-a554-a383c1f06bde
-# ╠═b60d774c-e19f-11f0-0e26-bfe7a88d4b44
+# ╠═1378b22f-3dd5-48f1-8228-bd170c08bc9d
+# ╠═18375f10-8dc0-4171-8c1a-9c24ae2cd5f3
+# ╠═f2181534-9565-46d1-91dd-854f795ba8eb
+# ╠═466a502e-2ad6-4740-ac92-f089d74772d2
+# ╠═aa582e4d-d703-42d3-9a02-cf239c994c9b
+# ╠═02f1370f-b7f4-46eb-8cbb-7fb39540f0eb
+# ╠═2282f1b5-2fe1-429c-9f19-c4817dc9e0ae
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
