@@ -1114,32 +1114,29 @@ begin
     # ═══════════════════════════════════════════════════════
     println("\n🔍 测试梯度反向传播...")
 
-    # 获取参数
-    ps = Flux.params(model)
-
-    # 计算梯度
-    grads = gradient(ps) do
+    grads = Flux.gradient(model) do m
         loss_val, _ = train_step(
-            model, rl_config, mock_data,
+            m, rl_config, mock_data,
             il_weight=1.0f0, rl_weight=1.0f0
         )
         return loss_val
     end
 
-    # 检查梯度
-    grad_stats = []
-    for p in ps
-        if grads[p] !== nothing
-            g_norm = norm(grads[p])
-            push!(grad_stats, g_norm)
-        end
-    end
+    # grads[1] 返回的是一个与 model 结构完全对应的"梯度树"（NamedTuple / 结构体）
+    # 使用 Flux.destructure 将其展平为一个一维向量，方便统计
+    flat_grads, _ = Flux.destructure(grads[1])
+    
+    # 获取参数总量
+    total_params = length(flat_grads)
+    
+    # 计算梯度统计信息（使用 abs 替代原来对单独张量的 norm，因为已经展平为标量数组）
+    mean_grad = mean(abs.(flat_grads))
+    max_grad = maximum(abs.(flat_grads))
 
     println("✅ 梯度计算完成:")
-    println("   - 参数组数: $(length(ps))")
-    println("   - 有梯度的参数: $(length(grad_stats))")
-    println("   - 平均梯度范数: $(round(mean(grad_stats), digits=6))")
-    println("   - 最大梯度范数: $(round(maximum(grad_stats), digits=6))")
+    println("   - 总参数数量: $total_params")
+    println("   - 梯度平均绝对值: $(round(mean_grad, digits=6))")
+    println("   - 梯度最大绝对值: $(round(max_grad, digits=6))")
 
     println("\n" * "="^60)
     println("🎉 所有测试通过! TrajectoryDiffusion 运行正常!")
