@@ -211,7 +211,6 @@ function train_sarsa!(agent, env, episodes)
             next_state, reward, done = step!(env, action)
             
             # 2. 立即选择下一个动作 (Next Action - A')
-            #    注意：这里如果 done 了，next_action 其实无所谓，但在代码里还是会跑一下
             next_action = choose_action(agent, next_state)
             
             # 3. 使用 (S, A, R, S', A') 进行更新
@@ -329,9 +328,9 @@ PLUTO_PROJECT_TOML_CONTENTS = """
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.10.10"
+julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+project_hash = "71853c6197a6a7f222db0f1978c7cb232b87c5ee"
 
 [deps]
 """
