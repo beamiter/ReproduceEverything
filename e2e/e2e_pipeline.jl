@@ -1106,6 +1106,100 @@ begin
     println("========================================")
 end
 
+# ╔═╡ 00000001-0001-0001-0001-000000000011
+begin
+    # ═══════════════════════════════════════════════════════════════
+    # E2E Pipeline 主结构
+    # ═══════════════════════════════════════════════════════════════
+    struct E2EPipeline
+        # Stage 1: Camera KV
+        kv_generator::KVGenerator
+        # Stage 2: BEV Query Generators
+        refpath_query_gen::ContentDrivenQueryGenerator
+        ld_query_gen::BEVQueryGenerator
+        od_query_gen::BEVQueryGenerator
+        # Stage 3: Spatial Transformers (1-3-3, head=4)
+        spatial_refpath::SpatialTransformer
+        spatial_ld::SpatialTransformer
+        spatial_od::SpatialTransformer
+        # Stage 4: Temporal KV Generators (per-branch)
+        temporal_kv_refpath::TemporalKVGenerator
+        temporal_kv_ld::TemporalKVGenerator
+        temporal_kv_od::TemporalKVGenerator
+        # Stage 5: Temporal Transformer (0-3-3)
+        temporal_transformer::TemporalTransformer
+        # Stage 6: Heatmap
+        heatmap_module::BEVHeatmapFusionModule
+        # Stage 7: Multimodal Trajectory
+        heatmap_spatial::SpatialTransformer
+        multimodal_traj::MultimodalTrajectoryModel
+        # Stage 8: Flow Matching
+        flow_model::FlowTrajModel
+        # Config
+        bev_h::Int
+        bev_w::Int
+        bev_grid::Int  # bev_h * bev_w
+    end
+    Flux.@layer E2EPipeline
+
+    function E2EPipeline(;
+        in_channels=512, out_channels=256, num_cameras=8,
+        bev_h=40, bev_w=16,
+        xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
+        meter_per_pixel=(100.0f0/16, 64.0f0/40),
+        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/bev_w)),
+        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/bev_h)),
+        heatmap_bev_h=20, heatmap_bev_w=8,
+        num_ref=10, num_dlp=6,
+        traj_len=10, path_len=30, flow_layers=6
+    )
+        bev_grid = bev_h * bev_w  # 640
+
+        E2EPipeline(
+            # Stage 1
+            KVGenerator(in_channels=in_channels, out_channels=out_channels,
+                        num_cameras=num_cameras),
+            # Stage 2
+            ContentDrivenQueryGenerator(out_channels, out_channels;
+                bev_h=bev_h, bev_w=bev_w,
+                xbound=xbound, ybound=ybound, meter_per_pixel=meter_per_pixel),
+            BEVQueryGenerator(bev_h, bev_w, out_channels),
+            BEVQueryGenerator(bev_h, bev_w, out_channels),
+            # Stage 3
+            SpatialTransformer(embed_dim=out_channels, nhead=4,
+                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
+            SpatialTransformer(embed_dim=out_channels, nhead=4,
+                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
+            SpatialTransformer(embed_dim=out_channels, nhead=4,
+                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
+            # Stage 4
+            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
+                                xbound=xbound_temporal, ybound=ybound_temporal),
+            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
+                                xbound=xbound_temporal, ybound=ybound_temporal),
+            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
+                                xbound=xbound_temporal, ybound=ybound_temporal),
+            # Stage 5
+            TemporalTransformer(out_channels, 4, 3; grid_size=bev_grid * 3),
+            # Stage 6
+            BEVHeatmapFusionModule(bev_h=heatmap_bev_h, bev_w=heatmap_bev_w,
+                                    dim=out_channels, transformer_layers=2),
+            # Stage 7
+            SpatialTransformer(embed_dim=out_channels, nhead=4,
+                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
+            MultimodalTrajectoryModel(hidden_dim=out_channels,
+                                       num_ref=num_ref, num_dlp=num_dlp, num_heads=8),
+            # Stage 8
+            FlowTrajModel(hidden_dim=out_channels, bev_queries=bev_grid,
+                          traj_len=traj_len, path_len=path_len, num_layers=flow_layers),
+            # Config
+            bev_h, bev_w, bev_grid
+        )
+    end
+
+    println("E2EPipeline 结构定义完成")
+end
+
 # ╔═╡ 00000001-0001-0001-0001-000000000012
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -1236,100 +1330,6 @@ begin
     end
 
     println("Forward Pass 定义完成")
-end
-
-# ╔═╡ 00000001-0001-0001-0001-000000000011
-begin
-    # ═══════════════════════════════════════════════════════════════
-    # E2E Pipeline 主结构
-    # ═══════════════════════════════════════════════════════════════
-    struct E2EPipeline
-        # Stage 1: Camera KV
-        kv_generator::KVGenerator
-        # Stage 2: BEV Query Generators
-        refpath_query_gen::ContentDrivenQueryGenerator
-        ld_query_gen::BEVQueryGenerator
-        od_query_gen::BEVQueryGenerator
-        # Stage 3: Spatial Transformers (1-3-3, head=4)
-        spatial_refpath::SpatialTransformer
-        spatial_ld::SpatialTransformer
-        spatial_od::SpatialTransformer
-        # Stage 4: Temporal KV Generators (per-branch)
-        temporal_kv_refpath::TemporalKVGenerator
-        temporal_kv_ld::TemporalKVGenerator
-        temporal_kv_od::TemporalKVGenerator
-        # Stage 5: Temporal Transformer (0-3-3)
-        temporal_transformer::TemporalTransformer
-        # Stage 6: Heatmap
-        heatmap_module::BEVHeatmapFusionModule
-        # Stage 7: Multimodal Trajectory
-        heatmap_spatial::SpatialTransformer
-        multimodal_traj::MultimodalTrajectoryModel
-        # Stage 8: Flow Matching
-        flow_model::FlowTrajModel
-        # Config
-        bev_h::Int
-        bev_w::Int
-        bev_grid::Int  # bev_h * bev_w
-    end
-    Flux.@layer E2EPipeline
-
-    function E2EPipeline(;
-        in_channels=512, out_channels=256, num_cameras=8,
-        bev_h=40, bev_w=16,
-        xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
-        meter_per_pixel=(100.0f0/16, 64.0f0/40),
-        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/bev_w)),
-        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/bev_h)),
-        heatmap_bev_h=20, heatmap_bev_w=8,
-        num_ref=10, num_dlp=6,
-        traj_len=10, path_len=30, flow_layers=6
-    )
-        bev_grid = bev_h * bev_w  # 640
-
-        E2EPipeline(
-            # Stage 1
-            KVGenerator(in_channels=in_channels, out_channels=out_channels,
-                        num_cameras=num_cameras),
-            # Stage 2
-            ContentDrivenQueryGenerator(out_channels, out_channels;
-                bev_h=bev_h, bev_w=bev_w,
-                xbound=xbound, ybound=ybound, meter_per_pixel=meter_per_pixel),
-            BEVQueryGenerator(bev_h, bev_w, out_channels),
-            BEVQueryGenerator(bev_h, bev_w, out_channels),
-            # Stage 3
-            SpatialTransformer(embed_dim=out_channels, nhead=4,
-                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
-            SpatialTransformer(embed_dim=out_channels, nhead=4,
-                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
-            SpatialTransformer(embed_dim=out_channels, nhead=4,
-                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
-            # Stage 4
-            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
-                                xbound=xbound_temporal, ybound=ybound_temporal),
-            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
-                                xbound=xbound_temporal, ybound=ybound_temporal),
-            TemporalKVGenerator(bev_w=bev_w, bev_h=bev_h,
-                                xbound=xbound_temporal, ybound=ybound_temporal),
-            # Stage 5
-            TemporalTransformer(out_channels, 4, 3; grid_size=bev_grid * 3),
-            # Stage 6
-            BEVHeatmapFusionModule(bev_h=heatmap_bev_h, bev_w=heatmap_bev_w,
-                                    dim=out_channels, transformer_layers=2),
-            # Stage 7
-            SpatialTransformer(embed_dim=out_channels, nhead=4,
-                               num_layers_0=1, num_layers_1=3, num_layers_2=3),
-            MultimodalTrajectoryModel(hidden_dim=out_channels,
-                                       num_ref=num_ref, num_dlp=num_dlp, num_heads=8),
-            # Stage 8
-            FlowTrajModel(hidden_dim=out_channels, bev_queries=bev_grid,
-                          traj_len=traj_len, path_len=path_len, num_layers=flow_layers),
-            # Config
-            bev_h, bev_w, bev_grid
-        )
-    end
-
-    println("E2EPipeline 结构定义完成")
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
