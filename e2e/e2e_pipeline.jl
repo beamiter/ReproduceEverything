@@ -1115,88 +1115,6 @@ begin
     println("E2EPipeline 结构定义完成")
 
     # ═══════════════════════════════════════════════════════════════
-    # 端到端测试 (缩小维度以节省内存)
-    # ═══════════════════════════════════════════════════════════════
-    println("========================================")
-    println("开始端到端流水线测试...")
-    println("========================================")
-
-    # 测试用缩小参数
-    test_B = 2
-    test_W, test_H = 8, 8
-    test_N_cam = 8
-    test_T = 3
-    test_bev_h, test_bev_w = 10, 4
-    test_bev_grid = test_bev_h * test_bev_w  # 40
-    test_N_sdmap = 19
-    test_T_hist = 16
-
-    println("初始化 E2EPipeline...")
-    pipeline = E2EPipeline(
-        in_channels=512, out_channels=256, num_cameras=test_N_cam,
-        bev_h=test_bev_h, bev_w=test_bev_w,
-        xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
-        meter_per_pixel=(100.0f0/test_bev_w, 64.0f0/test_bev_h),
-        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/test_bev_w)),
-        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/test_bev_h)),
-        heatmap_bev_h=5, heatmap_bev_w=4,
-        num_ref=10, num_dlp=6,
-        traj_len=10, path_len=30, flow_layers=2
-    )
-    println("模型初始化完成")
-
-    # 构造 Mock 输入
-    println("构造测试数据...")
-    mock_cam_feat = randn(Float32, test_W, test_H, 512, test_N_cam, test_B)
-    mock_cam_weights = randn(Float32, test_N_cam * test_H * test_W, test_bev_grid, test_B)
-
-    mock_egopose = zeros(Float32, 4, 4, test_T, test_B)
-    for b in 1:test_B, t in 1:test_T
-        mock_egopose[:, :, t, b] = Matrix{Float32}(I, 4, 4)
-    end
-    mock_timestamp = Float32.(repeat(1:test_T, 1, test_B)) .* 100000.0f0
-
-    mock_sdmap = randn(Float32, 256, test_N_sdmap, test_B)
-    mock_agents = randn(Float32, 256, test_T_hist, test_B)
-    mock_statics = randn(Float32, 256, test_T_hist, test_B)
-    mock_tfl = randn(Float32, 256, test_T_hist, test_B)
-    mock_gt_traj = randn(Float32, 2, 40, test_B)
-
-    # --- 推理模式测试 ---
-    println("\n--- 推理模式 ---")
-    result_infer = pipeline(
-        mock_cam_feat, mock_cam_weights,
-        mock_egopose, mock_timestamp,
-        mock_sdmap, mock_agents, mock_statics, mock_tfl;
-        mode=:inference
-    )
-
-    println("trajectory:    ", size(result_infer["trajectory"]))
-    println("traj_short:    ", size(result_infer["traj_short"]))
-    println("traj_long:     ", size(result_infer["traj_long"]))
-    println("plan_bev:      ", size(result_infer["plan_bev"]))
-    println("ld_bev:        ", size(result_infer["ld_bev"]))
-    println("od_bev:        ", size(result_infer["od_bev"]))
-    println("traj_queries:  ", size(result_infer["traj_queries"]))
-
-    # --- 训练模式测试 ---
-    println("\n--- 训练模式 ---")
-    result_train = pipeline(
-        mock_cam_feat, mock_cam_weights,
-        mock_egopose, mock_timestamp,
-        mock_sdmap, mock_agents, mock_statics, mock_tfl;
-        gt_traj=mock_gt_traj, mode=:train
-    )
-
-    println("loss:          ", result_train["loss"])
-    println("plan_bev:      ", size(result_train["plan_bev"]))
-    println("traj_queries:  ", size(result_train["traj_queries"]))
-
-    println("\n========================================")
-    println("端到端流水线测试完成!")
-    println("========================================")
-
-    # ═══════════════════════════════════════════════════════════════
     # Forward Pass
     # ═══════════════════════════════════════════════════════════════
 
@@ -1324,6 +1242,88 @@ begin
     end
 
     println("Forward Pass 定义完成")
+
+    # ═══════════════════════════════════════════════════════════════
+    # 端到端测试 (缩小维度以节省内存)
+    # ═══════════════════════════════════════════════════════════════
+    println("========================================")
+    println("开始端到端流水线测试...")
+    println("========================================")
+
+    # 测试用缩小参数
+    test_B = 2
+    test_W, test_H = 8, 8
+    test_N_cam = 8
+    test_T = 3
+    test_bev_h, test_bev_w = 10, 4
+    test_bev_grid = test_bev_h * test_bev_w  # 40
+    test_N_sdmap = 19
+    test_T_hist = 16
+
+    println("初始化 E2EPipeline...")
+    pipeline = E2EPipeline(
+        in_channels=512, out_channels=256, num_cameras=test_N_cam,
+        bev_h=test_bev_h, bev_w=test_bev_w,
+        xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
+        meter_per_pixel=(100.0f0/test_bev_w, 64.0f0/test_bev_h),
+        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/test_bev_w)),
+        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/test_bev_h)),
+        heatmap_bev_h=5, heatmap_bev_w=4,
+        num_ref=10, num_dlp=6,
+        traj_len=10, path_len=30, flow_layers=2
+    )
+    println("模型初始化完成")
+
+    # 构造 Mock 输入
+    println("构造测试数据...")
+    mock_cam_feat = randn(Float32, test_W, test_H, 512, test_N_cam, test_B)
+    mock_cam_weights = randn(Float32, test_N_cam * test_H * test_W, test_bev_grid, test_B)
+
+    mock_egopose = zeros(Float32, 4, 4, test_T, test_B)
+    for b in 1:test_B, t in 1:test_T
+        mock_egopose[:, :, t, b] = Matrix{Float32}(I, 4, 4)
+    end
+    mock_timestamp = Float32.(repeat(1:test_T, 1, test_B)) .* 100000.0f0
+
+    mock_sdmap = randn(Float32, 256, test_N_sdmap, test_B)
+    mock_agents = randn(Float32, 256, test_T_hist, test_B)
+    mock_statics = randn(Float32, 256, test_T_hist, test_B)
+    mock_tfl = randn(Float32, 256, test_T_hist, test_B)
+    mock_gt_traj = randn(Float32, 2, 40, test_B)
+
+    # --- 推理模式测试 ---
+    println("\n--- 推理模式 ---")
+    result_infer = pipeline(
+        mock_cam_feat, mock_cam_weights,
+        mock_egopose, mock_timestamp,
+        mock_sdmap, mock_agents, mock_statics, mock_tfl;
+        mode=:inference
+    )
+
+    println("trajectory:    ", size(result_infer["trajectory"]))
+    println("traj_short:    ", size(result_infer["traj_short"]))
+    println("traj_long:     ", size(result_infer["traj_long"]))
+    println("plan_bev:      ", size(result_infer["plan_bev"]))
+    println("ld_bev:        ", size(result_infer["ld_bev"]))
+    println("od_bev:        ", size(result_infer["od_bev"]))
+    println("traj_queries:  ", size(result_infer["traj_queries"]))
+
+    # --- 训练模式测试 ---
+    println("\n--- 训练模式 ---")
+    result_train = pipeline(
+        mock_cam_feat, mock_cam_weights,
+        mock_egopose, mock_timestamp,
+        mock_sdmap, mock_agents, mock_statics, mock_tfl;
+        gt_traj=mock_gt_traj, mode=:train
+    )
+
+    println("loss:          ", result_train["loss"])
+    println("plan_bev:      ", size(result_train["plan_bev"]))
+    println("traj_queries:  ", size(result_train["traj_queries"]))
+
+    println("\n========================================")
+    println("端到端流水线测试完成!")
+    println("========================================")
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
