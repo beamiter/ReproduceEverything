@@ -265,8 +265,9 @@ function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32}; nu
 	tspan = (0.0f0, 1.0f0)
 	prob = ODEProblem(vector_field_ode!, copy(x0), tspan, (model, copy(x0), copy(xf)))
 	
-	sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
-			reltol=1e-5, abstol=1e-5)
+	# sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
+	# 		reltol=1e-5, abstol=1e-5)
+	sol = solve(prob, Euler(), dt=1.0f0/num_steps, saveat=range(0.0f0, 1.0f0, length=num_steps))
 	
 	return sol.t, sol.u
 end
