@@ -34,6 +34,8 @@ end
 @__DIR__
 
 # ╔═╡ 2c0c56ab-e0f5-4b82-a75e-9e4d8e72368d
+# ╠═╡ disabled = true
+#=╠═╡
 begin
 	# 设置生成数量和输出目录
 	const NUM_SAMPLES = 1000
@@ -91,6 +93,7 @@ begin
 	
 	println("数据生成完毕！文件保存在: $OUTPUT_DIR")
 end
+  ╠═╡ =#
 
 # ╔═╡ 3008fc9c-0d48-4c2d-b9f1-cf3defe2fad7
 @bind traj_index Slider(1:1000, default=1, show_value=true)
@@ -111,199 +114,202 @@ begin
     end
 end
 
-# ╔═╡ fb61e2d2-ad0f-416e-a572-7332dca2aa48
+# ╔═╡ 591a77d6-258f-458f-b168-b22a23b7c302
+# ==========================================
+# 1. 模型定义
+# ==========================================
+function build_vector_field(state_dim::Int, hidden_dim::Int=128)
+	# 输入: x_t (state_dim) + t (1) + x_0 (state_dim) + x_f (state_dim)
+	input_dim = 3 * state_dim + 1
+	
+	return Chain(
+		Dense(input_dim => hidden_dim, swish),
+		Dense(hidden_dim => hidden_dim, swish),
+		Dense(hidden_dim => hidden_dim, swish),
+		Dense(hidden_dim => state_dim) 
+	)
+end
+
+# ╔═╡ f11bf007-ff22-4d64-b654-b32b11e810a4
+# ==========================================
+# 2. 真实轨迹的 Flow Matching 损失函数
+# ==========================================
+# 这里不再用简单的直线 OT，而是直接逼近真实轨迹的切向速度 (Vector Field Regression)
+function real_trajectory_loss(model, xt, t, x0, xf, dx_dt_true)
+	# 构造模型输入 [x_t; t; x_0; x_f]
+	model_input = vcat(xt, t, x0, xf)
+	
+	# 模型预测当前时刻的速度
+	v_pred = model(model_input)
+	
+	# 让模型预测的速度拟合真实轨迹在 t 时刻的微分 (MSE 损失)
+	return Flux.mse(v_pred, dx_dt_true)
+end
+
+# ╔═╡ 47fe97fa-5fee-4ec1-ae02-9ce48323d369
+# ==========================================
+# 3. 训练过程
+# ==========================================
+function train_model!(model, dataloader; epochs=100, lr=1e-3)
+	opt = setup(Adam(lr), model)
+	
+	println("开始使用 ALILQR 数据训练模型...")
+	for epoch in 1:epochs
+		total_loss = 0.0
+		batches = 0
+		
+		for (batch_xt, batch_t, batch_x0, batch_xf, batch_dx) in dataloader
+			loss, grads = Flux.withgradient(model) do m
+				real_trajectory_loss(m, batch_xt, batch_t, batch_x0, batch_xf, batch_dx)
+			end
+			
+			Flux.update!(opt, model, grads[1])
+			
+			total_loss += loss
+			batches += 1
+		end
+		
+		if epoch % 10 == 0 || epoch == 1
+			println("Epoch $epoch / $epochs | Loss: $(total_loss / batches)")
+		end
+	end
+	println("训练完成！")
+end
+
+# ╔═╡ 9437e1e1-7952-41ae-83c3-fd84c9977ea5
+# ==========================================
+# 4. 数据加载与预处理
+# ==========================================
+function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
+	all_xt = Vector{Float32}[]
+	all_t  = Vector{Float32}[]
+	all_x0 = Vector{Float32}[]
+	all_xf = Vector{Float32}[]
+	all_dx = Vector{Float32}[]
+	
+	valid_samples = 0
+	
+	for i in 1:num_samples
+		file_name = "traj_$(lpad(i, 4, '0'))_trajectory.csv"
+		file_path = joinpath(data_dir, file_name)
+		
+		if isfile(file_path)
+			try
+				# 读取 CSV，header=true 会自动分离出第一行的列名
+				data, header = readdlm(file_path, ',', Float32, header=true)
+				
+				num_steps = size(data, 1)
+				if num_steps < 2
+					continue
+				end
+				
+				# 定义状态所在列: 4 到 8 (x, y, theta, delta, v)
+				state_cols = 4:8
+				
+				x0_seq = data[1, state_cols]
+				xf_seq = data[end, state_cols]
+				
+				# 提取总时间用于归一化 t 到 [0, 1] 之间 (第2列是time)
+				total_time = data[end, 2] 
+				
+				for step in 1:(num_steps-1)
+					xt = data[step, state_cols]
+					xt_next = data[step+1, state_cols]
+					
+					# 真实 dt 在第 3 列
+					dt = data[step, 3] 
+					if dt <= 0.0
+						continue # 防止除零错误 (比如最后一行可能 dt 为 0)
+					end
+					
+					# 差分计算速度 (切线向量)
+					dx_dt = (xt_next .- xt) ./ dt
+					
+					# 当前时间 (第2列) 归一化
+					current_time = data[step, 2]
+					t_val = Float32[current_time / total_time]
+					
+					push!(all_xt, xt)
+					push!(all_t, t_val)
+					push!(all_x0, x0_seq)
+					push!(all_xf, xf_seq)
+					push!(all_dx, dx_dt)
+				end
+				
+				valid_samples += 1
+			catch e
+				println("读取文件 $file_name 时出错: $e")
+			end
+		end
+	end
+	
+	println("成功加载 $valid_samples / $num_samples 条轨迹数据。")
+	
+	if valid_samples == 0
+		error("没有读取到任何有效数据，请检查路径或文件内容！")
+	end
+	
+	# 转换为 Flux 训练需要的矩阵格式 (特征维度 × 样本数)
+	xt_mat = reduce(hcat, all_xt)
+	t_mat  = reduce(hcat, all_t)
+	x0_mat = reduce(hcat, all_x0)
+	xf_mat = reduce(hcat, all_xf)
+	dx_mat = reduce(hcat, all_dx)
+	
+	println("总数据点 (Transitions) 数量: ", size(xt_mat, 2))
+	return xt_mat, t_mat, x0_mat, xf_mat, dx_mat
+end
+
+# ╔═╡ 8fc2d8a7-ad29-49c4-9ac5-0524c34386ad
+# ==========================================
+# 5. 轨迹生成 (ODE 推理)
+# ==========================================
+function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32}; num_steps=50)
+	function vector_field_ode!(dx, x, p, t)
+		m, p_x0, p_xf = p
+		t_vec = Float32[t]
+		model_input = vcat(x, t_vec, p_x0, p_xf)
+		dx .= m(model_input)
+	end
+	
+	tspan = (0.0f0, 1.0f0)
+	prob = ODEProblem(vector_field_ode!, copy(x0), tspan, (model, copy(x0), copy(xf)))
+	
+	sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
+			reltol=1e-5, abstol=1e-5)
+	
+	return sol.t, sol.u
+end
+
+# ╔═╡ 89ca866c-6f2c-4a15-9e3a-54ddfd499887
+# ==========================================
+# 6. 主程序测试
+# ==========================================
 begin
-	# ==========================================
-	# 1. 模型定义
-	# ==========================================
-	function build_vector_field(state_dim::Int, hidden_dim::Int=128)
-	    # 输入: x_t (state_dim) + t (1) + x_0 (state_dim) + x_f (state_dim)
-	    input_dim = 3 * state_dim + 1
-	    
-	    return Chain(
-	        Dense(input_dim => hidden_dim, swish),
-	        Dense(hidden_dim => hidden_dim, swish),
-	        Dense(hidden_dim => hidden_dim, swish),
-	        Dense(hidden_dim => state_dim) 
-	    )
-	end
+	# 状态维度 [x, y, theta, delta, v]
+	state_dim = 5
+	data_dir = joinpath(@__DIR__, "trajectory_data")
 	
-	# ==========================================
-	# 2. 真实轨迹的 Flow Matching 损失函数
-	# ==========================================
-	# 这里不再用简单的直线 OT，而是直接逼近真实轨迹的切向速度 (Vector Field Regression)
-	function real_trajectory_loss(model, xt, t, x0, xf, dx_dt_true)
-	    # 构造模型输入 [x_t; t; x_0; x_f]
-	    model_input = vcat(xt, t, x0, xf)
-	    
-	    # 模型预测当前时刻的速度
-	    v_pred = model(model_input)
-	    
-	    # 让模型预测的速度拟合真实轨迹在 t 时刻的微分 (MSE 损失)
-	    return Flux.mse(v_pred, dx_dt_true)
-	end
+	# 1. 解析真实数据
+	xt_data, t_data, x0_data, xf_data, dx_data = load_alilqr_data(data_dir, 1000, state_dim)
 	
-	# ==========================================
-	# 3. 训练过程
-	# ==========================================
-	function train_model!(model, dataloader; epochs=100, lr=1e-3)
-	    opt = setup(Adam(lr), model)
-	    
-	    println("开始使用 ALILQR 数据训练模型...")
-	    for epoch in 1:epochs
-	        total_loss = 0.0
-	        batches = 0
-	        
-	        for (batch_xt, batch_t, batch_x0, batch_xf, batch_dx) in dataloader
-	            loss, grads = Flux.withgradient(model) do m
-	                real_trajectory_loss(m, batch_xt, batch_t, batch_x0, batch_xf, batch_dx)
-	            end
-	            
-	            Flux.update!(opt, model, grads[1])
-	            
-	            total_loss += loss
-	            batches += 1
-	        end
-	        
-	        if epoch % 10 == 0 || epoch == 1
-	            println("Epoch $epoch / $epochs | Loss: $(total_loss / batches)")
-	        end
-	    end
-	    println("训练完成！")
-	end
+	# 2. 打包 DataLoader
+	batch_size = 256
+	dataset = DataLoader((xt_data, t_data, x0_data, xf_data, dx_data), batchsize=batch_size, shuffle=true)
 	
-	# ==========================================
-	# 4. 数据加载与预处理
-	# ==========================================
-	function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
-	    all_xt = Vector{Float32}[]
-	    all_t  = Vector{Float32}[]
-	    all_x0 = Vector{Float32}[]
-	    all_xf = Vector{Float32}[]
-	    all_dx = Vector{Float32}[]
-	    
-	    valid_samples = 0
-	    
-	    for i in 1:num_samples
-	        file_name = "traj_$(lpad(i, 4, '0'))_trajectory.csv"
-	        file_path = joinpath(data_dir, file_name)
-	        
-	        if isfile(file_path)
-	            try
-	                # 读取 CSV，header=true 会自动分离出第一行的列名
-	                data, header = readdlm(file_path, ',', Float32, header=true)
-	                
-	                num_steps = size(data, 1)
-	                if num_steps < 2
-	                    continue
-	                end
-	                
-	                # 定义状态所在列: 4 到 8 (x, y, theta, delta, v)
-	                state_cols = 4:8
-	                
-	                x0_seq = data[1, state_cols]
-	                xf_seq = data[end, state_cols]
-	                
-	                # 提取总时间用于归一化 t 到 [0, 1] 之间 (第2列是time)
-	                total_time = data[end, 2] 
-	                
-	                for step in 1:(num_steps-1)
-	                    xt = data[step, state_cols]
-	                    xt_next = data[step+1, state_cols]
-	                    
-	                    # 真实 dt 在第 3 列
-	                    dt = data[step, 3] 
-	                    if dt <= 0.0
-	                        continue # 防止除零错误 (比如最后一行可能 dt 为 0)
-	                    end
-	                    
-	                    # 差分计算速度 (切线向量)
-	                    dx_dt = (xt_next .- xt) ./ dt
-	                    
-	                    # 当前时间 (第2列) 归一化
-	                    current_time = data[step, 2]
-	                    t_val = Float32[current_time / total_time]
-	                    
-	                    push!(all_xt, xt)
-	                    push!(all_t, t_val)
-	                    push!(all_x0, x0_seq)
-	                    push!(all_xf, xf_seq)
-	                    push!(all_dx, dx_dt)
-	                end
-	                
-	                valid_samples += 1
-	            catch e
-	                println("读取文件 $file_name 时出错: $e")
-	            end
-	        end
-	    end
-	    
-	    println("成功加载 $valid_samples / $num_samples 条轨迹数据。")
-	    
-	    if valid_samples == 0
-	        error("没有读取到任何有效数据，请检查路径或文件内容！")
-	    end
-	    
-	    # 转换为 Flux 训练需要的矩阵格式 (特征维度 × 样本数)
-	    xt_mat = reduce(hcat, all_xt)
-	    t_mat  = reduce(hcat, all_t)
-	    x0_mat = reduce(hcat, all_x0)
-	    xf_mat = reduce(hcat, all_xf)
-	    dx_mat = reduce(hcat, all_dx)
-	    
-	    println("总数据点 (Transitions) 数量: ", size(xt_mat, 2))
-	    return xt_mat, t_mat, x0_mat, xf_mat, dx_mat
-	end
+	# 3. 初始化并训练模型
+	model = build_vector_field(state_dim, 256)
+	train_model!(model, dataset, epochs=150, lr=5e-4)
 	
-	# ==========================================
-	# 5. 轨迹生成 (ODE 推理)
-	# ==========================================
-	function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32}; num_steps=50)
-	    function vector_field_ode!(dx, x, p, t)
-	        m, p_x0, p_xf = p
-	        t_vec = Float32[t]
-	        model_input = vcat(x, t_vec, p_x0, p_xf)
-	        dx .= m(model_input)
-	    end
-	    
-	    tspan = (0.0f0, 1.0f0)
-	    prob = ODEProblem(vector_field_ode!, copy(x0), tspan, (model, copy(x0), copy(xf)))
-	    
-	    sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
-	            reltol=1e-5, abstol=1e-5)
-	    
-	    return sol.t, sol.u
-	end
+	# 4. 测试生成
+	test_x0 = Float32[0.0, 8.0, 0.0, 0.0, 0.0]
+	test_xf = Float32[8.5, 1.5, 1.57, 0.0, 0.0]
 	
-	# ==========================================
-	# 6. 主程序测试
-	# ==========================================
-	begin
-	    # 状态维度 [x, y, theta, delta, v]
-	    state_dim = 5
-	    data_dir = joinpath(@__DIR__, "trajectory_data")
-	    
-	    # 1. 解析真实数据
-	    xt_data, t_data, x0_data, xf_data, dx_data = load_alilqr_data(data_dir, 1000, state_dim)
-	    
-	    # 2. 打包 DataLoader
-	    batch_size = 256
-	    dataset = DataLoader((xt_data, t_data, x0_data, xf_data, dx_data), batchsize=batch_size, shuffle=true)
-	    
-	    # 3. 初始化并训练模型
-	    model = build_vector_field(state_dim, 256)
-	    train_model!(model, dataset, epochs=150, lr=5e-4)
-	    
-	    # 4. 测试生成
-	    test_x0 = Float32[0.0, 8.0, 0.0, 0.0, 0.0]
-	    test_xf = Float32[8.5, 1.5, 1.57, 0.0, 0.0]
-	    
-	    t_steps, generated_traj = generate_trajectory(model, test_x0, test_xf, num_steps=40)
-	    
-	    println("\n生成轨迹测试完成。")
-	    println("推理起点: ", generated_traj[1])
-	    println("推理终点: ", generated_traj[end])
-	end
+	t_steps, generated_traj = generate_trajectory(model, test_x0, test_xf, num_steps=40)
+	
+	println("\n生成轨迹测试完成。")
+	println("推理起点: ", generated_traj[1])
+	println("推理终点: ", generated_traj[end])
 end
 
 # ╔═╡ 0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
@@ -3645,7 +3651,12 @@ version = "1.13.0+0"
 # ╠═2c0c56ab-e0f5-4b82-a75e-9e4d8e72368d
 # ╠═3008fc9c-0d48-4c2d-b9f1-cf3defe2fad7
 # ╠═1c5fa49a-7a27-4b9e-a9d5-7504e8f25918
-# ╠═fb61e2d2-ad0f-416e-a572-7332dca2aa48
+# ╠═591a77d6-258f-458f-b168-b22a23b7c302
+# ╠═f11bf007-ff22-4d64-b654-b32b11e810a4
+# ╠═47fe97fa-5fee-4ec1-ae02-9ce48323d369
+# ╠═9437e1e1-7952-41ae-83c3-fd84c9977ea5
+# ╠═8fc2d8a7-ad29-49c4-9ac5-0524c34386ad
+# ╠═89ca866c-6f2c-4a15-9e3a-54ddfd499887
 # ╠═0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
