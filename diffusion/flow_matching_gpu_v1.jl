@@ -465,14 +465,16 @@ begin
         plot!(p_v, steps, gv, label="Gen", color=:blue)
         
         # 将 6 个子图组合成一个大图
-        p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
-                          layout=(2, 3), size=(1200, 800), margin=5Plots.mm)
+        # p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+        #                   layout=(2, 3), size=(1200, 800), margin=5Plots.mm)
+		p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+		                  layout=(3, 2), size=(750, 900), margin=4Plots.mm)
         
         push!(all_plots, p_combined)
     end
     
     # 垂直拼接所有 5 组测试的结果图，以便在 Pluto 中一次性展示
-    final_plot = plot(all_plots..., layout=(num_test_samples, 1), size=(1200, 800 * num_test_samples))
+    final_plot = plot(all_plots..., layout=(num_test_samples, 1), size=(750, 900 * num_test_samples))
     
     final_plot
 end
@@ -589,9 +591,10 @@ begin
         plot!(p_v, steps, gv, label="Model", color=:blue)
         
         # 组合子图 (2行3列)
-        p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
-                          layout=(2, 3), size=(1100, 600), margin=4Plots.mm)
-        
+        # p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+        #                   layout=(2, 3), size=(1100, 600), margin=4Plots.mm)
+		p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+		                  layout=(3, 2), size=(750, 900), margin=4Plots.mm)
         push!(eval_plots, p_combined)
         successful_samples += 1
         println("已完成第 $successful_samples / $num_eval_samples 组对比评测。")
@@ -599,7 +602,7 @@ begin
     
     if successful_samples > 0
         # 垂直拼接所有样本的组合图
-        sample_final_plot = plot(eval_plots..., layout=(successful_samples, 1), size=(1100, 600 * successful_samples))
+        sample_final_plot = plot(eval_plots..., layout=(successful_samples, 1), size=(750, 900 * successful_samples))
         # 显式使用 display 在控制台显示（可选），并将 final_plot 作为最后一行的返回值
 	else
         "未能成功生成足够的评测数据，请检查 tg 工具配置。"
@@ -607,9 +610,7 @@ begin
 end
 
 # ╔═╡ b0ec1b6a-91b5-47d1-b7f5-b33a85b40a1e
-#=╠═╡
 sample_final_plot
-  ╠═╡ =#
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
