@@ -30,6 +30,7 @@ begin
 	using Plots
 	using CUDA
 	using cuDNN
+	plotly()
 end
 
 # ╔═╡ efd06a4e-f3d2-4221-9ff3-600ca20a921c
@@ -380,55 +381,235 @@ begin
 	model_cpu = FlowVectorField(state_dim, 1024)
 	
 	trained_model_cpu = train_model!(model_cpu, dataset, epochs=500, lr=5e-4)
-	
-	# 4. 测试生成 (使用转回 CPU 的模型)
-	test_x0 = Float32[0.0, 8.0, 0.0, 0.0, 0.0]
-	test_xf = Float32[8.5, 1.5, 1.57, 0.0, 0.0]
-	
-    # 【修改点 2】: 调用推理函数时，传入均值和标准差用于反归一化
-	t_steps, generated_traj = generate_trajectory(trained_model_cpu, test_x0, test_xf, 
-                                                  state_mean, state_std, dx_mean, dx_std, 
-                                                  num_steps=40)
-	
-	println("\n生成轨迹测试完成。")
-	println("推理起点: ", generated_traj[1])
-	println("推理终点: ", generated_traj[end])
 end
 
 # ╔═╡ 0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
+# 评测与可视化模块
 begin
-    # 提取 x 和 y 坐标序列
-    # generated_traj 的每个元素是一个 5D 向量 [x, y, theta, delta, v]
-    x_coords = [state[1] for state in generated_traj]
-    y_coords = [state[2] for state in generated_traj]
+    # 假设 trained_model_cpu, state_mean, state_std, dx_mean, dx_std 已在上文中计算并训练好
+    # data_dir 也是已定义的轨迹文件夹路径
+    # 选取前 5 个生成的样本进行评测对比
+    num_test_samples = 5
+    test_indices = 1:num_test_samples
     
-    # 绘制轨迹线
-    p = plot(x_coords, y_coords, 
-             label="Generated Trajectory", 
-             linewidth=2, 
-             color=:blue, 
-             aspect_ratio=:equal, # 保持 x 和 y 轴比例一致，这样转弯不会变形
-             title="Flow Matching Generated Trajectory",
-             xlabel="X Position",
-             ylabel="Y Position",
-             legend=:outertopright)
+    all_plots = []
+
+    for idx in test_indices
+        # 1. 读取 tg 生成的真实轨迹数据
+        file_name = "traj_$(lpad(idx, 4, '0'))_trajectory.csv"
+        file_path = joinpath(data_dir, file_name)
+        
+        if !isfile(file_path)
+            println("未找到文件: $file_path")
+            continue
+        end
+        
+        data_real, _ = readdlm(file_path, ',', Float32, header=true)
+        state_cols = 4:8
+        
+        # 提取真实状态序列
+        real_traj = [data_real[i, state_cols] for i in 1:size(data_real, 1)]
+        real_x0 = real_traj[1]
+        real_xf = real_traj[end]
+        
+        # 2. 使用模型生成轨迹 (保持步数与真实轨迹一致，方便对比)
+        num_steps = size(data_real, 1)
+        t_steps, generated_traj = generate_trajectory(
+            trained_model_cpu, real_x0, real_xf, 
+            state_mean, state_std, dx_mean, dx_std, 
+            num_steps=num_steps
+        )
+        
+        # 3. 提取各个维度的坐标序列进行对比
+        # 真实序列
+        rx = [s[1] for s in real_traj]
+        ry = [s[2] for s in real_traj]
+        rtheta = [s[3] for s in real_traj]
+        rdelta = [s[4] for s in real_traj]
+        rv = [s[5] for s in real_traj]
+        
+        # 生成序列
+        gx = [s[1] for s in generated_traj]
+        gy = [s[2] for s in generated_traj]
+        gtheta = [s[3] for s in generated_traj]
+        gdelta = [s[4] for s in generated_traj]
+        gv = [s[5] for s in generated_traj]
+        
+        steps = 1:num_steps
+        
+        # 4. 绘制对比图
+        # 图1: X-Y 空间轨迹对比
+        p_xy = plot(rx, ry, label="Real (tg)", color=:gray, linewidth=2, linestyle=:dash, title="Sample $idx: X-Y Trajectory")
+        plot!(p_xy, gx, gy, label="Generated", color=:blue, linewidth=2)
+        scatter!(p_xy, [real_x0[1]], [real_x0[2]], color=:green, marker=:circle, label="Start")
+        scatter!(p_xy, [real_xf[1]], [real_xf[2]], color=:red, marker=:octagon, label="Target")
+        
+        # 图2: X 坐标随步骤对比
+        p_x = plot(steps, rx, label="Real", color=:gray, linestyle=:dash, title="X Position")
+        plot!(p_x, steps, gx, label="Gen", color=:blue)
+        
+        # 图3: Y 坐标随步骤对比
+        p_y = plot(steps, ry, label="Real", color=:gray, linestyle=:dash, title="Y Position")
+        plot!(p_y, steps, gy, label="Gen", color=:blue)
+        
+        # 图4: Theta (航向角) 随步骤对比
+        p_theta = plot(steps, rtheta, label="Real", color=:gray, linestyle=:dash, title="Theta (Heading)")
+        plot!(p_theta, steps, gtheta, label="Gen", color=:blue)
+        
+        # 图5: Delta (转向角) 随步骤对比
+        p_delta = plot(steps, rdelta, label="Real", color=:gray, linestyle=:dash, title="Delta (Steering)")
+        plot!(p_delta, steps, gdelta, label="Gen", color=:blue)
+        
+        # 图6: Velocity (速度) 随步骤对比
+        p_v = plot(steps, rv, label="Real", color=:gray, linestyle=:dash, title="Velocity")
+        plot!(p_v, steps, gv, label="Gen", color=:blue)
+        
+        # 将 6 个子图组合成一个大图
+        p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+                          layout=(2, 3), size=(1200, 800), margin=5Plots.mm)
+        
+        push!(all_plots, p_combined)
+    end
     
-    # 标记起点 (绿色圆点)
-    scatter!(p, [x_coords[1]], [y_coords[1]], 
-             color=:green, marker=:circle, markersize=6, label="Start Point")
+    # 垂直拼接所有 5 组测试的结果图，以便在 Pluto 中一次性展示
+    final_plot = plot(all_plots..., layout=(num_test_samples, 1), size=(1200, 800 * num_test_samples))
     
-    # 标记模型生成的终点 (红色五角星)
-    scatter!(p, [x_coords[end]], [y_coords[end]], 
-             color=:red, marker=:star, markersize=8, label="Generated End")
-    
-    # 标记我们输入给模型的真实目标点 (test_xf 的前两位) (橙色叉号)
-    # 这样可以直观看出模型生成的终点和我们要求的目标点有多接近
-    scatter!(p, [test_xf[1]], [test_xf[2]], 
-             color=:orange, marker=:xcross, markersize=8, label="Target (test_xf)")
-    
-    # 显示图像 (在 Pluto 中，只要 p 是该 block 的最后一行，就会自动显示)
-    p
+    final_plot
 end
+
+# ╔═╡ 3801ce53-6da0-47da-911c-8090bbd259e6
+# 实时生成与评测对比模块
+begin
+    # 评测组数
+    num_eval_samples = 5
+    
+    # 临时数据存储目录
+    temp_eval_dir = joinpath(@__DIR__, "temp_eval_data")
+    mkpath(temp_eval_dir)
+    
+    # 基础状态向量
+    const eval_x0_base = [0.0, 8.0, 0.0, 0.0, 0.0]
+    const eval_xf_base = [8.5, 1.5, 1.57079632679, 0.0, 0.0]
+    
+    format_state_eval(state) = join(state, " ")
+    
+    function add_noise_eval!(state)
+        new_state = copy(state)
+        new_state[1] += randn() * 0.5 
+        new_state[2] += randn() * 0.5 
+        new_state[3] += randn() * 0.1 
+        return Float32.(new_state) # 确保返回 Float32 类型供模型使用
+    end
+    
+    eval_plots = []
+    local successful_samples = 0
+    local attempts = 0
+    
+    println("开始动态采样并评测 $num_eval_samples 组轨迹...")
+    
+    # 使用 while 循环确保凑齐指定的成功组数
+    while successful_samples < num_eval_samples && attempts < 50
+        attempts += 1
+        
+        # 1. 重新进行噪声采样
+        test_x0 = add_noise_eval!(eval_x0_base)
+        test_xf = add_noise_eval!(eval_xf_base)
+        
+        x0_str = format_state_eval(test_x0)
+        xf_str = format_state_eval(test_xf)
+        file_name = "eval_traj_$(successful_samples + 1)"
+        
+        # 2. 调用 tg 生成全新的真实数据
+        cmd = `tg --x0 $x0_str --xf $xf_str --save-plot 0 --output-dir $temp_eval_dir --name $file_name`
+        
+        try
+            run(pipeline(cmd, stdout=devnull, stderr=devnull))
+        catch e
+            println("第 $attempts 次尝试: tg 求解失败，重新采样...")
+            continue
+        end
+        
+        csv_path = joinpath(temp_eval_dir, "$(file_name)_trajectory.csv")
+        if !isfile(csv_path)
+            continue
+        end
+        
+        # 3. 读取 tg 刚刚生成的数据作为 Ground Truth
+        data_real, _ = readdlm(csv_path, ',', Float32, header=true)
+        num_steps = size(data_real, 1)
+        if num_steps < 2 
+            continue 
+        end
+        
+        state_cols = 4:8
+        real_traj = [data_real[i, state_cols] for i in 1:num_steps]
+        
+        # 4. 使用模型对完全相同的起终点进行推理
+        _, generated_traj = generate_trajectory(
+            trained_model_cpu, test_x0, test_xf, 
+            state_mean, state_std, dx_mean, dx_std, 
+            num_steps=num_steps # 保持步数一致以便于对比画图
+        )
+        
+        # 5. 提取数据并绘制对比图
+        rx = [s[1] for s in real_traj]
+        ry = [s[2] for s in real_traj]
+        rtheta = [s[3] for s in real_traj]
+        rdelta = [s[4] for s in real_traj]
+        rv = [s[5] for s in real_traj]
+        
+        gx = [s[1] for s in generated_traj]
+        gy = [s[2] for s in generated_traj]
+        gtheta = [s[3] for s in generated_traj]
+        gdelta = [s[4] for s in generated_traj]
+        gv = [s[5] for s in generated_traj]
+        
+        steps = 1:num_steps
+        
+        # X-Y 空间轨迹
+        p_xy = plot(rx, ry, label="tg (Real)", color=:gray, linewidth=2, linestyle=:dash, title="Sample $(successful_samples+1): X-Y Path")
+        plot!(p_xy, gx, gy, label="Model", color=:blue, linewidth=2)
+        scatter!(p_xy, [test_x0[1]], [test_x0[2]], color=:green, marker=:circle, label="Start")
+        scatter!(p_xy, [test_xf[1]], [test_xf[2]], color=:red, marker=:octagon, label="Target")
+        
+        # 各状态量随步骤变化曲线
+        p_x = plot(steps, rx, label="tg", color=:gray, linestyle=:dash, title="X Position")
+        plot!(p_x, steps, gx, label="Model", color=:blue)
+        
+        p_y = plot(steps, ry, label="tg", color=:gray, linestyle=:dash, title="Y Position")
+        plot!(p_y, steps, gy, label="Model", color=:blue)
+        
+        p_theta = plot(steps, rtheta, label="tg", color=:gray, linestyle=:dash, title="Theta")
+        plot!(p_theta, steps, gtheta, label="Model", color=:blue)
+        
+        p_delta = plot(steps, rdelta, label="tg", color=:gray, linestyle=:dash, title="Delta")
+        plot!(p_delta, steps, gdelta, label="Model", color=:blue)
+        
+        p_v = plot(steps, rv, label="tg", color=:gray, linestyle=:dash, title="Velocity")
+        plot!(p_v, steps, gv, label="Model", color=:blue)
+        
+        # 组合子图 (2行3列)
+        p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
+                          layout=(2, 3), size=(1100, 600), margin=4Plots.mm)
+        
+        push!(eval_plots, p_combined)
+        successful_samples += 1
+        println("已完成第 $successful_samples / $num_eval_samples 组对比评测。")
+    end
+    
+    if successful_samples > 0
+        # 垂直拼接所有样本的组合图
+        sample_final_plot = plot(eval_plots..., layout=(successful_samples, 1), size=(1100, 600 * successful_samples))
+        # 显式使用 display 在控制台显示（可选），并将 final_plot 作为最后一行的返回值
+	else
+        "未能成功生成足够的评测数据，请检查 tg 工具配置。"
+    end
+end
+
+# ╔═╡ b0ec1b6a-91b5-47d1-b7f5-b33a85b40a1e
+#=╠═╡
+sample_final_plot
+  ╠═╡ =#
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
@@ -3951,5 +4132,7 @@ version = "1.13.0+0"
 # ╠═69b76567-f6df-4876-bf56-fc04cff533e4
 # ╠═25a44603-8f48-4e71-b2cc-3dc4c9371304
 # ╠═0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
+# ╠═3801ce53-6da0-47da-911c-8090bbd259e6
+# ╠═b0ec1b6a-91b5-47d1-b7f5-b33a85b40a1e
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
