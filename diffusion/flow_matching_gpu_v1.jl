@@ -352,8 +352,9 @@ function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32},
     prob = ODEProblem(vector_field_ode!, copy(x0), tspan, (model, copy(x0_norm), copy(xf_norm)))
     
     # 稍微提高积分精度，防止数值震荡
-    sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
-            reltol=1e-6, abstol=1e-6)
+    # sol = solve(prob, Tsit5(), saveat=range(0.0f0, 1.0f0, length=num_steps), 
+    #         reltol=1e-6, abstol=1e-6)
+	sol = solve(prob, Euler(), dt=1.0f0/num_steps, saveat=range(0.0f0, 1.0f0, length=num_steps))
     
     return sol.t, sol.u
 end
