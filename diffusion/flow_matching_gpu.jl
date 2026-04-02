@@ -183,7 +183,7 @@ end
 
 # ╔═╡ 84bd6091-5a15-4796-9289-d82fe7e2810e
 # ==========================================
-# 4. 数据加载与预处理
+# 4. 数据加载与预处理 (修复时间缩放 Bug)
 # ==========================================
 function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
 	all_xt = Vector{Float32}[]
@@ -207,15 +207,24 @@ function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
 				state_cols = 4:8
 				x0_seq = data[1, state_cols]
 				xf_seq = data[end, state_cols]
-				total_time = data[end, 2] 
+				
+				# 提取总物理时间
+				total_time = Float32(data[end, 2])
 				
 				for step in 1:(num_steps-1)
 					xt = data[step, state_cols]
 					xt_next = data[step+1, state_cols]
-					dt = data[step, 3] 
-					if dt <= 0.0 continue end
 					
-					dx_dt = (xt_next .- xt) ./ dt
+					dt_phys = Float32(data[step, 3])
+					if dt_phys <= 0.0 continue end
+					
+					# 1. 计算真实的物理速度
+					dx_dt_phys = (xt_next .- xt) ./ dt_phys
+					
+					# 2. 【核心修复】将物理速度映射到 [0, 1] 的归一化时间向量场上
+					# 这样 ODE 在 [0, 1] 上积分时，刚好能跑完 total_time 的路程
+					dx_dtau = dx_dt_phys .* total_time
+					
 					current_time = data[step, 2]
 					t_val = Float32[current_time / total_time]
 					
@@ -223,7 +232,7 @@ function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
 					push!(all_t, t_val)
 					push!(all_x0, x0_seq)
 					push!(all_xf, xf_seq)
-					push!(all_dx, dx_dt)
+					push!(all_dx, dx_dtau) # 保存的是放大后的归一化速度
 				end
 				valid_samples += 1
 			catch e
@@ -279,10 +288,10 @@ begin
 	dataset = DataLoader((xt_data, t_data, x0_data, xf_data, dx_data), batchsize=batch_size, shuffle=true)
 	
 	# 3. 初始化并训练模型
-	model_cpu = build_vector_field(state_dim, 256)
+	model_cpu = build_vector_field(state_dim, 1024)
 	
 	# 注意：这里接收返回的 model，因为我们在函数内部把它转回了 CPU
-	trained_model_cpu = train_model!(model_cpu, dataset, epochs=150, lr=5e-4)
+	trained_model_cpu = train_model!(model_cpu, dataset, epochs=500, lr=5e-4)
 	
 	# 4. 测试生成 (使用转回 CPU 的模型)
 	test_x0 = Float32[0.0, 8.0, 0.0, 0.0, 0.0]
