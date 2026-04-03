@@ -48,7 +48,7 @@ begin
 	mkpath(OUTPUT_DIR)
 	
 	# 基础状态向量 [x, y, theta, delta, v]
-	const x0_base = [0.0, 8.0, 0.0, 0.0, 0.0]
+	const x0_base = [0.0, 8.0, 0.0, 0.0, 2.0]
 	const xf_base = [8.5, 1.5, 1.57079632679, 0.0, 0.0]
 	
 	# 将数组格式化为命令行需要的字符串，例如 "0 8 0 0 0"
@@ -490,7 +490,7 @@ begin
     mkpath(temp_eval_dir)
     
     # 基础状态向量
-    const eval_x0_base = [0.0, 8.0, 0.0, 0.0, 0.0]
+    const eval_x0_base = [0.0, 8.0, 0.0, 0.0, 2.0]
     const eval_xf_base = [8.5, 1.5, 1.57079632679, 0.0, 0.0]
     
     format_state_eval(state) = join(state, " ")
@@ -608,9 +608,6 @@ begin
         "未能成功生成足够的评测数据，请检查 tg 工具配置。"
     end
 end
-
-# ╔═╡ b0ec1b6a-91b5-47d1-b7f5-b33a85b40a1e
-sample_final_plot
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
@@ -4134,6 +4131,5 @@ version = "1.13.0+0"
 # ╠═25a44603-8f48-4e71-b2cc-3dc4c9371304
 # ╠═0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
 # ╠═3801ce53-6da0-47da-911c-8090bbd259e6
-# ╠═b0ec1b6a-91b5-47d1-b7f5-b33a85b40a1e
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
