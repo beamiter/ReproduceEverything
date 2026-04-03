@@ -59,6 +59,34 @@ begin
     plot(p_heatmap, p_waves, layout=(2,1), size=(700, 700))
 end
 
+# ╔═╡ 3de26e9c-73c7-47d2-b84b-97a57337bb98
+begin
+    # 定义激活函数
+    # swish 的数学定义: f(x) = x * sigmoid(x)
+    swish_func(x) = x * (1.0 / (1.0 + exp(-x)))
+    relu_func(x) = max(0.0, x)
+    
+    # 生成 x 轴数据区间，通常观察 [-5, 5] 就能很好地看出特征
+    x_vals = range(-5.0, 5.0, length=500)
+    
+    # 计算 y 轴数据
+    y_swish = swish_func.(x_vals)
+    y_relu = relu_func.(x_vals)
+    
+    # 绘制图形
+    p_act = plot(x_vals, y_swish, label="Swish", linewidth=2, color=:blue, 
+                 title="Swish vs ReLU",
+                 xlabel="x", ylabel="Activation output", legend=:topleft)
+                 
+    plot!(p_act, x_vals, y_relu, label="ReLU", linewidth=2, linestyle=:dash, color=:red)
+    
+    # 添加 x=0 和 y=0 的辅助线，方便观察原点附近的表现
+    hline!(p_act, [0.0], color=:gray, linestyle=:dot, label="")
+    vline!(p_act, [0.0], color=:gray, linestyle=:dot, label="")
+    
+    p_act
+end
+
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
@@ -1197,5 +1225,6 @@ version = "1.13.0+0"
 # ╔═╡ Cell order:
 # ╠═71ada596-b660-4898-9c45-c7166e929cf4
 # ╠═64d7b86a-2f0b-11f1-82ba-e17802eb4c16
+# ╠═3de26e9c-73c7-47d2-b84b-97a57337bb98
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
