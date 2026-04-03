@@ -164,14 +164,14 @@ begin
 	            +
 	        ),
 	        
-	        # 3. 残差块 2
-	        SkipConnection(
-	            Chain(
-	                Dense(hidden_dim => hidden_dim, swish),
-	                Dense(hidden_dim => hidden_dim, swish)
-	            ), 
-	            +
-	        ),
+	        # # 3. 残差块 2
+	        # SkipConnection(
+	        #     Chain(
+	        #         Dense(hidden_dim => hidden_dim, swish),
+	        #         Dense(hidden_dim => hidden_dim, swish)
+	        #     ), 
+	        #     +
+	        # ),
 	        
 	        # # 4. 残差块 3
 	        # SkipConnection(
