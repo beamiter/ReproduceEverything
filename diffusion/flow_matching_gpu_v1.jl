@@ -122,7 +122,7 @@ begin
 	# ==========================================
 	# 1. 模型定义 (包含 Time Embedding 和 残差连接)
 	# ==========================================
-	# 时间正弦编码函数 (修复 GPU 兼容性)
+	# 时间正弦编码函数
 	function get_time_embedding(t::AbstractMatrix, emb_dim::Int=32)
 	    half_dim = emb_dim ÷ 2
 	    emb = log(10000.0f0) / (half_dim - 1)
@@ -169,7 +169,7 @@ end
 
 # ╔═╡ 4178ef71-edd0-4cb6-9c9c-5d82f0ae56cd
 # ==========================================
-# 2. 改进的加权 Loss 函数 (修复 GPU 兼容性)
+# 2. 加权 Loss 函数
 # ==========================================
 function real_trajectory_loss(model, xt, t, x0, xf, dx_dt_true_norm)
     v_pred_norm = model(xt, t, x0, xf)
@@ -192,7 +192,7 @@ end
 
 # ╔═╡ 956f8ee4-e360-4bf2-b091-419f934c5730
 # ==========================================
-# 3. 训练过程 (修改为 GPU 版本)
+# 3. 训练过程
 # ==========================================
 function train_model!(model, dataloader; epochs=100, lr=1e-3)
 	# 将模型转移到 GPU
@@ -270,7 +270,7 @@ function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
 					# 1. 计算真实的物理速度
 					dx_dt_phys = (xt_next .- xt) ./ dt_phys
 					
-					# 2. 【核心修复】将物理速度映射到 [0, 1] 的归一化时间向量场上
+					# 2. 将物理速度映射到 [0, 1] 的归一化时间向量场上
 					# 这样 ODE 在 [0, 1] 上积分时，刚好能跑完 total_time 的路程
 					dx_dtau = dx_dt_phys .* total_time
 					
@@ -295,7 +295,7 @@ function load_alilqr_data(data_dir::String, num_samples::Int, state_dim::Int=5)
 	xf_mat = reduce(hcat, all_xf)
 	dx_mat = reduce(hcat, all_dx)
 	
-    # 【新增归一化逻辑】
+    # 归一化逻辑
     # 计算状态的均值和标准差 (针对 xt, x0, xf 共享)
     state_mean = mean(xt_mat, dims=2)
     state_std = std(xt_mat, dims=2) .+ Float32(1e-6) # 防止除零
@@ -316,7 +316,7 @@ end
 
 # ╔═╡ 69b76567-f6df-4876-bf56-fc04cff533e4
 # ==========================================
-# 5. 轨迹生成 (ODE 推理 - 修复状态实时归一化)
+# 5. 轨迹生成 (ODE 推理 - 状态实时归一化)
 # ==========================================
 function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32}, 
                              state_mean, state_std, dx_mean, dx_std; num_steps=50)
@@ -329,7 +329,7 @@ function generate_trajectory(model, x0::Vector{Float32}, xf::Vector{Float32},
     function vector_field_ode!(dx, x_real, p, t)
         m, p_x0_norm, p_xf_norm = p
         
-        # 【关键修复】：将当前的真实物理状态实时转换为归一化状态
+        # 将当前的真实物理状态实时转换为归一化状态
         curr_x_norm = (x_real .- vec(state_mean)) ./ vec(state_std)
         
         # 适配模型输入的矩阵维度
@@ -362,14 +362,14 @@ end
 
 # ╔═╡ 25a44603-8f48-4e71-b2cc-3dc4c9371304
 # ==========================================
-# 6. 主程序测试 (已修复归一化参数传递)
+# 6. 主程序测试 (归一化参数传递)
 # ==========================================
 begin
 	state_dim = 5
 	data_dir = joinpath(@__DIR__, "trajectory_data")
 	
 	# 1. 解析真实数据 (在 CPU 上完成)
-    # 【修改点 1】: 接收归一化后的数据以及统计量
+    # 接收归一化后的数据以及统计量
 	xt_norm, t_mat, x0_norm, xf_norm, dx_norm, state_mean, state_std, dx_mean, dx_std = load_alilqr_data(data_dir, 1000, state_dim)
 	
 	# 2. 打包 DataLoader (数据此时还在 CPU 内存中)
@@ -386,8 +386,6 @@ end
 # ╔═╡ 0d98b5ed-c4b0-491f-a771-3b5d2f3550a6
 # 评测与可视化模块
 begin
-    # 假设 trained_model_cpu, state_mean, state_std, dx_mean, dx_std 已在上文中计算并训练好
-    # data_dir 也是已定义的轨迹文件夹路径
     # 选取前 5 个生成的样本进行评测对比
     num_test_samples = 5
     test_indices = 1:num_test_samples
@@ -468,7 +466,7 @@ begin
         # p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
         #                   layout=(2, 3), size=(1200, 800), margin=5Plots.mm)
 		p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
-		                  layout=(3, 2), size=(750, 900), margin=4Plots.mm)
+		                  layout=(3, 2), size=(750, 800), margin=2Plots.mm)
         
         push!(all_plots, p_combined)
     end
@@ -594,7 +592,7 @@ begin
         # p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
         #                   layout=(2, 3), size=(1100, 600), margin=4Plots.mm)
 		p_combined = plot(p_xy, p_x, p_y, p_theta, p_delta, p_v, 
-		                  layout=(3, 2), size=(750, 900), margin=4Plots.mm)
+		                  layout=(3, 2), size=(750, 800), margin=2Plots.mm)
         push!(eval_plots, p_combined)
         successful_samples += 1
         println("已完成第 $successful_samples / $num_eval_samples 组对比评测。")
@@ -603,7 +601,6 @@ begin
     if successful_samples > 0
         # 垂直拼接所有样本的组合图
         sample_final_plot = plot(eval_plots..., layout=(successful_samples, 1), size=(750, 900 * successful_samples))
-        # 显式使用 display 在控制台显示（可选），并将 final_plot 作为最后一行的返回值
 	else
         "未能成功生成足够的评测数据，请检查 tg 工具配置。"
     end
