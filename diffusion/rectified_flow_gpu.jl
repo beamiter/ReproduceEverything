@@ -26,7 +26,7 @@ begin
 	using DelimitedFiles
 	using Plots
 	plotly()
-	# using cuDNN
+	using cuDNN
 	try
 	    using CUDA
 	    CUDA.functional() || @warn("CUDA not functional, will run on CPU")
@@ -40,6 +40,9 @@ end
 # Utils: device helpers
 # --------------------------
 has_cuda() = (@isdefined(CUDA) && CUDA.functional())
+
+# ╔═╡ ce5028a6-93a4-48d4-9114-42daf2250353
+has_cuda()
 
 # ╔═╡ 211bd17d-59b0-4cfc-b5f2-606e687455f9
 to_device(x) = has_cuda() ? gpu(x) : x
@@ -160,25 +163,45 @@ function load_traj_dataset(data_dir::String, num_samples::Int; T::Int, D::Int=5)
            traj_mean, traj_std, x0_mean, x0_std, xf_mean, xf_std, N
 end
 
+# ╔═╡ bd0a142b-4f1f-4139-9ccf-81afbb61f9f3
+function smoothness_loss(x1_hat, D, T; λ=1e-3)
+    B = size(x1_hat, 2)
+    x = reshape(x1_hat, D, T, B)
+
+    xpos = x[1, :, :]
+    ypos = x[2, :, :]
+
+    ddx = xpos[3:end, :] .- 2f0 .* xpos[2:end-1, :] .+ xpos[1:end-2, :]
+    ddy = ypos[3:end, :] .- 2f0 .* ypos[2:end-1, :] .+ ypos[1:end-2, :]
+
+    return λ * (mean(ddx.^2) + mean(ddy.^2))
+end
+
 # ╔═╡ cd5b3024-99d0-48c8-ada8-3199d8325734
 # --------------------------
 # Rectified Flow loss (trajectory-level)
 # x1: [traj_dim,B]
 # --------------------------
-function rectified_flow_loss(model, x1, x0_cond, xf_cond; sigma=1.0f0)
+function rectified_flow_loss(model, x1, x0_cond, xf_cond; sigma=1.0f0, D=5, T=41, λ_smooth=1e-3)
     B = size(x1, 2)
-    t = rand(Float32, 1, B)  # [1,B]
+    t = rand(Float32, 1, B)
 
     z0 = sigma .* randn(Float32, size(x1))
     if x1 isa CuArray
-        z0 = cu(z0); t = cu(t)
+        z0 = cu(z0)
+        t = cu(t)
     end
 
     xt = (1 .- t) .* z0 .+ t .* x1
     v_star = x1 .- z0
-
     v_hat = model(xt, t, x0_cond, xf_cond)
-    return mean((v_hat .- v_star).^2)
+
+    x1_hat = z0 .+ v_hat
+
+    loss_flow = mean((v_hat .- v_star).^2)
+    loss_smooth = smoothness_loss(x1_hat, D, T; λ=λ_smooth)
+
+    return loss_flow + loss_smooth
 end
 
 # ╔═╡ d4be2a25-5718-4eb7-8151-f366cad33a0c
@@ -368,7 +391,7 @@ end
 
 # ╔═╡ af70015b-b3be-41ab-9f1c-e5a60de2c8e2
 # 1. 运行主函数并将结果赋值给变量
-results = main(; epochs=200, sample_K=10, vis_index=1);
+results = main(; epochs=500, lr=1e-4, sample_K=100, vis_index=1);
 
 # ╔═╡ 31e7a31a-a321-4a34-b2fc-a3e7de666a05
 plot(results.p_loss)
@@ -385,11 +408,13 @@ Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 Plots = "91a5bcdd-55d7-5caf-9e0b-520d859cae80"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 
 [compat]
 CUDA = "~5.9.6"
 Flux = "~0.16.9"
 Plots = "~1.41.6"
+cuDNN = "~1.4.6"
 """
 
 # ╔═╡ 00000000-0000-0000-0000-000000000002
@@ -398,7 +423,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "219d759dcb45104c8b3544d6e68646eec4700b0e"
+project_hash = "6252282fdea2a194c22d6437842f9709a6c70525"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "f7304359109c768cf32dc5fa2d371565bb63b68a"
@@ -588,6 +613,12 @@ deps = ["Artifacts", "CUDA_Driver_jll", "JLLWrappers", "LazyArtifacts", "Libdl",
 git-tree-sha1 = "92cd84e2b760e471d647153ea5efc5789fc5e8b2"
 uuid = "76a88914-d11a-5bdc-97e0-2f5a05c973a2"
 version = "0.19.2+0"
+
+[[deps.CUDNN_jll]]
+deps = ["Artifacts", "CUDA_Runtime_jll", "JLLWrappers", "LazyArtifacts", "Libdl", "TOML"]
+git-tree-sha1 = "dff9a69017686c95f1fd601c63c088244b3db75b"
+uuid = "62b44479-cb7b-5706-934f-f13b2eb2e645"
+version = "9.17.1+0"
 
 [[deps.Cairo_jll]]
 deps = ["Artifacts", "Bzip2_jll", "CompilerSupportLibraries_jll", "Fontconfig_jll", "FreeType2_jll", "Glib_jll", "JLLWrappers", "LZO_jll", "Libdl", "Pixman_jll", "Xorg_libXext_jll", "Xorg_libXrender_jll", "Zlib_jll", "libpng_jll"]
@@ -2248,6 +2279,12 @@ git-tree-sha1 = "434b3de333c75fc446aa0d19fc394edafd07ab08"
 uuid = "700de1a5-db45-46bc-99cf-38207098b444"
 version = "0.2.7"
 
+[[deps.cuDNN]]
+deps = ["CEnum", "CUDA", "CUDA_Runtime_Discovery", "CUDNN_jll"]
+git-tree-sha1 = "c1e756c5b075d06f19595ac0bc6388ab2973237a"
+uuid = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
+version = "1.4.6"
+
 [[deps.demumble_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
 git-tree-sha1 = "6498e3581023f8e530f34760d18f75a69e3a4ea8"
@@ -2369,12 +2406,14 @@ version = "1.13.0+0"
 # ╔═╡ Cell order:
 # ╠═f279365b-9cd7-46d1-89b4-659b907faf3d
 # ╠═faa64bdf-aec8-4b42-bd39-f4b4603225fc
+# ╠═ce5028a6-93a4-48d4-9114-42daf2250353
 # ╠═211bd17d-59b0-4cfc-b5f2-606e687455f9
 # ╠═d85e62e5-8232-46c9-9034-6d35de20016a
 # ╠═e3715941-ffd1-4ed3-82ee-cdd859ed6d1f
 # ╠═438bbd06-8d4b-4b83-9ab9-fd5d61b7b410
 # ╠═2ad6acb0-1cbb-4c11-a3b8-f64afbdd136e
 # ╠═3f838fe5-b15d-4615-9a4b-886966f67a1c
+# ╠═bd0a142b-4f1f-4139-9ccf-81afbb61f9f3
 # ╠═cd5b3024-99d0-48c8-ada8-3199d8325734
 # ╠═d4be2a25-5718-4eb7-8151-f366cad33a0c
 # ╠═28c70c55-84d4-4530-aa92-9ce386a5fb9f
