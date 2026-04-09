@@ -112,15 +112,8 @@ function infer_T_from_csv(data_dir::String, num_samples::Int)
 end
 
 # ╔═╡ 3f838fe5-b15d-4615-9a4b-886966f67a1c
-# --------------------------
-# Load dataset: each trajectory -> one sample
-# Returns:
-#   traj_norm: [D*T, N]
-#   x0_norm, xf_norm: [D, N]
-# and normalization stats
-# --------------------------
 function load_traj_dataset(data_dir::String, num_samples::Int; T::Int, D::Int=5)
-    traj_list = Vector{Vector{Float32}}()
+    traj_list = Vector{Matrix{Float32}}()   # each: [D,T]
     x0_list   = Vector{Vector{Float32}}()
     xf_list   = Vector{Vector{Float32}}()
 
@@ -128,39 +121,67 @@ function load_traj_dataset(data_dir::String, num_samples::Int; T::Int, D::Int=5)
 
     for i in 1:num_samples
         file = joinpath(data_dir, "traj_$(lpad(i, 4, '0'))_trajectory.csv")
-        if !isfile(file); continue; end
-
-        data, _ = readdlm(file, ',', Float32, header=true)
-        if size(data, 1) != T; continue; end
-
-        traj = Matrix{Float32}(undef, D, T)  # [D,T]
-        for k in 1:T
-            traj[:,k] .= data[k, state_cols]
+        if !isfile(file)
+            continue
         end
 
-        push!(traj_list, vec(traj))        # [D*T]
-        push!(x0_list, vec(traj[:,1]))     # [D]
-        push!(xf_list, vec(traj[:,end]))   # [D]
+        data, _ = readdlm(file, ',', Float32, header=true)
+        if size(data, 1) != T
+            continue
+        end
+
+        traj = Matrix{Float32}(undef, D, T)
+        for k in 1:T
+            traj[:, k] .= data[k, state_cols]
+        end
+
+        push!(traj_list, traj)
+        push!(x0_list, vec(traj[:, 1]))
+        push!(xf_list, vec(traj[:, end]))
     end
 
     N = length(traj_list)
     @assert N > 0 "No samples loaded. Check directory/T/file naming."
 
-    traj_flat = reduce(hcat, traj_list)  # [D*T, N]
-    x0_mat = reduce(hcat, x0_list)       # [D, N]
-    xf_mat = reduce(hcat, xf_list)       # [D, N]
+    # [D,T,N]
+    traj_3d = Array{Float32}(undef, D, T, N)
+    for n in 1:N
+        traj_3d[:, :, n] .= traj_list[n]
+    end
 
-    traj_mean = mean(traj_flat, dims=2)
-    traj_std  = std(traj_flat,  dims=2) .+ 1f-6
-    traj_norm = (traj_flat .- traj_mean) ./ traj_std
+    # [D,N]
+    x0_mat = reduce(hcat, x0_list)
+    xf_mat = reduce(hcat, xf_list)
 
-    x0_mean = mean(x0_mat, dims=2); x0_std = std(x0_mat, dims=2) .+ 1f-6
-    xf_mean = mean(xf_mat, dims=2); xf_std = std(xf_mat, dims=2) .+ 1f-6
-    x0_norm = (x0_mat .- x0_mean) ./ x0_std
-    xf_norm = (xf_mat .- xf_mean) ./ xf_std
+    # 按状态维统一归一化
+    traj_mean = mean(traj_3d, dims=(2,3))                # [D,1,1]
+    traj_std  = std(traj_3d, dims=(2,3)) .+ 1f-6         # [D,1,1]
+    traj_norm_3d = (traj_3d .- traj_mean) ./ traj_std    # [D,T,N]
+
+    # flatten to [D*T,N]
+    traj_norm = reshape(traj_norm_3d, D*T, N)
+
+    # [D,1]
+    traj_mean_2d = reshape(traj_mean, D, 1)
+    traj_std_2d  = reshape(traj_std,  D, 1)
+
+    # 条件使用同一套统计量
+    x0_norm = (x0_mat .- traj_mean_2d) ./ traj_std_2d
+    xf_norm = (xf_mat .- traj_mean_2d) ./ traj_std_2d
+
+    # 为兼容现有接口
+    x0_mean = traj_mean_2d
+    x0_std  = traj_std_2d
+    xf_mean = traj_mean_2d
+    xf_std  = traj_std_2d
+
+    # 注意要和 vec([D,T]) 的列优先顺序一致
+    traj_mean_flat = reshape(vec(repeat(traj_mean_2d, 1, T)), D*T, 1)
+    traj_std_flat  = reshape(vec(repeat(traj_std_2d, 1, T)), D*T, 1)
 
     return traj_norm, x0_norm, xf_norm,
-           traj_mean, traj_std, x0_mean, x0_std, xf_mean, xf_std, N
+           traj_mean_flat, traj_std_flat,
+           x0_mean, x0_std, xf_mean, xf_std, N
 end
 
 # ╔═╡ bd0a142b-4f1f-4139-9ccf-81afbb61f9f3
@@ -199,6 +220,7 @@ function rectified_flow_loss(model, x1, x0_cond, xf_cond; sigma=1.0f0, D=5, T=41
     x1_hat = z0 .+ v_hat
 
     loss_flow = mean((v_hat .- v_star).^2)
+	return loss_flow
     loss_smooth = smoothness_loss(x1_hat, D, T; λ=λ_smooth)
 
     return loss_flow + loss_smooth
