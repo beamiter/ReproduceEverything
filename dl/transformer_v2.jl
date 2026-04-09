@@ -217,31 +217,6 @@ begin
 	end
 end
 
-# ╔═╡ 1c545262-deff-11f0-35ee-3f5d38c2bc69
-begin
-	# ==========================================
-	# 5. 分类任务示例头部 (Task Head)
-	# ==========================================
-	struct TransformerClassifier
-	    encoder::TransformerEncoder
-	    classifier::Dense
-	end
-	
-	Flux.@layer TransformerClassifier
-	
-	function (m::TransformerClassifier)(x)
-	    # 获取 Encoder 输出: (d_model, seq_len, batch_size)
-	    encoded = m.encoder(x)
-	    
-	    # 简单的池化策略：取平均值 (Mean Pooling)
-	    # 也可以只取第一个 token (CLS token 策略)
-	    pooled = dropdims(mean(encoded, dims=2), dims=2) # -> (d_model, batch_size)
-	    
-	    # 分类
-	    return m.classifier(pooled)
-	end
-end
-
 # ╔═╡ a8a01c64-4d1f-4ab9-b50c-9142abf7d711
 begin
 # ==========================================
@@ -506,16 +481,7 @@ begin
     end
 end
 
-# ╔═╡ 15219309-e8e5-4276-a176-8bf4db385ebd
-begin
-	@show size(tgt_real)
-	@show size(reshape(tgt_real, :))
-	tgt_real_onehot0 = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab)
-	@show size(tgt_real_onehot0)
-end
-
 # ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
-#=╠═╡
 begin
 # ==========================================
 # 11. Seq2Seq 运行测试
@@ -587,157 +553,8 @@ else
     println("Seq2Seq 梯度计算失败。")
 end
 end
-  ╠═╡ =#
-
-# ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
-#=╠═╡
-begin
-	# ==========================================
-	# 13. 基于 RL 的自回归训练 (Policy Gradient) 完善版
-	# ==========================================
-	using CategoricalArrays # 如果需要可以用 Distributions.Categorical，这里我们手动实现简单的采样
-	
-	"""
-	计算序列的奖励 (Reward)。
-	这里为了简单，使用基于 Token 匹配的奖励：
-	- 匹配正确: +1.0
-	- 匹配错误: -0.0
-	"""
-	function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
-	    len = min(length(gen_seq), length(target_seq))
-	    if len == 0
-	        return 0.0f0
-	    end
-	    matches = sum(gen_seq[1:len] .== target_seq[1:len])
-	    return Float32(matches / length(target_seq))
-	end
-	
-	"""
-	根据概率分布进行采样
-	"""
-	function sample_action(probs::AbstractVector)
-	    # 累积概率采样
-	    c = cumsum(probs)
-	    r = rand(Float32)
-	    idx = findfirst(x -> x >= r, c)
-	    return isnothing(idx) ? length(probs) : idx
-	end
-	
-	"""
-	执行一步 RL 训练 (REINFORCE 算法)
-	"""
-	function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20, start_token=1, end_token=2)
-	    # 确保 src 是矩阵格式 (seq_len, batch_size=1)
-	    if ndims(src) == 1
-	        src = reshape(src, :, 1)
-	    end
-	    tgt_real_vec = vec(tgt_real)
-	
-	    # ==========================================
-	    # 阶段 1：无梯度采样，生成动作轨迹
-	    # ==========================================
-	    gen_tokens = Int[]
-	    
-	    # 这一阶段不需要计算梯度
-	    Flux.Zygote.ignore() do
-	        enc_output = model.encoder(src)
-	        ys = reshape([start_token], 1, 1)
-	        
-	        for i in 1:max_len
-	            curr_len = size(ys, 1)
-	            mask = make_causal_mask(curr_len)
-	            
-	            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
-	            logits = model.final_projection(dec_out) # (vocab, curr_len, 1)
-	            
-	            # 获取最后一步并转为概率
-	            last_logits = logits[:, end, 1]
-	            probs = softmax(last_logits)
-	            
-	            # 采样动作 (增加探索性，不能只用 argmax)
-	            next_token = sample_action(probs)
-	            push!(gen_tokens, next_token)
-	            
-	            ys = vcat(ys, reshape([next_token], 1, 1))
-	            
-	            if next_token == end_token
-	                break
-	            end
-	        end
-	    end
-	
-	    # ==========================================
-	    # 阶段 2：计算 Reward
-	    # ==========================================
-	    reward = compute_reward_simple(gen_tokens, tgt_real_vec)
-	    # 减去 Baseline 以减少方差（这里简单设为 0.5）
-	    advantage = Float32(reward - 0.5f0)
-	
-	    # ==========================================
-	    # 阶段 3：有梯度计算 Loss 并更新
-	    # ==========================================
-	    # 如果没有生成任何内容，直接返回
-	    if isempty(gen_tokens)
-	        return 0.0f0
-	    end
-	
-	    # 构建 decoder 的完整输入: [start_token, gen_token_1, gen_token_2, ...]
-	    # 注意去掉最后一个生成的 token 以匹配 shifted-right 格式
-	    dec_input_seq = vcat([start_token], gen_tokens[1:end-1])
-	    dec_input = reshape(dec_input_seq, :, 1)
-	
-	    loss_val, grads = Flux.withgradient(model) do m
-	        # 1. 前向传播计算整条轨迹的 logits
-	        enc_out = m.encoder(src)
-	        curr_len = size(dec_input, 1)
-	        mask = make_causal_mask(curr_len)
-	        
-	        dec_out = m.decoder(dec_input, enc_out; look_ahead_mask=mask)
-	        logits = m.final_projection(dec_out) # (vocab, curr_len, 1)
-	        
-	        # 2. 提取所选动作的 log 概率
-	        # logits shape: (vocab, seq_len)
-	        logits_flat = dropdims(logits, dims=3) 
-	        log_probs_all = logsoftmax(logits_flat, dims=1)
-	        
-	        # 收集每一步我们实际采样的那个 token 的 log_prob
-	        total_log_prob = 0.0f0
-	        for t in 1:length(gen_tokens)
-	            action = gen_tokens[t]
-	            total_log_prob += log_probs_all[action, t]
-	        end
-	        
-	        # 3. REINFORCE Loss = - log_prob * advantage
-	        return -(total_log_prob * advantage)
-	    end
-	
-	    # 更新模型参数
-	    Flux.update!(opt_state, model, grads[1])
-	
-	    return loss_val
-	end
-	
-	# === 测试 RL 训练 ===
-	println("\n=== 测试 RL Policy Gradient 训练 ===")
-	# 假设已经定义了 seq2seq 模型和 opt_state (从前面第11节继承)
-	rl_opt_state = Flux.setup(Flux.Adam(1e-4), seq2seq)
-	
-	sample_src = rand(3:20, 5, 1) # 源句子
-	sample_tgt_real = rand(3:20, 6, 1) # 期望生成的目标句子
-	
-	println("目标序列: ", vec(sample_tgt_real))
-	
-	# 运行几步 RL 看 Loss 变化
-	for step in 1:5
-	    rl_loss = train_step_rl!(seq2seq, sample_src, sample_tgt_real, rl_opt_state; max_len=10)
-	    println("RL Step $step - Loss: $rl_loss")
-	end
-end
-  ╠═╡ =#
 
 # ╔═╡ ebb04223-4de5-4bc3-b129-8b5b6893967d
-# ╠═╡ disabled = true
-#=╠═╡
 begin
     println("\n=== 自回归解码测试 ===")
     
@@ -765,92 +582,16 @@ begin
     
     println("测试完成。")
 end
-  ╠═╡ =#
-
-# ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	# ==========================================
-	# 6. 运行测试
-	# ==========================================
-	
-	# 超参数配置
-	vocab_size = 1000
-	d_model = 64
-	n_layers = 2
-	n_head = 4
-	d_ff = 256
-	seq_len = 20
-	batch_size = 8
-	num_classes = 5
-	
-	# 实例化模型
-	encoder_model = TransformerEncoder(
-	    vocab_size=vocab_size,
-	    d_model=d_model,
-	    n_layers=n_layers,
-	    n_head=n_head,
-	    d_ff=d_ff,
-	    max_len=100
-	)
-	
-	# 包装成一个分类器
-	model = TransformerClassifier(
-	    encoder_model,
-	    Dense(d_model, num_classes)
-	)
-	
-	# 模拟输入数据 (整数索引)
-	# 维度: (seq_len, batch_size) - Flux Embedding 默认接受这种输入
-	input_data = rand(1:vocab_size, seq_len, batch_size)
-	target_labels = rand(1:num_classes, batch_size) # 目标类别
-	target_onehot = Flux.onehotbatch(target_labels, 1:num_classes)
-	@show size(input_data), size(target_labels), size(target_onehot)
-	
-	println("模型结构创建成功。")
-	println("输入数据维度: ", size(input_data))
-	
-	# --- 前向传播测试 ---
-	output = model(input_data)
-	println("输出维度 (Classes, Batch): ", size(output))
-	
-	# --- 训练循环示例 ---
-	loss_fn(x, y) = Flux.logitcrossentropy(model(x), y)
-	optimizer = Flux.setup(Flux.Adam(0.001), model)
-	
-	println("\n开始一次梯度更新...")
-	
-	# 计算梯度
-	grads = Flux.gradient(m -> Flux.logitcrossentropy(m(input_data), target_onehot), model)
-	
-	# 验证梯度是否存在
-	if !isnothing(grads[1])
-	    println("梯度计算成功。")
-	    # 更新权重
-	    Flux.update!(optimizer, model, grads[1])
-	    println("权重更新完成。")
-	else
-	    println("梯度计算失败。")
-	end
-	
-	# 再次计算 Loss 验证下降
-	final_loss = loss_fn(input_data, target_onehot)
-	println("当前 Loss: ", final_loss)
-end
-  ╠═╡ =#
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
-CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 NNlib = "872c559c-99b0-510c-b3b7-b6c96a88d5cd"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
 [compat]
-CategoricalArrays = "~1.0.2"
 Flux = "~0.16.7"
 NNlib = "~0.9.32"
 """
@@ -861,7 +602,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "550d6f73933f162fc06650a8ae9b455228596bb5"
+project_hash = "d9e38a2f8fa2ab70b16b544f464134b3757b677b"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -972,28 +713,6 @@ version = "1.11.0"
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
 uuid = "9718e550-a3fa-408a-8086-8db961cd8217"
 version = "0.1.1"
-
-[[deps.CategoricalArrays]]
-deps = ["Compat", "DataAPI", "Future", "Missings", "Printf", "Requires", "Statistics", "Unicode"]
-git-tree-sha1 = "73acb4ed51b1855e1b5ce5c610334363a98d13f1"
-uuid = "324d7699-5711-5eae-9e2f-1d82baa6b597"
-version = "1.0.2"
-
-    [deps.CategoricalArrays.extensions]
-    CategoricalArraysArrowExt = "Arrow"
-    CategoricalArraysJSONExt = "JSON"
-    CategoricalArraysRecipesBaseExt = "RecipesBase"
-    CategoricalArraysSentinelArraysExt = "SentinelArrays"
-    CategoricalArraysStatsBaseExt = "StatsBase"
-    CategoricalArraysStructTypesExt = "StructTypes"
-
-    [deps.CategoricalArrays.weakdeps]
-    Arrow = "69666777-d1a9-59fb-9406-91d4454c9d45"
-    JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-    RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
-    SentinelArrays = "91c51154-3ec4-41a3-a24f-3f23e20d615c"
-    StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
-    StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
 
 [[deps.ChainRules]]
 deps = ["Adapt", "ChainRulesCore", "Compat", "Distributed", "GPUArraysCore", "IrrationalConstants", "LinearAlgebra", "Random", "RealDot", "SparseArrays", "SparseInverseSubset", "Statistics", "StructArrays", "SuiteSparse"]
@@ -1766,7 +1485,6 @@ version = "5.15.0+0"
 # ╠═d712395d-f5c0-4115-896d-4dc81b255e38
 # ╠═a34ccd36-7ec1-44ef-8edf-ade21b026b87
 # ╠═a7d90ef1-d71a-4805-b04c-a58cfcf8a4af
-# ╠═1c545262-deff-11f0-35ee-3f5d38c2bc69
 # ╠═a8a01c64-4d1f-4ab9-b50c-9142abf7d711
 # ╠═d01b7b63-afc0-45a8-96f3-3e525ce8286b
 # ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
@@ -1774,9 +1492,6 @@ version = "5.15.0+0"
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
 # ╠═50f3b2b4-fa63-4250-b1e6-5fe1311131ce
 # ╠═3cab419d-0355-43ff-967d-544ab9aa2363
-# ╠═15219309-e8e5-4276-a176-8bf4db385ebd
 # ╠═ebb04223-4de5-4bc3-b129-8b5b6893967d
-# ╠═8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
-# ╠═cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
