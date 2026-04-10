@@ -7,6 +7,7 @@ using InteractiveUtils
 # ╔═╡ 8e5dc43c-a9b8-4938-8f1a-6111cc3e9a8b
 begin
 	using Flux
+    using Flux: onehotbatch, logitcrossentropy
 	using NNlib
 	using LinearAlgebra
 	using Statistics
@@ -222,10 +223,6 @@ begin
 # ==========================================
 # 7. 辅助函数：生成因果掩码 (Causal Mask)
 # ==========================================
-"""
-生成一个上三角矩阵掩码（对角线以上为 -Inf，其余为 0）。
-用于防止 Decoder 在 Self-Attention 中看到未来的位置。
-"""
 function make_causal_mask(seq_len::Int)
 	# 1. 创建全 1 矩阵
 	# 2. triu(..., 1) 取上三角（不含对角线），其余位置变 0
@@ -410,22 +407,6 @@ begin
     # ==========================================
     # 12. 自回归推理 / 贪婪解码 (Greedy Decoding)
     # ==========================================
-    
-    """
-        greedy_decode(model, src, start_symbol, end_symbol; max_len=50)
-    
-    对单个样本进行自回归解码。
-    
-    参数:
-    - model: 训练好的 Seq2SeqTransformer
-    - src: 源序列输入，维度为 (seq_len, 1) 或 (seq_len,)
-    - start_symbol: 起始符索引 (<SOS>)
-    - end_symbol: 结束符索引 (<EOS>)
-    - max_len: 生成的最大长度
-    
-    返回:
-    - result: 生成的整数索引序列
-    """
     function greedy_decode(model::Seq2SeqTransformer, src, start_symbol::Int, end_symbol::Int; max_len::Int=50)
         # 1. 确保输入是 (seq_len, batch_size) 格式，这里 batch_size = 1
         if ndims(src) == 1
@@ -481,106 +462,156 @@ begin
     end
 end
 
-# ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
+# ╔═╡ d44b21d6-2c27-4648-828b-7b3f3d1489e4
 begin
-# ==========================================
-# 11. Seq2Seq 运行测试
-# ==========================================
-println("\n=== 开始 Seq2Seq Transformer 测试 ===")
+    println("\n=== 完整中英文翻译微型测试 (10条语料) ===")
 
-# 参数设置
-src_vocab = 100
-tgt_vocab = 100
-d_model = 32
-seq_len = 10
-batch_size = 4
+    # ==========================================
+    # 1. 准备 10 条中英文对齐语料
+    # ==========================================
+    # 注意：为了简化处理，中文用空格隔开每个字或词
+    corpus = [
+        ("hello world", "你 好 世 界"),
+        ("how are you", "你 好 吗"),
+        ("good morning", "早 上 好"),
+        ("what is your name", "你 叫 什 么 名 字"),
+        ("my name is bob", "我 的 名 字 是 鲍 勃"),
+        ("i like apple", "我 喜 欢 苹 果"),
+        ("it is a good day", "今 天 是 个 好 日 子"),
+        ("thank you very much", "非 常 感 谢 你"),
+        ("see you tomorrow", "明 天 见"),
+        ("i am very happy", "我 非 常 开 心")
+    ]
 
-# 实例化模型
-seq2seq = Seq2SeqTransformer(
-    src_vocab_size=src_vocab,
-    tgt_vocab_size=tgt_vocab,
-    d_model=d_model,
-    n_layers=2,
-    n_head=4,
-    d_ff=64
-)
+    en_sentences = [pair[1] for pair in corpus]
+    zh_sentences = [pair[2] for pair in corpus]
 
-# 模拟数据
-# src: 输入序列
-src_data = rand(1:src_vocab, seq_len, batch_size)
-# tgt_input: 解码器输入 (Decoder input, shifted right), e.g., <SOS> w1 w2 ...
-tgt_input = rand(1:tgt_vocab, seq_len, batch_size) 
-# tgt_real: 真实标签 (Expected output), e.g., w1 w2 ... <EOS>
-tgt_real = rand(1:tgt_vocab, seq_len, batch_size)
+    # ==========================================
+    # 2. 自动构建词汇表 (Vocabulary)
+    # ==========================================
+    const PAD_TOKEN = 1
+    const SOS_TOKEN = 2
+    const EOS_TOKEN = 3
+    const UNK_TOKEN = 4 # 处理未见过的词
 
-# 转换为 OneHot 用于 Loss 计算
-tgt_real_onehot = Flux.onehotbatch(reshape(tgt_real, :), 1:tgt_vocab) # Flatten for easy loss
-println("Target Real shape: ", size(tgt_real_onehot))
+    special_tokens = ["<PAD>", "<SOS>", "<EOS>", "<UNK>"]
 
-println("模型创建成功。")
-println("Source shape: ", size(src_data))
-println("Target Input shape: ", size(tgt_input))
+    function build_vocab(sentences)
+        words = Set{String}()
+        for sentence in sentences
+            for w in split(sentence)
+                push!(words, w)
+            end
+        end
+        vocab = vcat(special_tokens, collect(words))
+        w2i = Dict(w => i for (i, w) in enumerate(vocab))
+        i2w = Dict(i => w for (i, w) in enumerate(vocab))
+        return vocab, w2i, i2w
+    end
 
-# --- 前向传播 ---
-# 输出形状应该是 (tgt_vocab_size, seq_len, batch_size)
-logits = seq2seq(src_data, tgt_input)
-println("Logits shape: ", size(logits))
-
-# --- Loss 计算与反向传播 ---
-# 我们需要 reshape logits 以匹配 crossentropy 的输入要求 (Classes, Total_Samples)
-# Total_Samples = seq_len * batch_size
-
-function compute_loss(m, x_src, x_tgt_in, x_tgt_out_flat)
-    pred_logits = m(x_src, x_tgt_in)
-    # Flatten: (Vocab, Seq, Batch) -> (Vocab, Seq*Batch)
-    pred_flat = reshape(pred_logits, size(pred_logits, 1), :)
-    return Flux.logitcrossentropy(pred_flat, x_tgt_out_flat)
-end
-
-loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
-println("初始 Loss: ", loss)
-
-# 梯度更新测试
-opt_state = Flux.setup(Flux.Adam(0.001), seq2seq)
-grads = Flux.gradient(m -> compute_loss(m, src_data, tgt_input, tgt_real_onehot), seq2seq)
-
-if !isnothing(grads[1])
-    Flux.update!(opt_state, seq2seq, grads[1])
-    println("Seq2Seq 梯度更新成功！")
-    new_loss = compute_loss(seq2seq, src_data, tgt_input, tgt_real_onehot)
-    println("更新后 Loss: ", new_loss)
-else
-    println("Seq2Seq 梯度计算失败。")
-end
-end
-
-# ╔═╡ ebb04223-4de5-4bc3-b129-8b5b6893967d
-begin
-    println("\n=== 自回归解码测试 ===")
+    en_vocab, en_w2i, en_i2w = build_vocab(en_sentences)
+    zh_vocab, zh_w2i, zh_i2w = build_vocab(zh_sentences)
     
-    # 假设我们已经有了一个训练好的 seq2seq 模型
-    # 这里定义特殊 token 的索引
-    SOS_TOKEN = 1  # 假设 1 是 Start of Sentence
-    EOS_TOKEN = 2  # 假设 2 是 End of Sentence
+    src_vocab_size = length(en_vocab)
+    tgt_vocab_size = length(zh_vocab)
     
-    # 创建一个简单的单样本输入
-    # 假设源序列长度为 5
-    sample_src = rand(3:100, 5) # 避开特殊 token
-    println("输入序列: ", sample_src)
-    
-    # 执行生成
-    # 注意：由于模型未训练，输出是随机的
-    generated_seq = greedy_decode(
-        seq2seq,         # 之前实例化的模型
-        sample_src, 
-        SOS_TOKEN, 
-        EOS_TOKEN; 
-        max_len=15
+    println("英文词表大小: ", src_vocab_size)
+    println("中文词表大小: ", tgt_vocab_size)
+
+    # ==========================================
+    # 3. 准备训练数据
+    # ==========================================
+    # 将文本转换为索引序列 (遇到生词使用 UNK)
+    encode_seq(text, w2i) = [get(w2i, w, UNK_TOKEN) for w in split(text)]
+
+    # 找到最长的句子长度，再加上特殊符号的余量
+    max_seq_len = 10 
+    pad_seq(seq, max_len) = length(seq) < max_len ? vcat(seq, fill(PAD_TOKEN, max_len - length(seq))) : seq[1:max_len]
+
+    # 初始化批次数据容器
+    num_samples = length(corpus)
+    src_batch = zeros(Int, max_seq_len, num_samples)
+    tgt_in_batch = zeros(Int, max_seq_len, num_samples)
+    tgt_out_batch = zeros(Int, max_seq_len, num_samples)
+
+    for i in 1:num_samples
+        src_seq = encode_seq(en_sentences[i], en_w2i)
+        tgt_seq = encode_seq(zh_sentences[i], zh_w2i)
+        
+        # Source
+        src_batch[:, i] = pad_seq(src_seq, max_seq_len)
+        
+        # Target Input: <SOS> + target
+        tgt_in_batch[:, i] = pad_seq(vcat([SOS_TOKEN], tgt_seq), max_seq_len)
+        
+        # Target Output: target + <EOS>
+        tgt_out_batch[:, i] = pad_seq(vcat(tgt_seq, [EOS_TOKEN]), max_seq_len)
+    end
+
+    # 转换为 One-Hot (用于计算交叉熵损失)
+    tgt_out_onehot = onehotbatch(reshape(tgt_out_batch, :), 1:tgt_vocab_size)
+
+    # ==========================================
+    # 4. 实例化模型并进行微型训练
+    # ==========================================
+    # 因为数据增加到了10条，适当增加了一点模型容量
+    toy_model = Seq2SeqTransformer(
+        src_vocab_size=src_vocab_size,
+        tgt_vocab_size=tgt_vocab_size,
+        d_model=32,
+        n_layers=2,
+        n_head=4,
+        d_ff=64,
+        max_len=30,
+        dropout_prob=0.0
     )
+
+    opt_state = Flux.setup(Flux.Adam(0.005), toy_model)
+
+    function compute_loss_toy(m, x_src, x_tgt_in, x_tgt_out_onehot)
+        pred_logits = m(x_src, x_tgt_in)
+        pred_flat = reshape(pred_logits, size(pred_logits, 1), :)
+        return logitcrossentropy(pred_flat, x_tgt_out_onehot)
+    end
+
+    println("开始训练 (尝试拟合 10 条句子)...")
+    epochs = 300 # 增加迭代次数以保证过拟合
+    for epoch in 1:epochs
+        loss, grads = Flux.withgradient(m -> compute_loss_toy(m, src_batch, tgt_in_batch, tgt_out_onehot), toy_model)
+        Flux.update!(opt_state, toy_model, grads[1])
+        if epoch % 50 == 0
+            println("Epoch $epoch, Loss: $loss")
+        end
+    end
+
+    # ==========================================
+    # 5. 推理测试 (翻译)
+    # ==========================================
+    println("\n--- 翻译测试结果 ---")
     
-    println("生成序列: ", generated_seq)
+    function translate(text)
+        println("原文: ", text)
+        input_seq = encode_seq(text, en_w2i)
+        
+        # 使用贪婪解码
+        out_indices = greedy_decode(toy_model, input_seq, SOS_TOKEN, EOS_TOKEN; max_len=10)
+        
+        # 过滤掉特殊 Token
+        filtered_indices = filter(x -> x != SOS_TOKEN && x != EOS_TOKEN && x != PAD_TOKEN, out_indices)
+        
+        # 转换回中文词汇
+        translated_words = [haskey(zh_i2w, idx) ? zh_i2w[idx] : "<UNK>" for idx in filtered_indices]
+        println("译文: ", join(translated_words, " "))
+        println("-------------------")
+    end
+
+    # 测试训练集内的句子（验证模型是否记住了）
+    translate("i like apple")
+    translate("what is your name")
+    translate("see you tomorrow")
     
-    println("测试完成。")
+    # 组合一下见过的词，看看它输出什么（可能会出乎意料，因为仅仅是过拟合了那10句话）
+    translate("good apple") 
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1491,7 +1522,6 @@ version = "5.15.0+0"
 # ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
 # ╠═50f3b2b4-fa63-4250-b1e6-5fe1311131ce
-# ╠═3cab419d-0355-43ff-967d-544ab9aa2363
-# ╠═ebb04223-4de5-4bc3-b129-8b5b6893967d
+# ╠═d44b21d6-2c27-4648-828b-7b3f3d1489e4
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
