@@ -321,64 +321,62 @@ function (l::DecoderLayer)(x, enc_output; look_ahead_mask=nothing, padding_mask=
 end
 end
 
-# ╔═╡ 2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
-begin
-# ==========================================
-# 9. 完整的 Transformer 解码器模型
-# ==========================================
-struct TransformerDecoder
-embedding::Embedding
-pos_encoding::PositionalEncoding
-layers::Vector{DecoderLayer}
-norm::LayerNorm
-end
-
-function TransformerDecoder(; vocab_size::Int, d_model::Int, n_layers::Int, n_head::Int, d_ff::Int, max_len::Int=100, dropout_prob=0.1)
-    return TransformerDecoder(
-        Embedding(vocab_size, d_model),
-        PositionalEncoding(d_model, max_len),
-        [DecoderLayer(d_model, n_head, d_ff; dropout_prob=dropout_prob) for _ in 1:n_layers],
-        LayerNorm(d_model)
-    )
-end
-
-Flux.@layer TransformerDecoder
-
-function (m::TransformerDecoder)(x, enc_output; look_ahead_mask=nothing, padding_mask=nothing)
-    # x: target input (tgt_seq_len, batch_size) -> 整数索引
-    
-    # Embedding
-    embeds = m.embedding(x) # (d_model, seq_len, batch)
-    
-    # Positional Encoding
-    x_out = m.pos_encoding(embeds)
-    
-    # 通过 Decoder Layers
-    for layer in m.layers
-        x_out = layer(x_out, enc_output; look_ahead_mask=look_ahead_mask, padding_mask=padding_mask)
-    end
-    
-    return m.norm(x_out)
-end
-end
-
 # ╔═╡ cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 begin
 	# ==========================================
-	# 6. 运行测试
+	# 6. 完善的训练与测试例子 (情感分类) - 修复类型错误
 	# ==========================================
 	
-	# 超参数配置
-	vocab_size = 1000
-	d_model = 64
-	n_layers = 2
-	n_head = 4
-	d_ff = 256
-	seq_len = 20
-	batch_size = 8
-	num_classes = 5
+	# --- 1. 准备训练数据与标签 ---
+	train_sentences = [
+	    "你今天真好看，我很喜欢", "没关系，慢慢来，我不着急", "我陪你一起去吧，别怕",  # 类别 1: 温柔
+	    "随便你，我不在乎", "别烦我，赶紧走开", "哦，知道了，挂了，别打来",          # 类别 2: 冷漠
+	    "冲啊，我们一定会赢的", "太棒了，这简直是奇迹", "为了最终的荣耀，战斗到底"     # 类别 3: 激情
+	]
 	
-	# 实例化模型
+	train_labels = [1, 1, 1, 2, 2, 2, 3, 3, 3]
+	label_names = ["温柔", "冷漠", "激情"]
+	num_classes = 3
+	
+	# --- 2. 构建简易字符级词汇表 ---
+	all_chars = unique(join(train_sentences))
+	vocab = String["<PAD>", "<UNK>"] # 明确声明为 String 数组
+	# 修复点 1：将收集到的 Char 广播转换为 String 后再 append
+	append!(vocab, string.(collect(all_chars))) 
+	vocab_size = length(vocab)
+	
+	# 字典的键现在都是 String
+	char2id = Dict(s => i for (i, s) in enumerate(vocab))
+	
+	# --- 3. 文本编码与填充函数 ---
+	seq_len = 12
+	
+	function encode_text(text::String, char2id::Dict, seq_len::Int)
+	    # 修复点 2：遍历文本时，c 是 Char，需要用 string(c) 转换后查字典
+	    ids = [get(char2id, string(c), char2id["<UNK>"]) for c in text]
+	    
+	    if length(ids) >= seq_len
+	        return ids[1:seq_len]
+	    else
+	        pad_len = seq_len - length(ids)
+	        return vcat(ids, fill(char2id["<PAD>"], pad_len))
+	    end
+	end
+	
+	# --- 4. 准备输入矩阵 ---
+	X_train = hcat([encode_text(s, char2id, seq_len) for s in train_sentences]...)
+	Y_train = Flux.onehotbatch(train_labels, 1:num_classes)
+	
+	println("词汇表大小: ", vocab_size)
+	println("训练数据输入维度: ", size(X_train))
+	println("训练数据输出维度:", size(Y_train))
+	
+	# --- 5. 实例化模型 ---
+	d_model = 32
+	n_layers = 1
+	n_head = 2
+	d_ff = 64
+	
 	encoder_model = TransformerEncoder(
 	    vocab_size=vocab_size,
 	    d_model=d_model,
@@ -388,48 +386,53 @@ begin
 	    max_len=100
 	)
 	
-	# 包装成一个分类器
 	model = TransformerClassifier(
 	    encoder_model,
 	    Dense(d_model, num_classes)
 	)
 	
-	# 模拟输入数据 (整数索引)
-	# 维度: (seq_len, batch_size) - Flux Embedding 默认接受这种输入
-	input_data = rand(1:vocab_size, seq_len, batch_size)
-	target_labels = rand(1:num_classes, batch_size) # 目标类别
-	target_onehot = Flux.onehotbatch(target_labels, 1:num_classes)
-	@show size(input_data), size(target_labels), size(target_onehot)
+	# --- 6. 训练模型 ---
+	loss_fn(m, x, y) = Flux.logitcrossentropy(m(x), y)
+	opt_state = Flux.setup(Flux.Adam(0.005), model)
 	
-	println("模型结构创建成功。")
-	println("输入数据维度: ", size(input_data))
+	epochs = 50
+	println("\n--- 开始训练 ---")
+	for epoch in 1:epochs
+	    val, grads = Flux.withgradient(m -> loss_fn(m, X_train, Y_train), model)
+	    Flux.update!(opt_state, model, grads[1])
+	    
+	    if epoch % 10 == 0 || epoch == 1
+	        println("Epoch $epoch \t Loss: $(round(val, digits=4))")
+	    end
+	end
+	println("--- 训练完成 ---\n")
 	
-	# --- 前向传播测试 ---
-	output = model(input_data)
-	println("输出维度 (Classes, Batch): ", size(output))
-	
-	# --- 训练循环示例 ---
-	loss_fn(x, y) = Flux.logitcrossentropy(model(x), y)
-	optimizer = Flux.setup(Flux.Adam(0.001), model)
-	
-	println("\n开始一次梯度更新...")
-	
-	# 计算梯度
-	grads = Flux.gradient(m -> Flux.logitcrossentropy(m(input_data), target_onehot), model)
-	
-	# 验证梯度是否存在
-	if !isnothing(grads[1])
-	    println("梯度计算成功。")
-	    # 更新权重
-	    Flux.update!(optimizer, model, grads[1])
-	    println("权重更新完成。")
-	else
-	    println("梯度计算失败。")
+	# --- 7. 测试与预测函数 ---
+	function predict_emotion(text::String, model, char2id, seq_len, label_names)
+	    encoded = encode_text(text, char2id, seq_len)
+	    input_matrix = reshape(encoded, seq_len, 1)
+	    
+	    logits = model(input_matrix)
+	    probs = softmax(logits, dims=1)
+	    pred_id = argmax(probs[:, 1])
+	    
+	    println("输入句子: \"$text\"")
+	    println("预测类别: $(label_names[pred_id]) (置信度: $(round(probs[pred_id, 1] * 100, digits=2))%)")
+	    println("-" ^ 30)
 	end
 	
-	# 再次计算 Loss 验证下降
-	final_loss = loss_fn(input_data, target_onehot)
-	println("当前 Loss: ", final_loss)
+	# --- 8. 运行测试 ---
+	println("--- 模型测试 ---")
+	test_sentences = [
+	    "这真的是太牛了，上啊！",
+	    "不要急，我一直都在的",
+	    "关我什么事，别来烦我",
+	    "今天天气很好"
+	]
+	
+	for s in test_sentences
+	    predict_emotion(s, model, char2id, seq_len, label_names)
+	end
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
@@ -1338,7 +1341,6 @@ version = "5.15.0+0"
 # ╠═a8a01c64-4d1f-4ab9-b50c-9142abf7d711
 # ╠═d01b7b63-afc0-45a8-96f3-3e525ce8286b
 # ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
-# ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
 # ╠═cf43cc45-6356-44ab-9e7f-d4d04d6feab5
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
