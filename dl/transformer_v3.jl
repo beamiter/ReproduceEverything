@@ -217,49 +217,15 @@ begin
 	end
 end
 
-# ╔═╡ 1c545262-deff-11f0-35ee-3f5d38c2bc69
-begin
-	# ==========================================
-	# 5. 分类任务示例头部 (Task Head)
-	# ==========================================
-	struct TransformerClassifier
-	    encoder::TransformerEncoder
-	    classifier::Dense
-	end
-	
-	Flux.@layer TransformerClassifier
-	
-	function (m::TransformerClassifier)(x)
-	    # 获取 Encoder 输出: (d_model, seq_len, batch_size)
-	    encoded = m.encoder(x)
-	    
-	    # 简单的池化策略：取平均值 (Mean Pooling)
-	    # 也可以只取第一个 token (CLS token 策略)
-	    pooled = dropdims(mean(encoded, dims=2), dims=2) # -> (d_model, batch_size)
-	    
-	    # 分类
-	    return m.classifier(pooled)
-	end
-end
-
 # ╔═╡ a8a01c64-4d1f-4ab9-b50c-9142abf7d711
-begin
 # ==========================================
 # 7. 辅助函数：生成因果掩码 (Causal Mask)
 # ==========================================
-"""
-生成一个上三角矩阵掩码（对角线以上为 -Inf，其余为 0）。
-用于防止 Decoder 在 Self-Attention 中看到未来的位置。
-"""
 function make_causal_mask(seq_len::Int)
-	# 1. 创建全 1 矩阵
-	# 2. triu(..., 1) 取上三角（不含对角线），其余位置变 0
-	# 3. 乘以 -1f9
-	# - 上三角位置变成 -1e9
-	# - 下三角和对角线位置 (0) 变成 -0.0
-	# 整个过程都是创建新数组，没有修改原数组
-	return triu(ones(Float32, seq_len, seq_len), 1) .* -1.0f9
-end
+    # 由于你的 scores 维度是 (Key长度, Query长度)
+    # Query(列j) 不能看到未来的 Key(行i), 即禁止 i > j
+    # 因此需要屏蔽矩阵的下三角部分（不含对角线）
+	return tril(ones(Float32, seq_len, seq_len), -1) .* -1.0f9
 end
 
 # ╔═╡ d01b7b63-afc0-45a8-96f3-3e525ce8286b
@@ -448,19 +414,10 @@ seq2seq = Seq2SeqTransformer(
 )
 end
 
-# ╔═╡ 8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
+# ╔═╡ 161fcbea-883c-4b80-aa6f-fb633eff5e69
 begin
-	# ==========================================
-	# 13. 基于 RL 的自回归训练 (Policy Gradient) 完善版
-	# ==========================================
-	using CategoricalArrays # 如果需要可以用 Distributions.Categorical，这里我们手动实现简单的采样
+	using CategoricalArrays 
 	
-	"""
-	计算序列的奖励 (Reward)。
-	这里为了简单，使用基于 Token 匹配的奖励：
-	- 匹配正确: +1.0
-	- 匹配错误: -0.0
-	"""
 	function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
 	    len = min(length(gen_seq), length(target_seq))
 	    if len == 0
@@ -470,102 +427,82 @@ begin
 	    return Float32(matches / length(target_seq))
 	end
 	
-	"""
-	根据概率分布进行采样
-	"""
 	function sample_action(probs::AbstractVector)
-	    # 累积概率采样
 	    c = cumsum(probs)
 	    r = rand(Float32)
 	    idx = findfirst(x -> x >= r, c)
 	    return isnothing(idx) ? length(probs) : idx
 	end
 	
-	"""
-	执行一步 RL 训练 (REINFORCE 算法)
-	"""
 	function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20, start_token=1, end_token=2)
-	    # 确保 src 是矩阵格式 (seq_len, batch_size=1)
 	    if ndims(src) == 1
 	        src = reshape(src, :, 1)
 	    end
 	    tgt_real_vec = vec(tgt_real)
 	
 	    # ==========================================
-	    # 阶段 1：无梯度采样，生成动作轨迹
+	    # 阶段 1：无梯度采样
+	    # ⭐ 临时关闭 Dropout，使用确定性策略进行采样
 	    # ==========================================
+	    Flux.testmode!(model) 
 	    gen_tokens = Int[]
 	    
-	    # 这一阶段不需要计算梯度
-	    Flux.Zygote.ignore() do
-	        enc_output = model.encoder(src)
-	        ys = reshape([start_token], 1, 1)
-	        
-	        for i in 1:max_len
-	            curr_len = size(ys, 1)
-	            mask = make_causal_mask(curr_len)
-	            
-	            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
-	            logits = model.final_projection(dec_out) # (vocab, curr_len, 1)
-	            
-	            # 获取最后一步并转为概率
-	            last_logits = logits[:, end, 1]
-	            probs = softmax(last_logits)
-	            
-	            # 采样动作 (增加探索性，不能只用 argmax)
-	            next_token = sample_action(probs)
-	            push!(gen_tokens, next_token)
-	            
-	            ys = vcat(ys, reshape([next_token], 1, 1))
-	            
-	            if next_token == end_token
-	                break
-	            end
-	        end
-	    end
+        enc_output = model.encoder(src)
+        ys = reshape([start_token], 1, 1)
+        
+        for i in 1:max_len
+            curr_len = size(ys, 1)
+            mask = make_causal_mask(curr_len)
+            
+            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
+            logits = model.final_projection(dec_out)
+            
+            # 获取最后一步的概率分布
+            last_logits = logits[:, end, 1]
+            probs = softmax(last_logits)
+            
+            next_token = sample_action(probs)
+            push!(gen_tokens, next_token)
+            
+            ys = vcat(ys, reshape([next_token], 1, 1))
+            
+            if next_token == end_token
+                break
+            end
+        end
 	
 	    # ==========================================
-	    # 阶段 2：计算 Reward
+	    # 阶段 2：计算 Reward 和 Advantage
 	    # ==========================================
 	    reward = compute_reward_simple(gen_tokens, tgt_real_vec)
-	    # 减去 Baseline 以减少方差（这里简单设为 0.5）
 	    advantage = Float32(reward - 0.5f0)
 	
-	    # ==========================================
-	    # 阶段 3：有梯度计算 Loss 并更新
-	    # ==========================================
-	    # 如果没有生成任何内容，直接返回
 	    if isempty(gen_tokens)
 	        return 0.0f0
 	    end
 	
-	    # 构建 decoder 的完整输入: [start_token, gen_token_1, gen_token_2, ...]
-	    # 注意去掉最后一个生成的 token 以匹配 shifted-right 格式
+	    # ==========================================
+	    # 阶段 3：有梯度计算 Loss 并更新
+	    # ⭐ 重新开启 Dropout，保证模型权重的正常正则化和求导
+	    # ==========================================
+	    Flux.trainmode!(model) 
 	    dec_input_seq = vcat([start_token], gen_tokens[1:end-1])
 	    dec_input = reshape(dec_input_seq, :, 1)
 	
 	    loss_val, grads = Flux.withgradient(model) do m
-	        # 1. 前向传播计算整条轨迹的 logits
 	        enc_out = m.encoder(src)
 	        curr_len = size(dec_input, 1)
 	        mask = make_causal_mask(curr_len)
 	        
 	        dec_out = m.decoder(dec_input, enc_out; look_ahead_mask=mask)
-	        logits = m.final_projection(dec_out) # (vocab, curr_len, 1)
+	        logits = m.final_projection(dec_out) 
 	        
-	        # 2. 提取所选动作的 log 概率
-	        # logits shape: (vocab, seq_len)
 	        logits_flat = dropdims(logits, dims=3) 
 	        log_probs_all = logsoftmax(logits_flat, dims=1)
+
+	        indices = CartesianIndex.(gen_tokens, 1:length(gen_tokens))
+	        total_log_prob = sum(log_probs_all[indices])
 	        
-	        # 收集每一步我们实际采样的那个 token 的 log_prob
-	        total_log_prob = 0.0f0
-	        for t in 1:length(gen_tokens)
-	            action = gen_tokens[t]
-	            total_log_prob += log_probs_all[action, t]
-	        end
-	        
-	        # 3. REINFORCE Loss = - log_prob * advantage
 	        return -(total_log_prob * advantage)
 	    end
 	
@@ -575,17 +512,15 @@ begin
 	    return loss_val
 	end
 	
-	# === 测试 RL 训练 ===
+	# === 测试验证 ===
 	println("\n=== 测试 RL Policy Gradient 训练 ===")
-	# 假设已经定义了 seq2seq 模型和 opt_state (从前面第11节继承)
 	rl_opt_state = Flux.setup(Flux.Adam(1e-4), seq2seq)
 	
-	sample_src = rand(3:20, 5, 1) # 源句子
-	sample_tgt_real = rand(3:20, 6, 1) # 期望生成的目标句子
+	sample_src = rand(3:20, 5, 1) 
+	sample_tgt_real = rand(3:20, 6, 1) 
 	
 	println("目标序列: ", vec(sample_tgt_real))
 	
-	# 运行几步 RL 看 Loss 变化
 	for step in 1:5
 	    rl_loss = train_step_rl!(seq2seq, sample_src, sample_tgt_real, rl_opt_state; max_len=10)
 	    println("RL Step $step - Loss: $rl_loss")
@@ -1518,13 +1453,12 @@ version = "5.15.0+0"
 # ╠═d712395d-f5c0-4115-896d-4dc81b255e38
 # ╠═a34ccd36-7ec1-44ef-8edf-ade21b026b87
 # ╠═a7d90ef1-d71a-4805-b04c-a58cfcf8a4af
-# ╠═1c545262-deff-11f0-35ee-3f5d38c2bc69
 # ╠═a8a01c64-4d1f-4ab9-b50c-9142abf7d711
 # ╠═d01b7b63-afc0-45a8-96f3-3e525ce8286b
 # ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
 # ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
 # ╠═3cab419d-0355-43ff-967d-544ab9aa2363
-# ╠═8f6c0dcf-0ed2-4ea1-8b09-e5e389649f67
+# ╠═161fcbea-883c-4b80-aa6f-fb633eff5e69
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002

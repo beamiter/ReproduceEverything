@@ -219,23 +219,18 @@ begin
 end
 
 # ╔═╡ a8a01c64-4d1f-4ab9-b50c-9142abf7d711
-begin
 # ==========================================
 # 7. 辅助函数：生成因果掩码 (Causal Mask)
 # ==========================================
 function make_causal_mask(seq_len::Int)
-	# 1. 创建全 1 矩阵
-	# 2. triu(..., 1) 取上三角（不含对角线），其余位置变 0
-	# 3. 乘以 -1f9
-	# - 上三角位置变成 -1e9
-	# - 下三角和对角线位置 (0) 变成 -0.0
-	# 整个过程都是创建新数组，没有修改原数组
-	return triu(ones(Float32, seq_len, seq_len), 1) .* -1.0f9
-end
+    # 由于你的 scores 维度是 (Key长度, Query长度)
+    # Query(列j) 不能看到未来的 Key(行i), 即禁止 i > j
+    # 因此需要屏蔽矩阵的下三角部分（不含对角线）
+	return tril(ones(Float32, seq_len, seq_len), -1) .* -1.0f9
 end
 
 # ╔═╡ d01b7b63-afc0-45a8-96f3-3e525ce8286b
-make_causal_mask(4)
+make_causal_mask(1)
 
 # ╔═╡ 275ead05-e3e0-47a2-8be0-15b2c9edafed
 begin
@@ -416,13 +411,16 @@ begin
         # 2. 编码器前向传播 (只计算一次)
         # 我们可以传入 src_mask 如果需要的话，这里简化处理
         memory = model.encoder(src) # -> (d_model, src_len, 1)
+		@show size(src), size(memory)
         
         # 3. 初始化解码器输入 (Start Token)
         #ys = [start_symbol]
         # Flux/Julia 通常处理矩阵，所以保持 (seq_len, batch) 格式
         ys = reshape([start_symbol], 1, 1) 
+		@show size(ys)
         
         for i in 1:max_len-1
+			println("--------")
             # 4. 准备掩码
             # 自回归推理时，我们依然需要掩码来保证 Transformer 结构的正确性，
             # 尽管实际上我们没有未来的 token，但函数接口需要。
@@ -433,15 +431,18 @@ begin
             # 注意：这里我们每次都重新计算整个序列的 Attention。
             # 生产级实现通常使用 KV-Caching 来加速，但这需要修改 Attention 层内部结构。
             out = model.decoder(ys, memory; look_ahead_mask=causal_mask)
+			@show size(out)
             
             # 6. 投影到词表空间
             # out shape: (d_model, curr_seq_len, 1)
             # prob shape: (vocab_size, curr_seq_len, 1)
             prob = model.final_projection(out)
+			@show size(prob)
             
             # 7. 获取最后一个时间步的预测
             # 我们只需要序列中最后一个 token 的输出
-            last_token_logits = prob[:, end, 1] 
+            last_token_logits = prob[:, end, 1]
+			@show size(last_token_logits)
             
             # 8. 贪婪选择 (Argmax)
             # 找到概率最大的索引
@@ -450,6 +451,7 @@ begin
             # 9. 拼接到输入序列
             # vcat 用于在第一维 (seq_len) 拼接
             ys = vcat(ys, reshape([next_word], 1, 1))
+			@show size(ys)
             
             # 10. 检查是否遇到结束符
             if next_word == end_symbol
@@ -549,12 +551,13 @@ begin
     end
 
     # 转换为 One-Hot (用于计算交叉熵损失)
+	@show size(tgt_out_batch)
     tgt_out_onehot = onehotbatch(reshape(tgt_out_batch, :), 1:tgt_vocab_size)
+	@show size(tgt_out_onehot)
 
     # ==========================================
     # 4. 实例化模型并进行微型训练
     # ==========================================
-    # 因为数据增加到了10条，适当增加了一点模型容量
     toy_model = Seq2SeqTransformer(
         src_vocab_size=src_vocab_size,
         tgt_vocab_size=tgt_vocab_size,
@@ -607,11 +610,9 @@ begin
 
     # 测试训练集内的句子（验证模型是否记住了）
     translate("i like apple")
-    translate("what is your name")
-    translate("see you tomorrow")
-    
-    # 组合一下见过的词，看看它输出什么（可能会出乎意料，因为仅仅是过拟合了那10句话）
-    translate("good apple") 
+    # translate("what is your name")
+    # translate("see you tomorrow")
+    # translate("good apple") 
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001

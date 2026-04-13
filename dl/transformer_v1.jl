@@ -243,23 +243,14 @@ begin
 end
 
 # ╔═╡ a8a01c64-4d1f-4ab9-b50c-9142abf7d711
-begin
 # ==========================================
 # 7. 辅助函数：生成因果掩码 (Causal Mask)
 # ==========================================
-"""
-生成一个上三角矩阵掩码（对角线以上为 -Inf，其余为 0）。
-用于防止 Decoder 在 Self-Attention 中看到未来的位置。
-"""
 function make_causal_mask(seq_len::Int)
-	# 1. 创建全 1 矩阵
-	# 2. triu(..., 1) 取上三角（不含对角线），其余位置变 0
-	# 3. 乘以 -1f9
-	# - 上三角位置变成 -1e9
-	# - 下三角和对角线位置 (0) 变成 -0.0
-	# 整个过程都是创建新数组，没有修改原数组
-	return triu(ones(Float32, seq_len, seq_len), 1) .* -1.0f9
-end
+    # 由于你的 scores 维度是 (Key长度, Query长度)
+    # Query(列j) 不能看到未来的 Key(行i), 即禁止 i > j
+    # 因此需要屏蔽矩阵的下三角部分（不含对角线）
+	return tril(ones(Float32, seq_len, seq_len), -1) .* -1.0f9
 end
 
 # ╔═╡ d01b7b63-afc0-45a8-96f3-3e525ce8286b
