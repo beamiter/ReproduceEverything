@@ -396,35 +396,34 @@ function (m::Seq2SeqTransformer)(src, tgt; src_mask=nothing, tgt_mask=nothing, c
 end
 end
 
-# ╔═╡ 3cab419d-0355-43ff-967d-544ab9aa2363
-begin
-# 参数设置
-src_vocab = 100
-tgt_vocab = 100
-d_model = 32
-
-# 实例化模型
-seq2seq = Seq2SeqTransformer(
-    src_vocab_size=src_vocab,
-    tgt_vocab_size=tgt_vocab,
-    d_model=d_model,
-    n_layers=2,
-    n_head=4,
-    d_ff=64
-)
-end
-
 # ╔═╡ 161fcbea-883c-4b80-aa6f-fb633eff5e69
 begin
-	using CategoricalArrays 
-	
-	function compute_reward_simple(gen_seq::Vector{Int}, target_seq::Vector{Int})
+	# ==========================================
+	# 1. 优化后的密集奖励函数 (Dense Reward)
+	# ==========================================
+	function compute_reward_dense(gen_seq::Vector{Int}, target_seq::Vector{Int})
 	    len = min(length(gen_seq), length(target_seq))
 	    if len == 0
 	        return 0.0f0
 	    end
+	    
+	    reward = 0.0f0
+	    # 1. 绝对位置匹配奖励 (权重较高)
 	    matches = sum(gen_seq[1:len] .== target_seq[1:len])
-	    return Float32(matches / length(target_seq))
+	    reward += Float32(matches) * 2.0f0
+	    
+	    # 2. 词汇命中奖励 (只要猜对了词汇就有奖励，鼓励探索)
+	    for token in gen_seq
+	        if token in target_seq
+	            reward += 0.5f0
+	        end
+	    end
+	    
+	    # 3. 长度惩罚
+	    len_diff = abs(length(gen_seq) - length(target_seq))
+	    reward -= Float32(len_diff) * 0.5f0
+	    
+	    return reward
 	end
 	
 	function sample_action(probs::AbstractVector)
@@ -434,110 +433,177 @@ begin
 	    return isnothing(idx) ? length(probs) : idx
 	end
 	
-	function train_step_rl!(model::Seq2SeqTransformer, src, tgt_real, opt_state; max_len=20, start_token=1, end_token=2)
-	    if ndims(src) == 1
-	        src = reshape(src, :, 1)
-	    end
-	    tgt_real_vec = vec(tgt_real)
+	# ==========================================
+	# 2. 改进的 RL 训练步
+	# ==========================================
+	function train_step_rl_improved!(
+	    model::Seq2SeqTransformer, src_vec::Vector{Int}, tgt_real_vec::Vector{Int}, opt_state; 
+	    max_len=8, start_token=1, end_token=2, 
+	    num_rollouts=10, temperature=1.0f0
+	)
+	    src = reshape(src_vec, :, 1)
 	
-	    # ==========================================
-	    # 阶段 1：无梯度采样
-	    # ⭐ 临时关闭 Dropout，使用确定性策略进行采样
-	    # ==========================================
+	    # === 阶段 1：Rollout 采样 ===
 	    Flux.testmode!(model) 
-	    gen_tokens = Int[]
+	    enc_output = model.encoder(src)
 	    
-        enc_output = model.encoder(src)
-        ys = reshape([start_token], 1, 1)
-        
-        for i in 1:max_len
-            curr_len = size(ys, 1)
-            mask = make_causal_mask(curr_len)
-            
-            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
-            logits = model.final_projection(dec_out)
-            
-            # 获取最后一步的概率分布
-            last_logits = logits[:, end, 1]
-            probs = softmax(last_logits)
-            
-            next_token = sample_action(probs)
-            push!(gen_tokens, next_token)
-            
-            ys = vcat(ys, reshape([next_token], 1, 1))
-            
-            if next_token == end_token
-                break
-            end
-        end
+	    rollouts = Vector{Int}[]
+	    rewards = Float32[]
 	
-	    # ==========================================
-	    # 阶段 2：计算 Reward 和 Advantage
-	    # ==========================================
-	    reward = compute_reward_simple(gen_tokens, tgt_real_vec)
-	    advantage = Float32(reward - 0.5f0)
-	
-	    if isempty(gen_tokens)
-	        return 0.0f0
+	    for _ in 1:num_rollouts
+	        gen_tokens = Int[]
+	        ys = reshape([start_token], 1, 1)
+	        
+	        for i in 1:max_len
+	            curr_len = size(ys, 1)
+	            mask = make_causal_mask(curr_len)
+	            
+	            dec_out = model.decoder(ys, enc_output; look_ahead_mask=mask)
+	            logits = model.final_projection(dec_out)
+	            
+	            # Temperature 控制
+	            last_logits = logits[:, end, 1] ./ temperature
+	            probs = softmax(last_logits)
+	            
+	            next_token = sample_action(probs)
+	            push!(gen_tokens, next_token)
+	            
+	            if next_token == end_token
+	                break
+	            end
+	            ys = vcat(ys, reshape([next_token], 1, 1))
+	        end
+	        
+	        r = compute_reward_dense(gen_tokens, tgt_real_vec)
+	        push!(rollouts, gen_tokens)
+	        push!(rewards, r)
 	    end
 	
-	    # ==========================================
-	    # 阶段 3：有梯度计算 Loss 并更新
-	    # ⭐ 重新开启 Dropout，保证模型权重的正常正则化和求导
-	    # ==========================================
+	    # === Advantage 归一化处理 ===
+	    baseline = mean(rewards)
+	    std_reward = std(rewards)
+	    if isnan(std_reward) || std_reward < 1e-5
+	        std_reward = 1.0f0 # 避免除零
+	    end
+	    advantages = (rewards .- baseline) ./ std_reward
+	
+	    # === 阶段 2：计算梯度并更新 ===
 	    Flux.trainmode!(model) 
-	    dec_input_seq = vcat([start_token], gen_tokens[1:end-1])
-	    dec_input = reshape(dec_input_seq, :, 1)
-	
+	    
 	    loss_val, grads = Flux.withgradient(model) do m
+	        total_loss = 0.0f0
 	        enc_out = m.encoder(src)
-	        curr_len = size(dec_input, 1)
-	        mask = make_causal_mask(curr_len)
 	        
-	        dec_out = m.decoder(dec_input, enc_out; look_ahead_mask=mask)
-	        logits = m.final_projection(dec_out) 
-	        
-	        logits_flat = dropdims(logits, dims=3) 
-	        log_probs_all = logsoftmax(logits_flat, dims=1)
-
-	        indices = CartesianIndex.(gen_tokens, 1:length(gen_tokens))
-	        total_log_prob = sum(log_probs_all[indices])
-	        
-	        return -(total_log_prob * advantage)
+	        for (i, gen_tokens) in enumerate(rollouts)
+	            if isempty(gen_tokens)
+	                continue
+	            end
+	            
+	            adv = advantages[i]
+	            
+	            dec_input_seq = vcat([start_token], gen_tokens[1:end-1])
+	            dec_input = reshape(dec_input_seq, :, 1)
+	            
+	            curr_len = size(dec_input, 1)
+	            mask = make_causal_mask(curr_len)
+	            
+	            dec_out = m.decoder(dec_input, enc_out; look_ahead_mask=mask)
+	            logits = m.final_projection(dec_out) 
+	            
+	            logits_flat = dropdims(logits, dims=3) 
+	            log_probs_all = logsoftmax(logits_flat, dims=1)
+	
+	            indices = CartesianIndex.(gen_tokens, 1:length(gen_tokens))
+	            seq_log_prob = sum(log_probs_all[indices])
+	            
+	            # 损失函数累加
+	            total_loss += -(seq_log_prob * adv)
+	        end
+	        return total_loss / num_rollouts
 	    end
 	
-	    # 更新模型参数
 	    Flux.update!(opt_state, model, grads[1])
-	
-	    return loss_val
+	    return loss_val, baseline
 	end
 	
-	# === 测试验证 ===
-	println("\n=== 测试 RL Policy Gradient 训练 ===")
-	rl_opt_state = Flux.setup(Flux.Adam(1e-4), seq2seq)
+	# ==========================================
+	# 3. 测试任务：固定小样本学习逆序
+	# ==========================================
+	println("\n=== 测试任务：RL 过拟合固定样本以验证收敛 ===")
 	
-	sample_src = rand(3:20, 5, 1) 
-	sample_tgt_real = rand(3:20, 6, 1) 
+	src_vocab = 20
+	tgt_vocab = 20
+	d_model = 32
+	START_TOKEN = 1
+	END_TOKEN = 2
 	
-	println("目标序列: ", vec(sample_tgt_real))
+	# 初始化模型 (稍微调大一点学习率帮助快速收敛)
+	rl_model = Seq2SeqTransformer(
+	    src_vocab_size=src_vocab, tgt_vocab_size=tgt_vocab,
+	    d_model=d_model, n_layers=2, n_head=4, d_ff=64
+	)
+	opt_state = Flux.setup(Flux.Adam(2e-3), rl_model)
 	
-	for step in 1:5
-	    rl_loss = train_step_rl!(seq2seq, sample_src, sample_tgt_real, rl_opt_state; max_len=10)
-	    println("RL Step $step - Loss: $rl_loss")
+	# ⭐️ 固定一个微型训练集 (3个样本)，让模型先学会过拟合
+	fixed_dataset = [
+	    (src=[4, 8, 12, 5], tgt=[5, 12, 8, 4, END_TOKEN]),
+	    (src=[9, 15, 3, 7], tgt=[7, 3, 15, 9, END_TOKEN]),
+	    (src=[18, 11, 6, 14], tgt=[14, 6, 11, 18, END_TOKEN])
+	]
+	
+	epochs = 300
+	
+	for epoch in 1:epochs
+	    total_loss = 0.0
+	    total_reward = 0.0
+	    
+	    # 退火策略：随着训练进行，逐渐降低温度，从探索转向利用
+	    temp = epoch < 100 ? 1.5f0 : (epoch < 200 ? 1.2f0 : 0.8f0)
+	    
+	    for data in fixed_dataset
+	        loss, avg_reward = train_step_rl_improved!(
+	            rl_model, data.src, data.tgt, opt_state; 
+	            max_len=6, start_token=START_TOKEN, end_token=END_TOKEN, 
+	            num_rollouts=10, temperature=temp
+	        )
+	        total_loss += loss
+	        total_reward += avg_reward
+	    end
+	    
+	    if epoch % 30 == 0 || epoch == 1
+	        println("Epoch $epoch | Avg Loss: $(round(total_loss/3, digits=4)) | Avg Reward: $(round(total_reward/3, digits=4))")
+	        
+	        # 测试第一个样本的贪婪解码
+	        test_data = fixed_dataset[1]
+	        Flux.testmode!(rl_model)
+	        enc_out = rl_model.encoder(reshape(test_data.src, :, 1))
+	        ys = reshape([START_TOKEN], 1, 1)
+	        gen = Int[]
+	        for _ in 1:6
+	            mask = make_causal_mask(size(ys, 1))
+	            dec_out = rl_model.decoder(ys, enc_out; look_ahead_mask=mask)
+	            logits = rl_model.final_projection(dec_out)
+	            next_t = argmax(logits[:, end, 1])
+	            push!(gen, next_t)
+	            next_t == END_TOKEN && break
+	            ys = vcat(ys, reshape([next_t], 1, 1))
+	        end
+	        println("  输入: ", test_data.src)
+	        println("  目标: ", test_data.tgt)
+	        println("  生成: ", gen, "\n")
+	    end
 	end
 end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
-CategoricalArrays = "324d7699-5711-5eae-9e2f-1d82baa6b597"
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 NNlib = "872c559c-99b0-510c-b3b7-b6c96a88d5cd"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
 [compat]
-CategoricalArrays = "~1.0.2"
 Flux = "~0.16.7"
 NNlib = "~0.9.32"
 """
@@ -548,7 +614,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "550d6f73933f162fc06650a8ae9b455228596bb5"
+project_hash = "d9e38a2f8fa2ab70b16b544f464134b3757b677b"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -659,28 +725,6 @@ version = "1.11.0"
 git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
 uuid = "9718e550-a3fa-408a-8086-8db961cd8217"
 version = "0.1.1"
-
-[[deps.CategoricalArrays]]
-deps = ["Compat", "DataAPI", "Future", "Missings", "Printf", "Requires", "Statistics", "Unicode"]
-git-tree-sha1 = "73acb4ed51b1855e1b5ce5c610334363a98d13f1"
-uuid = "324d7699-5711-5eae-9e2f-1d82baa6b597"
-version = "1.0.2"
-
-    [deps.CategoricalArrays.extensions]
-    CategoricalArraysArrowExt = "Arrow"
-    CategoricalArraysJSONExt = "JSON"
-    CategoricalArraysRecipesBaseExt = "RecipesBase"
-    CategoricalArraysSentinelArraysExt = "SentinelArrays"
-    CategoricalArraysStatsBaseExt = "StatsBase"
-    CategoricalArraysStructTypesExt = "StructTypes"
-
-    [deps.CategoricalArrays.weakdeps]
-    Arrow = "69666777-d1a9-59fb-9406-91d4454c9d45"
-    JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-    RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
-    SentinelArrays = "91c51154-3ec4-41a3-a24f-3f23e20d615c"
-    StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
-    StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
 
 [[deps.ChainRules]]
 deps = ["Adapt", "ChainRulesCore", "Compat", "Distributed", "GPUArraysCore", "IrrationalConstants", "LinearAlgebra", "Random", "RealDot", "SparseArrays", "SparseInverseSubset", "Statistics", "StructArrays", "SuiteSparse"]
@@ -1458,7 +1502,6 @@ version = "5.15.0+0"
 # ╠═275ead05-e3e0-47a2-8be0-15b2c9edafed
 # ╠═2c42f8c3-dccd-4ea6-88fc-9ac63f6eb83e
 # ╠═22ae535d-3b91-44eb-b322-eda773be6180
-# ╠═3cab419d-0355-43ff-967d-544ab9aa2363
 # ╠═161fcbea-883c-4b80-aa6f-fb633eff5e69
 # ╟─00000000-0000-0000-0000-000000000001
 # ╟─00000000-0000-0000-0000-000000000002
