@@ -169,6 +169,9 @@ function make_causal_mask(seq_len::Int)
     return tril(ones(Float32, seq_len, seq_len), -1) .* -1.0f9
 end
 
+# ╔═╡ 22feda18-cc9e-41c1-a9c5-adbbd92c1439
+make_causal_mask(4)
+
 # ╔═╡ 503a5c79-33e8-442a-838d-5c94419e735d
 begin
 # ==========================================
@@ -1404,6 +1407,7 @@ version = "5.15.0+0"
 # ╠═d7600d3f-c448-4d82-ae7e-8c72130c7dab
 # ╠═c8c77178-5ca8-44a3-bcce-6734d1586d97
 # ╠═92858545-8e7b-422f-8ac2-5bdd0ba6b2bf
+# ╠═22feda18-cc9e-41c1-a9c5-adbbd92c1439
 # ╠═503a5c79-33e8-442a-838d-5c94419e735d
 # ╠═c3b7d44d-f55b-4f25-b298-88357c31f405
 # ╠═e222c3bb-a680-44c0-b733-58ece45f49ae
