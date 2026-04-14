@@ -115,17 +115,20 @@ begin
                     idx_cart = [CartesianIndex(b_actions[i], i) for i in 1:length(b_actions)]
                     new_log_probs = log_probs_all[idx_cart]
                     
-                    # 1. 策略 Loss (同 PPO)
-                    ratio = exp.(new_log_probs .- b_old_log_probs)
-                    surr1 = ratio .* b_advs
-                    surr2 = clamp.(ratio, 1.0f0 - agent.clip, 1.0f0 + agent.clip) .* b_advs
-                    policy_loss = -mean(min.(surr1, surr2))
-                    
-                    # 2. KL 惩罚 (GRPO 中常用近似 KL 散度防止策略偏移过大)
-                    # KL ≈ old_log_prob - new_log_prob (简化的无偏估计)
-                    approx_kl = mean(b_old_log_probs .- new_log_probs)
-                    
-                    return policy_loss + agent.kl_beta * approx_kl
+					# 1. 计算对数差与概率比率
+					log_ratio = new_log_probs .- b_old_log_probs
+					ratio = exp.(log_ratio)
+					
+					# 2. 策略 Loss (同 PPO)
+					surr1 = ratio .* b_advs
+					surr2 = clamp.(ratio, 1.0f0 - agent.clip, 1.0f0 + agent.clip) .* b_advs
+					policy_loss = -mean(min.(surr1, surr2))
+					
+					# 3. KL 惩罚 (使用最稳健的 exp(x) - x - 1 近似)
+					# 这里的 ratio 就是 exp(log_ratio)
+					approx_kl = mean(ratio .- log_ratio .- 1.0f0)
+					
+					return policy_loss + agent.kl_beta * approx_kl
                 end
                 
                 Flux.update!(agent.actor_state, agent.actor, grads[1])

@@ -132,26 +132,32 @@ begin
         
         gae = 0.0f0
         
+        # 初始化最后一步的“下一步”状态信息
+        next_v = next_val
+        next_non_terminal = 1.0f0 - Float32(next_done)
+        
         # 逆向遍历时间步，利用动态规划计算 GAE
         for t in T:-1:1
             r = buffer.rewards[t]
             val = buffer.values[t]
             
-            # 获取 t+1 步的 Value 和 done 标志
-            # 如果是最后一步，则使用传入的 bootstrap 值 (next_val)
-            next_v = (t == T) ? next_val : buffer.values[t+1]
-            # 如果下一步游戏结束 (done)，则 mask 为 0，切断后续奖励的传递
-            mask = (t == T) ? (1.0f0 - Float32(next_done)) : (1.0f0 - Float32(buffer.dones[t]))
+            # 1. 计算单步时序差分误差 (TD Error)
+            # 如果下一步是终止状态，next_non_terminal 为 0，切断后续价值
+
+            delta = r + agent.gamma * next_v * next_non_terminal - val
             
-            # TD Error (单步时序差分误差)
-            delta = r + agent.gamma * next_v * mask - val
+            # 2. 累积 GAE：当前 TD Error 加上折扣后的后续 GAE
+            gae = delta + agent.gamma * agent.lambda * next_non_terminal * gae
             
-            # 累积 GAE：当前 TD Error 加上折扣后的后续 GAE
-            gae = delta + agent.gamma * agent.lambda * mask * gae
-            
+            # 3. 记录当前步的 Advantage 和 目标 Return
             advantages[t] = gae
             returns[t] = gae + val
+            
+            # 4. 为上一步 (t-1) 的计算更新“下一步”状态信息
+            next_v = val
+            next_non_terminal = 1.0f0 - Float32(buffer.dones[t])
         end
+        
         return advantages, returns
     end
 end
@@ -232,7 +238,7 @@ begin
                     # 返回总 Loss，Zygote 会自动计算它对 m_actor 和 m_critic 的梯度
                     return policy_loss + value_loss - agent.entropy_coef * entropy
                 end
-                
+
                 # --- 应用梯度更新参数 ---
                 Flux.update!(agent.actor_state, agent.actor, grads[1])
                 Flux.update!(agent.critic_state, agent.critic, grads[2])
