@@ -4,7 +4,6 @@
 using Markdown
 using InteractiveUtils
 
-
 # ╔═╡ 00000001-0001-0001-0001-000000000001
 begin
     using Flux
@@ -19,97 +18,103 @@ end
 
 
 # ╔═╡ 7cfaaed4-5cc6-4a24-a855-a9bcbd010f37
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-    using Kroki
+md"""
+# E2E Pipeline 架构图
 
-    Diagram(:mermaid, """
-    graph TD
-        %% Inputs
-        CamFeat[Camera Features] --> Stage1
-        Egopose[Ego Pose & Timestamp] --> Stage4
-        SDMap[SD Map Features] --> Stage6
-        SDMap --> Stage8
-        Agents[Agent Features] --> Stage8
-        Statics[Static Features] --> Stage8
-        TFL[Traffic Light Features] --> Stage8
+## 数据流概览
 
-        %% Stage 1
-        subgraph Stage1[Stage 1: KV Generation]
-            KVGen(KVGenerator)
-        end
-        Stage1 --> Stage3
+```
+📷 Input Streams
+  ├─ Camera Features [W,H,512,N_cam,B]
+  ├─ Ego Pose & Timestamp [4,4,T,B]
+  ├─ SD Map Features [256,N_sdmap,B]
+  └─ Agent/Static/Traffic-Light Features
 
-        %% Stage 2
-        subgraph Stage2[Stage 2: BEV Query Generation]
-            RefQ(ContentDrivenQueryGenerator)
-            LDQ(BEVQueryGenerator - LD)
-            ODQ(BEVQueryGenerator - OD)
-        end
-        Stage2 --> Stage3
+       ↓
 
-        %% Stage 3
-        subgraph Stage3[Stage 3: Spatial Transformer]
-            ST_Ref(SpatialTransformer - RefPath)
-            ST_LD(SpatialTransformer - LD)
-            ST_OD(SpatialTransformer - OD)
-        end
-        ST_Ref --> Stage4
-        ST_LD --> Stage4
-        ST_OD --> Stage4
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 1: KVGenerator (512→256)                             │
+│  Camera Features → Camera KV [256, N_cam·H·W, B]           │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Stage 4
-        subgraph Stage4[Stage 4: Temporal KV Generation]
-            TKV_Ref(TemporalKVGenerator - RefPath)
-            TKV_LD(TemporalKVGenerator - LD)
-            TKV_OD(TemporalKVGenerator - OD)
-        end
-        TKV_Ref --> ConcatTKV((Concat))
-        TKV_LD --> ConcatTKV
-        TKV_OD --> ConcatTKV
-        ConcatTKV --> Stage5
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 2: BEV Query Generators                              │
+│  ├─ ContentDrivenQueryGenerator (RefPath)                   │
+│  ├─ BEVQueryGenerator (LD)                                  │
+│  └─ BEVQueryGenerator (OD)                                  │
+│  Output: [256, 640, B] × 3 路                               │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Stage 5
-        subgraph Stage5[Stage 5: Temporal Transformer]
-            TempTF(TemporalTransformer)
-        end
-        Stage5 --> SplitBEV((Split BEV))
-        SplitBEV -->|Plan BEV| Stage6
-        SplitBEV -->|Plan BEV| Stage7
-        SplitBEV -->|Plan BEV, LD, OD| Stage8
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 3: Spatial Transformer (1-3-3, head=4)               │
+│  BEV Query + Camera KV → Spatial BEV [256, 640, B] × 3     │
+│  三路独立处理：RefPath / LD / OD                             │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Stage 6
-        subgraph Stage6[Stage 6: Heatmap Fusion]
-            Heatmap(BEVHeatmapFusionModule)
-        end
-        Stage6 --> Stage7
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 4: Temporal KV Generator                             │
+│  空间PE (BEV网格+自车坐标) + 时间PE (相对时间)              │
+│  Output: [256, 640·T, B] × 3 路                            │
+│  → Concat: [256, 1920·T, B]                                 │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Stage 7
-        subgraph Stage7[Stage 7: Multimodal Trajectory]
-            HeatmapST(SpatialTransformer)
-            MMTraj(MultimodalTrajectoryModel)
-            HeatmapST --> MMTraj
-        end
-        Stage7 --> Stage8
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 5: Temporal Transformer (0-3-3)                      │
+│  当前帧Query + 历史帧Memory → 时序融合                      │
+│  输出: [256, 1920, B] → 拆分为三种BEV特征                  │
+│  ├─ plan_bev [256, 640, B]   (规划用)                       │
+│  ├─ ld_bev [256, 640, B]     (车道检测用)                   │
+│  └─ od_bev [256, 640, B]     (目标检测用)                   │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Stage 8
-        subgraph Stage8[Stage 8: Flow Matching Planning]
-            SceneEnc(SceneContextEncoder)
-            ShortDecoder(FlowConditionedGPT2 - Short)
-            LongDecoder(FlowConditionedGPT2 - Long)
-            SceneEnc --> ShortDecoder
-            SceneEnc --> LongDecoder
-        end
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 6: Heatmap Fusion Module                             │
+│  Plan BEV + SD Map → Heatmap Features [256, 160, B]        │
+└─────────────────────────────────────────────────────────────┘
+       ↓
 
-        %% Outputs
-        ShortDecoder --> TrajShort[Short-term Trajectory]
-        LongDecoder --> TrajLong[Long-term Trajectory]
-        TrajShort --> FinalTraj((Final Trajectory))
-        TrajLong --> FinalTraj
-    """)
-end
-  ╠═╡ =#
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 7: Multimodal Trajectory                             │
+│  Heatmap Features → Spatial Transform + MultimodalTraj      │
+│  Output: Trajectory Queries [256, 70, B]                    │
+└─────────────────────────────────────────────────────────────┘
+       ↓
+
+┌─────────────────────────────────────────────────────────────┐
+│  Stage 8: Flow Matching Planning Head                       │
+│  Integrate: Agent/Static/Traffic/BEV Features               │
+│  → SceneContextEncoder → Flow Model                         │
+│  → Short-term (10步) + Long-term (30步) 轨迹预测           │
+└─────────────────────────────────────────────────────────────┘
+       ↓
+
+🎯 Output
+  ├─ trajectory [2, 40, B]           (完整预测轨迹)
+  ├─ traj_short [2, 10, B]           (短期)
+  └─ traj_long [2, 30, B]            (长期)
+```
+
+## Key Points
+
+| 阶段 | 输入维度 | 输出维度 | 功能 |
+|------|--------|--------|------|
+| **Stage 1-3** | Camera→BEV Query | [256, 640, B]×3 | 空间编码：相机→BEV |
+| **Stage 4-5** | Single Frame | [256, 640, B]×3 | 时序编码：历史→当前 |
+| **Stage 6-7** | Plan BEV | Trajectory Query | 轨迹生成准备 |
+| **Stage 8** | All Features | [2, 40, B] | 最终轨迹预测 |
+
+## 三种 BEV 特征
+
+- **plan_bev**: 规划/通用BEV特征
+- **ld_bev**: 车道线检测 (Lane Detection)
+- **od_bev**: 目标检测 (Object Detection)
+
+"""
 
 
 # ╔═╡ 00000001-0001-0001-0001-000000000002
@@ -1435,7 +1440,6 @@ end
 PLUTO_PROJECT_TOML_CONTENTS = """
 [deps]
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"
-Kroki = "b3565e16-c1f2-4fe9-b4ab-221c88942068"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 NNlib = "872c559c-99b0-510c-b3b7-b6c96a88d5cd"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -1444,11 +1448,9 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 
 [compat]
 Flux = "~0.16.7"
-Kroki = "~1.0.1"
 NNlib = "~0.9.32"
 Zygote = "~0.7.10"
 """
-
 
 # ╔═╡ 00000000-0000-0000-0000-000000000002
 PLUTO_MANIFEST_TOML_CONTENTS = """
@@ -1456,7 +1458,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "20534b333a48a581af3baa61181ed93cd97b077b"
+project_hash = "56f679877f9af4b6dac212f7c61688cea8f1f22f"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -1568,11 +1570,6 @@ git-tree-sha1 = "aebf55e6d7795e02ca500a689d326ac979aaf89e"
 uuid = "9718e550-a3fa-408a-8086-8db961cd8217"
 version = "0.1.1"
 
-[[deps.BitFlags]]
-git-tree-sha1 = "0691e34b3bb8be9307330f88d1a3c3f25466c24d"
-uuid = "d1d4a3ce-64b1-5f1a-9ba4-7e7e69966f35"
-version = "0.1.9"
-
 [[deps.ChainRules]]
 deps = ["Adapt", "ChainRulesCore", "Compat", "Distributed", "GPUArraysCore", "IrrationalConstants", "LinearAlgebra", "Random", "RealDot", "SparseArrays", "SparseInverseSubset", "Statistics", "StructArrays", "SuiteSparse"]
 git-tree-sha1 = "3b704353e517a957323bd3ac70fa7b669b5f48d4"
@@ -1588,12 +1585,6 @@ weakdeps = ["SparseArrays"]
 
     [deps.ChainRulesCore.extensions]
     ChainRulesCoreSparseArraysExt = "SparseArrays"
-
-[[deps.CodecZlib]]
-deps = ["TranscodingStreams", "Zlib_jll"]
-git-tree-sha1 = "962834c22b66e32aa10f7611c08c8ca4e20749a9"
-uuid = "944b1d66-785c-5afd-91f1-9de20f533193"
-version = "0.7.8"
 
 [[deps.CommonSubexpressions]]
 deps = ["MacroTools"]
@@ -1624,12 +1615,6 @@ weakdeps = ["InverseFunctions"]
 
     [deps.CompositionsBase.extensions]
     CompositionsBaseInverseFunctionsExt = "InverseFunctions"
-
-[[deps.ConcurrentUtilities]]
-deps = ["Serialization", "Sockets"]
-git-tree-sha1 = "21d088c496ea22914fe80906eb5bce65755e5ec8"
-uuid = "f0e56b4a-5159-44fe-b623-3e5288b988bb"
-version = "2.5.1"
 
 [[deps.ConstructionBase]]
 git-tree-sha1 = "b4b092499347b18a015186eae3042f72267106cb"
@@ -1716,12 +1701,6 @@ weakdeps = ["Adapt", "ChainRulesCore"]
     AdaptExt = "Adapt"
     EnzymeCoreChainRulesCoreExt = "ChainRulesCore"
 
-[[deps.ExceptionUnwrapping]]
-deps = ["Test"]
-git-tree-sha1 = "d36f682e590a83d63d1c7dbd287573764682d12a"
-uuid = "460bff9d-24e4-43bc-9d9f-a8973cb893f4"
-version = "0.1.11"
-
 [[deps.FLoops]]
 deps = ["BangBang", "Compat", "FLoopsBase", "InitialValues", "JuliaVariables", "MLStyle", "Serialization", "Setfield", "Transducers"]
 git-tree-sha1 = "0a2e5873e9a5f54abb06418d57a8df689336a660"
@@ -1799,12 +1778,6 @@ git-tree-sha1 = "83cf05ab16a73219e5f6bd1bdfa9848fa24ac627"
 uuid = "46192b85-c4d5-4398-a991-12ede77f4527"
 version = "0.2.0"
 
-[[deps.HTTP]]
-deps = ["Base64", "CodecZlib", "ConcurrentUtilities", "Dates", "ExceptionUnwrapping", "Logging", "LoggingExtras", "MbedTLS", "NetworkOptions", "OpenSSL", "PrecompileTools", "Random", "SimpleBufferStream", "Sockets", "URIs", "UUIDs"]
-git-tree-sha1 = "51059d23c8bb67911a2e6fd5130229113735fc7e"
-uuid = "cd3eb016-35fb-5094-929b-558a96fad6f3"
-version = "1.11.0"
-
 [[deps.HashArrayMappedTries]]
 git-tree-sha1 = "2eaa69a7cab70a52b9687c8bf950a5a93ec895ae"
 uuid = "076d061b-32b6-4027-95e0-9a2c6f6d7e74"
@@ -1852,18 +1825,6 @@ git-tree-sha1 = "0533e564aae234aff59ab625543145446d8b6ec2"
 uuid = "692b3bcd-3c85-4b1f-b108-f13ce0eb3210"
 version = "1.7.1"
 
-[[deps.JSON]]
-deps = ["Dates", "Logging", "Parsers", "PrecompileTools", "StructUtils", "UUIDs", "Unicode"]
-git-tree-sha1 = "67c6f1f085cb2671c93fe34244c9cccde30f7a26"
-uuid = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-version = "1.5.0"
-
-    [deps.JSON.extensions]
-    JSONArrowExt = ["ArrowTypes"]
-
-    [deps.JSON.weakdeps]
-    ArrowTypes = "31f734f8-188a-4ce0-8406-c8a06bd891cd"
-
 [[deps.JuliaSyntaxHighlighting]]
 deps = ["StyledStrings"]
 uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
@@ -1886,12 +1847,6 @@ weakdeps = ["EnzymeCore", "LinearAlgebra", "SparseArrays"]
     EnzymeExt = "EnzymeCore"
     LinearAlgebraExt = "LinearAlgebra"
     SparseArraysExt = "SparseArrays"
-
-[[deps.Kroki]]
-deps = ["Base64", "CodecZlib", "DocStringExtensions", "HTTP", "JSON", "Markdown", "Reexport"]
-git-tree-sha1 = "c2eeb52dd957eb8b9c2c2c3a8ea2a1f084062548"
-uuid = "b3565e16-c1f2-4fe9-b4ab-221c88942068"
-version = "1.0.1"
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
@@ -1921,12 +1876,6 @@ version = "0.3.29"
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
 version = "1.11.0"
-
-[[deps.LoggingExtras]]
-deps = ["Dates", "Logging"]
-git-tree-sha1 = "f00544d95982ea270145636c181ceda21c4e2575"
-uuid = "e6f89c97-d47a-5376-807f-9c37f3926c36"
-version = "1.2.0"
 
 [[deps.MLCore]]
 deps = ["DataAPI", "SimpleTraits", "Tables"]
@@ -2004,18 +1953,6 @@ deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
 version = "1.11.0"
 
-[[deps.MbedTLS]]
-deps = ["Dates", "MbedTLS_jll", "MozillaCACerts_jll", "NetworkOptions", "Random", "Sockets"]
-git-tree-sha1 = "8785729fa736197687541f7053f6d8ab7fc44f92"
-uuid = "739be429-bea8-5141-9913-cc70e7f3736d"
-version = "1.1.10"
-
-[[deps.MbedTLS_jll]]
-deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "ff69a2b1330bcb730b9ac1ab7dd680176f5896b8"
-uuid = "c8ffd9c3-330d-5841-b78e-0817d7145fa1"
-version = "2.28.1010+0"
-
 [[deps.MicroCollections]]
 deps = ["Accessors", "BangBang", "InitialValues"]
 git-tree-sha1 = "44d32db644e84c75dab479f1bc15ee76a1a3618f"
@@ -2031,10 +1968,6 @@ version = "1.2.0"
 [[deps.Mmap]]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
 version = "1.11.0"
-
-[[deps.MozillaCACerts_jll]]
-uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2025.11.4"
 
 [[deps.NNlib]]
 deps = ["Adapt", "Atomix", "ChainRulesCore", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Random", "ScopedValues", "Statistics"]
@@ -2074,10 +2007,6 @@ git-tree-sha1 = "1a0fa0e9613f46c9b8c11eee38ebb4f590013c5e"
 uuid = "71a1bf82-56d0-4bbc-8a3c-48b961074391"
 version = "0.1.5"
 
-[[deps.NetworkOptions]]
-uuid = "ca575930-c2e3-43a9-ace4-1e988b2c1908"
-version = "1.3.0"
-
 [[deps.OneHotArrays]]
 deps = ["Adapt", "ChainRulesCore", "Compat", "GPUArraysCore", "LinearAlgebra", "NNlib"]
 git-tree-sha1 = "bfe8e84c71972f77e775f75e6d8048ad3fdbe8bc"
@@ -2093,17 +2022,6 @@ version = "0.3.29+0"
 deps = ["Artifacts", "Libdl"]
 uuid = "05823500-19ac-5b8b-9628-191a04bc5112"
 version = "0.8.7+0"
-
-[[deps.OpenSSL]]
-deps = ["BitFlags", "Dates", "MozillaCACerts_jll", "NetworkOptions", "OpenSSL_jll", "Sockets"]
-git-tree-sha1 = "1d1aaa7d449b58415f97d2839c318b70ffb525a0"
-uuid = "4d8831e6-92b7-49fb-bdf8-b643e874388c"
-version = "1.6.1"
-
-[[deps.OpenSSL_jll]]
-deps = ["Artifacts", "Libdl"]
-uuid = "458c3c95-2e84-50aa-8efc-19380b2a3a95"
-version = "3.5.4+0"
 
 [[deps.OpenSpecFun_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "JLLWrappers", "Libdl"]
@@ -2131,12 +2049,6 @@ version = "0.4.7"
 git-tree-sha1 = "05868e21324cede2207c6f0f466b4bfef6d5e7ee"
 uuid = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
 version = "1.8.1"
-
-[[deps.Parsers]]
-deps = ["Dates", "PrecompileTools", "UUIDs"]
-git-tree-sha1 = "7d2f8f21da5db6a806faf7b9b292296da42b2810"
-uuid = "69de0a69-1ddd-5017-9359-2bf0b02dc9f0"
-version = "2.8.3"
 
 [[deps.PrecompileTools]]
 deps = ["Preferences"]
@@ -2222,11 +2134,6 @@ version = "1.1.2"
 git-tree-sha1 = "7f534ad62ab2bd48591bdeac81994ea8c445e4a5"
 uuid = "605ecd9f-84a6-4c9e-81e2-4798472b76a3"
 version = "0.1.0"
-
-[[deps.SimpleBufferStream]]
-git-tree-sha1 = "f305871d2f381d21527c770d4788c06c097c9bc1"
-uuid = "777ac1f9-54b0-4bf8-805c-2214025038e7"
-version = "1.2.0"
 
 [[deps.SimpleTraits]]
 deps = ["InteractiveUtils", "MacroTools"]
@@ -2323,22 +2230,6 @@ weakdeps = ["Adapt", "GPUArraysCore", "KernelAbstractions", "LinearAlgebra", "Sp
     StructArraysSparseArraysExt = "SparseArrays"
     StructArraysStaticArraysExt = "StaticArrays"
 
-[[deps.StructUtils]]
-deps = ["Dates", "UUIDs"]
-git-tree-sha1 = "fa95b3b097bcef5845c142ea2e085f1b2591e92c"
-uuid = "ec057cc2-7a8d-4b58-b3b3-92acb9f63b42"
-version = "2.7.1"
-
-    [deps.StructUtils.extensions]
-    StructUtilsMeasurementsExt = ["Measurements"]
-    StructUtilsStaticArraysCoreExt = ["StaticArraysCore"]
-    StructUtilsTablesExt = ["Tables"]
-
-    [deps.StructUtils.weakdeps]
-    Measurements = "eff96d63-e80a-5855-80a2-b1b0885c5ab7"
-    StaticArraysCore = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
-    Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
-
 [[deps.StyledStrings]]
 uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
 version = "1.11.0"
@@ -2374,11 +2265,6 @@ deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 version = "1.11.0"
 
-[[deps.TranscodingStreams]]
-git-tree-sha1 = "0c45878dcfdcfa8480052b6ab162cdd138781742"
-uuid = "3bb67fe8-82b1-5028-8e26-92a6c54297fa"
-version = "0.11.3"
-
 [[deps.Transducers]]
 deps = ["Accessors", "ArgCheck", "BangBang", "Baselet", "CompositionsBase", "ConstructionBase", "DefineSingletons", "Distributed", "InitialValues", "Logging", "Markdown", "MicroCollections", "SplittablesBase", "Tables"]
 git-tree-sha1 = "4aa1fdf6c1da74661f6f5d3edfd96648321dade9"
@@ -2401,11 +2287,6 @@ version = "0.4.85"
     OnlineStatsBase = "925886fa-5bf2-5e8e-b522-a9147a512338"
     Referenceables = "42d2dcc6-99eb-4e98-b66c-637b7d73030e"
 
-[[deps.URIs]]
-git-tree-sha1 = "bef26fb046d031353ef97a82e3fdb6afe7f21b1a"
-uuid = "5c2747f8-b7ea-4ff2-ba2e-563bfd36b1d4"
-version = "1.6.1"
-
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
@@ -2425,11 +2306,6 @@ version = "0.3.0"
 
     [deps.UnsafeAtomics.weakdeps]
     LLVM = "929cbde3-209d-540e-8aea-75f648917ca0"
-
-[[deps.Zlib_jll]]
-deps = ["Libdl"]
-uuid = "83775a58-1f1d-513f-b197-d71354ab007a"
-version = "1.3.1+2"
 
 [[deps.Zygote]]
 deps = ["AbstractFFTs", "ChainRules", "ChainRulesCore", "DiffRules", "Distributed", "FillArrays", "ForwardDiff", "GPUArraysCore", "IRTools", "InteractiveUtils", "LinearAlgebra", "LogExpFunctions", "MacroTools", "NaNMath", "PrecompileTools", "Random", "SparseArrays", "SpecialFunctions", "Statistics", "ZygoteRules"]
@@ -2460,7 +2336,6 @@ deps = ["Artifacts", "Libdl"]
 uuid = "8e850b90-86db-534c-a0d3-1478176c7d93"
 version = "5.15.0+0"
 """
-
 
 # ╔═╡ Cell order:
 # ╠═00000001-0001-0001-0001-000000000001
