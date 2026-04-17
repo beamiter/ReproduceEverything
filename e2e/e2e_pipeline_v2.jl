@@ -16,6 +16,7 @@ begin
     using Zygote
 end
 
+
 # ╔═╡ e4384c63-90a2-4340-8b3d-d22eb2e9d86d
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -153,6 +154,7 @@ begin
     println("Stage 3: SpatialTransformer 定义完成")
 end
 
+
 # ╔═╡ 20354b9c-782d-496a-8fa4-4a22097a1c19
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -263,6 +265,7 @@ begin
     println("Stage 4: TemporalKVGenerator 定义完成")
 end
 
+
 # ╔═╡ e6a0c861-55e5-446f-89e3-f813e9fb930d
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -349,6 +352,7 @@ begin
 
     println("Stage 7: MultimodalTrajectoryModel 定义完成")
 end
+
 
 # ╔═╡ 4776d9f4-0c5a-4f94-8ce3-34c49f049010
 begin
@@ -619,6 +623,7 @@ begin
     println("训练循环骨架定义完成")
 end
 
+
 # ╔═╡ 5b5507eb-8029-4eb9-b591-c822bff93c85
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -698,6 +703,7 @@ begin
     println("工具函数定义完成")
 end
 
+
 # ╔═╡ 3d6cda01-a99a-4094-8e43-7f8a767cecae
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -742,6 +748,7 @@ begin
 
     println("Stage 1: KVGenerator 定义完成")
 end
+
 
 # ╔═╡ 4520acbc-840d-4821-8b89-c46d997be9bb
 begin
@@ -826,6 +833,7 @@ cam_content_query_weights::AbstractArray)
 
     println("Stage 2: BEV Query Generators 定义完成")
 end
+
 
 # ╔═╡ 4270d50e-2a00-4a6e-9178-da1acbfaf346
 begin
@@ -914,6 +922,7 @@ begin
 
     println("Stage 6: Heatmap 模块定义完成")
 end
+
 
 # ╔═╡ dbdfa828-39d5-40b0-84a4-e06836e19572
 begin
@@ -1180,6 +1189,7 @@ begin
     println("Stage 8: FlowTrajModel 定义完成")
 end
 
+
 # ╔═╡ 8c4f8aca-f631-4fd9-b476-230a1afa333b
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -1283,6 +1293,7 @@ begin
 
     println("位置编码可视化工具定义完成")
 end
+
 
 # ╔═╡ ebd95a83-20a8-4b2c-8dc6-c57339ed6f91
 begin
@@ -1392,6 +1403,7 @@ begin
 
     println("Stage 5: TemporalTransformer 定义完成")
 end
+
 
 # ╔═╡ 90277eb8-4557-40fa-abc3-e697f1047603
 begin
@@ -1698,6 +1710,7 @@ begin
     println("========================================")
 end
 
+
 # ╔═╡ 12a7f11f-c4a2-4148-bff9-e9a7e3ce536e
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -1851,6 +1864,7 @@ begin
     println("注意力可视化工具定义完成")
 end
 
+
 # ╔═╡ 100f5a8f-1230-4cac-891b-97a2ddf29d16
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -1959,6 +1973,7 @@ begin
     #     save_dir="test_checkpoints"
     # )
 end
+
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

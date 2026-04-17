@@ -108,74 +108,6 @@ begin
 	end
 end
 
-# ╔═╡ 269f438d-08bf-48c2-a511-d152533069f6
-begin
-	# ==========================================
-	# 2. 完整测试代码 (验证前向、反向传播与参数更新)
-	# ==========================================
-	
-	println("================ 测试开始 ================")
-	
-	# 设定超参数
-	B = 2               # Batch Size
-	N = 6               # 相机数量
-	C = 128             # 输入特征维度
-	cam_H, cam_W = 16, 32 
-	num_pixels = N * cam_H * cam_W  # 3072
-	
-	bev_h, bev_w = 20, 20           # 调小 BEV 网格以便快速测试 (400)
-	bev_seq = bev_h * bev_w         
-	query_dim = 256
-	
-	println("1. 正在初始化 ContentDrivenQueryGenerator...")
-	model = ContentDrivenQueryGenerator(
-	    C, query_dim;
-	    bev_h=bev_h, bev_w=bev_w,
-	    xbound=(-50.0f0, 50.0f0), ybound=(-50.0f0, 50.0f0),
-	    meter_per_pixel=(2.5f0, 2.5f0)
-	)
-	
-	# 验证可训练参数
-	trainable_params = Flux.trainable(model)
-	println("-> 模型可训练参数总量: ", sum(length, trainable_params))
-	
-	println("\n2. 正在生成模拟输入与目标数据...")
-	cam_feature = randn(Float32, C, num_pixels, B)
-	raw_weights = randn(Float32, num_pixels, bev_seq, B)
-	cam_weights = NNlib.softmax(raw_weights, dims=1) 
-	target_query = randn(Float32, query_dim, bev_seq, B) # 用于计算 Loss
-	
-	println("\n3. 设置 Optimisers.Adam 优化器...")
-	opt_state = Optimisers.setup(Optimisers.Adam(1e-3), model)
-	
-	# 定义 Loss 函数
-	function compute_loss(m::ContentDrivenQueryGenerator, x_feat, x_weights, y_target)
-	    pred = m(x_feat, x_weights)
-	    return Flux.mse(pred, y_target)
-	end
-	
-	println("\n4. 开始前向传播与显式梯度计算 (withgradient)...")
-	loss_val, grads = Flux.withgradient(
-	    m -> compute_loss(m, cam_feature, cam_weights, target_query), 
-	    model
-	)
-	println("-> 初始 Loss: ", loss_val)
-	
-	println("\n5. 更新模型参数...")
-	Optimisers.update!(opt_state, model, grads[1])
-	
-	# 验证网络是否真正在学习
-	new_loss_val = compute_loss(model, cam_feature, cam_weights, target_query)
-	println("-> 更新后 Loss: ", new_loss_val)
-	
-	if new_loss_val < loss_val
-	    println("\n✅ 测试通过！未出现维度报错，且 Loss 成功下降。")
-	else
-	    println("\n❌ 测试异常，Loss 未下降。")
-	end
-	println("================ 测试结束 ================")
-end
-
 # ╔═╡ 552cfd8b-0c4a-47fb-ad7a-e23cf18b51eb
 begin
 	# 定义模型结构
@@ -305,6 +237,76 @@ begin
 	println("更新后 Loss: ", new_loss_val)
 	println("Loss 变化: ", loss_val - new_loss_val > 0 ? "下降 ✅" : "上升 ❌")
 	
+end
+  ╠═╡ =#
+
+# ╔═╡ 269f438d-08bf-48c2-a511-d152533069f6
+#=╠═╡
+begin
+	# ==========================================
+	# 2. 完整测试代码 (验证前向、反向传播与参数更新)
+	# ==========================================
+	
+	println("================ 测试开始 ================")
+	
+	# 设定超参数
+	B = 2               # Batch Size
+	N = 6               # 相机数量
+	C = 128             # 输入特征维度
+	cam_H, cam_W = 16, 32 
+	num_pixels = N * cam_H * cam_W  # 3072
+	
+	bev_h, bev_w = 20, 20           # 调小 BEV 网格以便快速测试 (400)
+	bev_seq = bev_h * bev_w         
+	query_dim = 256
+	
+	println("1. 正在初始化 ContentDrivenQueryGenerator...")
+	model = ContentDrivenQueryGenerator(
+	    C, query_dim;
+	    bev_h=bev_h, bev_w=bev_w,
+	    xbound=(-50.0f0, 50.0f0), ybound=(-50.0f0, 50.0f0),
+	    meter_per_pixel=(2.5f0, 2.5f0)
+	)
+	
+	# 验证可训练参数
+	trainable_params = Flux.trainable(model)
+	println("-> 模型可训练参数总量: ", sum(length, trainable_params))
+	
+	println("\n2. 正在生成模拟输入与目标数据...")
+	cam_feature = randn(Float32, C, num_pixels, B)
+	raw_weights = randn(Float32, num_pixels, bev_seq, B)
+	cam_weights = NNlib.softmax(raw_weights, dims=1) 
+	target_query = randn(Float32, query_dim, bev_seq, B) # 用于计算 Loss
+	
+	println("\n3. 设置 Optimisers.Adam 优化器...")
+	opt_state = Optimisers.setup(Optimisers.Adam(1e-3), model)
+	
+	# 定义 Loss 函数
+	function compute_loss(m::ContentDrivenQueryGenerator, x_feat, x_weights, y_target)
+	    pred = m(x_feat, x_weights)
+	    return Flux.mse(pred, y_target)
+	end
+	
+	println("\n4. 开始前向传播与显式梯度计算 (withgradient)...")
+	loss_val, grads = Flux.withgradient(
+	    m -> compute_loss(m, cam_feature, cam_weights, target_query), 
+	    model
+	)
+	println("-> 初始 Loss: ", loss_val)
+	
+	println("\n5. 更新模型参数...")
+	Optimisers.update!(opt_state, model, grads[1])
+	
+	# 验证网络是否真正在学习
+	new_loss_val = compute_loss(model, cam_feature, cam_weights, target_query)
+	println("-> 更新后 Loss: ", new_loss_val)
+	
+	if new_loss_val < loss_val
+	    println("\n✅ 测试通过！未出现维度报错，且 Loss 成功下降。")
+	else
+	    println("\n❌ 测试异常，Loss 未下降。")
+	end
+	println("================ 测试结束 ================")
 end
   ╠═╡ =#
 
