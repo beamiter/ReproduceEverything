@@ -354,6 +354,265 @@ begin
 end
 
 
+# ╔═╡ 8c4f8aca-f631-4fd9-b476-230a1afa333b
+begin
+    # ═══════════════════════════════════════════════════════════════
+    # 可视化工具 - 位置编码可视化
+    # ═══════════════════════════════════════════════════════════════
+
+    """
+    可视化2D Sin-Cos位置编码（用于KVGenerator）
+    """
+    function visualize_2d_sincos_pe(W::Int, H::Int, dim::Int; save_path=nothing)
+        pe = generate_2d_sincos_pos_embed(W, H, dim)
+        # pe: [W, H, dim]
+
+        println("\n=== 2D Sin-Cos 位置编码可视化 ===")
+        println("Shape: ($W, $H, $dim)")
+        println("位置编码范围: [$(minimum(pe)), $(maximum(pe))]")
+
+        # 可视化前4个维度的空间分布
+        fig_data = []
+        for i in 1:min(4, dim)
+            slice = pe[:, :, i]
+            push!(fig_data, ("Dim $i", slice))
+        end
+
+        println("前4个维度的统计:")
+        for (name, data) in fig_data
+            println("  $name: mean=$(mean(data)), std=$(std(data))")
+        end
+
+        return pe, fig_data
+    end
+
+    """
+    可视化2D BEV位置编码（用于ContentDrivenQueryGenerator）
+    """
+    function visualize_2d_bev_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
+        pe = generate_2d_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
+        # pe: [query_dim, bev_h*bev_w, 1]
+
+        println("\n=== 2D BEV 位置编码可视化 ===")
+        println("Shape: ($query_dim, $(bev_h*bev_w), 1)")
+        println("BEV Grid: $bev_h × $bev_w")
+        println("位置编码范围: [$(minimum(pe)), $(maximum(pe))]")
+
+        # Reshape to spatial format
+        pe_spatial = reshape(pe[:, :, 1], query_dim, bev_w, bev_h)
+
+        # 可视化X和Y的sin/cos分量
+        d_half = query_dim ÷ 2
+        x_sin = pe_spatial[1:2:d_half, :, :]  # X的sin分量
+        x_cos = pe_spatial[2:2:d_half, :, :]  # X的cos分量
+        y_sin = pe_spatial[(d_half+1):2:end, :, :]  # Y的sin分量
+        y_cos = pe_spatial[(d_half+2):2:end, :, :]  # Y的cos分量
+
+        println("X-sin分量: size=$(size(x_sin)), range=[$(minimum(x_sin)), $(maximum(x_sin))]")
+        println("X-cos分量: size=$(size(x_cos)), range=[$(minimum(x_cos)), $(maximum(x_cos))]")
+        println("Y-sin分量: size=$(size(y_sin)), range=[$(minimum(y_sin)), $(maximum(y_sin))]")
+        println("Y-cos分量: size=$(size(y_cos)), range=[$(minimum(y_cos)), $(maximum(y_cos))]")
+
+        return pe, Dict(
+            "x_sin" => x_sin,
+            "x_cos" => x_cos,
+            "y_sin" => y_sin,
+            "y_cos" => y_cos
+        )
+    end
+
+    """
+    可视化Temporal位置编码
+    """
+    function visualize_temporal_pe(T::Int=16)
+        println("\n=== Temporal 位置编码可视化 ===")
+
+        # 模拟时间戳
+        timestamp = Float32.(1:T) .* 100000.0f0
+        timestamp_scale = 1f-6
+        time_sec = timestamp .* timestamp_scale
+        time_current = time_sec[T:T]
+        delta_t = time_sec .- time_current
+
+        println("时间范围: $(delta_t[1]) ~ $(delta_t[end]) 秒")
+
+        # 计算3种kernel的编码
+        kernel_k_list = Float32[-1, -2, -4]
+        encodings = Dict()
+
+        for (idx, k) in enumerate(kernel_k_list)
+            t_clip = clamp.(delta_t ./ k, 0.0f0, 1.0f0)
+            t_exp = 1.0f0 .- exp.(delta_t ./ k)
+
+            encodings["kernel_$(k)_clip"] = t_clip
+            encodings["kernel_$(k)_exp"] = t_exp
+
+            println("Kernel k=$k:")
+            println("  Clip: range=[$(minimum(t_clip)), $(maximum(t_clip))]")
+            println("  Exp:  range=[$(minimum(t_exp)), $(maximum(t_exp))]")
+        end
+
+        return encodings
+    end
+
+    println("位置编码可视化工具定义完成")
+end
+
+
+# ╔═╡ 12a7f11f-c4a2-4148-bff9-e9a7e3ce536e
+begin
+    # ═══════════════════════════════════════════════════════════════
+    # 可视化工具 - 注意力权重可视化
+    # ═══════════════════════════════════════════════════════════════
+
+    # --- 修改MultiHeadCrossAttention以返回注意力权重 ---
+    struct MultiHeadCrossAttentionWithVis
+        nhead::Int
+        head_dim::Int
+        scale::Float32
+        q_proj::Dense
+        k_proj::Dense
+        v_proj::Dense
+        out_proj::Dense
+        attn_drop::Dropout
+        out_drop::Dropout
+    end
+    Flux.@layer MultiHeadCrossAttentionWithVis
+
+    function MultiHeadCrossAttentionWithVis(embed_dim::Int, nhead::Int; dropout_rate=0.1)
+        @assert embed_dim % nhead == 0
+        head_dim = embed_dim ÷ nhead
+        scale = Float32(1.0 / sqrt(head_dim))
+        return MultiHeadCrossAttentionWithVis(
+            nhead, head_dim, scale,
+            Dense(embed_dim => embed_dim),
+            Dense(embed_dim => embed_dim),
+            Dense(embed_dim => embed_dim),
+            Dense(embed_dim => embed_dim),
+            Dropout(dropout_rate),
+            Dropout(dropout_rate)
+        )
+    end
+
+    function (mha::MultiHeadCrossAttentionWithVis)(tgt, src, tgt_pos, src_pos; return_attn=false)
+        D, N_q, B = size(tgt)
+        _, N_k, _ = size(src)
+        query_in = tgt_pos !== nothing ? tgt .+ tgt_pos : tgt
+        key_in   = src_pos !== nothing ? src .+ src_pos : src
+        value_in = src
+
+        Q = mha.q_proj(query_in)
+        K = mha.k_proj(key_in)
+        V = mha.v_proj(value_in)
+
+        prepare_tensor(x, N) = reshape(
+            permutedims(reshape(x, mha.head_dim, mha.nhead, N, B), (1, 3, 2, 4)),
+            mha.head_dim, N, mha.nhead * B
+        )
+
+        Q_p = prepare_tensor(Q, N_q)
+        K_p = prepare_tensor(K, N_k)
+        V_p = prepare_tensor(V, N_k)
+
+        scores = batched_mul(batched_adjoint(K_p), Q_p) .* mha.scale
+        attn_weights = softmax(scores, dims=1)
+        attn_weights_dropped = mha.attn_drop(attn_weights)
+
+        out = batched_mul(V_p, attn_weights_dropped)
+        out = reshape(out, mha.head_dim, N_q, mha.nhead, B)
+        out = permutedims(out, (1, 3, 2, 4))
+        out = reshape(out, D, N_q, B)
+        final_out = mha.out_drop(mha.out_proj(out))
+
+        if return_attn
+            # 返回注意力权重 [N_k, N_q, nhead*B]
+            attn_vis = reshape(attn_weights, N_k, N_q, mha.nhead, B)
+            return final_out, attn_vis
+        else
+            return final_out
+        end
+    end
+
+    """
+    可视化注意力权重
+    attn_weights: [N_k, N_q, nhead, B]
+    """
+    function visualize_attention_weights(attn_weights::AbstractArray;
+                                          head_idx=1,
+                                          batch_idx=1,
+                                          query_range=nothing,
+                                          key_range=nothing)
+        N_k, N_q, nhead, B = size(attn_weights)
+
+        println("\n=== 注意力权重可视化 ===")
+        println("Shape: [N_k=$N_k, N_q=$N_q, nhead=$nhead, B=$B]")
+        println("选择: Head $head_idx, Batch $batch_idx")
+
+        # 提取指定head和batch的注意力
+        attn_map = attn_weights[:, :, head_idx, batch_idx]  # [N_k, N_q]
+
+        # 应用范围裁剪
+        if query_range !== nothing
+            attn_map = attn_map[:, query_range]
+        end
+        if key_range !== nothing
+            attn_map = attn_map[key_range, :]
+        end
+
+        println("注意力图尺寸: $(size(attn_map))")
+        println("数值范围: [$(minimum(attn_map)), $(maximum(attn_map))]")
+        println("每个query的注意力和: $(sum(attn_map, dims=1)[1:min(5, end)])")
+
+        # 统计信息
+        println("\n注意力统计:")
+        println("  平均值: $(mean(attn_map))")
+        println("  标准差: $(std(attn_map))")
+        println("  最大值位置: $(argmax(attn_map))")
+
+        # 分析每个query的注意力分布
+        max_attn_per_query = maximum(attn_map, dims=1)[1, :]
+        println("  每个query的最大注意力: mean=$(mean(max_attn_per_query)), std=$(std(max_attn_per_query))")
+
+        return attn_map
+    end
+
+    """
+    对比多个head的注意力模式
+    """
+    function compare_attention_heads(attn_weights::AbstractArray, batch_idx=1)
+        N_k, N_q, nhead, B = size(attn_weights)
+
+        println("\n=== 多头注意力对比 ===")
+        println("总共 $nhead 个头")
+
+        head_stats = []
+        for h in 1:nhead
+            attn_h = attn_weights[:, :, h, batch_idx]
+            entropy = -sum(attn_h .* log.(attn_h .+ 1e-8), dims=1)
+
+            stats = Dict(
+                "head" => h,
+                "mean" => mean(attn_h),
+                "std" => std(attn_h),
+                "max" => maximum(attn_h),
+                "entropy_mean" => mean(entropy),
+                "sparsity" => sum(attn_h .< 0.01) / length(attn_h)
+            )
+            push!(head_stats, stats)
+
+            println("Head $h: mean=$(round(stats["mean"], digits=4)), " *
+                    "std=$(round(stats["std"], digits=4)), " *
+                    "entropy=$(round(stats["entropy_mean"], digits=2)), " *
+                    "sparsity=$(round(stats["sparsity"]*100, digits=1))%")
+        end
+
+        return head_stats
+    end
+
+    println("注意力可视化工具定义完成")
+end
+
+
 # ╔═╡ 4776d9f4-0c5a-4f94-8ce3-34c49f049010
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -659,8 +918,8 @@ begin
         pe = zeros(Float32, query_dim, bev_h, bev_w)
         div_term = 10000.0f0 .^ ((0:2:d_half-1) ./ Float32(d_half))
         for v in 1:bev_h, u in 1:bev_w
-            x = xbound[1] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
-            y = ybound[1] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
+            x = xbound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
+            y = ybound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
             pe[:, v, u] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
                                sin.(y ./ div_term), cos.(y ./ div_term))
         end
@@ -1190,111 +1449,6 @@ begin
 end
 
 
-# ╔═╡ 8c4f8aca-f631-4fd9-b476-230a1afa333b
-begin
-    # ═══════════════════════════════════════════════════════════════
-    # 可视化工具 - 位置编码可视化
-    # ═══════════════════════════════════════════════════════════════
-
-    """
-    可视化2D Sin-Cos位置编码（用于KVGenerator）
-    """
-    function visualize_2d_sincos_pe(W::Int, H::Int, dim::Int; save_path=nothing)
-        pe = generate_2d_sincos_pos_embed(W, H, dim)
-        # pe: [W, H, dim]
-
-        println("\n=== 2D Sin-Cos 位置编码可视化 ===")
-        println("Shape: ($W, $H, $dim)")
-        println("位置编码范围: [$(minimum(pe)), $(maximum(pe))]")
-
-        # 可视化前4个维度的空间分布
-        fig_data = []
-        for i in 1:min(4, dim)
-            slice = pe[:, :, i]
-            push!(fig_data, ("Dim $i", slice))
-        end
-
-        println("前4个维度的统计:")
-        for (name, data) in fig_data
-            println("  $name: mean=$(mean(data)), std=$(std(data))")
-        end
-
-        return pe, fig_data
-    end
-
-    """
-    可视化2D BEV位置编码（用于ContentDrivenQueryGenerator）
-    """
-    function visualize_2d_bev_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
-        pe = generate_2d_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
-        # pe: [query_dim, bev_h*bev_w, 1]
-
-        println("\n=== 2D BEV 位置编码可视化 ===")
-        println("Shape: ($query_dim, $(bev_h*bev_w), 1)")
-        println("BEV Grid: $bev_h × $bev_w")
-        println("位置编码范围: [$(minimum(pe)), $(maximum(pe))]")
-
-        # Reshape to spatial format
-        pe_spatial = reshape(pe[:, :, 1], query_dim, bev_w, bev_h)
-
-        # 可视化X和Y的sin/cos分量
-        d_half = query_dim ÷ 2
-        x_sin = pe_spatial[1:2:d_half, :, :]  # X的sin分量
-        x_cos = pe_spatial[2:2:d_half, :, :]  # X的cos分量
-        y_sin = pe_spatial[(d_half+1):2:end, :, :]  # Y的sin分量
-        y_cos = pe_spatial[(d_half+2):2:end, :, :]  # Y的cos分量
-
-        println("X-sin分量: size=$(size(x_sin)), range=[$(minimum(x_sin)), $(maximum(x_sin))]")
-        println("X-cos分量: size=$(size(x_cos)), range=[$(minimum(x_cos)), $(maximum(x_cos))]")
-        println("Y-sin分量: size=$(size(y_sin)), range=[$(minimum(y_sin)), $(maximum(y_sin))]")
-        println("Y-cos分量: size=$(size(y_cos)), range=[$(minimum(y_cos)), $(maximum(y_cos))]")
-
-        return pe, Dict(
-            "x_sin" => x_sin,
-            "x_cos" => x_cos,
-            "y_sin" => y_sin,
-            "y_cos" => y_cos
-        )
-    end
-
-    """
-    可视化Temporal位置编码
-    """
-    function visualize_temporal_pe(T::Int=16)
-        println("\n=== Temporal 位置编码可视化 ===")
-
-        # 模拟时间戳
-        timestamp = Float32.(1:T) .* 100000.0f0
-        timestamp_scale = 1f-6
-        time_sec = timestamp .* timestamp_scale
-        time_current = time_sec[T:T]
-        delta_t = time_sec .- time_current
-
-        println("时间范围: $(delta_t[1]) ~ $(delta_t[end]) 秒")
-
-        # 计算3种kernel的编码
-        kernel_k_list = Float32[-1, -2, -4]
-        encodings = Dict()
-
-        for (idx, k) in enumerate(kernel_k_list)
-            t_clip = clamp.(delta_t ./ k, 0.0f0, 1.0f0)
-            t_exp = 1.0f0 .- exp.(delta_t ./ k)
-
-            encodings["kernel_$(k)_clip"] = t_clip
-            encodings["kernel_$(k)_exp"] = t_exp
-
-            println("Kernel k=$k:")
-            println("  Clip: range=[$(minimum(t_clip)), $(maximum(t_clip))]")
-            println("  Exp:  range=[$(minimum(t_exp)), $(maximum(t_exp))]")
-        end
-
-        return encodings
-    end
-
-    println("位置编码可视化工具定义完成")
-end
-
-
 # ╔═╡ ebd95a83-20a8-4b2c-8dc6-c57339ed6f91
 begin
     # ═══════════════════════════════════════════════════════════════
@@ -1708,160 +1862,6 @@ begin
     println("\n========================================")
     println("端到端流水线测试完成!")
     println("========================================")
-end
-
-
-# ╔═╡ 12a7f11f-c4a2-4148-bff9-e9a7e3ce536e
-begin
-    # ═══════════════════════════════════════════════════════════════
-    # 可视化工具 - 注意力权重可视化
-    # ═══════════════════════════════════════════════════════════════
-
-    # --- 修改MultiHeadCrossAttention以返回注意力权重 ---
-    struct MultiHeadCrossAttentionWithVis
-        nhead::Int
-        head_dim::Int
-        scale::Float32
-        q_proj::Dense
-        k_proj::Dense
-        v_proj::Dense
-        out_proj::Dense
-        attn_drop::Dropout
-        out_drop::Dropout
-    end
-    Flux.@layer MultiHeadCrossAttentionWithVis
-
-    function MultiHeadCrossAttentionWithVis(embed_dim::Int, nhead::Int; dropout_rate=0.1)
-        @assert embed_dim % nhead == 0
-        head_dim = embed_dim ÷ nhead
-        scale = Float32(1.0 / sqrt(head_dim))
-        return MultiHeadCrossAttentionWithVis(
-            nhead, head_dim, scale,
-            Dense(embed_dim => embed_dim),
-            Dense(embed_dim => embed_dim),
-            Dense(embed_dim => embed_dim),
-            Dense(embed_dim => embed_dim),
-            Dropout(dropout_rate),
-            Dropout(dropout_rate)
-        )
-    end
-
-    function (mha::MultiHeadCrossAttentionWithVis)(tgt, src, tgt_pos, src_pos; return_attn=false)
-        D, N_q, B = size(tgt)
-        _, N_k, _ = size(src)
-        query_in = tgt_pos !== nothing ? tgt .+ tgt_pos : tgt
-        key_in   = src_pos !== nothing ? src .+ src_pos : src
-        value_in = src
-
-        Q = mha.q_proj(query_in)
-        K = mha.k_proj(key_in)
-        V = mha.v_proj(value_in)
-
-        prepare_tensor(x, N) = reshape(
-            permutedims(reshape(x, mha.head_dim, mha.nhead, N, B), (1, 3, 2, 4)),
-            mha.head_dim, N, mha.nhead * B
-        )
-
-        Q_p = prepare_tensor(Q, N_q)
-        K_p = prepare_tensor(K, N_k)
-        V_p = prepare_tensor(V, N_k)
-
-        scores = batched_mul(batched_adjoint(K_p), Q_p) .* mha.scale
-        attn_weights = softmax(scores, dims=1)
-        attn_weights_dropped = mha.attn_drop(attn_weights)
-
-        out = batched_mul(V_p, attn_weights_dropped)
-        out = reshape(out, mha.head_dim, N_q, mha.nhead, B)
-        out = permutedims(out, (1, 3, 2, 4))
-        out = reshape(out, D, N_q, B)
-        final_out = mha.out_drop(mha.out_proj(out))
-
-        if return_attn
-            # 返回注意力权重 [N_k, N_q, nhead*B]
-            attn_vis = reshape(attn_weights, N_k, N_q, mha.nhead, B)
-            return final_out, attn_vis
-        else
-            return final_out
-        end
-    end
-
-    """
-    可视化注意力权重
-    attn_weights: [N_k, N_q, nhead, B]
-    """
-    function visualize_attention_weights(attn_weights::AbstractArray;
-                                          head_idx=1,
-                                          batch_idx=1,
-                                          query_range=nothing,
-                                          key_range=nothing)
-        N_k, N_q, nhead, B = size(attn_weights)
-
-        println("\n=== 注意力权重可视化 ===")
-        println("Shape: [N_k=$N_k, N_q=$N_q, nhead=$nhead, B=$B]")
-        println("选择: Head $head_idx, Batch $batch_idx")
-
-        # 提取指定head和batch的注意力
-        attn_map = attn_weights[:, :, head_idx, batch_idx]  # [N_k, N_q]
-
-        # 应用范围裁剪
-        if query_range !== nothing
-            attn_map = attn_map[:, query_range]
-        end
-        if key_range !== nothing
-            attn_map = attn_map[key_range, :]
-        end
-
-        println("注意力图尺寸: $(size(attn_map))")
-        println("数值范围: [$(minimum(attn_map)), $(maximum(attn_map))]")
-        println("每个query的注意力和: $(sum(attn_map, dims=1)[1:min(5, end)])")
-
-        # 统计信息
-        println("\n注意力统计:")
-        println("  平均值: $(mean(attn_map))")
-        println("  标准差: $(std(attn_map))")
-        println("  最大值位置: $(argmax(attn_map))")
-
-        # 分析每个query的注意力分布
-        max_attn_per_query = maximum(attn_map, dims=1)[1, :]
-        println("  每个query的最大注意力: mean=$(mean(max_attn_per_query)), std=$(std(max_attn_per_query))")
-
-        return attn_map
-    end
-
-    """
-    对比多个head的注意力模式
-    """
-    function compare_attention_heads(attn_weights::AbstractArray, batch_idx=1)
-        N_k, N_q, nhead, B = size(attn_weights)
-
-        println("\n=== 多头注意力对比 ===")
-        println("总共 $nhead 个头")
-
-        head_stats = []
-        for h in 1:nhead
-            attn_h = attn_weights[:, :, h, batch_idx]
-            entropy = -sum(attn_h .* log.(attn_h .+ 1e-8), dims=1)
-
-            stats = Dict(
-                "head" => h,
-                "mean" => mean(attn_h),
-                "std" => std(attn_h),
-                "max" => maximum(attn_h),
-                "entropy_mean" => mean(entropy),
-                "sparsity" => sum(attn_h .< 0.01) / length(attn_h)
-            )
-            push!(head_stats, stats)
-
-            println("Head $h: mean=$(round(stats["mean"], digits=4)), " *
-                    "std=$(round(stats["std"], digits=4)), " *
-                    "entropy=$(round(stats["entropy_mean"], digits=2)), " *
-                    "sparsity=$(round(stats["sparsity"]*100, digits=1))%")
-        end
-
-        return head_stats
-    end
-
-    println("注意力可视化工具定义完成")
 end
 
 

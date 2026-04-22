@@ -152,8 +152,8 @@ begin
         pe = zeros(Float32, query_dim, bev_h, bev_w)
         div_term = 10000.0f0 .^ ((0:2:d_half-1) ./ Float32(d_half))
         for v in 1:bev_h, u in 1:bev_w
-            x = xbound[1] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
-            y = ybound[1] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
+            x = xbound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
+            y = ybound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
             pe[:, v, u] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
                                sin.(y ./ div_term), cos.(y ./ div_term))
         end
