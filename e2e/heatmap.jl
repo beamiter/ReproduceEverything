@@ -123,7 +123,7 @@ begin
 	end
 	
 	# ==========================================
-	# 3. 顶层统筹模块 (完成你的 4 个 Step)
+	# 3. 顶层统筹模块
 	# ==========================================
 	struct BEVHeatmapFusionModule
 	    query_generator::BEVQueryGenerator
@@ -140,7 +140,7 @@ begin
 	end
 	
 	function (m::BEVHeatmapFusionModule)(bev_feat, sdmap_feat; mask=nothing)
-	    # bev_feat 形状: [W, H, C, B]  (Flux 图像习惯: W, H, C, B)
+	    # bev_feat 形状: [W, H, C, B]
 	    # sdmap_feat 形状: [C, N_sdmap, B]
 	    
 	    W, H, C, B = size(bev_feat)
@@ -158,7 +158,6 @@ begin
 	    enhanced_target = m.transformer(target, memory; mask=mask)
 	    
 	    # Step 4: 仅提取前 160 个元素的特征作为输出 -> [C, 160, B]
-	    # 在 Julia 中切片包含边界 1:N
 	    feat = enhanced_target[:, 1:m.num_queries, :]
 	    
 	    return feat

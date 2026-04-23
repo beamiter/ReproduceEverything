@@ -84,12 +84,12 @@ begin
     function generate_2d_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
         @assert query_dim % 4 == 0 "query_dim 必须是 4 的倍数"
         d_half = query_dim ÷ 2
-        pe = zeros(Float32, query_dim, bev_h, bev_w)
+        pe = zeros(Float32, query_dim, bev_w, bev_h)
         div_term = 10000.0f0 .^ ((0:2:d_half-1) ./ Float32(d_half))
         for v in 1:bev_h, u in 1:bev_w
-            x = xbound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
-            y = ybound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
-            pe[:, v, u] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
+            x = xbound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[1]
+            y = ybound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[2]
+            pe[:, u, v] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
                                sin.(y ./ div_term), cos.(y ./ div_term))
         end
         return reshape(pe, query_dim, bev_h * bev_w, 1)
@@ -726,16 +726,18 @@ begin
         C, total_len, B = size(key_value)
         N = m.grid_size
         T = total_len ÷ N
+		@show C, total_len, B, N, T
 
-        # 重塑为 [256, 640, T, B]
+        # 重塑为 [256, 640x3, T, B]
         kv_reshaped = reshape(key_value, C, N, T, B)
-        query = kv_reshaped[:, :, end, :]        # 当前帧：[256, 640, B]
+		@show size(kv_reshaped)
+        query = kv_reshaped[:, :, end, :]        # 当前帧：[256, 640x3, B]
         memory = reshape(kv_reshaped[:, :, 1:end-1, :], C, N * (T - 1), B)  # 历史帧
 
         # ─────────────────────────────────────────────────────────
         # 阶段 1: cross-attn + FFN + 3 self-attn
         # ─────────────────────────────────────────────────────────
-        ca_out_1, _ = m.cross_attn_1(query, memory, memory)  # [256, 640, B]
+        ca_out_1, _ = m.cross_attn_1(query, memory, memory)  # [256, 640x3, B]
         query = m.norm_1[1](query .+ ca_out_1)
         query = m.norm_1[2](query .+ m.ffn_1[1](query))
 
@@ -752,7 +754,7 @@ begin
         # ─────────────────────────────────────────────────────────
         # 阶段 2: cross-attn + FFN + 3 self-attn
         # ─────────────────────────────────────────────────────────
-        ca_out_2, _ = m.cross_attn_2(out_1, memory, memory)  # [256, 640, B]
+        ca_out_2, _ = m.cross_attn_2(out_1, memory, memory)  # [256, 640x3, B]
         out_2 = m.norm_2[1](out_1 .+ ca_out_2)
         out_2 = m.norm_2[2](out_2 .+ m.ffn_2[1](out_2))
 
@@ -815,9 +817,9 @@ begin
         in_channels=512, out_channels=256, num_cameras=8,
         bev_h=40, bev_w=16,
         xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
-        meter_per_pixel=(100.0f0/16, 64.0f0/40),
-        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/bev_w)),
-        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/bev_h))
+        meter_per_pixel=(100.0f0/bev_h, 64.0f0/bev_w),
+        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/bev_h)),
+        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/bev_w))
     )
         bev_grid = bev_h * bev_w
 
@@ -964,9 +966,9 @@ begin
         in_channels=512, out_channels=256, num_cameras=test_N_cam,
         bev_h=test_bev_h, bev_w=test_bev_w,
         xbound=(-50.0f0, 50.0f0), ybound=(-32.0f0, 32.0f0),
-        meter_per_pixel=(100.0f0/test_bev_w, 64.0f0/test_bev_h),
-        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/test_bev_w)),
-        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/test_bev_h))
+        meter_per_pixel=(100.0f0/test_bev_h, 64.0f0/test_bev_w),
+        xbound_temporal=(-50.0f0, 50.0f0, Float32(100.0/test_bev_h)),
+        ybound_temporal=(-32.0f0, 32.0f0, Float32(64.0/test_bev_w))
     )
     println("✓ 管道初始化完成")
 

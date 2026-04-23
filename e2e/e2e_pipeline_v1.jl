@@ -149,12 +149,12 @@ begin
     function generate_2d_pe(bev_h, bev_w, query_dim, xbound, ybound, meter_per_pixel)
         @assert query_dim % 4 == 0 "query_dim 必须是 4 的倍数"
         d_half = query_dim ÷ 2
-        pe = zeros(Float32, query_dim, bev_h, bev_w)
+        pe = zeros(Float32, query_dim, bev_w, bev_h)
         div_term = 10000.0f0 .^ ((0:2:d_half-1) ./ Float32(d_half))
         for v in 1:bev_h, u in 1:bev_w
-            x = xbound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[1]
-            y = ybound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[2]
-            pe[:, v, u] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
+            x = xbound[2] - ((v - 1) + 0.5f0) * meter_per_pixel[1]
+            y = ybound[2] - ((u - 1) + 0.5f0) * meter_per_pixel[2]
+            pe[:, u, v] = vcat(sin.(x ./ div_term), cos.(x ./ div_term),
                                sin.(y ./ div_term), cos.(y ./ div_term))
         end
         return reshape(pe, query_dim, bev_h * bev_w, 1)
