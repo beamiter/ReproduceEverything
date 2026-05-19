@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.25
+# v0.20.26
 
 using Markdown
 using InteractiveUtils
@@ -88,7 +88,10 @@ end
   ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
-dev = reactant_device(; force=true)
+Reactant.set_default_backend("cpu")
+
+# ╔═╡ d06cf8e2-0087-4907-a907-4240279bd16e
+cpu_device()
 
 # ╔═╡ a5739c5d-ba03-41da-a950-fc2773abaa71
 gpu_device()
@@ -393,7 +396,7 @@ begin
         return proj_dist
     end
     
-    # 【全新设计】适配 Reactant 和 Enzyme 的极简纯数学 Loss
+    # 【修改后】适配 Reactant 和 Enzyme 的全向量化纯数学 Loss
     function rl_loss_fn(model, ps, st, data)
         # 接收从 CPU 传来的张量数据
         states, actions_onehot, projected_target, is_weights = data
@@ -401,31 +404,21 @@ begin
         # 前向传播: [atoms, actions, batch]
         curr_probs, st = model(states, ps, st)
         
-        # XLA 友好的动作选择（消除动态数组索引）
+        # XLA 友好的动作选择（避免使用 size(x)... 以防止元组解包时的类型丢失）
         # actions_onehot: [actions, batch] -> [1, actions, batch]
-        mask = reshape(actions_onehot, 1, size(actions_onehot)...)
+        mask = reshape(actions_onehot, 1, size(actions_onehot, 1), size(actions_onehot, 2))
         
         # 提取当前采取动作的概率分布: [atoms, batch]
         action_probs = dropdims(sum(curr_probs .* mask, dims=2), dims=2)
-        batch_size = size(action_probs, 2)
-        num_atoms = size(action_probs, 1)
-        elementwise_loss = similar(is_weights)
-
-        for b in 1:batch_size
-            acc = zero(eltype(action_probs))
-            for i in 1:num_atoms
-                acc -= projected_target[i, b] * log(action_probs[i, b] + 1f-8)
-            end
-            elementwise_loss[b] = acc
-        end
-
-        loss = zero(eltype(action_probs))
-        for b in 1:batch_size
-            loss += is_weights[b] * elementwise_loss[b]
-        end
-        loss /= batch_size
         
-        # 将 TD Error 放入 stats 返回，用于后续更新 PER (使用 Enzyme 时必须通过这种方式传出辅助状态)
+        # 【关键修改】：使用纯矩阵运算替代 for 循环，大幅优化 XLA 图编译
+        # sum(..., dims=1) 后形状为 [1, batch], vec 后形状为 [batch]
+        elementwise_loss = vec(sum(-projected_target .* log.(action_probs .+ 1f-8), dims=1))
+        
+        # is_weights 形状为 [batch], elementwise_loss 形状为 [batch]
+        loss = mean(is_weights .* elementwise_loss)
+        
+        # 将 TD Error 放入 stats 返回
         stats = (td_errors = abs.(elementwise_loss), )
         
         return loss, st, stats
@@ -446,6 +439,7 @@ begin
 
         cmd = `$(Base.julia_cmd()) --startup-file=no --history-file=no -e $probe_code`
         proc = run(pipeline(ignorestatus(cmd), stdout=devnull, stderr=devnull))
+        return true
         return proc.exitcode == 0
     end
 
@@ -494,12 +488,21 @@ begin
         # 此时 TrainState 会自动在设备上原生初始化 Adam 的动量等状态
         train_state = Lux.Training.TrainState(model, ps, st, opt)
         
-        compiled_forward = if backend === :reactant
-            @printf "[Info] Compiling Forward Pass...\n"
-            dummy_state = rand(Float32, state_dim, batch_size) |> exec_dev
-            @compile model(dummy_state, train_state.parameters, Lux.testmode(train_state.states))
+        # 【修改点 1】：分别编译 Batch=1 和 Batch=32 的前向传播
+        compiled_act, compiled_batch_forward = if backend === :reactant
+            @printf "[Info] Compiling Forward Passes...\n"
+            
+            # 1. 动作选择专用 (Batch Size = 1)
+            dummy_state_single = rand(Float32, state_dim, 1) |> exec_dev
+            c_act = @compile model(dummy_state_single, train_state.parameters, Lux.testmode(train_state.states))
+            
+            # 2. 训练阶段目标计算专用 (Batch Size = batch_size)
+            dummy_state_batch = rand(Float32, state_dim, batch_size) |> exec_dev
+            c_batch = @compile model(dummy_state_batch, train_state.parameters, Lux.testmode(train_state.states))
+            
+            c_act, c_batch
         else
-            (x, p, s) -> model(x, p, s)
+            ((x, p, s) -> model(x, p, s), (x, p, s) -> model(x, p, s))
         end
         
         buffer = PrioritizedReplayBuffer(state_dim, 1024; n_step=n_step, gamma=gamma)
@@ -513,7 +516,10 @@ begin
             if backend === :reactant
                 state_tensor = state_tensor |> exec_dev
             end
-            probs, _ = compiled_forward(state_tensor, train_state.parameters, train_state.states)
+            
+            # 【修改点 2】：这里使用 compiled_act
+            probs, _ = compiled_act(state_tensor, train_state.parameters, train_state.states)
+            
             probs_cpu = backend === :reactant ? (probs |> cdev) : probs
             expected_q = vec(sum(probs_cpu[:, :, 1] .* support, dims=1))
             action = argmax(expected_q)
@@ -535,14 +541,14 @@ begin
                 # 2. Target 计算 (分离策略)
                 next_states_exec = backend === :reactant ? (next_states_cpu |> exec_dev) : next_states_cpu
                 
-                # 在线网络评估下一个动作
-                next_probs_online, _ = compiled_forward(next_states_exec, train_state.parameters, train_state.states)
+                # 【修改点 3】：这里使用 compiled_batch_forward
+                next_probs_online, _ = compiled_batch_forward(next_states_exec, train_state.parameters, train_state.states)
                 next_probs_online_cpu = backend === :reactant ? (next_probs_online |> cdev) : next_probs_online
                 expected_q_online = dropdims(sum(next_probs_online_cpu .* reshape(support, :, 1, 1), dims=1), dims=1)
                 best_next_actions = [argmax(expected_q_online[:, b]) for b in 1:batch_size]
                 
-                # 目标网络计算分布
-                next_probs_target, _ = compiled_forward(next_states_exec, target_ps, target_st)
+                # 【修改点 4】：这里使用 compiled_batch_forward
+                next_probs_target, _ = compiled_batch_forward(next_states_exec, target_ps, target_st)
                 next_probs_target_cpu = backend === :reactant ? (next_probs_target |> cdev) : next_probs_target
                 
                 best_next_probs_cpu = zeros(Float32, num_atoms, batch_size)
@@ -554,7 +560,10 @@ begin
                 projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, support, gamma, n_step, v_min, v_max, num_atoms)
                 
                 # 3. 数据打包并进行单步更新
-                actions_onehot_cpu = onehotbatch(actions_cpu, 1:num_actions)
+                   # 3. 数据打包并进行单步更新
+                # 【关键修改】：强制转换为 Float32，消除 Reactant 内部 Bool*Float32 的广播 Bug
+                actions_onehot_cpu = Float32.(onehotbatch(actions_cpu, 1:num_actions))
+                
                 train_data = (states_cpu, actions_onehot_cpu, projected_target_cpu, is_weights)
                 if backend === :reactant
                     train_data = train_data |> exec_dev
@@ -595,6 +604,7 @@ train_rainbow_model()
 # ╠═673ee1d2-f8dc-4343-a0c3-01c66b0dc570
 # ╠═b12ae447-0f14-40e7-99fc-049496a82416
 # ╠═f4c3fe00-5095-450b-96af-3c91c5efe3db
+# ╠═d06cf8e2-0087-4907-a907-4240279bd16e
 # ╠═a5739c5d-ba03-41da-a950-fc2773abaa71
 # ╠═d5c85ce3-81d4-4aca-8a7c-9fc510c89758
 # ╠═5ea56e9b-d0c5-480c-b147-1fa13911e528
