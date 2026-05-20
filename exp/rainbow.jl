@@ -89,7 +89,7 @@ end
   ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
-Reactant.set_default_backend("cpu")
+Reactant.set_default_backend("gpu")
 
 # ╔═╡ d06cf8e2-0087-4907-a907-4240279bd16e
 cpu_device()
