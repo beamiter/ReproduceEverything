@@ -21,8 +21,9 @@ begin
     using Printf
     using OneHotArrays
     using Functors: fmap
-	using LuxCUDA 
+	using LuxCUDA
     using Reactant
+    using ReinforcementLearning
 end
 
 # ╔═╡ b12ae447-0f14-40e7-99fc-049496a82416
@@ -146,7 +147,7 @@ function sample_tree(st::SumTree, value::Float32)
         
         # 如果到达叶子节点
         if left_child_idx > length(st.tree)
-            break # 直接跳出循环，无需在这里定义新变量
+            break
         end
         
         # 向下搜索
@@ -158,9 +159,15 @@ function sample_tree(st::SumTree, value::Float32)
         end
     end
     
-    # 跳出循环后，此时的 parent_idx 即为到达的叶子节点索引
     leaf_idx = parent_idx 
     data_idx = leaf_idx - st.capacity + 1
+
+    if data_idx > st.size
+        # 如果越界，强制将其重定向到最新的一个有效数据位置
+        data_idx = max(1, st.size)
+        leaf_idx = data_idx + st.capacity - 1
+    end
+    
     return leaf_idx, data_idx, st.tree[leaf_idx]
 end
 
@@ -261,6 +268,8 @@ function sample(per::PrioritizedReplayBuffer, batch_size::Int)
         a = segment * (i - 1)
         b = segment * i
         value = rand(Float32) * (b - a) + a
+        # 扣除微小的容差，绝对防止 value 溢出最大优先级总和
+        value = min(value, total_priority(per.tree) - 1.0f-5)
         
         tree_idx, data_idx, priority = sample_tree(per.tree, value)
         
@@ -546,8 +555,152 @@ begin
 end
 
 # ╔═╡ df7bb386-f3eb-42ec-b7d7-74a579ca9a18
+# ╠═╡ disabled = true
+#=╠═╡
 # run_main
 train_rainbow_model()
+  ╠═╡ =#
+
+# ╔═╡ 2e7647de-9e24-4f01-84be-df6386e29438
+# run_cartpole_rljl
+begin
+    function train_cartpole_rljl(;
+        state_dim = 4, num_actions = 2, num_atoms = 51,
+        v_min = 0.0f0, v_max = 200.0f0, gamma = 0.99f0,
+        n_step = 3, batch_size = 32, tau = 0.005f0, steps = 15000,
+        max_episode_steps = 200
+    )
+        cdev = cpu_device()
+        exec_dev = reactant_device(; force=true)
+        rng = Random.default_rng()
+        support = collect(range(v_min, v_max, length=num_atoms))
+        
+        # 1. 初始化模型与优化器
+        model = RainbowNet(state_dim, num_actions; num_atoms=num_atoms)
+        ps, st = Lux.setup(rng, model)
+        ps = ps |> exec_dev
+        st = st |> exec_dev
+        
+        target_ps = deepcopy(ps)
+        target_st = deepcopy(st)
+        opt = Optimisers.Adam(1e-4)
+        train_state = Lux.Training.TrainState(model, ps, st, opt)
+        
+        # 2. XLA 编译前向传播
+        compiled_act, compiled_batch_forward = begin
+            dummy_state_single = rand(Float32, state_dim, 1) |> exec_dev
+            c_act = @compile model(dummy_state_single, train_state.parameters, Lux.testmode(train_state.states))
+            dummy_state_batch = rand(Float32, state_dim, batch_size) |> exec_dev
+            c_batch = @compile model(dummy_state_batch, train_state.parameters, Lux.testmode(train_state.states))
+            c_act, c_batch
+        end
+        
+        # 3. 初始化 PER Buffer 和 内置环境
+        buffer = PrioritizedReplayBuffer(state_dim, 1024*8; n_step=n_step, gamma=gamma)
+        
+        env = CartPoleEnv() # 实例化内置环境
+        reset!(env)
+        # 获取初始状态并确保转换为 Float32 匹配模型要求
+        current_state = Float32.(state(env)) 
+        
+        loss = 0.0f0 
+        episode_reward = 0.0f0
+        episode_count = 0
+        episode_steps = 0
+        recent_rewards = Float32[]
+        
+        @printf "[Info] Starting CartPole Training via ReinforcementLearning.jl...\n"
+        
+        for step in 1:steps
+            # --- 动作选择 (使用 XLA 加速) ---
+            state_tensor = reshape(current_state, state_dim, 1) |> exec_dev
+            probs, _ = compiled_act(state_tensor, train_state.parameters, train_state.states)
+            probs_cpu = probs |> cdev
+            expected_q = vec(sum(probs_cpu[:, :, 1] .* support, dims=1))
+            
+            # Lux/Reactant 网络输出的最大索引为 1 或 2，刚好对应 RL.jl 的默认动作空间
+            action = argmax(expected_q) 
+            
+            # --- 与环境交互 (RL.jl API) ---
+            act!(env, action) # 执行动作更新环境状态
+            
+            next_state = Float32.(state(env))
+            r = Float32(reward(env))
+            done = is_terminated(env)
+            
+            episode_reward += r
+            episode_steps += 1
+            
+            # 手动截断：防止策略过好导致无限推车，最多 max_episode_steps (通常为 200)
+            truncate = episode_steps >= max_episode_steps
+            done_or_trunc = done || truncate
+            
+            # 存入经验回放池
+            push!(buffer, current_state, action, r, next_state, done_or_trunc)
+            
+            if done_or_trunc
+                episode_count += 1
+                push!(recent_rewards, episode_reward)
+                if length(recent_rewards) > 10
+                    popfirst!(recent_rewards)
+                end
+                
+                if episode_count % 10 == 0
+                    avg_rew = mean(recent_rewards)
+                    @printf "Step: %5d | Episode: %4d | Avg Reward (last 10): %.1f | Loss: %.4f\n" step episode_count avg_rew loss
+                end
+                
+                reset!(env)
+                current_state = Float32.(state(env))
+                episode_reward = 0.0f0
+                episode_steps = 0
+            else
+                current_state = next_state
+            end
+            
+            # --- 训练更新阶段 ---
+            # 等待 Buffer 填入至少 500 条数据后开始训练
+            if buffer.tree.size > max(batch_size, 500)
+                batch, tree_indices, is_weights = sample(buffer, batch_size)
+                states_cpu, actions_cpu, rewards_cpu, next_states_cpu, dones_cpu = batch
+                
+                next_states_exec = next_states_cpu |> exec_dev
+
+                next_probs_online, _ = compiled_batch_forward(next_states_exec, train_state.parameters, train_state.states)
+                next_probs_online_cpu = next_probs_online |> cdev
+                expected_q_online = dropdims(sum(next_probs_online_cpu .* reshape(support, :, 1, 1), dims=1), dims=1)
+                best_next_actions = [argmax(expected_q_online[:, b]) for b in 1:batch_size]
+                
+                next_probs_target, _ = compiled_batch_forward(next_states_exec, target_ps, target_st)
+                next_probs_target_cpu = next_probs_target |> cdev
+                
+                best_next_probs_cpu = zeros(Float32, num_atoms, batch_size)
+                for b in 1:batch_size
+                    best_next_probs_cpu[:, b] .= next_probs_target_cpu[:, best_next_actions[b], b]
+                end
+                
+                projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, support, gamma, n_step, v_min, v_max, num_atoms)
+                
+                actions_onehot_cpu = Float32.(onehotbatch(actions_cpu, 1:num_actions))
+                train_data = (states_cpu, actions_onehot_cpu, projected_target_cpu, is_weights) |> exec_dev
+                
+                (_, loss_tensor, stats, train_state) = Lux.Training.single_train_step!(
+                    AutoEnzyme(), rl_loss_fn, train_data, train_state; return_gradients=Val(false)
+                )
+                
+                loss = loss_tensor |> cdev
+                td_errors_cpu = stats.td_errors |> cdev
+                update_priorities!(buffer, tree_indices, td_errors_cpu)
+                target_ps = soft_update!(target_ps, train_state.parameters, tau)
+            end
+        end
+        @printf "[Info] Training Finished!\n"
+        return train_state
+    end
+end
+
+# ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
+final_state = train_cartpole_rljl(steps=20000)
 
 # ╔═╡ Cell order:
 # ╠═d0e41e82-930d-4b6d-9511-1a4482dfaff0
@@ -565,3 +718,5 @@ train_rainbow_model()
 # ╠═5a03870f-9a7f-4cba-ab62-f9d3b3cc6238
 # ╠═557ff3f8-351e-4948-9a85-82c121633ad9
 # ╠═df7bb386-f3eb-42ec-b7d7-74a579ca9a18
+# ╠═2e7647de-9e24-4f01-84be-df6386e29438
+# ╠═03256e80-d7e8-4941-8d55-1d6b95d1ebdd
