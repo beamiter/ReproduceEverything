@@ -12,25 +12,25 @@ end
 
 # ╔═╡ a1efbdb7-b7d4-42bc-b9c2-32febf2661d2
 begin
-# 导入必要的包
-using Lux
-using Optimisers
-using Random
-using Statistics
-using NNlib
-using Printf
-using OneHotArrays
-using Functors: fmap
-using Reactant
-using ReinforcementLearning
+	# 导入必要的包
+	using Lux
+	using Optimisers
+	using Random
+	using Statistics
+	using NNlib
+	using Printf
+	using OneHotArrays
+	using Functors: fmap
+	using Reactant
+	using ReinforcementLearning
 end
 
 # ╔═╡ b7115d2e-0170-45ed-a5e2-e4b82d845a2b
 begin
-# 设置 Reactant XLA 后端
-Reactant.set_default_backend("gpu")
-cdev = cpu_device()
-exec_dev = reactant_device(; force=true)
+	# 设置 Reactant XLA 后端
+	Reactant.set_default_backend("gpu")
+	cdev = cpu_device()
+	exec_dev = reactant_device(; force=true)
 end
 
 # ╔═╡ 9c55b115-7606-43dc-b322-df2638738bd5
@@ -97,6 +97,7 @@ function ppo_loss_fn(model, ps, st, train_data)
     log_probs_all = (logits .- max_logits) .- log.(sum(exp_logits, dims=1))
     
     new_log_probs = sum(log_probs_all .* actions_onehot, dims=1)
+    @show size(actions_onehot), size(log_probs_all), size(new_log_probs)
     ratio = exp.(new_log_probs .- old_log_probs)
     
     eps_clip = 0.2f0
