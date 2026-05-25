@@ -89,7 +89,7 @@ end
   ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
-Reactant.set_default_backend("gpu")
+Reactant.set_default_backend("cpu")
 
 # ╔═╡ d06cf8e2-0087-4907-a907-4240279bd16e
 cpu_device()
@@ -99,204 +99,203 @@ gpu_device()
 
 # ╔═╡ d5c85ce3-81d4-4aca-8a7c-9fc510c89758
 begin
-# ==========================================
-# 1. 数据结构：SumTree 与 PER + N-step Buffer
-# ==========================================
-
-# 1.1 高效线段树 (用于 $O(\log N)$ 的优先级采样)
-mutable struct SumTree
-    capacity::Int
-    tree::Vector{Float32}
-    data_pointer::Int
-    size::Int
-end
-
-function SumTree(capacity::Int)
-    # 容量最好是 2 的幂
-    @assert ispow2(capacity) "Capacity must be a power of 2 for SumTree"
-    tree = zeros(Float32, 2 * capacity - 1)
-    return SumTree(capacity, tree, 1, 0)
-end
-
-function add!(st::SumTree, priority::Float32)
-    tree_idx = st.data_pointer + st.capacity - 1
-    update!(st, tree_idx, priority)
+    # ==========================================
+    # 1. 数据结构：SumTree 与 PER + N-step Buffer
+    # ==========================================
     
-    st.data_pointer += 1
-    if st.data_pointer > st.capacity
-        st.data_pointer = 1 # 循环覆盖
+    # 1.1 高效线段树 (用于 $O(\log N)$ 的优先级采样)
+    mutable struct SumTree
+        capacity::Int
+        tree::Vector{Float32}
+        data_pointer::Int
+        size::Int
     end
-    st.size = min(st.size + 1, st.capacity)
-end
-
-function update!(st::SumTree, tree_idx::Int, priority::Float32)
-    change = priority - st.tree[tree_idx]
-    st.tree[tree_idx] = priority
-    # 向上更新父节点
-    while tree_idx > 1
-        tree_idx = tree_idx ÷ 2
-        st.tree[tree_idx] += change
+    
+    function SumTree(capacity::Int)
+        # 容量最好是 2 的幂
+        @assert ispow2(capacity) "Capacity must be a power of 2 for SumTree"
+        tree = zeros(Float32, 2 * capacity - 1)
+        return SumTree(capacity, tree, 1, 0)
     end
-end
-
-function sample_tree(st::SumTree, value::Float32)
-    parent_idx = 1
-    while true
-        left_child_idx = 2 * parent_idx
-        right_child_idx = left_child_idx + 1
+    
+    function add!(st::SumTree, priority::Float32)
+        tree_idx = st.data_pointer + st.capacity - 1
+        update!(st, tree_idx, priority)
         
-        # 如果到达叶子节点
-        if left_child_idx > length(st.tree)
-            break
+        st.data_pointer += 1
+        if st.data_pointer > st.capacity
+            st.data_pointer = 1 # 循环覆盖
         end
-        
-        # 向下搜索
-        if value <= st.tree[left_child_idx]
-            parent_idx = left_child_idx
-        else
-            value -= st.tree[left_child_idx]
-            parent_idx = right_child_idx
+        st.size = min(st.size + 1, st.capacity)
+    end
+    
+    function update!(st::SumTree, tree_idx::Int, priority::Float32)
+        change = priority - st.tree[tree_idx]
+        st.tree[tree_idx] = priority
+        # 向上更新父节点
+        while tree_idx > 1
+            tree_idx = tree_idx ÷ 2
+            st.tree[tree_idx] += change
         end
     end
     
-    leaf_idx = parent_idx 
-    data_idx = leaf_idx - st.capacity + 1
-
-    if data_idx > st.size
-        # 如果越界，强制将其重定向到最新的一个有效数据位置
-        data_idx = max(1, st.size)
-        leaf_idx = data_idx + st.capacity - 1
+    function sample_tree(st::SumTree, value::Float32)
+        parent_idx = 1
+        while true
+            left_child_idx = 2 * parent_idx
+            right_child_idx = left_child_idx + 1
+            
+            # 如果到达叶子节点
+            if left_child_idx > length(st.tree)
+                break
+            end
+            
+            # 向下搜索
+            if value <= st.tree[left_child_idx]
+                parent_idx = left_child_idx
+            else
+                value -= st.tree[left_child_idx]
+                parent_idx = right_child_idx
+            end
+        end
+        
+        leaf_idx = parent_idx 
+        data_idx = leaf_idx - st.capacity + 1
+    
+        if data_idx > st.size
+            # 如果越界，强制将其重定向到最新的一个有效数据位置
+            data_idx = max(1, st.size)
+            leaf_idx = data_idx + st.capacity - 1
+        end
+        
+        return leaf_idx, data_idx, st.tree[leaf_idx]
     end
     
-    return leaf_idx, data_idx, st.tree[leaf_idx]
-end
-
-total_priority(st::SumTree) = st.tree[1]
+    total_priority(st::SumTree) = st.tree[1]
 end
 
 # ╔═╡ 5ea56e9b-d0c5-480c-b147-1fa13911e528
 begin
-
-# 1.2 Prioritized Experience Replay 伴随 N-step 逻辑
-mutable struct PrioritizedReplayBuffer
-    capacity::Int
-    tree::SumTree
-    alpha::Float32
-    beta::Float32
-    beta_increment::Float32
-    max_priority::Float32
-    
-    # N-step 参数
-    n_step::Int
-    gamma::Float32
-    n_step_buffer::Vector{Any} # 暂存最近的 n 步
-    
-    # 存储的数据
-    states::Matrix{Float32}
-    actions::Vector{Int}
-    rewards::Vector{Float32}
-    next_states::Matrix{Float32}
-    dones::Vector{Bool}
-end
-
-function PrioritizedReplayBuffer(state_dim::Int, capacity::Int; alpha=0.6f0, beta=0.4f0, beta_inc=1f-5, n_step=3, gamma=0.99f0)
-    tree = SumTree(capacity)
-    return PrioritizedReplayBuffer(
-        capacity, tree, alpha, beta, beta_inc, 1.0f0,
-        n_step, gamma, [],
-        zeros(Float32, state_dim, capacity), zeros(Int, capacity), zeros(Float32, capacity), zeros(Float32, state_dim, capacity), zeros(Bool, capacity)
-    )
-end
-
-function _store_transition!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
-    idx = per.tree.data_pointer
-    per.states[:, idx] .= s
-    per.actions[idx] = a
-    per.rewards[idx] = r
-    per.next_states[:, idx] .= s_next
-    per.dones[idx] = d
-    
-    # 赋予最大优先级以保证至少被采样一次
-    priority = (per.max_priority) ^ per.alpha
-    add!(per.tree, priority)
-end
-
-function Base.push!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
-    push!(per.n_step_buffer, (s, a, r, s_next, d))
-    
-    if length(per.n_step_buffer) >= per.n_step
-        _push_n_step_transition!(per)
+    # 1.2 Prioritized Experience Replay 伴随 N-step 逻辑
+    mutable struct PrioritizedReplayBuffer
+        capacity::Int
+        tree::SumTree
+        alpha::Float32
+        beta::Float32
+        beta_increment::Float32
+        max_priority::Float32
+        
+        # N-step 参数
+        n_step::Int
+        gamma::Float32
+        n_step_buffer::Vector{Any} # 暂存最近的 n 步
+        
+        # 存储的数据
+        states::Matrix{Float32}
+        actions::Vector{Int}
+        rewards::Vector{Float32}
+        next_states::Matrix{Float32}
+        dones::Vector{Bool}
     end
     
-    # 如果回合结束，清空队列中剩余的 transition
-    if d
-        while length(per.n_step_buffer) > 0
+    function PrioritizedReplayBuffer(state_dim::Int, capacity::Int; alpha=0.6f0, beta=0.4f0, beta_inc=1f-5, n_step=3, gamma=0.99f0)
+        tree = SumTree(capacity)
+        return PrioritizedReplayBuffer(
+            capacity, tree, alpha, beta, beta_inc, 1.0f0,
+            n_step, gamma, [],
+            zeros(Float32, state_dim, capacity), zeros(Int, capacity), zeros(Float32, capacity), zeros(Float32, state_dim, capacity), zeros(Bool, capacity)
+        )
+    end
+    
+    function _store_transition!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
+        idx = per.tree.data_pointer
+        per.states[:, idx] .= s
+        per.actions[idx] = a
+        per.rewards[idx] = r
+        per.next_states[:, idx] .= s_next
+        per.dones[idx] = d
+        
+        # 赋予最大优先级以保证至少被采样一次
+        priority = (per.max_priority) ^ per.alpha
+        add!(per.tree, priority)
+    end
+    
+    function Base.push!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
+        push!(per.n_step_buffer, (s, a, r, s_next, d))
+        
+        if length(per.n_step_buffer) >= per.n_step
             _push_n_step_transition!(per)
         end
-    end
-end
-
-function _push_n_step_transition!(per::PrioritizedReplayBuffer)
-    s_0, a_0, _, _, _ = per.n_step_buffer[1]
-    _, _, _, s_n, d_n = per.n_step_buffer[end]
-    
-    # 计算 n-step discounted reward
-    R = 0.0f0
-    for (i, transition) in enumerate(per.n_step_buffer)
-        _, _, r_i, _, _ = transition
-        R += r_i * (per.gamma ^ (i - 1))
-    end
-    
-    _store_transition!(per, s_0, a_0, R, s_n, d_n)
-    popfirst!(per.n_step_buffer)
-end
-
-function sample(per::PrioritizedReplayBuffer, batch_size::Int)
-    per.beta = min(1.0f0, per.beta + per.beta_increment)
-    
-    segment = total_priority(per.tree) / batch_size
-    
-    tree_indices = zeros(Int, batch_size)
-    data_indices = zeros(Int, batch_size)
-    weights = zeros(Float32, batch_size)
-    
-    min_prob = minimum(per.tree.tree[per.tree.capacity : per.tree.capacity + per.tree.size - 1]) / total_priority(per.tree)
-    min_prob = min_prob > 0 ? min_prob : 1f-5 
-    max_weight = (per.tree.size * min_prob) ^ (-per.beta)
-    
-    for i in 1:batch_size
-        a = segment * (i - 1)
-        b = segment * i
-        value = rand(Float32) * (b - a) + a
-        # 扣除微小的容差，绝对防止 value 溢出最大优先级总和
-        value = min(value, total_priority(per.tree) - 1.0f-5)
         
-        tree_idx, data_idx, priority = sample_tree(per.tree, value)
-        
-        tree_indices[i] = tree_idx
-        data_indices[i] = data_idx
-        
-        prob = priority / total_priority(per.tree)
-        weight = (per.tree.size * prob) ^ (-per.beta)
-        weights[i] = weight / max_weight
+        # 如果回合结束，清空队列中剩余的 transition
+        if d
+            while length(per.n_step_buffer) > 0
+                _push_n_step_transition!(per)
+            end
+        end
     end
     
-    return (
-        per.states[:, data_indices], 
-        per.actions[data_indices], 
-        per.rewards[data_indices], 
-        per.next_states[:, data_indices], 
-        per.dones[data_indices]
-    ), tree_indices, weights
-end
-
-function update_priorities!(per::PrioritizedReplayBuffer, tree_indices::Vector{Int}, td_errors::Vector{Float32})
-    priorities = (abs.(td_errors) .+ 1f-5) .^ per.alpha
-    for (i, tree_idx) in enumerate(tree_indices)
-        update!(per.tree, tree_idx, priorities[i])
-        per.max_priority = max(per.max_priority, priorities[i])
+    function _push_n_step_transition!(per::PrioritizedReplayBuffer)
+        s_0, a_0, _, _, _ = per.n_step_buffer[1]
+        _, _, _, s_n, d_n = per.n_step_buffer[end]
+        
+        # 计算 n-step discounted reward
+        R = 0.0f0
+        for (i, transition) in enumerate(per.n_step_buffer)
+            _, _, r_i, _, _ = transition
+            R += r_i * (per.gamma ^ (i - 1))
+        end
+        
+        _store_transition!(per, s_0, a_0, R, s_n, d_n)
+        popfirst!(per.n_step_buffer)
     end
-end
+    
+    function sample(per::PrioritizedReplayBuffer, batch_size::Int)
+        per.beta = min(1.0f0, per.beta + per.beta_increment)
+        
+        segment = total_priority(per.tree) / batch_size
+        
+        tree_indices = zeros(Int, batch_size)
+        data_indices = zeros(Int, batch_size)
+        weights = zeros(Float32, batch_size)
+        
+        min_prob = minimum(per.tree.tree[per.tree.capacity : per.tree.capacity + per.tree.size - 1]) / total_priority(per.tree)
+        min_prob = min_prob > 0 ? min_prob : 1f-5 
+        max_weight = (per.tree.size * min_prob) ^ (-per.beta)
+        
+        for i in 1:batch_size
+            a = segment * (i - 1)
+            b = segment * i
+            value = rand(Float32) * (b - a) + a
+            # 扣除微小的容差，绝对防止 value 溢出最大优先级总和
+            value = min(value, total_priority(per.tree) - 1.0f-5)
+            
+            tree_idx, data_idx, priority = sample_tree(per.tree, value)
+            
+            tree_indices[i] = tree_idx
+            data_indices[i] = data_idx
+            
+            prob = priority / total_priority(per.tree)
+            weight = (per.tree.size * prob) ^ (-per.beta)
+            weights[i] = weight / max_weight
+        end
+        
+        return (
+            per.states[:, data_indices], 
+            per.actions[data_indices], 
+            per.rewards[data_indices], 
+            per.next_states[:, data_indices], 
+            per.dones[data_indices]
+        ), tree_indices, weights
+    end
+    
+    function update_priorities!(per::PrioritizedReplayBuffer, tree_indices::Vector{Int}, td_errors::Vector{Float32})
+        priorities = (abs.(td_errors) .+ 1f-5) .^ per.alpha
+        for (i, tree_idx) in enumerate(tree_indices)
+            update!(per.tree, tree_idx, priorities[i])
+            per.max_priority = max(per.max_priority, priorities[i])
+        end
+    end
 end
 
 # ╔═╡ f63a3b41-d97e-4334-bb2d-f628d1020a4a
