@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.26
+# v0.20.28
 
 using Markdown
 using InteractiveUtils
@@ -89,7 +89,7 @@ end
   ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
-Reactant.set_default_backend("cpu")
+Reactant.set_default_backend("gpu")
 
 # ╔═╡ d06cf8e2-0087-4907-a907-4240279bd16e
 cpu_device()
@@ -699,7 +699,7 @@ begin
 end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
-final_state = train_cartpole_rljl(steps=20000)
+final_state = train_cartpole_rljl(steps=2000)
 
 # ╔═╡ Cell order:
 # ╠═d0e41e82-930d-4b6d-9511-1a4482dfaff0
