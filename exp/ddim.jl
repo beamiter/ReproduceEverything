@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.27
+# v0.20.28
 
 using Markdown
 using InteractiveUtils
@@ -602,7 +602,7 @@ begin
         data_loader =
             DataLoader(ds; batchsize, shuffle=true, partial=false, parallel=false) |> xdev
     
-        pt = ProgressTable(;
+        pt = IncrementalProgressTable(;
             header=["Epoch", "Image Loss", "Noise Loss", "Time (s)", "Throughput (img/s)"],
             widths=[10, 24, 24, 24, 24],
             format=["%3d", "%.6f", "%.6f", "%.6f", "%.6f"],
@@ -873,7 +873,7 @@ TensorBoardLogger = "~0.1.26"
 PLUTO_MANIFEST_TOML_CONTENTS = """
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.12.4"
+julia_version = "1.12.6"
 manifest_format = "2.0"
 project_hash = "25ee7d310a722afe282391e131daba2286375122"
 
