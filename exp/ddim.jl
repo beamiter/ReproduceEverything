@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.28
+# v1.0.0
 
 using Markdown
 using InteractiveUtils
@@ -7,7 +7,8 @@ using InteractiveUtils
 # ╔═╡ 607141fe-58d4-11f1-99c5-1b8edab9ec38
 begin
     ENV["DATADEPS_ALWAYS_ACCEPT"] = "true" 
-    ENV["XLA_REACTANT_GPU_MEM_FRACTION"] = get(ENV, "XLA_REACTANT_GPU_MEM_FRACTION", "0.98")
+    ENV["XLA_REACTANT_GPU_MEM_FRACTION"] = get(ENV, "XLA_REACTANT_GPU_MEM_FRACTION", "0.90")
+    ENV["XLA_FLAGS"] = "--xla_gpu_autotune_level=0"
     
     using ConcreteStructs,
         ArgParse,
@@ -29,10 +30,14 @@ begin
         Reactant,
         Statistics,
         TensorBoardLogger,
-        OhMyThreads
+        OhMyThreads,
+        JpegTurbo
     
     const IN_VSCODE = isdefined(Main, :VSCodeServer)
 end
+
+# ╔═╡ 12859f2d-ca9f-40cf-8d87-21329c426de9
+Reactant.set_default_backend("gpu")
 
 # ╔═╡ 52917c63-33d9-40f6-a03c-6ccad6459aca
 begin
@@ -797,9 +802,9 @@ begin
 end
 
 # ╔═╡ 6249e19f-7e07-474c-a8fa-39e3fb855fdf
-begin
+if abspath(PROGRAM_FILE) == @__FILE__
     args = parse_args(ARGS, get_argparse_settings(); as_symbols=true)
-    
+
     main(;
         epochs=args[:epochs],
         image_size=args[:image_size],
@@ -837,6 +842,7 @@ FileIO = "5789e2e9-d7fb-5bc7-8068-2c6fae9b9549"
 ImageCore = "a09fc81d-aa75-5fe9-8630-4744c3626534"
 ImageShow = "4e3cecfd-b093-5904-9786-8bbb286a6a31"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
+JpegTurbo = "b835a17e-a41a-41e7-81f0-2f016b05efe0"
 Lux = "b2108857-7c20-44ae-9111-449ecde12c47"
 MLUtils = "f1d291b0-491e-4a28-83b9-f70985020b54"
 OhMyThreads = "67456a42-1dca-4109-a031-0a68de7e3ad5"
@@ -859,6 +865,7 @@ FileIO = "~1.19.0"
 ImageCore = "~0.10.5"
 ImageShow = "~0.3.8"
 JLD2 = "~0.6.4"
+JpegTurbo = "~0.1.6"
 Lux = "~1.31.4"
 MLUtils = "~0.4.8"
 OhMyThreads = "~0.8.5"
@@ -875,7 +882,7 @@ PLUTO_MANIFEST_TOML_CONTENTS = """
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "25ee7d310a722afe282391e131daba2286375122"
+project_hash = "29d3c07baeea2a0cc3a029239fd5715978b14465"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "bbc22a9a08a0ef6460041086d8a7b27940ed4ffd"
@@ -1625,6 +1632,18 @@ version = "1.6.0"
 
     [deps.JSON.weakdeps]
     ArrowTypes = "31f734f8-188a-4ce0-8406-c8a06bd891cd"
+
+[[deps.JpegTurbo]]
+deps = ["CEnum", "FileIO", "ImageCore", "JpegTurbo_jll", "TOML"]
+git-tree-sha1 = "9496de8fb52c224a2e3f9ff403947674517317d9"
+uuid = "b835a17e-a41a-41e7-81f0-2f016b05efe0"
+version = "0.1.6"
+
+[[deps.JpegTurbo_jll]]
+deps = ["Artifacts", "JLLWrappers", "Libdl"]
+git-tree-sha1 = "c0c9b76f3520863909825cbecdef58cd63de705a"
+uuid = "aacddb02-875f-59d6-b918-886e6ef4fbf8"
+version = "3.1.5+0"
 
 [[deps.JuliaSyntaxHighlighting]]
 deps = ["StyledStrings"]
@@ -2718,6 +2737,7 @@ version = "17.7.0+0"
 
 # ╔═╡ Cell order:
 # ╠═607141fe-58d4-11f1-99c5-1b8edab9ec38
+# ╠═12859f2d-ca9f-40cf-8d87-21329c426de9
 # ╠═1aac1031-a036-4ecc-b86c-98c32f187911
 # ╠═52917c63-33d9-40f6-a03c-6ccad6459aca
 # ╠═1522f793-9ab9-4e08-8f58-4e7f3b1b27f3

@@ -4,12 +4,6 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4
-begin
-    import Pkg
-    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
-end
-
 # ╔═╡ 673ee1d2-f8dc-4343-a0c3-01c66b0dc570
 # imports
 begin
@@ -55,38 +49,6 @@ begin
     # ENV["XLA_FLAGS"] = "$(XLA_FLAGS) --xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
 	ENV["XLA_FLAGS"] = "$(XLA_FLAGS) --xla_gpu_enable_cublaslt=false --xla_gpu_autotune_level=0 --xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
 end
-
-# ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "main",
-    ))
-end
-  ╠═╡ =#
-
-# ╔═╡ 8e2ff079-8a9e-450e-bdf2-feed061c9790
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "5a3b485e4acfa21c654f6965678a951a0d1e56b7",
-    ))
-end
-  ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
 Reactant.set_default_backend("gpu")
@@ -700,6 +662,46 @@ end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
 final_state = train_cartpole_rljl(steps=2000)
+
+# ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+    import Pkg
+
+    Pkg.add("Lux")
+
+    Pkg.add(Pkg.PackageSpec(
+        url = "https://github.com/LuxDL/Lux.jl.git",
+        subdir = "lib/WeightInitializers",
+        rev = "main",
+    ))
+end
+  ╠═╡ =#
+
+# ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4
+#=╠═╡
+begin
+    import Pkg
+    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
+end
+  ╠═╡ =#
+
+# ╔═╡ 8e2ff079-8a9e-450e-bdf2-feed061c9790
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+    import Pkg
+
+    Pkg.add("Lux")
+
+    Pkg.add(Pkg.PackageSpec(
+        url = "https://github.com/LuxDL/Lux.jl.git",
+        subdir = "lib/WeightInitializers",
+        rev = "5a3b485e4acfa21c654f6965678a951a0d1e56b7",
+    ))
+end
+  ╠═╡ =#
 
 # ╔═╡ Cell order:
 # ╠═d0e41e82-930d-4b6d-9511-1a4482dfaff0
