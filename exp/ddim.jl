@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v1.0.0
+# v1.0.1
 
 using Markdown
 using InteractiveUtils
@@ -8,7 +8,6 @@ using InteractiveUtils
 begin
     ENV["DATADEPS_ALWAYS_ACCEPT"] = "true" 
     ENV["XLA_REACTANT_GPU_MEM_FRACTION"] = get(ENV, "XLA_REACTANT_GPU_MEM_FRACTION", "0.90")
-    ENV["XLA_FLAGS"] = "--xla_gpu_autotune_level=0"
     
     using ConcreteStructs,
         ArgParse,
