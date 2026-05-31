@@ -19,6 +19,7 @@ begin
     using Reactant
     using ReinforcementLearning
     using MLUtils
+    using Plots
 end
 
 # ╔═╡ b12ae447-0f14-40e7-99fc-049496a82416
@@ -362,19 +363,32 @@ begin
         delta_z = (v_max - v_min) / (num_atoms - 1)
         proj_dist = zeros(Float32, num_atoms, batch_size)
         gamma_n = gamma ^ n_step
-        
+
         for b in 1:batch_size
-            for i in 1:num_atoms
-                Tz = dones[b] ? rewards[b] : rewards[b] + gamma_n * support[i]
-                Tz = clamp(Tz, v_min, v_max)
+            if dones[b]
+                # Terminal 状态：投射 Dirac delta 到 rewards[b]
+                Tz = clamp(rewards[b], v_min, v_max)
                 b_idx = (Tz - v_min) / delta_z
                 l, u = floor(Int, b_idx), ceil(Int, b_idx)
-                prob = dones[b] ? (i == 1 ? 1.0f0 : 0.0f0) : next_dist[i, b]
                 if u == l
-                    proj_dist[l + 1, b] += prob
+                    proj_dist[l + 1, b] += 1.0f0
                 else
-                    proj_dist[l + 1, b] += prob * (u - b_idx)
-                    proj_dist[u + 1, b] += prob * (b_idx - l)
+                    proj_dist[l + 1, b] += Float32(u - b_idx)
+                    proj_dist[u + 1, b] += Float32(b_idx - l)
+                end
+            else
+                for i in 1:num_atoms
+                    Tz = rewards[b] + gamma_n * support[i]
+                    Tz = clamp(Tz, v_min, v_max)
+                    b_idx = (Tz - v_min) / delta_z
+                    l, u = floor(Int, b_idx), ceil(Int, b_idx)
+                    prob = next_dist[i, b]
+                    if u == l
+                        proj_dist[l + 1, b] += prob
+                    else
+                        proj_dist[l + 1, b] += prob * (u - b_idx)
+                        proj_dist[u + 1, b] += prob * (b_idx - l)
+                    end
                 end
             end
         end
@@ -410,7 +424,7 @@ begin
 end
 
 # ╔═╡ 79c2260a-0146-4be9-aaff-febcdba68b18
-soft_update!(target, online, tau) = fmap((t, o) -> tau * o + (1 - tau) * t, target, online)
+soft_update(target, online, tau) = fmap((t, o) -> @. tau * o + (1 - tau) * t, target, online)
 
 # ╔═╡ 557ff3f8-351e-4948-9a85-82c121633ad9
 # ╠═╡ disabled = true
@@ -516,16 +530,17 @@ begin
                     AutoEnzyme(), rl_loss_fn, train_data, train_state; return_gradients=Val(false)
                 )
                 
-                loss = loss_tensor |> cdev
-                
+                loss = Float32((loss_tensor |> cdev)[])
+
                 # 4. 取回 TD Error 并更新 PER (CPU)
-                td_errors_cpu = stats.td_errors |> cdev
+                td_errors_cpu = vec(stats.td_errors |> cdev)
                 update_priorities!(buffer, tree_indices, td_errors_cpu)
-                
-                # 5. 软更新 Target 网络
-                target_ps = soft_update!(target_ps, train_state.parameters, tau)
+
+                # 5. 软更新 Target 网络（参数和状态）
+                target_ps = soft_update(target_ps, train_state.parameters, tau)
+                target_st = Lux.testmode(train_state.states)
             end
-            
+
             if step % 500 == 0
                 @printf "Step: %4d | Buffer Size: %4d | loss: %.4f\n" step buffer.tree.size loss
             end
@@ -584,13 +599,23 @@ begin
         # 获取初始状态并确保转换为 Float32 匹配模型要求
         current_state = Float32.(state(env)) 
         
-        loss = 0.0f0 
+        loss = 0.0f0
         episode_reward = 0.0f0
         episode_count = 0
         episode_steps = 0
         recent_rewards = Float32[]
-        
+
+        # 训练日志
+        loss_history = Float32[]
+        reward_history = Float32[]
+        avg_reward_history = Float32[]
+        episode_length_history = Int[]
+        td_error_history = Float32[]
+        train_step_count = 0
+
         @printf "[Info] Starting CartPole Training via ReinforcementLearning.jl...\n"
+        @printf "[Info] Hyperparams: lr=1e-4, batch=%d, n_step=%d, gamma=%.2f, tau=%.3f, atoms=%d\n" batch_size n_step gamma tau num_atoms
+        @printf "[Info] Buffer capacity: %d, training starts after: %d samples\n" 1024*8 max(batch_size, 500)
         
         for step in 1:steps
             # --- 动作选择 (使用 XLA 加速) ---
@@ -616,21 +641,24 @@ begin
             truncate = episode_steps >= max_episode_steps
             done_or_trunc = done || truncate
             
-            # 存入经验回放池
-            push!(buffer, current_state, action, r, next_state, done_or_trunc)
+            # 存入经验回放池：只传真正的 termination，truncation 仍需 bootstrap
+            push!(buffer, current_state, action, r, next_state, done)
             
             if done_or_trunc
                 episode_count += 1
                 push!(recent_rewards, episode_reward)
+                push!(reward_history, episode_reward)
+                push!(episode_length_history, episode_steps)
                 if length(recent_rewards) > 10
                     popfirst!(recent_rewards)
                 end
-                
+                avg_rew = mean(recent_rewards)
+                push!(avg_reward_history, avg_rew)
+
                 if episode_count % 10 == 0
-                    avg_rew = mean(recent_rewards)
-                    @printf "Step: %5d | Episode: %4d | Avg Reward (last 10): %.1f | Loss: %.4f\n" step episode_count avg_rew loss
+                    @printf "Step: %5d | Episode: %4d | EpLen: %3d | Reward: %5.1f | Avg(10): %5.1f | Loss: %.4f | Buffer: %d\n" step episode_count episode_steps episode_reward avg_rew loss buffer.tree.size
                 end
-                
+
                 reset!(env)
                 current_state = Float32.(state(env))
                 episode_reward = 0.0f0
@@ -669,19 +697,66 @@ begin
                     AutoEnzyme(), rl_loss_fn, train_data, train_state; return_gradients=Val(false)
                 )
                 
-                loss = loss_tensor |> cdev
-                td_errors_cpu = stats.td_errors |> cdev
+                loss = Float32((loss_tensor |> cdev)[])
+                td_errors_cpu = vec(stats.td_errors |> cdev)
                 update_priorities!(buffer, tree_indices, td_errors_cpu)
-                target_ps = soft_update!(target_ps, train_state.parameters, tau)
+                target_ps = soft_update(target_ps, train_state.parameters, tau)
+                target_st = Lux.testmode(train_state.states)
+
+                train_step_count += 1
+                push!(loss_history, loss)
+                push!(td_error_history, mean(td_errors_cpu))
             end
         end
-        @printf "[Info] Training Finished!\n"
-        return train_state
+
+        @printf "\n[Info] Training Finished!\n"
+        @printf "[Info] Total episodes: %d, Total train steps: %d\n" episode_count train_step_count
+        @printf "[Info] Final Avg Reward (last 10): %.1f\n" mean(recent_rewards)
+        @printf "[Info] Best Episode Reward: %.1f\n" maximum(reward_history)
+
+        history = (
+            loss = loss_history,
+            reward = reward_history,
+            avg_reward = avg_reward_history,
+            episode_length = episode_length_history,
+            td_error = td_error_history,
+        )
+        return train_state, history
     end
 end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
-final_state = train_cartpole_rljl(steps=2000)
+final_state, train_history = train_cartpole_rljl(steps=2000)
+
+# ╔═╡ a1b2c3d4-e5f6-7890-abcd-ef1234567890
+# plot_training_curves
+begin
+    p1 = plot(train_history.loss, title="Training Loss", xlabel="Train Step", ylabel="Loss",
+        legend=false, lw=1, alpha=0.3, color=:blue, label="raw")
+    if length(train_history.loss) > 50
+        window = min(50, length(train_history.loss) ÷ 5)
+        smoothed_loss = [mean(train_history.loss[max(1,i-window):i]) for i in 1:length(train_history.loss)]
+        plot!(p1, smoothed_loss, lw=2, color=:red, label="smoothed")
+    end
+
+    p2 = plot(train_history.reward, title="Episode Reward", xlabel="Episode", ylabel="Reward",
+        legend=:bottomright, lw=1, alpha=0.3, color=:green, label="per episode")
+    plot!(p2, train_history.avg_reward, lw=2, color=:darkgreen, label="avg (last 10)")
+    hline!(p2, [200.0], ls=:dash, color=:gray, label="max (200)")
+
+    p3 = plot(train_history.episode_length, title="Episode Length", xlabel="Episode", ylabel="Steps",
+        legend=false, lw=1, alpha=0.5, color=:purple)
+
+    p4 = plot(train_history.td_error, title="Mean TD Error", xlabel="Train Step", ylabel="TD Error",
+        legend=false, lw=1, alpha=0.3, color=:orange)
+    if length(train_history.td_error) > 50
+        window = min(50, length(train_history.td_error) ÷ 5)
+        smoothed_td = [mean(train_history.td_error[max(1,i-window):i]) for i in 1:length(train_history.td_error)]
+        plot!(p4, smoothed_td, lw=2, color=:red)
+    end
+
+    plot(p1, p2, p3, p4, layout=(2, 2), size=(900, 600), margin=5Plots.mm)
+end
 
 # ╔═╡ cfd397db-1cde-4040-91b3-b516a9748219
 # 评估 CartPole Rainbow 模型
@@ -819,4 +894,5 @@ end
 # ╠═df7bb386-f3eb-42ec-b7d7-74a579ca9a18
 # ╠═2e7647de-9e24-4f01-84be-df6386e29438
 # ╠═03256e80-d7e8-4941-8d55-1d6b95d1ebdd
+# ╠═a1b2c3d4-e5f6-7890-abcd-ef1234567890
 # ╠═cfd397db-1cde-4040-91b3-b516a9748219
