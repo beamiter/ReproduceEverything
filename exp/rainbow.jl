@@ -424,7 +424,7 @@ begin
 end
 
 # ╔═╡ 79c2260a-0146-4be9-aaff-febcdba68b18
-soft_update(target, online, tau) = fmap((t, o) -> @. tau * o + (1 - tau) * t, target, online)
+soft_update(target, online, tau) = fmap((t, o) -> tau .* o .+ (1 - tau) .* t, target, online)
 
 # ╔═╡ 557ff3f8-351e-4948-9a85-82c121633ad9
 # ╠═╡ disabled = true
