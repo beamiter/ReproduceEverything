@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.28
+# v1.0.1
 
 using Markdown
 using InteractiveUtils
@@ -18,6 +18,7 @@ begin
 	using LuxCUDA
     using Reactant
     using ReinforcementLearning
+    using MLUtils
 end
 
 # ╔═╡ b12ae447-0f14-40e7-99fc-049496a82416
@@ -261,7 +262,6 @@ begin
 end
 
 # ╔═╡ f63a3b41-d97e-4334-bb2d-f628d1020a4a
-# network_definition
 begin
     struct NoisyDense <: Lux.AbstractLuxLayer
         in_dims::Int
@@ -270,38 +270,53 @@ begin
     end
     NoisyDense(in, out; sigma=0.5f0) = NoisyDense(in, out, Float32(sigma))
     
-	function Lux.initialparameters(rng::AbstractRNG, l::NoisyDense)
-	    # 将维度转换为 Float32，防止 sqrt 产生 Float64
-	    in_d_f32 = Float32(l.in_dims)
-	    mu_init = 1.0f0 / sqrt(in_d_f32)
-	    init_s = l.init_sigma / sqrt(in_d_f32)
-	    
-	    return (
-	        # 强制所有生成的张量都是 Float32
-	        mu_w = rand(rng, Float32, l.out_dims, l.in_dims) .* (2.0f0 * mu_init) .- mu_init,
-	        sigma_w = fill(init_s, l.out_dims, l.in_dims),
-	        mu_b = rand(rng, Float32, l.out_dims) .* (2.0f0 * mu_init) .- mu_init,
-	        sigma_b = fill(init_s, l.out_dims)
-	    )
-	end
+    function Lux.initialparameters(rng::AbstractRNG, l::NoisyDense)
+        in_d_f32 = Float32(l.in_dims)
+        mu_init = 1.0f0 / sqrt(in_d_f32)
+        init_s = l.init_sigma / sqrt(in_d_f32)
+        
+        return (
+            mu_w = rand(rng, Float32, l.out_dims, l.in_dims) .* (2.0f0 * mu_init) .- mu_init,
+            sigma_w = fill(init_s, l.out_dims, l.in_dims),
+            mu_b = rand(rng, Float32, l.out_dims) .* (2.0f0 * mu_init) .- mu_init,
+            sigma_b = fill(init_s, l.out_dims)
+        )
+    end
     
-    Lux.initialstates(rng::AbstractRNG, l::NoisyDense) = NamedTuple()
+    # 核心修改 1：将 RNG 初始化并存入网络状态中
+    function Lux.initialstates(rng::AbstractRNG, l::NoisyDense)
+        # advance rng slightly (最佳实践)
+        rand(rng, 1)
+        return (; rng = Lux.replicate(rng))
+    end
     
-    # 纯函数式的分解噪声
-    function factorized_noise(dim::Int)
-        # Reactant 可以正确编译并处理这种基于类型的 randn
-        x = randn(Float32, dim)
+    # 核心修改 2：依赖输入张量 ref_array 的设备属性，使用 randn_like 原生生成设备张量
+    function factorized_noise(rng::AbstractRNG, ref_array::AbstractArray, dim::Int)
+        # randn_like 会自动在 ref_array 所在的设备（如 XLA GPU）上生成张量
+        x = randn_like(rng, ref_array, (dim,))
         return sign.(x) .* sqrt.(abs.(x))
     end
     
+    # 核心修改 3：在前向传播中克隆 RNG，并返回更新后的状态
     function (l::NoisyDense)(x::AbstractArray, ps, st::NamedTuple)
-        eps_i = factorized_noise(l.in_dims)
-        eps_j = factorized_noise(l.out_dims)
+        # 克隆 RNG 副本以保证函数式更新，防止 AD 追踪报错
+        rng = Lux.replicate(st.rng)
+        
+        # 传入输入张量 x 作为设备参考
+        eps_i = factorized_noise(rng, x, l.in_dims)
+        eps_j = factorized_noise(rng, x, l.out_dims)
+        
+        # 根据 NoisyNet 公式计算权重和偏置
         W = ps.mu_w .+ ps.sigma_w .* (eps_j * eps_i')
         b = ps.mu_b .+ ps.sigma_b .* eps_j
-        return W * x .+ b, st
+        
+        out = W * x .+ b
+        
+        # 返回计算结果以及更新了 RNG 的新状态
+        return out, (; rng = rng)
     end
     
+    # RainbowNet 的容器定义保持不变，它会自动传播子层（NoisyDense）的状态更新
     struct RainbowNet <: Lux.AbstractLuxContainerLayer{(:features, :value_stream, :adv_stream)}
         features
         value_stream
@@ -320,6 +335,7 @@ begin
     function (l::RainbowNet)(x::AbstractArray, ps, st::NamedTuple)
         batch_size = size(x, 2)
         
+        # Lux.Chain 和手动前向传播都能完美捕获并返回包含 rng 更新后的状态
         feat, st_feat = l.features(x, ps.features, st.features)
         
         V, st_val = l.value_stream(feat, ps.value_stream, st.value_stream)
@@ -393,11 +409,14 @@ begin
     end
 end
 
+# ╔═╡ 79c2260a-0146-4be9-aaff-febcdba68b18
+soft_update!(target, online, tau) = fmap((t, o) -> tau * o + (1 - tau) * t, target, online)
+
 # ╔═╡ 557ff3f8-351e-4948-9a85-82c121633ad9
+# ╠═╡ disabled = true
+#=╠═╡
 # train_loop
 begin
-    soft_update!(target, online, tau) = fmap((t, o) -> tau * o + (1 - tau) * t, target, online)
-    
     function train_rainbow_model(;
         state_dim = 4, num_actions = 2, num_atoms = 51,
         v_min = -10.0f0, v_max = 10.0f0, gamma = 0.99f0,
@@ -514,6 +533,7 @@ begin
         return train_state
     end
 end
+  ╠═╡ =#
 
 # ╔═╡ df7bb386-f3eb-42ec-b7d7-74a579ca9a18
 # ╠═╡ disabled = true
@@ -663,6 +683,83 @@ end
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
 final_state = train_cartpole_rljl(steps=2000)
 
+# ╔═╡ cfd397db-1cde-4040-91b3-b516a9748219
+# 评估 CartPole Rainbow 模型
+begin
+    function evaluate_cartpole_rainbow(train_state; 
+        state_dim = 4, 
+        num_actions = 2, 
+        num_atoms = 51,
+        v_min = 0.0f0, 
+        v_max = 200.0f0, 
+        test_episodes = 10,
+        max_test_steps = 500
+    )
+        @printf "[Info] Starting Evaluation for %d episodes...\n" test_episodes
+        
+        cdev = cpu_device()
+        exec_dev = reactant_device(; force=true)
+        support = collect(range(v_min, v_max, length=num_atoms))
+        
+        # 1. 编译专用于测试的前向传播 (使用 Lux.testmode)
+        compiled_test_act = begin
+            dummy_state = rand(Float32, state_dim, 1) |> exec_dev
+            # 注意：Lux.testmode 会尝试关闭 Dropout 等训练特定的行为
+            @compile train_state.model(dummy_state, train_state.parameters, Lux.testmode(train_state.states))
+        end
+        
+        env = CartPoleEnv()
+        episode_rewards = Float32[]
+        
+        for ep in 1:test_episodes
+            reset!(env)
+            current_state = Float32.(state(env))
+            ep_reward = 0.0f0
+            
+            for step in 1:max_test_steps
+                # --- 动作选择 (贪婪策略) ---
+                state_tensor = reshape(current_state, state_dim, 1) |> exec_dev
+                probs, _ = compiled_test_act(state_tensor, train_state.parameters, Lux.testmode(train_state.states))
+                probs_cpu = probs |> cdev
+                
+                # 计算期望 Q 值
+                expected_q = vec(sum(probs_cpu[:, :, 1] .* support, dims=1))
+                action = argmax(expected_q)
+                
+                # --- 环境步进 ---
+                act!(env, action)
+                ep_reward += Float32(reward(env))
+                
+                if is_terminated(env)
+                    break
+                end
+                current_state = Float32.(state(env))
+            end
+            
+            push!(episode_rewards, ep_reward)
+            @printf "Test Episode: %2d | Reward: %5.1f\n" ep ep_reward
+        end
+        
+        # 2. 打印统计信息
+        avg_reward = mean(episode_rewards)
+        std_reward = std(episode_rewards; corrected=false)
+        max_reward = maximum(episode_rewards)
+        min_reward = minimum(episode_rewards)
+        
+        @printf "\n================ Evaluation Stats ================\n"
+        @printf "Average Reward : %8.2f ± %.2f\n" avg_reward std_reward
+        @printf "Max Reward     : %8.2f\n" max_reward
+        @printf "Min Reward     : %8.2f\n" min_reward
+        @printf "==================================================\n"
+        
+        return episode_rewards
+    end
+
+    # 运行评估，传入之前训练得到的 final_state
+    # 注意：CartPole-v0 满分通常是 200，CartPole-v1 是 500
+    test_rewards = evaluate_cartpole_rainbow(final_state; test_episodes=10, max_test_steps=500)
+end
+
 # ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
 # ╠═╡ disabled = true
 #=╠═╡
@@ -717,7 +814,9 @@ end
 # ╠═5ea56e9b-d0c5-480c-b147-1fa13911e528
 # ╠═f63a3b41-d97e-4334-bb2d-f628d1020a4a
 # ╠═5a03870f-9a7f-4cba-ab62-f9d3b3cc6238
+# ╠═79c2260a-0146-4be9-aaff-febcdba68b18
 # ╠═557ff3f8-351e-4948-9a85-82c121633ad9
 # ╠═df7bb386-f3eb-42ec-b7d7-74a579ca9a18
 # ╠═2e7647de-9e24-4f01-84be-df6386e29438
 # ╠═03256e80-d7e8-4941-8d55-1d6b95d1ebdd
+# ╠═cfd397db-1cde-4040-91b3-b516a9748219
