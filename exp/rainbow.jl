@@ -4,12 +4,6 @@
 using Markdown
 using InteractiveUtils
 
-# ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4
-begin
-    import Pkg
-    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
-end
-
 # ╔═╡ 673ee1d2-f8dc-4343-a0c3-01c66b0dc570
 # imports
 begin
@@ -49,46 +43,24 @@ end
 # ╔═╡ d0e41e82-930d-4b6d-9511-1a4482dfaff0
 # env_setup
 begin
-    # 设置 XLA 参数，开启 cuBLASLt 和编译图导出
-    # XLA_FLAGS = get(ENV, "XLA_FLAGS", "")
-    # dump_dir = joinpath(@__DIR__, "reactant_dump")
-    # mkpath(dump_dir)
-    # ENV["XLA_FLAGS"] = "$(XLA_FLAGS) --xla_gpu_enable_cublaslt=true --xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
-    # ENV["XLA_FLAGS"] = "$(XLA_FLAGS) --xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
-	# ENV["XLA_FLAGS"] = "$(XLA_FLAGS) --xla_gpu_enable_cublaslt=false --xla_gpu_autotune_level=0 --xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
+    # 默认关闭 XLA HLO dump。训练循环中若发生重复编译，HTML dump 会快速吃掉 CPU 内存。
+    # 需要调试编译图时，在启动 Julia 前设置：RAINBOW_ENABLE_XLA_DUMP=1
+    if get(ENV, "RAINBOW_ENABLE_XLA_DUMP", "0") == "1"
+        dump_dir = joinpath(@__DIR__, "reactant_dump")
+        mkpath(dump_dir)
+        ENV["XLA_FLAGS"] = "--xla_dump_to=$dump_dir --xla_dump_hlo_as_html"
+        println("XLA Dump Directory set to: ", dump_dir)
+    else
+        ENV["XLA_FLAGS"] = join(
+            filter(
+                flag -> !startswith(flag, "--xla_dump_to=") && flag != "--xla_dump_hlo_as_html",
+                split(get(ENV, "XLA_FLAGS", "")),
+            ),
+            " ",
+        )
+        println("XLA HLO dump disabled. Set RAINBOW_ENABLE_XLA_DUMP=1 to enable it.")
+    end
 end
-
-# ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "main",
-    ))
-end
-  ╠═╡ =#
-
-# ╔═╡ 8e2ff079-8a9e-450e-bdf2-feed061c9790
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "5a3b485e4acfa21c654f6965678a951a0d1e56b7",
-    ))
-end
-  ╠═╡ =#
 
 # ╔═╡ f4c3fe00-5095-450b-96af-3c91c5efe3db
 Reactant.set_default_backend("gpu")
@@ -507,6 +479,8 @@ begin
             
             c_act, c_batch
         end
+
+        compiled_soft_update = @compile soft_update(target_ps, train_state.parameters, tau)
         
         buffer = PrioritizedReplayBuffer(state_dim, 1024; n_step=n_step, gamma=gamma)
         state = rand(Float32, state_dim)
@@ -575,7 +549,7 @@ begin
                 update_priorities!(buffer, tree_indices, td_errors_cpu)
 
                 # 5. 软更新 Target 网络（参数和状态）
-                target_ps = soft_update(target_ps, train_state.parameters, tau)
+                target_ps = compiled_soft_update(target_ps, train_state.parameters, tau)
                 target_st = Lux.testmode(train_state.states)
             end
 
@@ -628,6 +602,8 @@ begin
             c_batch = @compile model(dummy_state_batch, train_state.parameters, Lux.testmode(train_state.states))
             c_act, c_batch
         end
+
+        compiled_soft_update = @compile soft_update(target_ps, train_state.parameters, tau)
         
         # 3. 初始化 PER Buffer 和 内置环境
         buffer = PrioritizedReplayBuffer(state_dim, 1024*8; n_step=n_step, gamma=gamma)
@@ -727,8 +703,10 @@ begin
                 end
                 
                 projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, support, gamma, n_step, v_min, v_max, num_atoms)
-                
+
                 actions_onehot_cpu = Float32.(onehotbatch(actions_cpu, 1:num_actions))
+                
+                # 确保所有送入的数据都是 Float32
                 train_data = (states_cpu, actions_onehot_cpu, projected_target_cpu, is_weights) |> exec_dev
                 
                 (_, loss_tensor, stats, train_state) = Lux.Training.single_train_step!(
@@ -738,12 +716,33 @@ begin
                 loss = Float32((loss_tensor |> cdev)[])
                 td_errors_cpu = vec(stats.td_errors |> cdev)
                 update_priorities!(buffer, tree_indices, td_errors_cpu)
-                target_ps = soft_update(target_ps, train_state.parameters, tau)
+                target_ps = compiled_soft_update(target_ps, train_state.parameters, tau)
                 target_st = Lux.testmode(train_state.states)
+
+                # 保留 GC 作为双保险（处理数据搬运产生的小碎片）
+                if train_step_count % 50 == 0
+                    GC.gc(false)
+                end
 
                 train_step_count += 1
                 push!(loss_history, loss)
                 push!(td_error_history, mean(td_errors_cpu))
+            end
+            if step % 50 == 0
+                # 1. 检查 CPU 内存 (获取系统空闲内存，单位 MB)
+                free_mem_mb = Sys.free_memory() / (1024^2)
+                
+                # 2. 检查 GPU 显存 (如果你有 NVIDIA GPU)
+                if CUDA.functional()
+                    mem_info = CUDA.memory_info()
+                    free_vram_mb = mem_info[1] / (1024^2)
+                    total_vram_mb = mem_info[2] / (1024^2)
+                    used_vram_mb = total_vram_mb - free_vram_mb
+                    
+                    @printf "[MemLog] Step %d | CPU Free: %.1f MB | GPU Used: %.1f / %.1f MB\n" step free_mem_mb used_vram_mb total_vram_mb
+                else
+                    @printf "[MemLog] Step %d | CPU Free: %.1f MB\n" step free_mem_mb
+                end
             end
         end
 
@@ -764,7 +763,7 @@ begin
 end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
-final_state, train_history = train_cartpole_rljl(steps=800)
+final_state, train_history = train_cartpole_rljl(steps=2000)
 
 # ╔═╡ a1b2c3d4-e5f6-7890-abcd-ef1234567890
 # plot_training_curves
@@ -872,6 +871,46 @@ begin
     # 注意：CartPole-v0 满分通常是 200，CartPole-v1 是 500
     test_rewards = evaluate_cartpole_rainbow(final_state; test_episodes=10, max_test_steps=500)
 end
+
+# ╔═╡ 8e2ff079-8a9e-450e-bdf2-feed061c9790
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+    import Pkg
+
+    Pkg.add("Lux")
+
+    Pkg.add(Pkg.PackageSpec(
+        url = "https://github.com/LuxDL/Lux.jl.git",
+        subdir = "lib/WeightInitializers",
+        rev = "5a3b485e4acfa21c654f6965678a951a0d1e56b7",
+    ))
+end
+  ╠═╡ =#
+
+# ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4
+#=╠═╡
+begin
+    import Pkg
+    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
+end
+  ╠═╡ =#
+
+# ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+    import Pkg
+
+    Pkg.add("Lux")
+
+    Pkg.add(Pkg.PackageSpec(
+        url = "https://github.com/LuxDL/Lux.jl.git",
+        subdir = "lib/WeightInitializers",
+        rev = "main",
+    ))
+end
+  ╠═╡ =#
 
 # ╔═╡ Cell order:
 # ╠═d0e41e82-930d-4b6d-9511-1a4482dfaff0
