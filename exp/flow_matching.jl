@@ -4,18 +4,6 @@
 using Markdown
 using InteractiveUtils
 
-# This Pluto notebook uses @bind for interactivity. When running this notebook outside of Pluto, the following 'mock version' of @bind gives bound variables a default value (instead of an error).
-macro bind(def, element)
-    #! format: off
-    return quote
-        local iv = try Base.loaded_modules[Base.PkgId(Base.UUID("6e696c72-6542-2067-7265-42206c756150"), "AbstractPlutoDingetjes")].Bonds.initial_value catch; b -> missing; end
-        local el = $(esc(element))
-        global $(esc(def)) = Core.applicable(Base.get, el) ? Base.get(el) : iv(el)
-        el
-    end
-    #! format: on
-end
-
 # ╔═╡ 603f2c14-3400-4ad0-9370-82c9b5ad779a
 begin
     ENV["DATADEPS_ALWAYS_ACCEPT"] = "true" 
@@ -804,6 +792,8 @@ function generate_animation_frames(model, ps, st, num_steps::Int, num_samples::I
 end
 
 # ╔═╡ 72d9ecd1-737f-4a41-a629-586e8c064b8e
+# ╠═╡ disabled = true
+#=╠═╡
 begin
     # 填写你的 checkpoint 路径
     model_path = "/home/yj/juliafun/exp/2026-06-04T08:27:26.739_GLTK_flow_matching/checkpoints/model_100.jld2"
@@ -822,26 +812,39 @@ begin
     # 预先生成所有的动画帧
     all_frames = generate_animation_frames(my_model, my_ps, my_st, num_ode_steps, num_samples_anim)
 end
+  ╠═╡ =#
 
 # ╔═╡ f1a82a03-b5e9-4ae2-b659-b4eb734af385
+# ╠═╡ disabled = true
+#=╠═╡
 @bind frame_idx Slider(1:length(all_frames), default=1, show_value=true)
+  ╠═╡ =#
 
 # ╔═╡ 9f019414-3901-4e21-b616-40fe39b31b96
+# ╠═╡ disabled = true
+#=╠═╡
 # 根据滑动条的值 (frame_idx) 实时更新显示的帧
 create_image_grid(all_frames[frame_idx], 2, 2)
+  ╠═╡ =#
 
 # ╔═╡ 20468080-51d7-4fee-876d-ddd46c26d833
+# ╠═╡ disabled = true
+#=╠═╡
 @bind tick Clock(0.1) # 0.1 表示每 0.1 秒刷新一次 (即 10 帧/秒)
+  ╠═╡ =#
 
 # ╔═╡ 25006d72-7992-41c1-98da-2216db92480b
+# ╠═╡ disabled = true
+#=╠═╡
 let
     # 利用 tick 计数取模，实现循环播放
     play_idx = (tick % length(all_frames)) + 1
     create_image_grid(all_frames[play_idx], 2, 2)
 end
+  ╠═╡ =#
 
 # ╔═╡ 837b9743-465c-4600-964b-3daaecbb327f
-if abspath(PROGRAM_FILE) == @__FILE__
+if true || (abspath(PROGRAM_FILE) == @__FILE__)
     args = parse_args(ARGS, get_argparse_settings(); as_symbols=true)
 
     main(;
