@@ -3,12 +3,42 @@ RD.@autodiff struct MyBicycleModel <: RD.ContinuousDynamics
   ref::Symbol
   L::Float64
   lr::Float64
-  function MyBicycleModel(; ref::Symbol = :rear, L::Real = 2.7, lr::Real = 1.5)
-    @assert ref ∈ (:cg, :front, :rear)
-    @assert L > 0 "($L) must be greater than 0"
-    @assert L > lr "($L) must be greater than ($lr)"
-    new(ref, L, lr)
+  function MyBicycleModel(; ref = :rear, L::Real = 2.7, lr::Real = 1.5)
+    ref isa Symbol || throw(ArgumentError("ref must be a Symbol"))
+    ref ∈ (:cg, :front, :rear) || throw(ArgumentError(
+      "ref must be one of :cg, :front, or :rear",
+    ))
+    !(L isa Bool) && !(lr isa Bool) || throw(ArgumentError(
+      "wheelbase parameters must be non-Boolean real values",
+    ))
+    wheelbase = Float64(L)
+    rear_to_cg = Float64(lr)
+    isfinite(wheelbase) && wheelbase > 0 || throw(ArgumentError(
+      "wheelbase L must be finite and positive after Float64 conversion",
+    ))
+    isfinite(rear_to_cg) && 0 <= rear_to_cg < wheelbase || throw(ArgumentError(
+      "rear-to-CG distance lr must be finite and satisfy 0 <= lr < L",
+    ))
+    new(ref, wheelbase, rear_to_cg)
   end
+end
+
+const MAX_BICYCLE_HORIZON = 1_000_000
+
+function _validated_bicycle_horizon(N, tf)
+  N isa Integer && !(N isa Bool) && 2 <= N <= MAX_BICYCLE_HORIZON || throw(ArgumentError(
+    "horizon N must be an integer in 2:$MAX_BICYCLE_HORIZON",
+  ))
+  final_time = tf isa Real && !(tf isa Bool) ? Float64(tf) : NaN
+  isfinite(final_time) && final_time > 0 || throw(ArgumentError(
+    "horizon tf must be finite and positive after Float64 conversion",
+  ))
+  count = Int(N)
+  step = final_time / (count - 1)
+  isfinite(step) && step > 0 || throw(ArgumentError(
+    "horizon tf must produce a finite positive Float64 time step",
+  ))
+  return count, final_time, step
 end
 
 body = quote
@@ -20,7 +50,7 @@ body = quote
   v = x[5]
   a = x[6]
   if model.ref == :cg
-    β = atan(model.lr * δ, model.L)
+    β = atan((model.lr / model.L) * tan(δ))
     s, c = sincos(θ + β)
     ω = v * cos(β) * tan(δ) / model.L
   elseif model.ref == :rear
@@ -51,18 +81,106 @@ end
 RD.state_dim(::MyBicycleModel) = 6
 RD.control_dim(::MyBicycleModel) = 2
 
+function _validate_bicycle_state(state, label::AbstractString)
+  state isa Union{AbstractVector,Tuple} || throw(DimensionMismatch(
+    "$label must be a length-6 vector",
+  ))
+  length(state) == 6 || throw(DimensionMismatch("$label must have length 6"))
+  all(value -> value isa Real && !(value isa Bool) && isfinite(value), state) || throw(ArgumentError(
+    "$label must contain only finite non-Boolean real values",
+  ))
+  converted = SVector{6,Float64}(state)
+  all(isfinite, converted) || throw(ArgumentError(
+    "$label must remain finite after Float64 conversion",
+  ))
+  return converted
+end
+
+function _validate_trajectory_states(X, N::Integer, n::Integer; allow_empty::Bool = true)
+  if isempty(X)
+    allow_empty && return SVector{n,Float64}[]
+    throw(DimensionMismatch("a trajectory with $N states is required"))
+  end
+  length(X) == N || throw(DimensionMismatch("trajectory must contain exactly $N states"))
+  converted = SVector{n,Float64}[]
+  sizehint!(converted, N)
+  for state in X
+    state isa Union{AbstractVector,Tuple} || throw(DimensionMismatch(
+      "each trajectory state must be a vector",
+    ))
+    length(state) == n || throw(DimensionMismatch("each trajectory state must have length $n"))
+    all(value -> value isa Real && !(value isa Bool) && isfinite(value), state) || throw(ArgumentError(
+      "trajectory states must contain only finite non-Boolean real values",
+    ))
+    stored = SVector{n,Float64}(state)
+    all(isfinite, stored) || throw(ArgumentError(
+      "trajectory states must remain finite after Float64 conversion",
+    ))
+    push!(converted, stored)
+  end
+  return converted
+end
+
+function _validate_initial_controls(controls, N::Integer)
+  controls isa Union{AbstractVector,Tuple} || throw(DimensionMismatch(
+    "initial controls must be a vector or trajectory of vectors",
+  ))
+  if length(controls) == 2 && all(value -> value isa Real, controls)
+    all(value -> !(value isa Bool) && isfinite(value), controls) || throw(ArgumentError(
+      "initial control must contain only finite non-Boolean values",
+    ))
+    stored = SVector{2,Float64}(controls)
+    all(isfinite, stored) || throw(ArgumentError(
+      "initial control must remain finite after Float64 conversion",
+    ))
+    return stored
+  end
+  length(controls) == N - 1 || throw(DimensionMismatch(
+    "initial controls must be one length-2 control or a trajectory of $(N - 1) controls",
+  ))
+  converted = SVector{2,Float64}[]
+  sizehint!(converted, N - 1)
+  for control in controls
+    control isa Union{AbstractVector,Tuple} || throw(DimensionMismatch(
+      "each initial control must be a vector",
+    ))
+    length(control) == 2 || throw(DimensionMismatch("each initial control must have length 2"))
+    all(value -> value isa Real && !(value isa Bool) && isfinite(value), control) || throw(ArgumentError(
+      "initial controls must contain only finite non-Boolean real values",
+    ))
+    stored = SVector{2,Float64}(control)
+    all(isfinite, stored) || throw(ArgumentError(
+      "initial controls must remain finite after Float64 conversion",
+    ))
+    push!(converted, stored)
+  end
+  return converted
+end
+
 function BicycleCar(
   x0,
   xf,
   N,
   tf,
   ;
-  constrained,
-  i = 1,
+  constrained::Bool = false,
+  i::Integer = 1,
   ref = :cg,
   X0 = SA_F64[],
   U0 = SA_F64[0, 0],
 )
+  x0 = _validate_bicycle_state(x0, "initial state")
+  xf = _validate_bicycle_state(xf, "goal state")
+  N, final_time, _ = _validated_bicycle_horizon(N, tf)
+  !(i isa Bool) && 1 <= i <= typemax(Int) || throw(ArgumentError(
+    "iteration i must be a positive platform integer",
+  ))
+  tf = final_time
+  i = Int(i)
+  X0 = _validate_trajectory_states(X0, N, 6; allow_empty = !constrained)
+  U0 = _validate_initial_controls(U0, N)
+  ref isa Symbol || throw(ArgumentError("ref must be a Symbol"))
+
   # 1. define model dynamics
   model = MyBicycleModel(; ref = ref)
 
@@ -94,10 +212,8 @@ function BicycleCar(
 
   # 5. init, can use warm start here
   initial_controls!(prob, U0)
-  if size(X0)[1] == N
-    @show size(X0)
+  if !isempty(X0)
     initial_states!(prob, X0)
-    println("Use ilqr result to warm start")
   else
     rollout!(prob)
   end
