@@ -34,6 +34,10 @@ function cvae_encoder(
     image_shape::Dims{3},
     max_num_filters::Int,
 )
+    all(size -> size % 8 == 0, image_shape[1:2]) || throw(ArgumentError(
+        "image dimensions must be divisible by 8",
+    ))
+    max_num_filters % 4 == 0 || throw(ArgumentError("max_num_filters must be divisible by 4"))
     flattened_dim = prod(image_shape[1:2] .÷ 8) * max_num_filters
     return @compact(;
         embed=Chain(
@@ -211,8 +215,9 @@ begin
     
     function loss_function(model, ps, st, X)
         (y, μ, logσ²), st = model(X, ps, st)
-        reconstruction_loss = MSELoss(; agg=sum)(y, X)
-        kldiv_loss = -sum(1 .+ logσ² .- μ .^ 2 .- exp.(logσ²)) / 2
+        batch_size = size(X, ndims(X))
+        reconstruction_loss = MSELoss(; agg=sum)(y, X) / batch_size
+        kldiv_loss = -sum(1 .+ logσ² .- μ .^ 2 .- exp.(logσ²)) / (2 * batch_size)
         loss = reconstruction_loss + kldiv_loss
         return loss, st, (; y, μ, logσ², reconstruction_loss, kldiv_loss)
     end
@@ -220,6 +225,9 @@ begin
     function generate_images(
         model, ps, st; num_samples::Int=128, num_latent_dims::Int, decode_compiled=nothing
     )
+        num_samples > 0 && num_samples % 8 == 0 || throw(ArgumentError(
+            "num_samples must be a positive multiple of 8",
+        ))
         z = get_device((ps, st))(randn(Float32, num_latent_dims, num_samples))
         if decode_compiled === nothing
             images, _ = decode(model, z, ps, Lux.testmode(st))
@@ -322,7 +330,7 @@ function main(;
 end
 
 # ╔═╡ bfb331b5-4f65-4f57-a724-7fa01f9da42f
-img = main()
+img = abspath(PROGRAM_FILE) == @__FILE__ ? main() : nothing
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

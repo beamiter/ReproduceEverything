@@ -107,6 +107,12 @@ begin
         if size(x)[1:3] != (1, 1, 1)
             throw(DimensionMismatch("Input shape must be (1, 1, 1, batch)"))
         end
+        embedding_dims > 0 && iseven(embedding_dims) || throw(ArgumentError(
+            "embedding_dims must be positive and even",
+        ))
+        0 < min_freq <= max_freq || throw(ArgumentError(
+            "frequencies must satisfy 0 < min_freq <= max_freq",
+        ))
     
         lower, upper = T(log(min_freq)), T(log(max_freq))
         n = embedding_dims ÷ 2
@@ -215,6 +221,12 @@ begin
         max_freq=1000.0f0,
         embedding_dims=32,
     )
+        channels = copy(channels)
+        length(channels) >= 2 || throw(ArgumentError("channels must contain at least two stages"))
+        all(>(0), channels) || throw(ArgumentError("channels must be positive"))
+        all(size -> size % 2^(length(channels) - 1) == 0, image_size) || throw(ArgumentError(
+            "image dimensions must be divisible by every downsampling stage",
+        ))
         upsample = Upsample(:nearest; size=image_size)
         conv_in = Conv((1, 1), 3 => channels[1])
         conv_out = Conv((1, 1), channels[1] => 3; init_weight=zeros32)
@@ -231,7 +243,7 @@ begin
             ]...,
         )
     
-        reverse!(channels)
+        channels = reverse(channels)
         up_blocks = Tuple([
             UpsampleBlock(in_chs, out_chs, block_depth) for
             (in_chs, out_chs) in zip(channels[1:(end - 1)], channels[2:end])
@@ -383,6 +395,7 @@ begin
     function solve_ode(
         model::FlowMatching, initial_noise::AbstractArray{T,4}, ps, st::NamedTuple, num_steps::Int
     ) where {T}
+        num_steps > 0 || throw(ArgumentError("num_steps must be positive"))
         step_size = one(T) / num_steps
         ones_dev = ones_like(initial_noise, (1, 1, 1, size(initial_noise, 4)))
     
@@ -453,6 +466,7 @@ begin
     end
     
     function save_images(output_dir, images::Vector{<:AbstractMatrix{<:RGB}})
+        mkpath(output_dir)
         for (i, img) in enumerate(images)
             if any(isnan, img)
                 @warn "NaN image found in the generated images. Skipping..."
@@ -764,8 +778,8 @@ function generate_animation_frames(model, ps, st, num_steps::Int, num_samples::I
     step_compiled = @compile step_fn(model.unet, ps.unet, st_test.unet, x0, dummy_t, step_size)
     
     # 收集每一帧的张量
-    frames_tensor = []
-    push!(frames_tensor, x_t |> cdev) # 压入第 0 帧 (纯噪声)
+    first_frame = x_t |> cdev
+    frames_tensor = typeof(first_frame)[first_frame] # 压入第 0 帧 (纯噪声)
     
     for step in 0:(num_steps - 1)
         t_val = Float32(step * step_size)
@@ -844,7 +858,7 @@ end
   ╠═╡ =#
 
 # ╔═╡ 837b9743-465c-4600-964b-3daaecbb327f
-if true || (abspath(PROGRAM_FILE) == @__FILE__)
+if abspath(PROGRAM_FILE) == @__FILE__
     args = parse_args(ARGS, get_argparse_settings(); as_symbols=true)
 
     main(;

@@ -131,13 +131,13 @@ function train_model(
         lr = 0
         for (i, (x, y)) in enumerate(trainloader)
             if scheduler !== nothing
-                lr = scheduler((epoch - 1) + (i + 1) / length(trainloader))
+                lr = scheduler((epoch - 1) + i / length(trainloader))
                 train_state = Optimisers.adjust!(train_state, lr)
             end
             (_, loss, _, train_state) = Training.single_train_step!(
                 AutoEnzyme(), loss_fn, (x, y), train_state; return_gradients=Val(false)
             )
-            isnan(loss) && error("NaN loss encountered!")
+            isfinite(loss) || error("Non-finite loss encountered: $loss")
         end
         ttime = time() - stime
 
@@ -161,20 +161,28 @@ function train_model(
     end
 
     finalize(pt)
-    return @printf "[Info] Finished training\n"
+    @printf "[Info] Finished training\n"
+    return train_state
 end
 
 # ╔═╡ 3a5146f1-90f5-4d0a-9a8d-13419afd7d2e
 begin
     function ConvBN(kernel_size, (in_chs, out_chs), act; kwargs...)
-        return Chain(Conv(kernel_size, in_chs => out_chs, act; kwargs...), BatchNorm(out_chs))
+        return Chain(
+            Conv(kernel_size, in_chs => out_chs; use_bias=false, kwargs...),
+            BatchNorm(out_chs),
+            Base.BroadcastFunction(act),
+        )
     end
     
     function BasicBlock(in_channels, out_channels; stride=1)
         connection = if (stride == 1 && in_channels == out_channels)
             NoOpLayer()
         else
-            Conv((3, 3), in_channels => out_channels, identity; stride=stride, pad=SamePad())
+            Chain(
+                Conv((1, 1), in_channels => out_channels; stride=stride, use_bias=false),
+                BatchNorm(out_channels),
+            )
         end
         return Chain(
             Parallel(
@@ -193,7 +201,7 @@ begin
         layers = []
     
         # Initial Conv Layer
-        push!(layers, Chain(Conv((3, 3), 3 => 16, relu; pad=SamePad()), BatchNorm(16)))
+        push!(layers, ConvBN((3, 3), (3, 16), relu; pad=SamePad()))
     
         # Residual Blocks
         block_configs = [
@@ -246,7 +254,9 @@ function main(;
 end
 
 # ╔═╡ d80f322b-34b2-4f01-88fa-188cabb15621
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

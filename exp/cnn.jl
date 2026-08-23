@@ -131,13 +131,13 @@ function train_model(
         lr = 0
         for (i, (x, y)) in enumerate(trainloader)
             if scheduler !== nothing
-                lr = scheduler((epoch - 1) + (i + 1) / length(trainloader))
+                lr = scheduler((epoch - 1) + i / length(trainloader))
                 train_state = Optimisers.adjust!(train_state, lr)
             end
             (_, loss, _, train_state) = Training.single_train_step!(
                 AutoEnzyme(), loss_fn, (x, y), train_state; return_gradients=Val(false)
             )
-            isnan(loss) && error("NaN loss encountered!")
+            isfinite(loss) || error("Non-finite loss encountered: $loss")
         end
         ttime = time() - stime
 
@@ -161,21 +161,26 @@ function train_model(
     end
 
     finalize(pt)
-    return @printf "[Info] Finished training\n"
+    @printf "[Info] Finished training\n"
+    return train_state
 end
 
 # ╔═╡ 5572c11a-f0c0-4cfe-bef0-72460fa95c98
 function SimpleCNN()
     return Chain(
         Chain(
-            Conv((3, 3), 3 => 16, relu; stride=2, pad=1),
+            Conv((3, 3), 3 => 16; stride=2, pad=1, use_bias=false),
             BatchNorm(16),
-            Conv((3, 3), 16 => 32, relu; stride=2, pad=1),
+            Base.BroadcastFunction(relu),
+            Conv((3, 3), 16 => 32; stride=2, pad=1, use_bias=false),
             BatchNorm(32),
-            Conv((3, 3), 32 => 64, relu; stride=2, pad=1),
+            Base.BroadcastFunction(relu),
+            Conv((3, 3), 32 => 64; stride=2, pad=1, use_bias=false),
             BatchNorm(64),
-            Conv((3, 3), 64 => 128, relu; stride=2, pad=1),
+            Base.BroadcastFunction(relu),
+            Conv((3, 3), 64 => 128; stride=2, pad=1, use_bias=false),
             BatchNorm(128),
+            Base.BroadcastFunction(relu),
         ),
         GlobalMeanPool(),
         FlattenLayer(),
@@ -202,7 +207,9 @@ function main(;
 end
 
 # ╔═╡ 261284f8-31c7-4bd1-9ae4-e57a97ad3b8f
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

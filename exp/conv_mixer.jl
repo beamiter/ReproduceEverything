@@ -131,13 +131,13 @@ function train_model(
         lr = 0
         for (i, (x, y)) in enumerate(trainloader)
             if scheduler !== nothing
-                lr = scheduler((epoch - 1) + (i + 1) / length(trainloader))
+                lr = scheduler((epoch - 1) + i / length(trainloader))
                 train_state = Optimisers.adjust!(train_state, lr)
             end
             (_, loss, _, train_state) = Training.single_train_step!(
                 AutoEnzyme(), loss_fn, (x, y), train_state; return_gradients=Val(false)
             )
-            isnan(loss) && error("NaN loss encountered!")
+            isfinite(loss) || error("Non-finite loss encountered: $loss")
         end
         ttime = time() - stime
 
@@ -161,13 +161,14 @@ function train_model(
     end
 
     finalize(pt)
-    return @printf "[Info] Finished training\n"
+    @printf "[Info] Finished training\n"
+    return train_state
 end
 
 # ╔═╡ ff5ae63c-6f1b-47aa-b2f8-79f913e2d7c6
 function ConvMixer(; dim, depth, kernel_size=5, patch_size=2)
     return Chain(
-        Conv((patch_size, patch_size), 3 => dim, relu; stride=patch_size),
+        Conv((patch_size, patch_size), 3 => dim, gelu; stride=patch_size),
         BatchNorm(dim),
         [
             Chain(
@@ -176,7 +177,7 @@ function ConvMixer(; dim, depth, kernel_size=5, patch_size=2)
                         Conv(
                             (kernel_size, kernel_size),
                             dim => dim,
-                            relu;
+                            gelu;
                             groups=dim,
                             pad=SamePad(),
                         ),
@@ -184,7 +185,7 @@ function ConvMixer(; dim, depth, kernel_size=5, patch_size=2)
                     ),
                     +,
                 ),
-                Conv((1, 1), dim => dim, relu),
+                Conv((1, 1), dim => dim, gelu),
                 BatchNorm(dim),
             ) for _ in 1:depth
         ]...,
@@ -221,7 +222,9 @@ function main(;
 end
 
 # ╔═╡ a7c7b1c8-a956-477c-849e-2177c94d322f
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

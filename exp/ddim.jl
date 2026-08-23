@@ -118,6 +118,12 @@ begin
         if size(x)[1:3] != (1, 1, 1)
             throw(DimensionMismatch("Input shape must be (1, 1, 1, batch)"))
         end
+        embedding_dims > 0 && iseven(embedding_dims) || throw(ArgumentError(
+            "embedding_dims must be positive and even",
+        ))
+        0 < min_freq <= max_freq || throw(ArgumentError(
+            "frequencies must satisfy 0 < min_freq <= max_freq",
+        ))
     
         lower, upper = T(log(min_freq)), T(log(max_freq))
         n = embedding_dims ÷ 2
@@ -225,6 +231,12 @@ begin
         max_freq=1000.0f0,
         embedding_dims=32,
     )
+        channels = copy(channels)
+        length(channels) >= 2 || throw(ArgumentError("channels must contain at least two stages"))
+        all(>(0), channels) || throw(ArgumentError("channels must be positive"))
+        all(size -> size % 2^(length(channels) - 1) == 0, image_size) || throw(ArgumentError(
+            "image dimensions must be divisible by every downsampling stage",
+        ))
         upsample = Upsample(:nearest; size=image_size)
         conv_in = Conv((1, 1), 3 => channels[1])
         conv_out = Conv((1, 1), channels[1] => 3; init_weight=zeros32)
@@ -241,7 +253,7 @@ begin
             ]...,
         )
     
-        reverse!(channels)
+        channels = reverse(channels)
         up_blocks = Tuple([
             UpsampleBlock(in_chs, out_chs, block_depth) for
             (in_chs, out_chs) in zip(channels[1:(end - 1)], channels[2:end])
@@ -362,6 +374,9 @@ begin
     function DDIM(
         image_size::Dims{2}, args...; min_signal_rate=0.02f0, max_signal_rate=0.95f0, kwargs...
     )
+        0 < min_signal_rate < max_signal_rate <= 1 || throw(ArgumentError(
+            "signal rates must satisfy 0 < min_signal_rate < max_signal_rate <= 1",
+        ))
         return DDIM(
             UNet(image_size, args...; kwargs...),
             BatchNorm(3; affine=false, track_stats=true),
@@ -440,6 +455,7 @@ begin
     function reverse_diffusion(
         model::DDIM, initial_noise::AbstractArray{T,4}, ps, st::NamedTuple, diffusion_steps::Int
     ) where {T}
+        diffusion_steps > 0 || throw(ArgumentError("diffusion_steps must be positive"))
         step_size = one(T) / diffusion_steps
         ones_dev = ones_like(initial_noise, (1, 1, 1, size(initial_noise, 4)))
     
@@ -515,6 +531,7 @@ begin
     end
     
     function save_images(output_dir, images::Vector{<:AbstractMatrix{<:RGB}})
+        mkpath(output_dir)
         for (i, img) in enumerate(images)
             if any(isnan, img)
                 @warn "NaN image found in the generated images. Skipping..."
@@ -868,9 +885,9 @@ begin
             model.min_signal_rate, model.max_signal_rate
         )
     
-        frames_tensor = []
-        # 第一帧保存最原始的纯噪声
-        push!(frames_tensor, noisy_images |> cdev)
+        # 第一帧保存最原始的纯噪声，并保持容器类型稳定。
+        first_frame = noisy_images |> cdev
+        frames_tensor = typeof(first_frame)[first_frame]
     
         for step in 1:diffusion_steps
             # 广播更新当前步数到张量中
@@ -899,36 +916,24 @@ begin
 end
 
 # ╔═╡ 2621552e-87fa-45b5-808d-66b37942633e
-begin
-    # 请将此处替换为你实际生成的 DDIM Checkpoint 路径
-    model_path = "/home/yj/juliafun/exp/2026-06-04T11:18:08.318_AIDY_ddim/checkpoints/model_100.jld2" 
-    @load model_path parameters states
-    
-    my_ps, my_st = (parameters, states) |> reactant_device()
-    my_model = DDIM((128, 128); channels=[32, 64, 96, 128], block_depth=2)
-    
-    # 我们生成 4 张图，进行 80 步的推演 (与训练时保持一致)
-    num_samples_anim = 4
-    diffusion_steps_anim = 80
-    
-    # 收集所有的动画帧缓存
-    all_frames = generate_animation_frames(my_model, my_ps, my_st, diffusion_steps_anim, num_samples_anim)
-end
+all_frames = nothing # 显式调用 generate_animation_frames 后再赋值，避免导入时加载本机路径。
 
 # ╔═╡ b55c0a76-dfb5-41d5-8d0d-2f5f02d86507
-@bind frame_idx Slider(1:length(all_frames), default=1, show_value=true)
+@bind frame_idx Slider(all_frames === nothing ? (1:1) : (1:length(all_frames)); default=1, show_value=true)
 
 # ╔═╡ 9be76fb8-bfaf-4038-a958-b2ed7e77f064
 # 根据滑块的值实时绘制图像网格 (2x2)
-create_image_grid(all_frames[frame_idx], 2, 2)
+all_frames === nothing ? nothing : create_image_grid(all_frames[frame_idx], 2, 2)
 
 # ╔═╡ 05783398-461d-4943-8de3-76e81b502b93
 @bind tick Clock(0.05) # 0.05秒更新一次 (约20帧/秒)
 
 # ╔═╡ 5e44d92b-7644-4c04-85f1-caf96edade18
 let
-    play_idx = (tick % length(all_frames)) + 1
-    create_image_grid(all_frames[play_idx], 2, 2)
+    if all_frames !== nothing
+        play_idx = (tick % length(all_frames)) + 1
+        create_image_grid(all_frames[play_idx], 2, 2)
+    end
 end
 
 # ╔═╡ 6249e19f-7e07-474c-a8fa-39e3fb855fdf

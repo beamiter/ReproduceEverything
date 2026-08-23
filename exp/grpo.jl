@@ -6,8 +6,7 @@ using InteractiveUtils
 
 # ╔═╡ 1f754414-ac40-49d0-878b-8360fe2eb372
 begin
-    import Pkg
-    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
+    # 环境由调用方通过 `--project` 选择，导入文件不会再修改全局 Pkg 环境。
 end
 
 # ╔═╡ a1efbdb7-b7d4-42bc-b9c2-32febf2661d2
@@ -84,9 +83,7 @@ function grpo_loss_fn(model, ps, st, train_data)
     logits = reshape(logits_flat, num_actions, T, G)
     
     # 手动计算 Log-Softmax 以保证数值稳定性
-    max_logits = maximum(logits, dims=1)
-    exp_logits = exp.(logits .- max_logits)
-    log_probs_all = (logits .- max_logits) .- log.(sum(exp_logits, dims=1))
+    log_probs_all = NNlib.logsoftmax(logits; dims=1)
     
     # 提取被选中动作的对数概率: [1, max_steps, G]
     new_log_probs = sum(log_probs_all .* actions_onehot, dims=1)
@@ -102,7 +99,8 @@ function grpo_loss_fn(model, ps, st, train_data)
     
     # GRPO KL 散度惩罚项近似 (用于约束策略更新幅度)
     beta = 0.04f0
-    kl_div = old_log_probs .- new_log_probs
+    log_ref_ratio = old_log_probs .- new_log_probs
+    kl_div = exp.(log_ref_ratio) .- log_ref_ratio .- 1.0f0
     
     # 计算每步的 Loss (加上掩码，忽略 Padding 的无效部分)
     step_loss = -min.(surr1, surr2) .+ beta .* kl_div
@@ -119,12 +117,12 @@ end
 # ==========================================
 # 3. 环境采样与辅助函数 (CPU 执行)
 # ==========================================
-function sample_action_cpu(log_probs_cpu::AbstractVector{Float32})
+function sample_action_cpu(log_probs_cpu::AbstractVector{<:Real}, rng::AbstractRNG)
     probs = exp.(log_probs_cpu)
     # 确保和为 1 避免浮点误差
     probs = probs ./ (sum(probs) + 1f-8) 
     cumsum_probs = cumsum(probs)
-    r = rand(Float32)
+    r = rand(rng, Float32)
     action = findfirst(x -> x >= r, cumsum_probs)
     return action === nothing ? length(probs) : action
 end
@@ -138,9 +136,10 @@ function train_cartpole_grpo(;
     G = 8, # Group Size (每次更新采样的轨迹数)
     max_steps = 200, # 最大步数截断
     train_epochs = 3, # 每次采样的训练轮数
-    total_iterations = 500
+    total_iterations = 500,
+    seed = 1234,
 )
-    rng = Random.default_rng()
+    rng = MersenneTwister(seed)
     
     # 1. 初始化模型与优化器
     model = ActorNet(state_dim, num_actions)
@@ -182,10 +181,10 @@ function train_cartpole_grpo(;
                 logits_cpu = vec(logits_gpu |> cdev)
                 
                 # 计算对数概率
-                log_probs = logits_cpu .- log(sum(exp.(logits_cpu)))
+                log_probs = NNlib.logsoftmax(logits_cpu)
                 
                 # 采样动作并与环境交互 (注意：RL.jl 动作索引通常从 1 开始)
-                action = sample_action_cpu(log_probs)
+                action = sample_action_cpu(log_probs, rng)
                 act!(env, action)
                 
                 next_state = Float32.(state(env))
@@ -256,7 +255,7 @@ end
 
 # ╔═╡ 65553f54-04d5-4ead-9ad6-ede1acc130cb
 # 执行训练
-final_state = train_cartpole_grpo()
+final_state = abspath(PROGRAM_FILE) == @__FILE__ ? train_cartpole_grpo() : nothing
 
 # ╔═╡ Cell order:
 # ╠═1f754414-ac40-49d0-878b-8360fe2eb372

@@ -151,6 +151,14 @@ end
 # ╔═╡ 5ea56e9b-d0c5-480c-b147-1fa13911e528
 begin
     # 1.2 Prioritized Experience Replay 伴随 N-step 逻辑
+    struct OneStepTransition
+        state::Vector{Float32}
+        action::Int
+        reward::Float32
+        next_state::Vector{Float32}
+        terminated::Bool
+    end
+
     mutable struct PrioritizedReplayBuffer
         capacity::Int
         tree::SumTree
@@ -162,7 +170,7 @@ begin
         # N-step 参数
         n_step::Int
         gamma::Float32
-        n_step_buffer::Vector{Any} # 暂存最近的 n 步
+        n_step_buffer::Vector{OneStepTransition} # 暂存最近的 n 步
         
         # 存储的数据
         states::Matrix{Float32}
@@ -170,39 +178,44 @@ begin
         rewards::Vector{Float32}
         next_states::Matrix{Float32}
         dones::Vector{Bool}
+        n_steps_used::Vector{Int}
     end
     
     function PrioritizedReplayBuffer(state_dim::Int, capacity::Int; alpha=0.6f0, beta=0.4f0, beta_inc=1f-5, n_step=3, gamma=0.99f0)
         tree = SumTree(capacity)
         return PrioritizedReplayBuffer(
             capacity, tree, alpha, beta, beta_inc, 1.0f0,
-            n_step, gamma, [],
-            zeros(Float32, state_dim, capacity), zeros(Int, capacity), zeros(Float32, capacity), zeros(Float32, state_dim, capacity), zeros(Bool, capacity)
+            n_step, gamma, OneStepTransition[],
+            zeros(Float32, state_dim, capacity), zeros(Int, capacity), zeros(Float32, capacity), zeros(Float32, state_dim, capacity), zeros(Bool, capacity), zeros(Int, capacity)
         )
     end
     
-    function _store_transition!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
+    function _store_transition!(per::PrioritizedReplayBuffer, s, a, r, s_next, d, steps_used)
         idx = per.tree.data_pointer
         per.states[:, idx] .= s
         per.actions[idx] = a
         per.rewards[idx] = r
         per.next_states[:, idx] .= s_next
         per.dones[idx] = d
+        per.n_steps_used[idx] = steps_used
         
         # 赋予最大优先级以保证至少被采样一次
         priority = (per.max_priority) ^ per.alpha
         add!(per.tree, priority)
     end
     
-    function Base.push!(per::PrioritizedReplayBuffer, s, a, r, s_next, d)
-        push!(per.n_step_buffer, (s, a, r, s_next, d))
+    function Base.push!(per::PrioritizedReplayBuffer, s, a, r, s_next, d; truncated=false)
+        push!(
+            per.n_step_buffer,
+            OneStepTransition(copy(s), Int(a), Float32(r), copy(s_next), Bool(d)),
+        )
         
         if length(per.n_step_buffer) >= per.n_step
             _push_n_step_transition!(per)
         end
         
         # 如果回合结束，清空队列中剩余的 transition
-        if d
+        if d || truncated
             while length(per.n_step_buffer) > 0
                 _push_n_step_transition!(per)
             end
@@ -210,17 +223,24 @@ begin
     end
     
     function _push_n_step_transition!(per::PrioritizedReplayBuffer)
-        s_0, a_0, _, _, _ = per.n_step_buffer[1]
-        _, _, _, s_n, d_n = per.n_step_buffer[end]
+        first_transition = first(per.n_step_buffer)
+        last_transition = last(per.n_step_buffer)
         
         # 计算 n-step discounted reward
         R = 0.0f0
         for (i, transition) in enumerate(per.n_step_buffer)
-            _, _, r_i, _, _ = transition
-            R += r_i * (per.gamma ^ (i - 1))
+            R += transition.reward * (per.gamma ^ (i - 1))
         end
         
-        _store_transition!(per, s_0, a_0, R, s_n, d_n)
+        _store_transition!(
+            per,
+            first_transition.state,
+            first_transition.action,
+            R,
+            last_transition.next_state,
+            last_transition.terminated,
+            length(per.n_step_buffer),
+        )
         popfirst!(per.n_step_buffer)
     end
     
@@ -259,15 +279,17 @@ begin
             per.actions[data_indices], 
             per.rewards[data_indices], 
             per.next_states[:, data_indices], 
-            per.dones[data_indices]
+            per.dones[data_indices],
+            per.n_steps_used[data_indices]
         ), tree_indices, weights
     end
     
     function update_priorities!(per::PrioritizedReplayBuffer, tree_indices::Vector{Int}, td_errors::Vector{Float32})
-        priorities = (abs.(td_errors) .+ 1f-5) .^ per.alpha
+        raw_priorities = abs.(td_errors) .+ 1f-5
+        priorities = raw_priorities .^ per.alpha
         for (i, tree_idx) in enumerate(tree_indices)
             update!(per.tree, tree_idx, priorities[i])
-            per.max_priority = max(per.max_priority, priorities[i])
+            per.max_priority = max(per.max_priority, raw_priorities[i])
         end
     end
 end
@@ -368,11 +390,10 @@ end
 # ╔═╡ 5a03870f-9a7f-4cba-ab62-f9d3b3cc6238
 # algorithm_core
 begin
-    function project_distribution(next_dist, rewards, dones, support, gamma::Float32, n_step::Int, v_min::Float32, v_max::Float32, num_atoms::Int)
+    function project_distribution(next_dist, rewards, dones, n_steps_used, support, gamma::Float32, v_min::Float32, v_max::Float32, num_atoms::Int)
         batch_size = length(rewards)
         delta_z = (v_max - v_min) / (num_atoms - 1)
         proj_dist = zeros(Float32, num_atoms, batch_size)
-        gamma_n = gamma ^ n_step
 
         for b in 1:batch_size
             if dones[b]
@@ -388,7 +409,7 @@ begin
                 end
             else
                 for i in 1:num_atoms
-                    Tz = rewards[b] + gamma_n * support[i]
+                    Tz = rewards[b] + gamma ^ n_steps_used[b] * support[i]
                     Tz = clamp(Tz, v_min, v_max)
                     b_idx = (Tz - v_min) / delta_z
                     l, u = floor(Int, b_idx), ceil(Int, b_idx)
@@ -510,7 +531,7 @@ begin
             if buffer.tree.size > batch_size
                 # 1. 采样 (CPU)
                 batch, tree_indices, is_weights = sample(buffer, batch_size)
-                states_cpu, actions_cpu, rewards_cpu, next_states_cpu, dones_cpu = batch
+                states_cpu, actions_cpu, rewards_cpu, next_states_cpu, dones_cpu, n_steps_used = batch
                 
                 # 2. Target 计算 (分离策略)
                 next_states_exec = next_states_cpu |> exec_dev
@@ -529,7 +550,7 @@ begin
                 end
                 
                 # CPU 执行不可微分的 C51 投影
-                projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, support, gamma, n_step, v_min, v_max, num_atoms)
+                projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, n_steps_used, support, gamma, v_min, v_max, num_atoms)
                 
                 # 3. 数据打包并进行单步更新
                 actions_onehot_cpu = Float32.(onehotbatch(actions_cpu, 1:num_actions))
@@ -656,7 +677,7 @@ begin
             done_or_trunc = done || truncate
             
             # 存入经验回放池：只传真正的 termination，truncation 仍需 bootstrap
-            push!(buffer, current_state, action, r, next_state, done)
+            push!(buffer, current_state, action, r, next_state, done; truncated=truncate)
             
             if done_or_trunc
                 episode_count += 1
@@ -685,7 +706,7 @@ begin
             # 等待 Buffer 填入至少 500 条数据后开始训练
             if buffer.tree.size > max(batch_size, 500)
                 batch, tree_indices, is_weights = sample(buffer, batch_size)
-                states_cpu, actions_cpu, rewards_cpu, next_states_cpu, dones_cpu = batch
+                states_cpu, actions_cpu, rewards_cpu, next_states_cpu, dones_cpu, n_steps_used = batch
                 
                 next_states_exec = next_states_cpu |> exec_dev
 
@@ -702,7 +723,7 @@ begin
                     best_next_probs_cpu[:, b] .= next_probs_target_cpu[:, best_next_actions[b], b]
                 end
                 
-                projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, support, gamma, n_step, v_min, v_max, num_atoms)
+                projected_target_cpu = project_distribution(best_next_probs_cpu, rewards_cpu, dones_cpu, n_steps_used, support, gamma, v_min, v_max, num_atoms)
 
                 actions_onehot_cpu = Float32.(onehotbatch(actions_cpu, 1:num_actions))
                 
@@ -718,11 +739,6 @@ begin
                 update_priorities!(buffer, tree_indices, td_errors_cpu)
                 target_ps = compiled_soft_update(target_ps, train_state.parameters, tau)
                 target_st = Lux.testmode(train_state.states)
-
-                # 保留 GC 作为双保险（处理数据搬运产生的小碎片）
-                if train_step_count % 50 == 0
-                    GC.gc(false)
-                end
 
                 train_step_count += 1
                 push!(loss_history, loss)
@@ -748,8 +764,10 @@ begin
 
         @printf "\n[Info] Training Finished!\n"
         @printf "[Info] Total episodes: %d, Total train steps: %d\n" episode_count train_step_count
-        @printf "[Info] Final Avg Reward (last 10): %.1f\n" mean(recent_rewards)
-        @printf "[Info] Best Episode Reward: %.1f\n" maximum(reward_history)
+        if !isempty(recent_rewards)
+            @printf "[Info] Final Avg Reward (last 10): %.1f\n" mean(recent_rewards)
+            @printf "[Info] Best Episode Reward: %.1f\n" maximum(reward_history)
+        end
 
         history = (
             loss = loss_history,
@@ -763,12 +781,14 @@ begin
 end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
-final_state, train_history = train_cartpole_rljl(steps=2000)
+final_state, train_history = abspath(PROGRAM_FILE) == @__FILE__ ?
+    train_cartpole_rljl(steps=2000) : (nothing, nothing)
 
 # ╔═╡ a1b2c3d4-e5f6-7890-abcd-ef1234567890
 # plot_training_curves
 begin
-    p1 = plot(train_history.loss, title="Training Loss", xlabel="Train Step", ylabel="Loss",
+    if train_history !== nothing
+        p1 = plot(train_history.loss, title="Training Loss", xlabel="Train Step", ylabel="Loss",
         legend=false, lw=1, alpha=0.3, color=:blue, label="raw")
     if length(train_history.loss) > 50
         window = min(50, length(train_history.loss) ÷ 5)
@@ -792,7 +812,8 @@ begin
         plot!(p4, smoothed_td, lw=2, color=:red)
     end
 
-    plot(p1, p2, p3, p4, layout=(2, 2), size=(900, 600), margin=5Plots.mm)
+        plot(p1, p2, p3, p4, layout=(2, 2), size=(900, 600), margin=5Plots.mm)
+    end
 end
 
 # ╔═╡ cfd397db-1cde-4040-91b3-b516a9748219
@@ -869,7 +890,8 @@ begin
 
     # 运行评估，传入之前训练得到的 final_state
     # 注意：CartPole-v0 满分通常是 200，CartPole-v1 是 500
-    test_rewards = evaluate_cartpole_rainbow(final_state; test_episodes=10, max_test_steps=500)
+    test_rewards = final_state === nothing ? nothing :
+        evaluate_cartpole_rainbow(final_state; test_episodes=10, max_test_steps=500)
 end
 
 # ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4

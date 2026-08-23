@@ -6,8 +6,7 @@ using InteractiveUtils
 
 # ╔═╡ 1f754414-ac40-49d0-878b-8360fe2eb372
 begin
-    import Pkg
-    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
+    # 环境由调用方通过 `--project` 选择，导入文件不会再修改全局 Pkg 环境。
 end
 
 # ╔═╡ a1efbdb7-b7d4-42bc-b9c2-32febf2661d2
@@ -92,12 +91,9 @@ function ppo_loss_fn(model, ps, st, train_data)
     values = reshape(out.values, 1, T, B)
     
     # --- Actor 逻辑 ---
-    max_logits = maximum(logits, dims=1)
-    exp_logits = exp.(logits .- max_logits)
-    log_probs_all = (logits .- max_logits) .- log.(sum(exp_logits, dims=1))
+    log_probs_all = NNlib.logsoftmax(logits; dims=1)
     
     new_log_probs = sum(log_probs_all .* actions_onehot, dims=1)
-    @show size(actions_onehot), size(log_probs_all), size(new_log_probs)
     ratio = exp.(new_log_probs .- old_log_probs)
     
     eps_clip = 0.2f0
@@ -130,12 +126,12 @@ end
 # ==========================================
 # 3. 环境采样与辅助函数 (CPU 执行)
 # ==========================================
-function sample_action_cpu(log_probs_cpu::AbstractVector{Float32})
+function sample_action_cpu(log_probs_cpu::AbstractVector{<:Real}, rng::AbstractRNG)
     probs = exp.(log_probs_cpu)
     # 确保和为 1 避免浮点误差
     probs = probs ./ (sum(probs) + 1f-8) 
     cumsum_probs = cumsum(probs)
-    r = rand(Float32)
+    r = rand(rng, Float32)
     action = findfirst(x -> x >= r, cumsum_probs)
     return action === nothing ? length(probs) : action
 end
@@ -152,9 +148,10 @@ function train_cartpole_ppo(;
     train_epochs = 4, # PPO 通常会使用收集到的数据更新多次
     total_iterations = 500,
     gamma = 0.99f0,  # 折扣因子
-    lambda = 0.95f0  # GAE 衰减因子
+    lambda = 0.95f0, # GAE 衰减因子
+    seed = 1234,
 )
-    rng = Random.default_rng()
+    rng = MersenneTwister(seed)
     
     # 1. 初始化模型与优化器
     model = ActorCriticNet(state_dim, num_actions)
@@ -183,12 +180,15 @@ function train_cartpole_ppo(;
         batch_rewards = zeros(Float32, 1, max_steps, B)
         batch_values = zeros(Float32, 1, max_steps, B)
         batch_masks = zeros(Float32, 1, max_steps, B)
+        batch_terminated = falses(1, max_steps, B)
+        bootstrap_values = zeros(Float32, B)
         
         ep_returns = zeros(Float32, B)
         
         for b in 1:B
             reset!(env)
             cur_state = Float32.(state(env))
+            trajectory_terminated = false
             
             for t in 1:max_steps
                 state_tensor = reshape(cur_state, state_dim, 1) |> exec_dev
@@ -197,8 +197,8 @@ function train_cartpole_ppo(;
                 logits_cpu = vec(out_gpu.logits |> cdev)
                 value_cpu = (out_gpu.values |> cdev)[1]
                 
-                log_probs = logits_cpu .- log(sum(exp.(logits_cpu)))
-                action = sample_action_cpu(log_probs)
+                log_probs = NNlib.logsoftmax(logits_cpu)
+                action = sample_action_cpu(log_probs, rng)
                 
                 act!(env, action)
                 next_state = Float32.(state(env))
@@ -212,13 +212,24 @@ function train_cartpole_ppo(;
                 batch_rewards[1, t, b] = r
                 batch_values[1, t, b] = value_cpu
                 batch_masks[1, t, b] = 1.0f0
+                batch_terminated[1, t, b] = done
                 
                 ep_returns[b] += r
                 cur_state = next_state
                 
                 if done
+                    trajectory_terminated = true
                     break
                 end
+            end
+            if !trajectory_terminated
+                state_tensor = reshape(cur_state, state_dim, 1) |> exec_dev
+                bootstrap_output, _ = compiled_forward(
+                    state_tensor,
+                    train_state.parameters,
+                    Lux.testmode(train_state.states),
+                )
+                bootstrap_values[b] = (bootstrap_output.values |> cdev)[1]
             end
         end
         
@@ -233,13 +244,18 @@ function train_cartpole_ppo(;
                     continue
                 end
                 
-                # 获取下一步的价值，如果是最后一步或下一步结束，则 next_val 为 0
-                next_val = (t == max_steps || batch_masks[1, t+1, b] == 0.0f0) ? 0.0f0 : batch_values[1, t+1, b]
+                next_val = if batch_terminated[1, t, b]
+                    0.0f0
+                elseif t < max_steps && batch_masks[1, t+1, b] == 1.0f0
+                    batch_values[1, t+1, b]
+                else
+                    bootstrap_values[b]
+                end
                 
                 # TD 误差
                 delta = batch_rewards[1, t, b] + gamma * next_val - batch_values[1, t, b]
                 # GAE 累加
-                gae = delta + gamma * lambda * gae
+                gae = delta + gamma * lambda * (1.0f0 - batch_terminated[1, t, b]) * gae
                 
                 batch_advantages[1, t, b] = gae
                 batch_returns[1, t, b] = gae + batch_values[1, t, b]
@@ -251,6 +267,7 @@ function train_cartpole_ppo(;
         adv_mean = mean(valid_advs)
         adv_std = std(valid_advs; corrected=false)
         batch_advantages .= (batch_advantages .- adv_mean) ./ (adv_std .+ 1f-8)
+        batch_advantages .*= batch_masks
         
         # 动作转换为 One-hot
         batch_actions_onehot = zeros(Float32, num_actions, max_steps, B)
@@ -291,7 +308,7 @@ end
 
 # ╔═╡ 65553f54-04d5-4ead-9ad6-ede1acc130cb
 # 执行训练
-final_state = train_cartpole_ppo()
+final_state = abspath(PROGRAM_FILE) == @__FILE__ ? train_cartpole_ppo() : nothing
 
 # ╔═╡ Cell order:
 # ╠═1f754414-ac40-49d0-878b-8360fe2eb372

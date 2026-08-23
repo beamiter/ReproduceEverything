@@ -427,18 +427,18 @@ end
 
 function split_with_delims(text::String, re::Regex)
     parts = String[]
-    last_end = 1
+    next_start = firstindex(text)
     for m in eachmatch(re, text)
-        if m.offset > last_end
-            push!(parts, text[last_end:(m.offset - 1)])
-        elseif m.offset == 1
+        if m.offset > next_start
+            push!(parts, text[next_start:prevind(text, m.offset)])
+        elseif m.offset == firstindex(text)
             push!(parts, "")
         end
         push!(parts, m.match)
-        last_end = m.offset + length(m.match)
+        next_start = m.offset + ncodeunits(m.match)
     end
-    if last_end ≤ lastindex(text)
-        push!(parts, text[last_end:end])
+    if next_start ≤ lastindex(text)
+        push!(parts, text[next_start:end])
     end
     return parts
 end
@@ -501,14 +501,14 @@ function HuggingFaceTokenizers.encode(
         if haskey(tok.special_to_id, part)
             push!(ids, tok.special_to_id[part])
         else
-            append!(ids, encode(tok.tokenizer, string(part)).ids .+ Int16(1))
+            append!(ids, encode(tok.tokenizer, string(part)).ids .+ Int32(1))
         end
     end
     return ids
 end
 
 function HuggingFaceTokenizers.decode(tok::Qwen3Tokenizer, ids::Vector{<:Integer})
-    return decode(tok.tokenizer, ids .- Int16(1); skip_special_tokens=false)
+    return decode(tok.tokenizer, ids .- Int32(1); skip_special_tokens=false)
 end
 end
 
@@ -583,15 +583,20 @@ function setup_model(
     return setup_model(Qwen3Config(version; kwargs...), dev; weights_dict)
 end
 
-function setup_model(cfg::Qwen3Config, dev; weights_dict::Union{Nothing,Dict}=nothing)
+function setup_model(
+    cfg::Qwen3Config,
+    dev;
+    weights_dict::Union{Nothing,Dict}=nothing,
+    rng::AbstractRNG=MersenneTwister(1234),
+)
     model = Qwen3(cfg)
 
-    st = Lux.initialstates(Random.default_rng(), model) |> dev
+    st = Lux.initialstates(rng, model) |> dev
 
     if weights_dict !== nothing
         ps = load_weights_from_dict(weights_dict, cfg, dev)
     else
-        ps = Lux.initialparameters(Random.default_rng(), model) |> dev
+        ps = Lux.initialparameters(rng, model) |> dev
         ps = ps |> cfg.dtype
     end
 
@@ -602,16 +607,23 @@ end
 # ╔═╡ 07446769-4c63-4632-ba2a-9073e56981d1
 begin
 function get_padded_size(seq_len::Int, context_length::Int)
+    seq_len > 0 || throw(ArgumentError("seq_len must be positive"))
+    seq_len <= context_length || throw(ArgumentError("prompt exceeds model context length"))
     return min(max(512, nextpow(2, seq_len)), context_length)
 end
 
 function padded_input_and_mask_len(x::AbstractMatrix, v, cfg::Qwen3Config, pad_token_id)
     return padded_input_and_mask_len(
-        x, v, get_padded_size(size(x, 1) + v !== nothing, cfg.context_length), pad_token_id
+        x,
+        v,
+        get_padded_size(size(x, 1) + (v !== nothing), cfg.context_length),
+        pad_token_id,
     )
 end
 
 function padded_input_and_mask_len(x::AbstractMatrix, v, padded_sz::Int, pad_token_id)
+    required_size = size(x, 1) + (v !== nothing)
+    required_size <= padded_sz || throw(ArgumentError("tokens do not fit in padded size"))
     if padded_sz > size(x, 1)
         x_padded = similar(x, (padded_sz, size(x, 2)))
         x_padded[1:size(x, 1), :] .= x
@@ -627,7 +639,7 @@ function padded_input_and_mask_len(x::AbstractMatrix, v, padded_sz::Int, pad_tok
     return (
         x_padded,
         Reactant.promote_to(
-            Reactant.TracedRNumber{Int32}, padded_sz - (size(x, 1) + (v !== nothing))
+            Reactant.TracedRNumber{Int32}, padded_sz - required_size
         ),
     )
 end
@@ -726,6 +738,9 @@ function generate_text!(
     # TODO: implement some simple KV caching
     cur_num_tokens = size(token_ids, 1)
     max_context_length = model.cfg.context_length
+    cur_num_tokens <= max_context_length || throw(ArgumentError(
+        "encoded prompt has $cur_num_tokens tokens, exceeding context length $max_context_length",
+    ))
     cur_compiled_fn_token_len = get_padded_size(cur_num_tokens, max_context_length)
 
     padded_token_ids, input_mask_len = @jit padded_input_and_mask_len(
