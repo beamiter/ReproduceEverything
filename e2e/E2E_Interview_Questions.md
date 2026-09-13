@@ -1,6 +1,10 @@
 # End-to-End 自动驾驶感知模型 面试题集
 
 > 基于 BEV (Bird's Eye View) Transformer 架构的多模态轨迹预测系统
+>
+> 对应实现：`e2e_final.jl`（module `JuliaFunE2E`）。原先分散在 12 个 Pluto
+> notebook 里的实现已统一到该模块，题目中的章节标题给出对应的类型名。
+> 若干答案随实现的缺陷修复做了订正，均在正文中标注。
 
 ---
 
@@ -27,7 +31,7 @@
 
 ---
 
-## 二、BEV Query 生成 (bev_query_generator.jl)
+## 二、BEV Query 生成 (`BEVQueryGenerator` / `ContentDrivenQueryGenerator`)
 
 ### Q3: BEV Query 的生成方式有哪两种？各自的优缺点是什么？
 **参考答案:**
@@ -45,7 +49,7 @@
 
 ---
 
-## 三、KV Generator (kv_generator.jl)
+## 三、KV Generator (`KVGenerator`)
 
 ### Q6: KVGenerator 的输入是 5 维张量 `[W, H, C, N, B]`，为什么需要先 reshape 再通过 Conv？
 **参考答案:**
@@ -57,7 +61,7 @@ Flux 的 Conv 层期望输入为 4D `[W, H, C, Batch]`。多相机维度 N 和�
 
 ---
 
-## 四、Spatial Transformer (spatial_transformer.jl)
+## 四、Spatial Transformer (`MultiHeadCrossAttention` / `SpatialTransformer`)
 
 ### Q8: 请解释 Multi-Head Cross Attention 中 `batched_mul` 和 `batched_adjoint` 的作用
 **参考答案:**
@@ -78,7 +82,7 @@ Flux 的 Conv 层期望输入为 4D `[W, H, C, Batch]`。多相机维度 N 和�
 
 ---
 
-## 五、时序融合 (temporal_kv_generator.jl & temporal_transformer.jl)
+## 五、时序融合 (`TemporalKVGenerator` / `TemporalTransformer`)
 
 ### Q11: TemporalKVGenerator 中时空位置编码是如何构建的？维度是多少？
 **参考答案:**
@@ -99,9 +103,17 @@ Flux 的 Conv 层期望输入为 4D `[W, H, C, Batch]`。多相机维度 N 和�
 **参考答案:**
 Flux 的 BatchNorm 处理 3D 数据 `[L, C, B]` 时期望第 2 维是通道维度，但 Transformer 的标准输入是 `[C, L, B]`（特征在第 1 维）。SeqBatchNorm 封装了 `permutedims` 操作：先将 `[C, L, B]` 转为 `[L, C, B]`，通过标准 BatchNorm 后再转回来。这保持了代码的 Transformer 维度习惯，同时正确使用 BatchNorm 的统计特性。
 
+补充一个容易踩的坑：`Flux.@layer` **不会**把 `testmode!` 传进被包在里面的 `BatchNorm`，必须显式补一个方法
+
+```julia
+Flux.testmode!(m::SeqBatchNorm, mode = true) = (Flux.testmode!(m.bn, mode); m)
+```
+
+否则 `Flux.testmode!(model)` 之后这一层仍在用当前 batch 的统计量，推理结果会随 batch 组成而变。
+
 ---
 
-## 六、轨迹编码与预测 (trajectory_encoder.jl & multimodel_traj.jl)
+## 六、轨迹编码与预测 (`TrajectoryEncoder` / `MultimodalTrajectoryModel`)
 
 ### Q14: TrajectoryEncoder 的 5 个 Phase 分别做什么？
 **参考答案:**
@@ -126,7 +138,7 @@ Flux 的 BatchNorm 处理 3D 数据 `[L, C, B]` 时期望第 2 维是通道维�
 
 ---
 
-## 七、Heatmap 融合 (heatmap.jl)
+## 七、Heatmap 融合 (`BEVHeatmapFusionModule`)
 
 ### Q17: BEVHeatmapFusionModule 中为什么要将 BEV Query 和 SD Map 特征拼接后一起做 Cross-Attention？
 **参考答案:**
@@ -183,14 +195,14 @@ averaged = sum_features ./ valid_count # 平均
 ```
 这比直接 mean 更精确，因为不同样本的有效序列长度不同（padding 长度不同）。`max.(..., 1.0)` 防止全 mask 时除以 0。
 
-### Q23: Flow Matching 与 Diffusion Model 的区别是什么？（flow_matching.jl）
+### Q23: Flow Matching 与 Diffusion Model 的区别是什么？
 **参考答案:**
 - **Diffusion Model**: 前向过程逐步添加高斯噪声到数据，反向过程学习去噪。需要多步迭代采样，前向/反向过程都是随机过程。
 - **Flow Matching**: 学习一个连续的向量场将简单分布（如高斯）映射到目标分布。训练时直接匹配速度场 `v(x_t, t)`，采样时通过 ODE 求解器一步或几步完成。通常训练更稳定，采样效率更高。
 
 ---
 
-## 十、Flow Matching 深入 (flow_matching.jl)
+## 十、Flow Matching 深入 (`FlowTrajModel`)
 
 ### Q24: 解释 Optimal Transport (OT) 路径在 Flow Matching 中的作用
 **参考答案:**
@@ -246,7 +258,7 @@ freq = 2π / period
 
 ---
 
-## 十一、强化学习与 FPO (flow_matching.jl)
+## 十一、强化学习与 FPO (`fpo_loss` / `grpo_advantages`)
 
 ### Q30: Flow Policy Optimization (FPO) 的核心思想是什么？
 **参考答案:**
@@ -285,33 +297,41 @@ FPO 将 Flow Matching 与策略梯度结合：
 - **Self-Attention**: `attn(x, x, x)` — Q/K/V 来自同一输入
 - **Cross-Attention**: `attn(query, memory, memory)` — Q 来自目标，K/V 来自记忆/源
 
-代码中 `MultiHeadCrossAttention`（spatial_transformer.jl）和 `MultiHeadAttention`（flow_matching.jl）都是同一套 Q/K/V 投影 + scaled dot-product attention + 输出投影的结构。
+统一实现里 `MultiHeadCrossAttention`（感知栈，带 PE 与 dropout）和 `FlowMHA`（Flow Matching 栈，无 bias、无 dropout）都是同一套 Q/K/V 投影 + scaled dot-product attention + 输出投影的结构，两者共用 `split_heads` / `merge_heads` 做多头拆分。
 
 ### Q34: 多头注意力中 reshape 操作的具体维度变化是什么？为什么这样设计？
 **参考答案:**
-以 flow_matching.jl 的实现为例：
+见 `split_heads`：
 ```
-投影后: [Dim, Seq, B]
-→ reshape: [HeadDim, NumHeads, Seq, B]  (拆分头)
-→ reshape: [HeadDim, Seq, B*NumHeads]    (合并 batch 和 head)
+投影后:      [Dim, Seq, B]
+→ reshape:     [HeadDim, NumHeads, Seq, B]   (拆分头)
+→ permutedims: [HeadDim, Seq, NumHeads, B]   (把 head 挪到 Seq 之后) ← 关键
+→ reshape:     [HeadDim, Seq, NumHeads*B]    (把 head 折进 batch 轴)
 ```
-将 NumHeads 合并到 batch 维度的原因是：`batched_mul` 只对最后一个维度做批处理。合并后，所有 head 的注意力计算可以在一次 batched_mul 中并行完成，充分利用 GPU 并行性。
+将 NumHeads 合并到 batch 维度的原因是：`batched_mul` 只对最后一个维度做批处理。合并后所有 head 的注意力可以在一次 `batched_mul` 中并行完成。
+
+**注意中间那步 `permutedims` 不能省。** Julia 是列优先，`reshape` 只是重解释缓冲区而不换轴；head 轴位于第 2 位时直接 reshape 会把 head 同时散进 token 轴和 batch 轴（新第 2 轴的下标变成 `((h-1) + H*(s-1)) mod Seq + 1`，进位溢到 batch），softmax 于是在"head × 时间"的混合轴上归一化。原 `flow_matching.jl` 正是漏了这一步：4 头时相对误差 1.1~1.5，只有 `num_heads == 1` 时恰好正确。这是本题最常见的陷阱。
 
 ### Q35: Softmax 归一化的维度选择对注意力有什么影响？
 **参考答案:**
-代码中有两种选择：
-- `softmax(scores, dims=1)` (spatial_transformer.jl): 沿 N_k 维度归一化，每个 query 位置对所有 key 位置的权重之和为 1。这是标准 attention。
-- `softmax(scores, dims=2)` (flow_matching.jl): 效果相同，只是维度排列不同导致 dims 编号不同。
+关键是看 `dims` 指向的是不是 **key 轴**，而不是记住某个数字：
 
-如果错误地在 query 维度做 softmax，则变成"每个 key 被所有 query 如何分配"——这在某些任务中也有用（如 slot attention），但不是标准 attention。
+- 统一实现里 `scores = batched_mul(batched_adjoint(K), Q)` 得到 `[N_k, N_q, nhead*B]`，所以 `softmax(scores, dims=1)` 才是沿 N_k 归一化 —— 每个 query 对所有 key 的权重和为 1，这是标准 attention。
+- 如果 scores 排成 `[N_q, N_k, ...]`（先转置 Q 再乘 K），那就该用 `dims=2`。
+
+也就是说 `dims` 的取值完全由 scores 的轴序决定。如果错误地在 query 维度做 softmax，就变成"每个 key 被所有 query 如何分配"——这在某些任务中也有用（如 slot attention），但不是标准 attention。
+
+> 订正：原 `flow_matching.jl` 用 `softmax(scores, dims=2)` 搭配 `[SeqQ, SeqK, ·]` 的 scores，单看这一行是对的；但它的多头拆分漏了 `permutedims`（见 Q34），第 2 轴实际是 head 与时间混合的结果，所以那里的归一化并不是在纯粹的 key 轴上做的。
 
 ### Q36: Attention 中的 Dropout 加在哪里？为什么？
 **参考答案:**
-在 spatial_transformer.jl 的 `MultiHeadCrossAttention` 中：
+在 `MultiHeadCrossAttention` 中：
 - **attn_drop**: 加在 softmax 之后、加权求和之前。随机置零部分注意力权重，防止模型过度依赖特定的 key 位置
 - **out_drop**: 加在输出投影之后。标准的残差连接前 dropout
 
-注意：TemporalTransformer 和 flow_matching.jl 的 MHA 没有使用 dropout，这在推理时是正常的，训练时可能需要补充。
+`TemporalTransformer` 的 dropout 在 `FFN` 里，`FlowMHA` 则完全不带 dropout（Flow Matching 解码器靠 OT 路径本身的随机性做正则）。
+
+另外，`return_attn=true` 返回的是 **dropout 之前**的权重 —— 做注意力可视化时要的是模型真实的关注分布，不是被随机置零后的版本。
 
 ---
 
@@ -319,13 +339,13 @@ FPO 将 Flow Matching 与策略梯度结合：
 
 ### Q37: 代码中出现了哪几种位置编码？分别用在什么场景？
 **参考答案:**
-1. **2D Sin-Cos PE** (bev_query_generator.jl, kv_generator.jl): 固定的空间位置编码，将 BEV 网格/图像坐标编码为多频率正弦余弦，用于空间感知
-2. **可学习的行列嵌入** (bev_query_generator.jl): `row_embed + col_embed` 笛卡尔拼接，参与梯度更新
-3. **连续时间位置编码** (trajectory_encoder.jl): `t_i = t_start + i*0.2`，通过 Dense 投影，编码轨迹的时间步信息
-4. **多尺度时间编码** (temporal_kv_generator.jl): 用不同 kernel `[-1, -2, -4]` 的 clamp 和 exp 衰减编码时间差
-5. **正弦时间嵌入** (flow_matching.jl): 编码 Flow Matching 的连续时间 t ∈ [0,1]
-6. **Embedding 表** (flow_matching.jl): 离散时间帧索引的可学习编码
-7. **可学习序列位置编码** (flow_matching.jl): `LearnableQuery` 用作 pos_emb
+1. **2D Sin-Cos PE** (`generate_2d_sincos_pos_embed` 图像平面 / `generate_2d_pe` BEV 度量): 固定的空间位置编码，将 BEV 网格/图像坐标编码为多频率正弦余弦，用于空间感知
+2. **可学习的行列嵌入** (`BEVQueryGenerator`): `row_embed + col_embed` 笛卡尔拼接，参与梯度更新
+3. **连续时间位置编码** (`compute_temporal_positions`): `t_i = t_start + i*dt`，通过 Dense 投影，编码轨迹的时间步信息
+4. **多尺度时间编码** (`temporal_position_encoding`): 用不同 kernel `[-1, -2, -4]` 的 clamp 和 exp 衰减编码时间差；当前帧 `Δt = 0` 必须编码成全 0，这是检验该层布局是否正确的不变量
+5. **正弦时间嵌入** (`sinusoidal_embedding`): 编码 Flow Matching 的连续时间 t ∈ [0,1]
+6. **Embedding 表** (`SceneContextEncoder.frame_emb`): 离散历史帧索引的可学习编码，在时序压缩前加到各路历史特征上
+7. **可学习序列位置编码** (`LearnableQuery`): 用作 `FlowConditionedGPT2` 的 pos_emb
 
 ### Q38: 固定位置编码 vs 可学习位置编码，各适用于什么场景？
 **参考答案:**
@@ -395,10 +415,18 @@ Flux 0.14+ 使用显式梯度 API：
 
 ### Q45: Temporal Transformer 中 `N = 640` 是硬编码的，这有什么问题？
 **参考答案:**
-这意味着 BEV 网格大小 `(W=16, H=40)` 固定。如果改变 BEV 分辨率：
-- N 变化导致 reshape 失败
+这意味着 BEV 网格大小 `(bev_w=16, bev_h=40)` 被焊死。改变 BEV 分辨率会出问题：
+- N 变了，`reshape(key_value, C, N, T, B)` 要么报错、要么按错误的 T 静默切分
 - Temporal KV Generator 的位置编码需要重新生成
-- 应该将 N 作为参数传入或从输入维度动态推断: `N = total_len ÷ T`（代码中确实这样做了，但 N=640 的注释是固定的）
+
+统一实现里 `grid_size` 与 `num_branches` 都是构造参数，且**必须显式传入而不能从输入反推**：只靠 `T = total_len ÷ N` 是不够的，整除截断会让长度不匹配时静默切错。因此 `TemporalTransformer` 增加了两条校验：
+
+```julia
+total_len % N == 0 || throw(DimensionMismatch(...))   # 否则静默按错误的 T 切分
+T >= 2            || throw(DimensionMismatch(...))    # T=1 时历史 Memory 长度为 0
+```
+
+第二条尤其容易被漏掉：`memory = kv[:, :, 1:end-1, :]` 在 `T == 1` 时得到一个长度为 0 的序列，直接喂给 cross-attention 而不会报错。
 
 ### Q46: 为什么 KVGenerator 用 1x1 Conv 而不是 Dense 做特征投影？
 **参考答案:**
