@@ -1,9 +1,11 @@
 # Upgrade rounds: robust geometry and public contracts
 
-This ledger records the twenty independently reviewable increments in the
-current upgrade batch.  Geometry stays in the ordinary floating-point type on
-the normal path and widens only when representable inputs would otherwise
-overflow or underflow an intermediate calculation.
+This ledger records independently reviewable increments across the juliafun
+upgrade batches.  Geometry stays in the ordinary floating-point type on the
+normal path and widens only when representable inputs would otherwise overflow
+or underflow an intermediate calculation.
+
+## Batch A — bicycle contracts (rounds 1–20)
 
 1. **Dimension normalization.** Public constraint constructors accept bounded
    integer dimensions, reject `Bool`, negative, and platform-overflow values,
@@ -57,6 +59,27 @@ overflow or underflow an intermediate calculation.
     state/control bound constraint, with the heading lower bound corrected from
     `Inf` to the intended unbounded `-Inf`.
 
+## Batch B — module extractions (rounds 21+)
+
+21. **A* longitudinal search module.** Pluto notebook `a_star_search.jl`
+    (algorithm + `@show`/`@bind` + embedded Manifest) extracted to
+    `astar/astar_final.jl` (`JuliaFunAStar`). Fixed `Node` equality-via-hash
+    and missing acceleration in the hash; lattice open/closed sets use
+    `SearchKey`; `SearchLimits` validates discretization; `search_path` is
+    side-effect free with an expansion budget. Root file is a shim.
+22. **Sinusoidal time embedding module.** Pluto demo `time_embedding_demo.jl`
+    extracted to `embedding/embedding_final.jl` (`JuliaFunEmbedding`). Fixed
+    `emb_dim=2` divide-by-zero in the frequency schedule; require even
+    `emb_dim`; vector/(1,N) APIs with finite checks; no plot side effects.
+23. **Diffusion pure kernels (slice 1).** `diffusion/diffusion_final.jl`
+    (`JuliaFunDiffusion`) extracts RF interpolate / target velocity /
+    smoothness / Euler integrate without Flux/CUDA/Plots. Closed the
+    `rectified_flow_gpu.jl` dead-code bug where `λ_smooth` was unreachable
+    after an early `return loss_flow`. Reuses `JuliaFunEmbedding`.
+24. **Diffusion Flux-free vector field.** Added `DenseLayer` + conditioned
+    `FlowVectorField` MLP (notebook `vθ(xt,t,x0,xf)` shape) so objectives and
+    Euler sampling are end-to-end testable without Flux/CUDA.
+
 `runtests.jl` contains hand-derived dynamics/constraint values, independent
 finite-difference Jacobians for every custom family, return/in-place checks,
 extreme/tiny geometry regressions, and valid/invalid problem construction.  Run
@@ -64,6 +87,24 @@ it on the current Julia 1.12 dependency line with:
 
 ```bash
 julia --startup-file=no --compiled-modules=existing --project=. runtests.jl
+```
+
+`astar` suite:
+
+```bash
+julia --project=astar astar/astar_final_test.jl
+```
+
+`embedding` suite:
+
+```bash
+julia --project=embedding embedding/embedding_final_test.jl
+```
+
+`diffusion` kernel suite:
+
+```bash
+julia --project=diffusion diffusion/diffusion_final_test.jl
 ```
 
 The `--compiled-modules=existing` workaround remains necessary because the

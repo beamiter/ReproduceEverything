@@ -1,2 +1,5 @@
 Manifest.toml
 
+
+# local upgrade-loop runtime
+.upgrade_loop/
