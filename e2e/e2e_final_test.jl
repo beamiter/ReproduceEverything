@@ -105,6 +105,13 @@ end
                 @test all(enc[:, T, b] .== 0.0f0)
                 @test any(enc[:, 1, b] .!= 0.0f0)
             end
+            # 8 秒的历史：原式 1-exp(8) ≈ -2980，有界编码必须留在 [-1, 1]
+            long_dt = fill(-8.0f0, 2, 1)
+            long_dt[2, 1] = 0.0f0
+            long_enc = temporal_position_encoding(long_dt, (-1.0f0, -2.0f0, -4.0f0))
+            @test all(-1.0f0 .<= long_enc .<= 1.0f0)
+            @test long_enc[2, 1, 1] ≈ expm1(-8.0f0)
+            @test_throws ArgumentError temporal_position_encoding(Float32[0 NaN; 0 0], (-1.0f0,))
         end
 
         @testset "轨迹归一化可逆且可微" begin
@@ -368,6 +375,10 @@ end
         @test size(t_pos) == (1, N, B)
         @test t_pos[1, N, 1] ≈ 0.0f0
         @test t_pos[1, 1, 1] ≈ -0.8f0
+        # 左侧 padding：最新的有效点仍是 t = 0，而不是按有效个数从序列开头起算
+        left_pad = Float32[0 0 1 1 1]
+        left_pos = compute_temporal_positions(reshape(left_pad, 1, N, 1), 0.2f0)
+        @test left_pos[1, :, 1] ≈ Float32[0, 0, -0.4, -0.2, 0]
 
         # mask 掉的位置不能影响输出（masked mean pooling 的意义）
         mask2 = copy(mask)
@@ -556,6 +567,26 @@ end
             weights,
             egopose[:, :, 1:1, :],
             ts[1:1, :],
+            sd,
+        )
+
+        # 6 维相机特征：各帧相同时应复现 5 维复制路径；帧之间不同则时序输出必须变
+        cam_same = repeat(reshape(cam, W, H, Cin, N_cam, 1, B), 1, 1, 1, 1, T, 1)
+        weights_same = repeat(reshape(weights, size(weights, 1), size(weights, 2), 1, B), 1, 1, T, 1)
+        feats_same = plan_features(pipe, cam_same, weights_same, egopose, ts, sd)
+        @test feats_same.plan_bev ≈ feats.plan_bev
+        @test feats_same.ld_bev ≈ feats.ld_bev
+        @test feats_same.od_bev ≈ feats.od_bev
+        cam_vary = copy(cam_same)
+        cam_vary[:, :, :, :, 1, :] .+= 1.0f0
+        feats_vary = plan_features(pipe, cam_vary, weights_same, egopose, ts, sd)
+        @test !(feats_vary.plan_bev ≈ feats.plan_bev)
+        @test_throws DimensionMismatch plan_features(
+            pipe,
+            cam_same[:, :, :, :, 1:1, :],
+            weights_same[:, :, 1:1, :],
+            egopose,
+            ts,
             sd,
         )
 

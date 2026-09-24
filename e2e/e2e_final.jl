@@ -303,7 +303,12 @@ end
     temporal_position_encoding(delta_t, kernels) -> [2*length(kernels), T, B]
 
 多尺度时间差编码。对每个感受野 `k`（默认 `-1, -2, -4` 秒）同时给出截断线性
-`clamp(Δt/k, 0, 1)` 和指数衰减 `1 - exp(Δt/k)` 两种编码。
+`clamp(Δt/k, 0, 1)` 和有界指数编码。
+
+过去帧相对当前帧的 `Δt` 为负，除以负的 `k` 之后比值 `r` 为正。原式 `1 - exp(r)`
+在 `r = 0` 时是 0，但几秒之外就会到 `-10²` 量级，和已经截断到 `[0, 1]` 的线性通道
+不在一个尺度上。这里改成 `sign(r) * expm1(-|r|)`：`r = 0` 仍是 0，在 0 附近的
+一阶导与原式相同，值域落在 `[-1, 1]`。
 
 原实现用 `cat(时间编码..., dims=1)` 把 6 个 `[T,B]` 矩阵摞成 `[6T, B]`，再
 `reshape` 成 `(6,1,1,T,B)` —— 列优先下这是重解释而不是堆叠，当前帧
@@ -311,9 +316,17 @@ end
 这里改用 `stack` 显式新增一个通道轴。
 """
 function temporal_position_encoding(delta_t::AbstractMatrix, kernels::NTuple{K,Float32}) where {K}
+    all(isfinite, delta_t) || throw(ArgumentError("delta_t 必须全部有限"))
+    all(k -> k != 0 && isfinite(k), kernels) ||
+        throw(ArgumentError("时间感受野必须是有限非零值"))
     parts = reduce(
         vcat,
-        ([clamp.(delta_t ./ k, 0.0f0, 1.0f0), 1.0f0 .- exp.(delta_t ./ k)] for k in kernels),
+        (
+            begin
+                ratio = delta_t ./ k
+                [clamp.(ratio, 0.0f0, 1.0f0), sign.(ratio) .* expm1.(-abs.(ratio))]
+            end for k in kernels
+        ),
     )
     return stack(parts; dims = 1)                                   # [2K, T, B]
 end
@@ -784,7 +797,7 @@ end
 16 维时空编码 = 空间 10 维 + 时间 6 维：
 * 空间：每个 BEV 栅格 4 个角点经各帧自车位姿变换后的 `(x, y)` 共 8 维，
   再加该帧自车位置 2 维；
-* 时间：3 个感受野 `(-1, -2, -4)` 秒，每个给出截断线性与指数衰减两种编码。
+* 时间：3 个感受野 `(-1, -2, -4)` 秒，每个给出截断线性与有界指数两种编码。
 
 16 维经 `mlp_3blocks` 升到 `embed_dim` 与 BEV 特征残差相加，再过 `mlp_2blocks`。
 
@@ -1314,15 +1327,17 @@ end
 """
     compute_temporal_positions(mask, dt) -> [1, N, B]
 
-按每个样本的有效长度对齐的连续时间步：最后一个有效点为 `t = 0`，
-向前每步 `-dt`。无效位置置 0（后续会被 mask 掉）。
+按每个样本最后一个有效下标对齐的连续时间步：该点为 `t = 0`，序列下标每
+向前一格减 `dt`（空洞仍占时间格）。无效位置置 0。
+
+原实现用有效点个数从序列开头往回推，只在 padding 位于右侧时才让最后一个有效点
+落在 0。历史轨迹通常右对齐、左侧补齐，那种情况下最新一帧会被编成正时间。
 """
 function compute_temporal_positions(mask::AbstractArray, dt::Float32)
     _, N, _ = size(mask)
-    valid_lengths = sum(mask, dims = 2)                       # [1, 1, B]
-    t_start = -dt .* (valid_lengths .- 1.0f0)
-    indices = reshape(Float32.(0:(N-1)), 1, N, 1)
-    return (t_start .+ indices .* dt) .* mask
+    indices = reshape(Float32.(1:N), 1, N, 1)
+    last_valid = max.(maximum(indices .* (mask .> 0); dims = 2), 1.0f0)
+    return (-dt .* (last_valid .- indices)) .* mask
 end
 
 function (m::TrajectoryEncoder)(
@@ -1901,14 +1916,30 @@ Stage 1-7：从相机特征一路算到轨迹 query。返回一个 NamedTuple，
 `bev_all` `[embed_dim, 3*grid, B]`。
 
 输入：
-* `cam_feat` `[W, H, in_channels, N_cam, B]`
-* `cam_content_weights` `[W*H*N_cam, grid, B]`
+* `cam_feat` `[W, H, in_channels, N_cam, B]`，或带时间的
+  `[W, H, in_channels, N_cam, T, B]`
+* `cam_content_weights` 与之对应：`[W*H*N_cam, grid, B]` 或
+  `[W*H*N_cam, grid, T, B]`
 * `egopose` `[4, 4, T, B]`，`timestamp` `[T, B]`，`T ≥ 2`
 * `sdmap_feat` `[embed_dim, N_sdmap, B]`
 
-注：Stage 3 只对当前帧算一次 BEV，Stage 4 需要 `T` 帧。真实系统里每帧各自走
-Stage 1-3；这里沿用原实现的做法，把当前帧沿时间轴复制 `T` 份作为占位。
+5 维相机特征没有时间轴，Stage 1-3 只算当前帧，再沿时间复制，供 Stage 4 使用位姿
+和时间差。6 维输入则每一帧各自走 Stage 1-3，时序融合看到的是不同帧的 BEV。
 """
+function _per_frame_bevs(m::E2EPipeline, cam_feat, cam_content_weights, B::Int)
+    cam_kv = m.kv_generator(cam_feat)
+    return (
+        m.spatial_refpath(m.refpath_query_gen(cam_kv, cam_content_weights), cam_kv),
+        m.spatial_ld(m.ld_query_gen(B), cam_kv),
+        m.spatial_od(m.od_query_gen(B), cam_kv),
+    )
+end
+
+function _stack_time(frames, B::Int)
+    C, grid, _ = size(frames[1])
+    return cat((reshape(frame, C, grid, 1, B) for frame in frames)...; dims = 3)
+end
+
 function plan_features(
     m::E2EPipeline,
     cam_feat::AbstractArray,
@@ -1920,21 +1951,42 @@ function plan_features(
     g = m.geom
     grid = ngrid(g)
     C = m.embed_dim
-    B = size(cam_feat, 5)
+    ndims(cam_feat) in (5, 6) || throw(
+        DimensionMismatch("cam_feat 必须是 [W,H,C,N,B] 或 [W,H,C,N,T,B]，收到 $(ndims(cam_feat)) 维"),
+    )
+    B = size(cam_feat, ndims(cam_feat))
     T = size(egopose, 3)
     T >= 2 || throw(DimensionMismatch("时序融合需要至少 2 帧，收到 T = $T"))
 
-    # Stage 1-3
-    cam_kv = m.kv_generator(cam_feat)
-    refpath_bev = m.spatial_refpath(m.refpath_query_gen(cam_kv, cam_content_weights), cam_kv)
-    ld_bev = m.spatial_ld(m.ld_query_gen(B), cam_kv)
-    od_bev = m.spatial_od(m.od_query_gen(B), cam_kv)
+    # Stage 1-3。没有时间轴时复制当前帧；有时间轴时逐帧计算后再交给 Stage 4。
+    bev_ref, bev_ld, bev_od = if ndims(cam_feat) == 5
+        refpath_bev, ld_bev, od_bev = _per_frame_bevs(m, cam_feat, cam_content_weights, B)
+        expand(x) = repeat(reshape(x, C, grid, 1, B), 1, 1, T, 1)
+        (expand(refpath_bev), expand(ld_bev), expand(od_bev))
+    else
+        size(cam_feat, 5) == T || throw(
+            DimensionMismatch("相机时间长度 $(size(cam_feat, 5)) 与 egopose 的 T = $T 不符"),
+        )
+        size(cam_content_weights)[3:4] == (T, B) || throw(
+            DimensionMismatch(
+                "cam_content_weights 后两轴应为 (T, B) = ($T, $B)，收到 $(size(cam_content_weights)[3:4])",
+            ),
+        )
+        frames = [
+            _per_frame_bevs(m, cam_feat[:, :, :, :, t, :], cam_content_weights[:, :, t, :], B)
+            for t = 1:T
+        ]
+        (
+            _stack_time([frame[1] for frame in frames], B),
+            _stack_time([frame[2] for frame in frames], B),
+            _stack_time([frame[3] for frame in frames], B),
+        )
+    end
 
-    # Stage 4：单帧沿时间轴展开后逐路生成时序 KV
-    expand(x) = repeat(reshape(x, C, grid, 1, B), 1, 1, T, 1)
-    tkv_ref = m.temporal_kv_refpath(expand(refpath_bev), egopose, timestamp)
-    tkv_ld = m.temporal_kv_ld(expand(ld_bev), egopose, timestamp)
-    tkv_od = m.temporal_kv_od(expand(od_bev), egopose, timestamp)
+    # Stage 4
+    tkv_ref = m.temporal_kv_refpath(bev_ref, egopose, timestamp)
+    tkv_ld = m.temporal_kv_ld(bev_ld, egopose, timestamp)
+    tkv_od = m.temporal_kv_od(bev_od, egopose, timestamp)
 
     # 三路在「每个时间步内部」交错，得到 (grid 最快, branch 次之, T 最慢)
     per_branch(x) = reshape(x, C, grid, T, B)
@@ -2031,7 +2083,7 @@ function (m::E2EPipeline)(
         return base
     end
 
-    B = size(cam_feat, 5)
+    B = size(cam_feat, ndims(cam_feat))
     traj = unnormalize_xy(
         sample_posterior_euler(m.flow_model, encoding, B; n_steps = n_steps, rng = rng),
     )
