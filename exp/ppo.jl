@@ -94,7 +94,8 @@ function ppo_loss_fn(model, ps, st, train_data)
     log_probs_all = NNlib.logsoftmax(logits; dims=1)
     
     new_log_probs = sum(log_probs_all .* actions_onehot, dims=1)
-    ratio = exp.(new_log_probs .- old_log_probs)
+    log_ratio = clamp.(new_log_probs .- old_log_probs, -20.0f0, 20.0f0)
+    ratio = exp.(log_ratio)
     
     eps_clip = 0.2f0
     surr1 = ratio .* advantages 

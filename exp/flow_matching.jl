@@ -371,48 +371,54 @@ begin
     end
     
     # 单步 Euler 更新
-    function ode_single_step!(
-        x_t,
-        step,
-        step_size,
-        unet,
-        ps,
-        st,
-        ones_dev
-    )
-        # 当前时间 t
+    function ode_euler_step!(x_t, step, step_size, unet, ps, st, ones_dev)
         t = ones_dev .* (step * step_size)
-    
         sunet = StatefulLuxLayer{true}(unet, ps, st)
         pred_v = sunet((x_t, t))
-    
-        # 简单的 Euler 步进: x_{t+dt} = x_t + v_pred * dt
         @. x_t = x_t + step_size * pred_v
-    
+        return nothing
+    end
+
+    # Heun：用当前斜率和预测点斜率的平均做一步，同样步数下局部误差低于 Euler。
+    function ode_heun_step!(x_t, predicted, step, step_size, unet, ps, st, ones_dev)
+        t = ones_dev .* (step * step_size)
+        t_next = ones_dev .* ((step + 1) * step_size)
+        sunet = StatefulLuxLayer{true}(unet, ps, st)
+        first_slope = sunet((x_t, t))
+        @. predicted = x_t + step_size * first_slope
+        second_slope = sunet((predicted, t_next))
+        @. x_t = x_t + (step_size / 2) * (first_slope + second_slope)
         return nothing
     end
     
     function solve_ode(
-        model::FlowMatching, initial_noise::AbstractArray{T,4}, ps, st::NamedTuple, num_steps::Int
+        model::FlowMatching,
+        initial_noise::AbstractArray{T,4},
+        ps,
+        st::NamedTuple,
+        num_steps::Int;
+        method::Symbol=:heun,
     ) where {T}
         num_steps > 0 || throw(ArgumentError("num_steps must be positive"))
+        method in (:euler, :heun) || throw(ArgumentError("method must be :euler or :heun"))
         step_size = one(T) / num_steps
         ones_dev = ones_like(initial_noise, (1, 1, 1, size(initial_noise, 4)))
     
         # 避免原地修改导致 XLA 追踪问题，我们创建一个新的张量用于迭代
         x_t = similar(initial_noise)
         copyto!(x_t, initial_noise)
-    
-        @trace for step in 0:(num_steps - 1)
-            ode_single_step!(
-                x_t,
-                step,
-                step_size,
-                model.unet,
-                ps.unet,
-                st.unet,
-                ones_dev
-            )
+        predicted = similar(initial_noise)
+
+        if method === :euler
+            @trace for step in 0:(num_steps - 1)
+                ode_euler_step!(x_t, step, step_size, model.unet, ps.unet, st.unet, ones_dev)
+            end
+        else
+            @trace for step in 0:(num_steps - 1)
+                ode_heun_step!(
+                    x_t, predicted, step, step_size, model.unet, ps.unet, st.unet, ones_dev
+                )
+            end
         end
     
         return x_t
@@ -765,17 +771,22 @@ function generate_animation_frames(model, ps, st, num_steps::Int, num_samples::I
     x_t = copyto!(similar(x0), x0)
     step_size = Float32(1.0 / num_steps)
     
-    # 定义单步更新函数
-    function step_fn(unet, ps_u, st_u, x, t_tensor, s_size)
+    # 与 solve_ode 相同的 Heun 步，动画和正式采样走同一积分。
+    function step_fn(unet, ps_u, st_u, x, t_tensor, t_next, s_size)
         sunet = StatefulLuxLayer{true}(unet, ps_u, st_u)
-        pred_v = sunet((x, t_tensor))
-        return x .+ s_size .* pred_v
+        first_slope = sunet((x, t_tensor))
+        predicted = x .+ s_size .* first_slope
+        second_slope = sunet((predicted, t_next))
+        return x .+ (s_size / 2) .* (first_slope .+ second_slope)
     end
     
     # 提前编译单步操作，dummy_t 也先在 CPU 创建好推过去
     dummy_t_cpu = fill(Float32(0.0), 1, 1, 1, num_samples)
     dummy_t = dummy_t_cpu |> xdev
-    step_compiled = @compile step_fn(model.unet, ps.unet, st_test.unet, x0, dummy_t, step_size)
+    dummy_t_next = fill(step_size, 1, 1, 1, num_samples) |> xdev
+    step_compiled = @compile step_fn(
+        model.unet, ps.unet, st_test.unet, x0, dummy_t, dummy_t_next, step_size
+    )
     
     # 收集每一帧的张量
     first_frame = x_t |> cdev
@@ -783,13 +794,16 @@ function generate_animation_frames(model, ps, st, num_steps::Int, num_samples::I
     
     for step in 0:(num_steps - 1)
         t_val = Float32(step * step_size)
+        t_next_val = Float32((step + 1) * step_size)
         
-        # 【修复重点 2】：同样地，在 CPU 上构建时间张量，再移到设备上，避免 Eager mode 报错
-        t_tensor_cpu = fill(t_val, 1, 1, 1, num_samples)
-        t_tensor = t_tensor_cpu |> xdev
+        # 在 CPU 上构建时间张量，再移到设备上，避免 Eager mode 报错
+        t_tensor = fill(t_val, 1, 1, 1, num_samples) |> xdev
+        t_next = fill(t_next_val, 1, 1, 1, num_samples) |> xdev
         
         # 运行一步 ODE
-        x_t = step_compiled(model.unet, ps.unet, st_test.unet, x_t, t_tensor, step_size)
+        x_t = step_compiled(
+            model.unet, ps.unet, st_test.unet, x_t, t_tensor, t_next, step_size
+        )
         
         # 将当前步结果拉回 CPU 并保存
         push!(frames_tensor, x_t |> cdev)
@@ -810,7 +824,7 @@ end
 #=╠═╡
 begin
     # 填写你的 checkpoint 路径
-    model_path = "/home/yj/juliafun/exp/2026-06-04T08:27:26.739_GLTK_flow_matching/checkpoints/model_100.jld2"
+    model_path = "checkpoints/model.jld2"
     @load model_path parameters states
     
     # 将参数载入 GPU/TPU

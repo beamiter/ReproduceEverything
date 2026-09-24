@@ -88,8 +88,9 @@ function grpo_loss_fn(model, ps, st, train_data)
     # 提取被选中动作的对数概率: [1, max_steps, G]
     new_log_probs = sum(log_probs_all .* actions_onehot, dims=1)
     
-    # 计算策略比率 (Ratio)
-    ratio = exp.(new_log_probs .- old_log_probs)
+    # 计算策略比率 (Ratio)。先截断对数比率，避免 exp 溢出成 Inf。
+    log_ratio = clamp.(new_log_probs .- old_log_probs, -20.0f0, 20.0f0)
+    ratio = exp.(log_ratio)
     
     # PPO 裁剪代理目标 (Clipped Surrogate Objective)
     eps_clip = 0.2f0
@@ -99,7 +100,7 @@ function grpo_loss_fn(model, ps, st, train_data)
     
     # GRPO KL 散度惩罚项近似 (用于约束策略更新幅度)
     beta = 0.04f0
-    log_ref_ratio = old_log_probs .- new_log_probs
+    log_ref_ratio = clamp.(old_log_probs .- new_log_probs, -20.0f0, 20.0f0)
     kl_div = exp.(log_ref_ratio) .- log_ref_ratio .- 1.0f0
     
     # 计算每步的 Loss (加上掩码，忽略 Padding 的无效部分)

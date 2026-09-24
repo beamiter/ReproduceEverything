@@ -339,8 +339,9 @@ begin
     ) where {T1,T2,T3}
         T = promote_type(T1, T2, T3)
         noisy_images = T.(noisy_images)
+        noise_rates = T.(noise_rates)
         signal_rates = T.(signal_rates)
-    
+
         pred_noises = unet((noisy_images, noise_rates .^ 2))
         pred_images = @. (noisy_images - pred_noises * noise_rates) / signal_rates
         return pred_noises, pred_images
@@ -461,7 +462,8 @@ begin
     
         noisy_images, pred_images = initial_noise, similar(initial_noise)
     
-        @trace for step in 1:diffusion_steps
+        # step 0 对应扩散时间 1，共 diffusion_steps 步，最后一步的下一时刻是 0。
+        @trace for step in 0:(diffusion_steps - 1)
             reverse_diffusion_single_step!(
                 pred_images,
                 noisy_images,
@@ -889,8 +891,8 @@ begin
         first_frame = noisy_images |> cdev
         frames_tensor = typeof(first_frame)[first_frame]
     
-        for step in 1:diffusion_steps
-            # 广播更新当前步数到张量中
+        for step in 0:(diffusion_steps - 1)
+            # 广播更新当前步数到张量中。0 对应扩散时间 1，最后一步的下一时刻恰好是 0。
             step_tensor .= Float32(step)
     
             # 执行一步去噪

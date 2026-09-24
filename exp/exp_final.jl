@@ -132,6 +132,31 @@ function SimpleCNN(; config::ClassificationConfig = ClassificationConfig(), widt
     )
 end
 
+function conv_activation_norm(
+    kernel,
+    input_channels::Integer,
+    output_channels::Integer,
+    activation = gelu;
+    stride = 1,
+    pad = Lux.SamePad(),
+    groups = 1,
+)
+    input_channels = _positive_integer("input_channels", input_channels)
+    output_channels = _positive_integer("output_channels", output_channels)
+    return Lux.Chain(
+        Lux.Conv(
+            kernel,
+            input_channels => output_channels;
+            stride,
+            pad,
+            groups,
+            use_bias = false,
+        ),
+        activation_layer(activation),
+        Lux.BatchNorm(output_channels),
+    )
+end
+
 function ConvMixer(;
     config::ClassificationConfig = ClassificationConfig(),
     dim::Integer = 256,
@@ -147,9 +172,10 @@ function ConvMixer(;
     all(size -> size % patch_size == 0, config.image_size) || throw(ArgumentError(
         "image dimensions must be divisible by patch_size",
     ))
+    # Paper order is Conv → GELU → BatchNorm, including the depthwise residual branch.
     mixer_block() = Lux.Chain(
         Lux.SkipConnection(
-            conv_norm_activation(
+            conv_activation_norm(
                 (kernel_size, kernel_size),
                 dim,
                 dim,
@@ -158,10 +184,10 @@ function ConvMixer(;
             ),
             +,
         ),
-        conv_norm_activation((1, 1), dim, dim, gelu),
+        conv_activation_norm((1, 1), dim, dim, gelu),
     )
     return Lux.Chain(
-        conv_norm_activation(
+        conv_activation_norm(
             (patch_size, patch_size),
             config.input_channels,
             dim,
@@ -271,6 +297,9 @@ end
 
 function cosine_schedule(step::Real, total_steps::Real, start_value::Real, end_value::Real)
     total_steps > 0 || throw(ArgumentError("total_steps must be positive"))
+    all(isfinite, (step, total_steps, start_value, end_value)) || throw(ArgumentError(
+        "schedule inputs must be finite",
+    ))
     fraction = clamp(step / total_steps, 0, 1)
     weight = (1 + cos(pi * fraction)) / 2
     return end_value + weight * (start_value - end_value)
@@ -481,12 +510,12 @@ function _selected_logprobs(logits, actions_onehot)
     size(logits) == size(actions_onehot) || throw(DimensionMismatch(
         "one-hot actions must match logits",
     ))
-    all(isapprox.(sum(actions_onehot; dims = 1), 1; atol = 1.0f-5)) || throw(ArgumentError(
-        "each action column must be one-hot",
-    ))
     all(value -> isfinite(value) && 0 <= value <= 1, actions_onehot) || throw(ArgumentError(
         "one-hot actions must contain values in [0, 1]",
     ))
+    column_sums = vec(sum(actions_onehot; dims = 1))
+    all(total -> isapprox(total, 0; atol = 1.0f-5) || isapprox(total, 1; atol = 1.0f-5), column_sums) ||
+        throw(ArgumentError("each action column must be one-hot or a masked zero column"))
     return sum(logsoftmax(logits; dims = 1) .* actions_onehot; dims = 1)
 end
 
@@ -543,6 +572,7 @@ end
 
 function group_advantages(rewards; epsilon::Real = 1.0f-8)
     isempty(rewards) && throw(ArgumentError("group rewards cannot be empty"))
+    _check_finite("group rewards", rewards)
     epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
     centered = rewards .- mean(rewards)
     scale = sqrt(mean(abs2, centered))
@@ -622,12 +652,13 @@ function _set_leaf!(tree::SumTree, leaf_index::Integer, priority::Real)
     priority >= 0 && isfinite(priority) || throw(ArgumentError(
         "priority must be finite and nonnegative",
     ))
-    change = Float32(priority) - tree.values[leaf_index]
     tree.values[leaf_index] = Float32(priority)
     index = leaf_index
     while index > 1
-        index ÷= 2
-        tree.values[index] += change
+        parent = index ÷ 2
+        left = 2parent
+        tree.values[parent] = tree.values[left] + tree.values[left + 1]
+        index = parent
     end
     return tree
 end
@@ -840,6 +871,7 @@ function c51_projection(next_distribution, rewards, terminated, support; bootstr
     all(value -> isfinite(value) && 0 <= value <= 1, bootstrap_discounts) || throw(ArgumentError(
         "bootstrap discounts must be finite and in [0, 1]",
     ))
+    _check_finite("rewards", rewards)
     all(isapprox.(vec(sum(next_distribution; dims = 1)), 1; atol = 1.0f-4)) ||
         throw(ArgumentError("each distribution must sum to one"))
     projected = zeros(promote_type(eltype(next_distribution), Float32), atoms, batch_size)

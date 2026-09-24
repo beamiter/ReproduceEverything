@@ -224,12 +224,16 @@ begin
     
     function _push_n_step_transition!(per::PrioritizedReplayBuffer)
         first_transition = first(per.n_step_buffer)
-        last_transition = last(per.n_step_buffer)
-        
-        # 计算 n-step discounted reward
+        last_transition = first_transition
+        steps_used = 0
+
+        # 只取前 n 步，并在 termination 处截断，避免把后续 episode 的奖励拼进来。
         R = 0.0f0
-        for (i, transition) in enumerate(per.n_step_buffer)
-            R += transition.reward * (per.gamma ^ (i - 1))
+        for transition in Iterators.take(per.n_step_buffer, per.n_step)
+            R += transition.reward * (per.gamma ^ steps_used)
+            steps_used += 1
+            last_transition = transition
+            transition.terminated && break
         end
         
         _store_transition!(
@@ -239,7 +243,7 @@ begin
             R,
             last_transition.next_state,
             last_transition.terminated,
-            length(per.n_step_buffer),
+            steps_used,
         )
         popfirst!(per.n_step_buffer)
     end
@@ -320,7 +324,8 @@ begin
     function Lux.initialstates(rng::AbstractRNG, l::NoisyDense)
         # advance rng slightly (最佳实践)
         rand(rng, 1)
-        return (; rng = Lux.replicate(rng))
+        # Lux.testmode 会把 training 设为 Val(false)，评估时改用均值权重。
+        return (; rng = Lux.replicate(rng), training = Val(true))
     end
     
     # 核心修改 2：依赖输入张量 ref_array 的设备属性，使用 randn_like 原生生成设备张量
@@ -332,6 +337,10 @@ begin
     
     # 核心修改 3：在前向传播中克隆 RNG，并返回更新后的状态
     function (l::NoisyDense)(x::AbstractArray, ps, st::NamedTuple)
+        if st.training isa Val{false}
+            return ps.mu_w * x .+ ps.mu_b, st
+        end
+
         # 克隆 RNG 副本以保证函数式更新，防止 AD 追踪报错
         rng = Lux.replicate(st.rng)
         
@@ -345,8 +354,8 @@ begin
         
         out = W * x .+ b
         
-        # 返回计算结果以及更新了 RNG 的新状态
-        return out, (; rng = rng)
+        # 返回计算结果以及更新了 RNG 的新状态，并保留 training 标记。
+        return out, (; rng = rng, training = st.training)
     end
     
     # RainbowNet 的容器定义保持不变，它会自动传播子层（NoisyDense）的状态更新
@@ -445,7 +454,8 @@ begin
         elementwise_loss = vec(sum(-projected_target .* log.(action_probs .+ 1f-8), dims=1))
         
         # is_weights 形状为 [batch], elementwise_loss 形状为 [batch]
-        loss = mean(is_weights .* elementwise_loss)
+        # 按权重和归一化，权重大致相同时损失尺度与普通均值一致。
+        loss = sum(is_weights .* elementwise_loss) / (sum(is_weights) + 1f-8)
         
         # 将 TD Error 放入 stats 返回
         stats = (td_errors = abs.(elementwise_loss), )

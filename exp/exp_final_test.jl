@@ -32,6 +32,7 @@ const TEST_RNG = MersenneTwister(20260822)
         @test linear_schedule(20, 0, 10, 0, 1) == 1
         @test cosine_schedule(0, 10, 1, 0) == 1
         @test cosine_schedule(10, 10, 1, 0) ≈ 0 atol = 1.0e-7
+        @test_throws ArgumentError cosine_schedule(NaN, 10, 1, 0)
     end
 
     @testset "generative numerical kernels" begin
@@ -120,7 +121,24 @@ const TEST_RNG = MersenneTwister(20260822)
         @test ppo.approximate_kl ≈ 0 atol = 1.0f-6
         @test ppo.clip_fraction == 0
 
+        padded_actions = cat(actions, zeros(Float32, 2, 2, 1); dims = 3)
+        padded_logits = cat(logits, logits; dims = 3)
+        padded_old = cat(old_logprobs, zeros(Float32, 1, 2, 1); dims = 3)
+        padded_mask = cat(mask, zeros(Float32, 1, 2, 1); dims = 3)
+        padded = ppo_objective(
+            padded_logits,
+            padded_actions,
+            padded_old,
+            cat(tensor, tensor; dims = 3),
+            cat(value_tensor, value_tensor; dims = 3),
+            cat(value_tensor, value_tensor; dims = 3),
+            cat(return_tensor, return_tensor; dims = 3),
+            padded_mask,
+        )
+        @test padded.loss ≈ ppo.loss atol = 1.0f-5
+
         @test group_advantages(fill(1.0f0, 4)) == zeros(Float32, 4)
+        @test_throws ArgumentError group_advantages(Float32[1, NaN])
         grouped = group_advantages(Float32[1, 2, 3, 4])
         @test sum(grouped) ≈ 0 atol = 1.0f-6
         grpo = grpo_objective(grouped, grouped, grouped, grouped, ones(Float32, 4))
@@ -161,6 +179,19 @@ const TEST_RNG = MersenneTwister(20260822)
         @test all(0 .< weights .<= 1)
         update_priorities!(replay, leaves, Float32[10, 5, 1])
         @test replay.maximum_raw_priority > 10
+        leaf_start = replay.tree.capacity
+        used_leaves = replay.tree.values[leaf_start:(leaf_start + replay.tree.size - 1)]
+        @test total_priority(replay.tree) ≈ sum(used_leaves)
+
+        terminated_replay = PrioritizedNStepReplay{Int}(8; steps = 3, discount = 0.5)
+        push!(terminated_replay, 1, 1, 1.0f0, 2, false)
+        push!(terminated_replay, 2, 1, 4.0f0, 3, true)
+        @test terminated_replay.storage[1].reward ≈ 1.0f0 + 0.5f0 * 4.0f0
+        @test terminated_replay.storage[1].steps == 2
+        @test terminated_replay.storage[1].terminated
+        @test terminated_replay.storage[1].bootstrap_discount == 0
+        @test terminated_replay.storage[2].steps == 1
+        @test isempty(terminated_replay.queue)
 
         support = Float32[-1, 0, 1]
         next_distribution = Float32[0.2 0.1; 0.3 0.2; 0.5 0.7]
@@ -230,6 +261,13 @@ const TEST_RNG = MersenneTwister(20260822)
         @test_throws ArgumentError SumTree(3)
         @test_throws ArgumentError get_padded_size(4097, 4096)
         @test_throws ArgumentError Qwen3Spec("unknown")
+        @test_throws ArgumentError c51_projection(
+            Float32[0.2 0.1; 0.3 0.2; 0.5 0.7],
+            Float32[0, NaN],
+            Bool[false, true],
+            Float32[-1, 0, 1];
+            bootstrap_discounts = Float32[1, 0],
+        )
         @test_throws ArgumentError sample_token(
             copy(TEST_RNG),
             Float32[1, 2],

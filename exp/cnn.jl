@@ -184,7 +184,12 @@ function SimpleCNN()
         ),
         GlobalMeanPool(),
         FlattenLayer(),
-        Chain(Dense(128 => 64, relu), BatchNorm(64), Dense(64 => 10)),
+        Chain(
+            Dense(128 => 64; use_bias=false),
+            BatchNorm(64),
+            Base.BroadcastFunction(relu),
+            Dense(64 => 10),
+        ),
     )
 end
 
