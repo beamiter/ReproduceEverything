@@ -15,8 +15,7 @@ problem construction — unified from the former root-level `bicycle_*.jl` /
 | `viz.jl` | optional Plots helpers (not loaded by this module) |
 
 `include("bicycle_final.jl")` has **no** side effects: no solver runs, no plots,
-no global RNG. Interactive demos live in `viz.jl` and the root `bicycle.jl`
-shim.
+no global RNG. Interactive demos live in `viz.jl`.
 """
 module JuliaFunBicycle
 

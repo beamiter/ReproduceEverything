@@ -15,8 +15,9 @@ astar/
   astar_final_test.jl
   Project.toml
   OPTIMIZATION_REPORT.md
-a_star_search.jl       # 兼容 shim → include astar_final.jl
 ```
+
+根目录曾经的 `a_star_search.jl` shim 已删除。
 
 ## 问题与处理
 

@@ -12,4 +12,9 @@ Layout after the unify pass:
 | `bicycle_final_test.jl` | headless regression suite |
 | `OPTIMIZATION_REPORT.md` | this rewrite’s notes |
 
-Root `../runtests.jl` and `../bicycle.jl` are thin entry points.
+```bash
+julia --startup-file=no --compiled-modules=existing --project=. bicycle/bicycle_final_test.jl
+julia --project=. -e '
+  include("bicycle/bicycle_final.jl"); using .JuliaFunBicycle
+  include("bicycle/viz.jl"); loop_for_display()'
+```

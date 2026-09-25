@@ -9,20 +9,21 @@ Bicycle sources live in [`bicycle/`](bicycle/) as module `JuliaFunBicycle`
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
-julia --startup-file=no --compiled-modules=existing --project=. runtests.jl
+julia --startup-file=no --compiled-modules=existing --project=. bicycle/bicycle_final_test.jl
 ```
 
-`runtests.jl` forwards to `bicycle/bicycle_final_test.jl`. It is headless and
-checks bicycle dynamics, analytic constraint Jacobians against finite
-differences, custom state-index handling, and invalid geometry inputs.
-`--compiled-modules=existing` avoids repeated failed precompilation attempts
-from the current RobotDynamics/Altro release line on Julia 1.12; their source
-modules still load and the test suite runs normally.
+The bicycle suite is headless and checks dynamics, analytic constraint Jacobians
+against finite differences, custom state-index handling, and invalid geometry
+inputs. `--compiled-modules=existing` avoids repeated failed precompilation
+attempts from the current RobotDynamics/Altro release line on Julia 1.12; their
+source modules still load and the test suite runs normally.
 
 Interactive plotting:
 
 ```bash
-julia --project=. -e 'include("bicycle.jl"); loop_for_display()'
+julia --project=. -e '
+  include("bicycle/bicycle_final.jl"); using .JuliaFunBicycle
+  include("bicycle/viz.jl"); loop_for_display()'
 ```
 
 ## TOTG / TOPICO
@@ -48,8 +49,6 @@ Jerk-limited longitudinal A* lives in [`astar/`](astar/) as module
 julia --project=astar -e 'using Pkg; Pkg.instantiate()'
 julia --project=astar astar/astar_final_test.jl
 ```
-
-Root `a_star_search.jl` is a compatibility shim.
 
 ## Time embedding
 

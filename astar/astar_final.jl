@@ -1,9 +1,9 @@
 """
     JuliaFunAStar
 
-Jerk-limited longitudinal motion search (A*) extracted from the Pluto notebook
+Jerk-limited longitudinal motion search (A*), formerly the Pluto notebook
 `a_star_search.jl`.  States are discrete bins in `(t, s, v, a)`; neighbors are
-constant-acceleration steps over `T_STEP` with jerk bounds.
+constant-acceleration steps over `t_step` with jerk bounds.
 
 `include` has no search / plot side effects.  Call `search_path` explicitly.
 """

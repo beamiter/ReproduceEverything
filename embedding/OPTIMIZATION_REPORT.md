@@ -15,8 +15,9 @@ embedding/
   embedding_final_test.jl
   Project.toml
   OPTIMIZATION_REPORT.md
-time_embedding_demo.jl      # 兼容 shim
 ```
+
+根目录曾经的 `time_embedding_demo.jl` shim 已删除。
 
 ## 问题与处理
 

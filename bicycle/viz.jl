@@ -10,8 +10,6 @@ using Plots
 include("bicycle/viz.jl")
 loop_for_display()
 ```
-
-Or use the root shim: `include("bicycle.jl"); loop_for_display()`.
 """
 
 using .JuliaFunBicycle

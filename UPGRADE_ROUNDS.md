@@ -61,13 +61,13 @@ or underflow an intermediate calculation.
 
 ## Batch B — module extractions (rounds 21–28)
 
-21. **A* longitudinal search module.** Pluto notebook `a_star_search.jl`
-    extracted to `astar/astar_final.jl` (`JuliaFunAStar`). Fixed `Node`
+21. **A* longitudinal search module.** Former Pluto notebook extracted to
+    `astar/astar_final.jl` (`JuliaFunAStar`). Fixed `Node`
     equality-via-hash and missing acceleration in the hash; lattice open/closed
     sets use `SearchKey`; `SearchLimits` validates discretization; `search_path`
-    is side-effect free with an expansion budget. Root file is a shim.
-22. **Sinusoidal time embedding module.** Pluto demo `time_embedding_demo.jl`
-    extracted to `embedding/embedding_final.jl` (`JuliaFunEmbedding`). Fixed
+    is side-effect free with an expansion budget.
+22. **Sinusoidal time embedding module.** Former Pluto demo extracted to
+    `embedding/embedding_final.jl` (`JuliaFunEmbedding`). Fixed
     `emb_dim=2` divide-by-zero; require even `emb_dim`; vector/(1,N) APIs.
 23. **Diffusion pure kernels (slice 1).** `diffusion/diffusion_final.jl`
     (`JuliaFunDiffusion`) — RF interpolate / target / smoothness / Euler
@@ -101,10 +101,10 @@ or underflow an intermediate calculation.
 37. **Module harness includes traj.** `run_module_tests.jl` also runs
     `traj/traj_final_test.jl`.
 
-`runtests.jl` (bicycle) on Julia 1.12:
+`bicycle/bicycle_final_test.jl` (bicycle) on Julia 1.12:
 
 ```bash
-julia --startup-file=no --compiled-modules=existing --project=. runtests.jl
+julia --startup-file=no --compiled-modules=existing --project=. bicycle/bicycle_final_test.jl
 julia --startup-file=no run_module_tests.jl
 ```
 

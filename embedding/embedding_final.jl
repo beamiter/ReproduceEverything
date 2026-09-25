@@ -1,8 +1,8 @@
 """
     JuliaFunEmbedding
 
-Sinusoidal time embeddings and a few activation demos extracted from the Pluto
-notebook `time_embedding_demo.jl`.  `include` has no plot / `@show` side effects.
+Sinusoidal time embeddings and a few activation demos (formerly the Pluto
+notebook `time_embedding_demo.jl`).  `include` has no plot / `@show` side effects.
 """
 module JuliaFunEmbedding
 
