@@ -60,6 +60,10 @@ end
     end
     @test isfinite(result.g_cost)
     @test result.expanded > 0
+    series = path_timeseries(result.path)
+    @test length(series.t) == length(result.path)
+    @test series.t == ts
+    @test isempty(path_timeseries(Node{Float64}[]).t)
 end
 
 @testset "Budget and empty open-set failure modes" begin

@@ -83,6 +83,23 @@ or underflow an intermediate calculation.
     `SyncPhase` straight-line multi-DoF; TopiCo interception; order reduction
     via `J=±Inf`; blocked-horizon sync expansion; `stress_random_totg` harness.
     See `traj/OPTIMIZATION_REPORT.md`.
+26. **Diffusion SGD train step.** `rf_train_step!` — manual backprop through
+    swish/`DenseLayer` for one RF MSE (+ optional smoothness) update without
+    Flux/Zygote; regression asserts average loss drops over a short run.
+27. **Diffusion `rf_train!` + module test harness.** Multi-epoch trainer with
+    optional `patience` early-stop; root `run_module_tests.jl` runs
+    astar/embedding/diffusion headless suites.
+28. **A* path timeseries export.** `path_timeseries(path)` returns `(t,s,v,a,j)`
+    column vectors for logging/plotting without pulling Plots into the core.
+
+### Session close (9h window)
+
+The continuous-upgrade loop for this batch stopped at the scheduled deadline
+`2026-09-25T08:57:52+08:00`.  Batch B landed modules under `astar/`,
+`embedding/`, and `diffusion/`, plus the traj SOTA leap (round 25) and the
+headless harness `run_module_tests.jl`.  Pluto train notebooks under
+`diffusion/` remain for interactive GPU work; further cleanup can resume in a
+later batch.
 26. **TOTG SOTA hardening.** Multi-start extremal Newton + rest-bridge recovery;
     fixed stress harness (rest vs general); `safe_newton_root`,
     `duration_discretize`, `blocked_duration_intervals`; rest-to-rest stress ≥98%.

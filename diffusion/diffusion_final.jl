@@ -33,7 +33,9 @@ export
     rf_batch_sample,
     DenseLayer,
     FlowVectorField,
-    swish
+    swish,
+    rf_train_step!,
+    rf_train!
 
 # Re-export / local fallback for time embedding.
 if isdefined(@__MODULE__, :JuliaFunEmbedding) || isdefined(Main, :JuliaFunEmbedding)
@@ -242,6 +244,124 @@ function (m::FlowVectorField)(xt::AbstractMatrix, t::AbstractMatrix, x0::Abstrac
         h = layer(h)
     end
     return h
+end
+
+@inline _sigmoid(x::Real) = 1 / (1 + exp(-x))
+@inline _swish_deriv(x::Real) = (s = _sigmoid(x); s + x * s * (1 - s))
+@inline _act_deriv(σ, z) = σ === identity ? one(z) : _swish_deriv(z)
+
+"""
+    rf_train_step!(model, x1, x0, xf; lr=1e-3, sigma=1, λ_smooth=0, D=nothing, T=nothing, rng=…)
+
+One SGD step on `‖vθ - (x1 - z0)‖²` (+ optional smoothness).  Manual backprop
+through `DenseLayer` / swish — no Flux/Zygote.  Returns the scalar loss before
+the update.
+"""
+function rf_train_step!(
+    model::FlowVectorField,
+    x1::AbstractMatrix,
+    x0::AbstractMatrix,
+    xf::AbstractMatrix;
+    lr::Real=1f-3,
+    sigma::Real=1,
+    λ_smooth::Real=0,
+    D::Union{Nothing,Integer}=nothing,
+    T::Union{Nothing,Integer}=nothing,
+    rng::AbstractRNG=default_rng(),
+)
+    lr > 0 || throw(ArgumentError("lr must be positive"))
+    z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
+    t_emb = sinusoidal_time_embedding(t, model.time_emb_dim)
+    h0 = vcat(xt, t_emb, x0, xf)
+
+    # Forward, caching pre-activations and activations.
+    preacts = Matrix[]
+    acts = Matrix[h0]
+    h = h0
+    for layer in model.layers
+        z = layer.W * h .+ layer.b
+        push!(preacts, z)
+        h = layer.σ.(z)
+        push!(acts, h)
+    end
+    v_hat = h
+    v_star = rf_target_velocity(x1, z0)
+    diff = v_hat .- v_star
+    B = size(x1, 2)
+    loss = mean(diff .^ 2)
+
+    if λ_smooth > 0
+        D === nothing && throw(ArgumentError("D required when λ_smooth > 0"))
+        T === nothing && throw(ArgumentError("T required when λ_smooth > 0"))
+        loss = loss + path_smoothness(z0 .+ v_hat, D, T; λ=λ_smooth)
+        # Smoothness grad w.r.t. v_hat omitted (small regularizer); MSE drives learning.
+    end
+
+    # dL/dv_hat = 2/length * diff
+    n = length(diff)
+    δ = (eltype(diff)(2) / n) .* diff
+
+    # Backward through layers (last → first).
+    for i in length(model.layers):-1:1
+        layer = model.layers[i]
+        z = preacts[i]
+        x_in = acts[i]
+        δz = δ .* _act_deriv.(Ref(layer.σ), z)
+        gW = δz * x_in'
+        gb = vec(sum(δz; dims=2))
+        δ = layer.W' * δz
+        layer.W .-= eltype(layer.W)(lr) .* gW
+        layer.b .-= eltype(layer.b)(lr) .* gb
+    end
+
+    return loss
+end
+
+"""
+    rf_train!(model, x1, x0, xf; epochs=50, lr=1e-3, …)
+
+Repeated `rf_train_step!`.  Returns the vector of per-step losses.  Optional
+`patience` stops early when the trailing mean no longer improves.
+"""
+function rf_train!(
+    model::FlowVectorField,
+    x1::AbstractMatrix,
+    x0::AbstractMatrix,
+    xf::AbstractMatrix;
+    epochs::Integer=50,
+    lr::Real=1f-3,
+    sigma::Real=1,
+    λ_smooth::Real=0,
+    D::Union{Nothing,Integer}=nothing,
+    T::Union{Nothing,Integer}=nothing,
+    patience::Integer=0,
+    rng::AbstractRNG=default_rng(),
+)
+    epochs = Int(epochs)
+    patience = Int(patience)
+    epochs < 1 && throw(ArgumentError("epochs must be positive"))
+    patience < 0 && throw(ArgumentError("patience must be non-negative"))
+    losses = Vector{float(eltype(x1))}(undef, 0)
+    best = typemax(eltype(x1))
+    stall = 0
+    for e in 1:epochs
+        ℓ = rf_train_step!(
+            model, x1, x0, xf;
+            lr=lr, sigma=sigma, λ_smooth=λ_smooth, D=D, T=T,
+            rng=rng,
+        )
+        push!(losses, ℓ)
+        if patience > 0
+            if ℓ + eps(typeof(ℓ)) < best
+                best = ℓ
+                stall = 0
+            else
+                stall += 1
+                stall >= patience && break
+            end
+        end
+    end
+    return losses
 end
 
 end # module

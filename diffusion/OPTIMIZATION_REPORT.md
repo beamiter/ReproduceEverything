@@ -36,6 +36,8 @@ diffusion/
 Round 24 已补 Flux-free `DenseLayer` / `FlowVectorField`，可与
 `flow_matching_objective` + `euler_integrate_field` 端到端联调。
 
+Round 26 增加 `rf_train_step!`（手写 swish 反传 + SGD），短跑 loss 下降有断言。
+
 ## 使用
 
 ```bash

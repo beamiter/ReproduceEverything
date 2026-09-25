@@ -21,7 +21,8 @@ export
     heuristic,
     reach_goal,
     reconstruct_path,
-    search_path
+    search_path,
+    path_timeseries
 
 """
 Box limits and discretization for the longitudinal search lattice.
@@ -323,6 +324,26 @@ function search_path(
     end
 
     return SearchResult{T}(Node{T}[], typemax(T), expanded, generated, false)
+end
+
+"""
+    path_timeseries(path) -> NamedTuple
+
+Column vectors `(t, s, v, a, j)` for plotting / logging without Plots.
+"""
+function path_timeseries(path::AbstractVector{<:Node})
+    n = length(path)
+    T = n == 0 ? Float64 : typeof(path[1].t)
+    t = Vector{T}(undef, n)
+    s = Vector{T}(undef, n)
+    v = Vector{T}(undef, n)
+    a = Vector{T}(undef, n)
+    j = Vector{T}(undef, n)
+    @inbounds for i in 1:n
+        p = path[i]
+        t[i] = p.t; s[i] = p.s; v[i] = p.v; a[i] = p.a; j[i] = p.j
+    end
+    return (; t, s, v, a, j)
 end
 
 end # module

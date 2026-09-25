@@ -70,3 +70,9 @@ Pluto train/sample notebooks remain for interactive GPU work.
 ```bash
 julia --project=diffusion diffusion/diffusion_final_test.jl
 ```
+
+Extracted-module smoke (no Altro):
+
+```bash
+julia --startup-file=no run_module_tests.jl
+```

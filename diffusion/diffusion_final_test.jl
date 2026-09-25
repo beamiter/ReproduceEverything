@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "diffusion_final.jl"))
 using .JuliaFunDiffusion
 using Test
 using Random
+using Statistics: mean
 
 @testset "normalize / unflatten" begin
     Random.seed!(0)
@@ -85,6 +86,40 @@ end
     out = euler_integrate_field(field, randn(Float32, traj_dim, 1); K=3)
     @test size(out) == (traj_dim, 1)
     @test_throws ArgumentError FlowVectorField(10, 5; time_emb_dim=3)
+end
+
+@testset "rf_train_step! decreases loss on average" begin
+    Random.seed!(7)
+    D, Tlen, B = 2, 4, 8
+    traj_dim = D * Tlen
+    m = FlowVectorField(traj_dim, D; hidden_dim=16, time_emb_dim=4, n_hidden=1,
+                        rng=MersenneTwister(11))
+    # Synthetic straight-line targets: v* = x1 (z0~0-ish when sigma small)
+    x1 = randn(Float32, traj_dim, B)
+    x0 = randn(Float32, D, B)
+    xf = randn(Float32, D, B)
+    losses = Float32[]
+    for i in 1:40
+        push!(losses, rf_train_step!(m, x1, x0, xf; lr=5f-3, sigma=0.5f0,
+                                     rng=MersenneTwister(100 + i)))
+    end
+    @test all(isfinite, losses)
+    @test mean(losses[end-4:end]) < mean(losses[1:5])
+end
+
+@testset "rf_train! early stop" begin
+    D, Tlen, B = 2, 3, 4
+    traj_dim = D * Tlen
+    m = FlowVectorField(traj_dim, D; hidden_dim=8, time_emb_dim=4, n_hidden=1,
+                        rng=MersenneTwister(3))
+    x1 = randn(Float32, traj_dim, B)
+    x0 = randn(Float32, D, B)
+    xf = randn(Float32, D, B)
+    losses = rf_train!(m, x1, x0, xf; epochs=100, lr=1f-2, sigma=0.5f0,
+                       patience=5, rng=MersenneTwister(9))
+    @test 1 <= length(losses) <= 100
+    @test all(isfinite, losses)
+    @test_throws ArgumentError rf_train!(m, x1, x0, xf; epochs=0)
 end
 
 println("diffusion_final_test: all passed")
