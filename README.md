@@ -44,6 +44,7 @@ Plots from the traj test suite are written to `traj/plots/`.
 
 Jerk-limited longitudinal A* lives in [`astar/`](astar/) as module
 `JuliaFunAStar` (see [`astar/OPTIMIZATION_REPORT.md`](astar/OPTIMIZATION_REPORT.md)).
+Fancy scenario plots from the test suite land in `astar/plots/`.
 
 ```bash
 julia --project=astar -e 'using Pkg; Pkg.instantiate()'

@@ -19,6 +19,7 @@ export
     GoalHorizon,
     GoalDistance,
     GoalExact,
+    LonActor,
     quantize,
     neighbor_nodes,
     edge_cost,
@@ -26,6 +27,10 @@ export
     reach_goal,
     reconstruct_path,
     search_path,
+    actor_s,
+    actor_v,
+    yield_gap_ok,
+    ahead_gap_ok,
     path_timeseries,
     path_metrics,
     path_within_limits,
@@ -33,7 +38,10 @@ export
     path_kinematics_consistent,
     path_edge_cost_sum,
     path_jerk_sign_changes,
-    path_accel_sign_changes
+    path_accel_sign_changes,
+    path_min_gap_to,
+    path_yields_to,
+    path_overtakes
 
 """
 Box limits and discretization for the longitudinal search lattice.
@@ -273,10 +281,60 @@ struct SearchResult{T<:AbstractFloat}
 end
 
 """
-    search_path(start, goal; lim=SearchLimits(), max_expansions=200_000)
+Constant-acceleration longitudinal traffic actor (lead / other vehicle).
+
+```
+s(t) = s0 + v0·t + ½ a·t²
+v(t) = v0 + a·t
+```
+"""
+struct LonActor{T<:AbstractFloat}
+    s0::T
+    v0::T
+    a::T
+    function LonActor{T}(s0, v0, a) where {T<:AbstractFloat}
+        s0T, v0T, aT = T(s0), T(v0), T(a)
+        all(isfinite, (s0T, v0T, aT)) ||
+            throw(ArgumentError("LonActor fields must be finite"))
+        return new{T}(s0T, v0T, aT)
+    end
+end
+
+function LonActor(s0, v0, a=0)
+    T = promote_type(Float64, typeof(s0), typeof(v0), typeof(a))
+    return LonActor{T}(s0, v0, a)
+end
+
+actor_s(actor::LonActor, t::Real) = actor.s0 + actor.v0 * t + (actor.a * t * t) / 2
+actor_v(actor::LonActor, t::Real) = actor.v0 + actor.a * t
+
+"""
+Return `true` when ego stays at least `gap` behind `actor` at `node.t`
+(`s_ego + gap ≤ s_actor`).  Used as a car-following / yield predicate.
+"""
+function yield_gap_ok(node::Node, actor::LonActor; gap::Real, atol::Real=1e-9)
+    gap >= 0 || throw(ArgumentError("gap must be nonnegative"))
+    return node.s + gap <= actor_s(actor, node.t) + atol
+end
+
+"""
+Return `true` when ego is at least `gap` ahead of `actor`
+(`s_ego ≥ s_actor + gap`).
+"""
+function ahead_gap_ok(node::Node, actor::LonActor; gap::Real, atol::Real=1e-9)
+    gap >= 0 || throw(ArgumentError("gap must be nonnegative"))
+    return node.s + atol >= actor_s(actor, node.t) + gap
+end
+
+"""
+    search_path(start, goal; lim=SearchLimits(), max_expansions=200_000,
+                feasible=nothing)
 
 A* on the longitudinal lattice.  Returns a `SearchResult`; `found=false` and an
 empty path when the open set is exhausted or the expansion budget is hit.
+
+Optional `feasible(node)::Bool` rejects neighbors (and the start, if it fails)
+— used for yield / traffic gap constraints.
 """
 function search_path(
     start::Node,
@@ -285,6 +343,7 @@ function search_path(
     max_expansions::Integer=200_000,
     goal_mode::GoalMode=GoalHorizon,
     t_tol=0.1,
+    feasible=nothing,
 )
     max_expansions = Int(max_expansions)
     max_expansions < 1 && throw(ArgumentError("max_expansions must be positive"))
@@ -312,6 +371,10 @@ function search_path(
         heuristic_alpha=T(lim.heuristic_alpha),
     )
 
+    if feasible !== nothing && !feasible(start)
+        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
+    end
+
     open_set = PriorityQueue{SearchKey{T},T}()
     start_key = SearchKey(start, limT)
     enqueue!(open_set, start_key, heuristic(start, goal, limT))
@@ -337,6 +400,7 @@ function search_path(
         expanded > max_expansions && break
 
         for neighbor in neighbor_nodes(current, limT)
+            feasible !== nothing && !feasible(neighbor) && continue
             nkey = SearchKey(neighbor, limT)
             nkey in closed && continue
             tentative = g_costs[current_key] + edge_cost(current, neighbor, limT)
@@ -563,6 +627,64 @@ function path_accel_sign_changes(path::AbstractVector{<:Node})
         end
     end
     return changes
+end
+
+"""
+Minimum bumper gap `s_actor(t) − s_ego(t)` along `path`.  Empty → `+Inf`.
+"""
+function path_min_gap_to(path::AbstractVector{<:Node}, actor::LonActor)
+    isempty(path) && return Inf
+    g = Inf
+    @inbounds for n in path
+        g = min(g, actor_s(actor, n.t) - n.s)
+    end
+    return g
+end
+
+"""
+Return `true` when every sample keeps at least `gap` behind `actor`
+([`yield_gap_ok`](@ref)).  Empty paths are vacuously true.
+"""
+function path_yields_to(
+    path::AbstractVector{<:Node},
+    actor::LonActor;
+    gap::Real,
+    atol::Real=1e-9,
+)
+    @inbounds for n in path
+        yield_gap_ok(n, actor; gap=gap, atol=atol) || return false
+    end
+    return true
+end
+
+"""
+    path_overtakes(path, actor; clear_gap=0, atol=1e-9) -> NamedTuple
+
+Detect a longitudinal pass: ego starts strictly behind and later reaches at
+least `clear_gap` ahead of `actor`.  Returns
+`(overtakes::Bool, cross_index::Int, cross_t)` where `cross_index` is the first
+index that is ahead (0 if none).
+
+In pure 1D this models an adjacent-lane overtake projected onto `s` (the path
+is allowed to cross the actor in `s–t`).
+"""
+function path_overtakes(
+    path::AbstractVector{<:Node},
+    actor::LonActor;
+    clear_gap::Real=0,
+    atol::Real=1e-9,
+)
+    clear_gap >= 0 || throw(ArgumentError("clear_gap must be nonnegative"))
+    isempty(path) && return (; overtakes=false, cross_index=0, cross_t=NaN)
+    started_behind = path[1].s + atol < actor_s(actor, path[1].t)
+    started_behind || return (; overtakes=false, cross_index=0, cross_t=NaN)
+    @inbounds for i in eachindex(path)
+        n = path[i]
+        if ahead_gap_ok(n, actor; gap=clear_gap, atol=atol)
+            return (; overtakes=true, cross_index=i, cross_t=n.t)
+        end
+    end
+    return (; overtakes=false, cross_index=0, cross_t=NaN)
 end
 
 end # module
