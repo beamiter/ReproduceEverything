@@ -362,6 +362,91 @@ end
         @test isfile(path)
     end
 
+    @testset "closed-form rest-to-rest" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        s0 = PVA(0.0, 0.0, 0.0)
+        sf = PVA(5.0, 0.0, 0.0)
+        tr = solve_rest_to_rest_analytic(s0, sf, lim)
+        @test tr.feasible
+        assert_reaches(tr, sf; atol = 5e-4)
+        # solve_totg should prefer analytic path
+        tr2 = solve_totg(s0, sf, lim)
+        @test tr2.feasible
+        assert_reaches(tr2, sf; atol = 5e-4)
+    end
+
+    @testset "phase sync straight line" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        starts = [PVA(0.0, 0.0, 0.0), PVA(0.0, 0.0, 0.0)]
+        goals = [PVA(4.0, 0.0, 0.0), PVA(2.0, 0.0, 0.0)]
+        sr = synchronize_phase(starts, goals, [lim, lim])
+        @test isfinite(sr.duration)
+        @test all(tr -> tr.feasible, sr.trajectories)
+        assert_reaches(sr.trajectories[1], goals[1]; atol = 5e-3)
+        assert_reaches(sr.trajectories[2], goals[2]; atol = 5e-3)
+        # Straight-line: p2/p1 ≈ 2/4 along samples
+        t, p1, _, _, _ = sample_profile(sr.trajectories[1].knots[1], sr.trajectories[1].profile; dt = 0.05)
+        _, p2, _, _, _ = sample_profile(sr.trajectories[2].knots[1], sr.trajectories[2].profile; dt = 0.05)
+        n = min(length(p1), length(p2))
+        for i in 2:(n - 1)
+            if abs(p1[i]) > 1e-3
+                @test p2[i] / p1[i] ≈ 0.5 atol = 0.05
+            end
+        end
+        path = joinpath(PLOT_DIR, "topico_phase_sync.png")
+        plt = plot(p1, p2; xlabel = "x", ylabel = "y", label = "phase path",
+                   aspect_ratio = :equal, lw = 2, title = "Phase sync (straight line)",
+                   size = (700, 500))
+        plot!(plt, [0.0, 4.0], [0.0, 2.0]; ls = :dash, label = "ideal line", color = :black)
+        savefig(plt, path)
+        @test isfile(path)
+    end
+
+    @testset "order reduction Inf jerk" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, Inf, -Inf)
+        tr = solve_totg(PVA(0.0, 0.0, 0.0), PVA(2.0, 0.0, 0.0), lim)
+        @test tr.feasible
+        assert_reaches(tr, PVA(2.0, 0.0, 0.0); atol = 5e-3)
+    end
+
+    @testset "intercept dynamic waypoint" begin
+        lim = Limits(2.0, -2.0, 1.0, -1.0, 2.0, -2.0)
+        s0 = PVA(0.0, 0.0, 0.0)
+        # Target drifting +0.3 m/s from p=1
+        tr, t★ = solve_intercept(s0, 1.0, 0.3, 0.0, lim; t_hi = 20.0)
+        @test tr !== nothing
+        @test tr.feasible
+        @test t★ > 0
+        @test profile_duration(tr.profile) <= t★ + 1e-5
+    end
+
+    @testset "random stress rest-to-rest ≥98%" begin
+        n_ok, n_tot, worst = stress_random_totg(300; seed = 42, general = false)
+        @test n_ok / n_tot >= 0.98
+        @test worst < 0.05
+    end
+
+    @testset "random stress general ≥65%" begin
+        n_ok, n_tot, worst = stress_random_totg(150; seed = 7, general = true)
+        @test n_ok / n_tot >= 0.65
+        @test worst < 0.05
+    end
+
+    @testset "safe_newton_root + duration_discretize" begin
+        r = safe_newton_root(x -> x^3 - 2x - 5, 1.0, 3.0)
+        @test abs(r^3 - 2r - 5) < 1e-10
+        @test duration_discretize(1.01, 0.01) ≈ 1.01
+        @test duration_discretize(1.001, 0.01) ≈ 1.01
+        @test duration_discretize(0.0, 0.01) ≈ 0.0
+    end
+
+    @testset "blocked_duration_intervals rest" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        gaps = blocked_duration_intervals(PVA(0.0, 0.0, 0.0), PVA(2.0, 0.0, 0.0), lim)
+        # Rest endpoint: dwell ⇒ no blocked gaps on the grid
+        @test isempty(gaps)
+    end
+
     @testset "scale_limits helper" begin
         lim = Limits(2.0, -1.0, 1.0, -0.5, 3.0, -2.0)
         lim2 = scale_limits(lim, 0.5, 0.5, 0.5)

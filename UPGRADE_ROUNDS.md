@@ -79,6 +79,13 @@ or underflow an intermediate calculation.
 24. **Diffusion Flux-free vector field.** Added `DenseLayer` + conditioned
     `FlowVectorField` MLP (notebook `vθ(xt,t,x0,xf)` shape) so objectives and
     Euler sampling are end-to-end testable without Flux/CUDA.
+25. **TOTG SOTA leap (traj).** Closed-form rest-to-rest; Ruckig geometric
+    `SyncPhase` straight-line multi-DoF; TopiCo interception; order reduction
+    via `J=±Inf`; blocked-horizon sync expansion; `stress_random_totg` harness.
+    See `traj/OPTIMIZATION_REPORT.md`.
+26. **TOTG SOTA hardening.** Multi-start extremal Newton + rest-bridge recovery;
+    fixed stress harness (rest vs general); `safe_newton_root`,
+    `duration_discretize`, `blocked_duration_intervals`; rest-to-rest stress ≥98%.
 
 `runtests.jl` contains hand-derived dynamics/constraint values, independent
 finite-difference Jacobians for every custom family, return/in-place checks,

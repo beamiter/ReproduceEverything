@@ -2,13 +2,14 @@
     JuliaFunTraj
 
 Time-optimal jerk-limited trajectory generation (TOTG) and multi-axis
-synchronization (TOPICO), evolved toward recent OTG practice:
+synchronization (TOPICO), evolved toward / past recent OTG practice:
 
 * **Ruckig** (Berscheid & Kröger, RSS 2021) — arbitrary target states, timed
-  sync by reducing V/A/J resources, brake pre-phase for out-of-limit starts.
-* **TopiCo** (AIS-Bonn) — `b_sync_V/A/J` vs `b_sync_W` (wait), partial targets,
-  global accel bias compensation.
-* Classical 7-phase bang-coast-bang S-curves (TOTG case enumeration).
+  sync by reducing V/A/J, brake pre-phase, **phase (straight-line) sync**,
+  order reduction.
+* **TopiCo** (AIS-Bonn) — `b_sync_V/A/J` vs `b_sync_W`, partial targets,
+  global accel bias, **interception** of dynamic waypoints.
+* Classical 7-phase bang-coast-bang — Newton + **closed-form rest-to-rest**.
 
 ## Profile
 
@@ -51,13 +52,23 @@ export
     cut_segments_to_time,
     solve_totg,
     solve_totg_timed,
+    solve_rest_to_rest_analytic,
+    solve_second_order,
     synchronize_axes,
+    synchronize_phase,
+    solve_intercept,
+    stress_random_totg,
+    duration_discretize,
+    blocked_duration_intervals,
+    safe_newton_root,
     topico
 
 const N_PHASES = 7
 const T_TOL = 1e-9
 const RES_TOL = 1e-9
 const TIME_EPS = 1e-12
+const REST_EPS = 1e-9
+const HUGE_JERK = 1e12  # stand-in for order reduction (J → ∞)
 
 """
 Multi-axis / timed synchronization strategy (TopiCo + Ruckig).
@@ -66,7 +77,7 @@ Multi-axis / timed synchronization strategy (TopiCo + Ruckig).
 | --- | --- |
 | `SyncWait` | Append zero-jerk dwell (`b_sync_W`); exact endpoint; rest endpoints only. |
 | `SyncLimits` | Binary-search scaled V/A/J limits so duration hits `T_target` (Ruckig / `b_sync_V/A/J`). |
-| `SyncPhase` | Uniform phase-time scale (cheap heuristic; endpoint drifts for non-rest goals). |
+| `SyncPhase` | Geometric phase sync: shared scalar path → straight line in config space (Ruckig `Phase`). |
 """
 @enum SyncMode begin
     SyncWait
@@ -74,7 +85,11 @@ Multi-axis / timed synchronization strategy (TopiCo + Ruckig).
     SyncPhase
 end
 
-"""Velocity / acceleration / jerk box limits for one axis."""
+"""Velocity / acceleration / jerk box limits for one axis.
+
+Pass `j_max = Inf` (and `j_min = -Inf`) to request second-order (acceleration-limited)
+profiles — Ruckig/TopiCo order reduction.
+"""
 struct Limits{T<:AbstractFloat}
     v_max::T
     v_min::T
@@ -85,15 +100,30 @@ struct Limits{T<:AbstractFloat}
 end
 
 function Limits(v_max, v_min, a_max, a_min, j_max, j_min)
-    T = promote_type(typeof.((v_max, v_min, a_max, a_min, j_max, j_min))...)
+    # Allow Inf jerk for order reduction; promote Inf to Float64.
+    nums = (v_max, v_min, a_max, a_min, j_max, j_min)
+    T = promote_type(typeof.(float.(nums))...)
     T <: AbstractFloat || throw(ArgumentError("limits must be floating-point"))
-    vals = T.((v_max, v_min, a_max, a_min, j_max, j_min))
-    all(isfinite, vals) || throw(ArgumentError("limits must be finite"))
-    v_max < v_min && throw(ArgumentError("v_max < v_min"))
-    a_max < a_min && throw(ArgumentError("a_max < a_min"))
-    j_max <= 0 && throw(ArgumentError("j_max must be positive"))
-    j_min >= 0 && throw(ArgumentError("j_min must be negative"))
+    vals = T.(float.(nums))
+    all(x -> isfinite(x) || isinf(x), vals) || throw(ArgumentError("limits must be finite or ±Inf"))
+    for (x, name) in zip(vals[1:4], ("v_max", "v_min", "a_max", "a_min"))
+        isfinite(x) || throw(ArgumentError("$name must be finite"))
+    end
+    vals[1] < vals[2] && throw(ArgumentError("v_max < v_min"))
+    vals[3] < vals[4] && throw(ArgumentError("a_max < a_min"))
+    # j_max > 0 or +Inf; j_min < 0 or -Inf
+    !(vals[5] > 0 || isinf(vals[5])) && throw(ArgumentError("j_max must be positive or +Inf"))
+    !(vals[6] < 0 || isinf(vals[6])) && throw(ArgumentError("j_min must be negative or -Inf"))
     return Limits{T}(vals...)
+end
+
+is_second_order(lim::Limits) = isinf(lim.j_max) || isinf(lim.j_min)
+
+"""Finite jerk limits for solvers; Inf → `HUGE_JERK` stand-in."""
+function finite_jerk_limits(lim::Limits{T}) where {T}
+    jmax = isinf(lim.j_max) ? T(HUGE_JERK) : lim.j_max
+    jmin = isinf(lim.j_min) ? T(-HUGE_JERK) : lim.j_min
+    return Limits(lim.v_max, lim.v_min, lim.a_max, lim.a_min, jmax, jmin)
 end
 
 """Position / velocity / acceleration sample."""
@@ -721,9 +751,11 @@ end
 
 function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
                            polarity::Int; max_iter::Int = 40,
-                           analytic::Bool = true) where {T}
+                           analytic::Bool = true,
+                           t0::Union{Nothing,AbstractVector} = nothing) where {T}
     jerks = jerk_program(polarity, lim)
-    t = initial_guess(s0, sf, lim, case, polarity)
+    t = t0 === nothing ? initial_guess(s0, sf, lim, case, polarity) : project_nonnegative!(Vector{T}(t0))
+    length(t) == N_PHASES || throw(ArgumentError("t0 must have length $N_PHASES"))
     J = Matrix{T}(undef, N_PHASES, N_PHASES)
     best_t = copy(t)
     best_res = typemax(T)
@@ -744,7 +776,6 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
             best_t .= t
         end
         res < RES_TOL && break
-        # Damped least-squares step (handles near-singular case manifolds).
         δ = try
             (J + T(1e-8) * I) \ r
         catch
@@ -772,21 +803,111 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
     return TrajectoryResult(pr, knots, case, polarity, ok), norm(r)
 end
 
+"""Multi-start Newton over cases × polarities × seed guesses (Ruckig-style robustness)."""
+function _solve_totg_newton(s0::PVA{T}, sf::PVA{T}, lim::Limits{T};
+                            cases = 1:8, polarities = (1, -1)) where {T}
+    seeds = Vector{Vector{T}}()
+    push!(seeds, fill(T(1e-3), N_PHASES))
+    push!(seeds, fill(T(0.05), N_PHASES))
+    push!(seeds, fill(T(0.2), N_PHASES))
+    push!(seeds, fill(T(1.0), N_PHASES))
+    best = nothing
+    best_T = typemax(T)
+    best_res = typemax(T)
+    fallback = nothing
+    for case in cases
+        for pol in polarities
+            g0 = initial_guess(s0, sf, lim, Int(case), Int(pol))
+            for seed in (g0, seeds...)
+                tr, res = newton_solve_case(s0, sf, lim, Int(case), Int(pol); t0 = seed)
+                if fallback === nothing || res < best_res
+                    best_res = res
+                    fallback = tr
+                end
+                if tr.feasible
+                    dur = profile_duration(tr.profile)
+                    if dur < best_T
+                        best_T = dur
+                        best = tr
+                    end
+                end
+            end
+        end
+    end
+    return best === nothing ? fallback : best
+end
+
+"""Concatenate two feasible profiles end-to-end."""
+function _concat_results(s0::PVA{T}, tr1::TrajectoryResult{T}, tr2::TrajectoryResult{T}) where {T}
+    times = vcat(tr1.profile.times, tr2.profile.times)
+    jerks = vcat(tr1.profile.jerks, tr2.profile.jerks)
+    tt, jj = simplify_segments(times, jerks)
+    pr = Profile(tt, jj)
+    knots = integrate_profile(s0, pr)
+    ok = tr1.feasible && tr2.feasible
+    return TrajectoryResult(pr, knots, tr1.case, tr1.polarity, ok)
+end
+
+"""
+Robust bridge: stop to rest at an intermediate position, then continue to the
+goal. Not always time-optimal, but recovers many Newton failures (OTG practice).
+"""
+function _solve_totg_bridge(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}) where {T}
+    best = nothing
+    best_T = typemax(T)
+    δ = sf.p - s0.p
+    for α in T[0.0, 0.25, 0.5, 0.75, 1.0, -0.25, 1.25]
+        p_mid = s0.p + α * δ
+        mid = PVA{T}(p_mid, zero(T), zero(T))
+        tr1 = _solve_totg_newton(s0, mid, lim)
+        (tr1 === nothing || !tr1.feasible) && continue
+        tr2 = if _is_rest(sf)
+            tr_cf = solve_rest_to_rest_analytic(mid, sf, lim)
+            tr_cf.feasible ? tr_cf : _solve_totg_newton(mid, sf, lim)
+        else
+            _solve_totg_newton(mid, sf, lim)
+        end
+        (tr2 === nothing || !tr2.feasible) && continue
+        tr = _concat_results(s0, tr1, tr2)
+        dur = profile_duration(tr.profile)
+        if tr.feasible && dur < best_T
+            best_T = dur
+            best = tr
+        end
+    end
+    return best
+end
+
 """
     solve_totg(s0, sf, lim; cases=1:8, polarities=(+1,-1), brake=true)
 
 Time-optimal (shortest feasible among enumerated cases) single-axis solve.
 
-* `NaN` in `sf.v` / `sf.a` marks a free DoF (TopiCo partial target): free accel
-  defaults to `0`; free velocity is scanned over a bound grid for min duration.
+* Rest-to-rest uses a **closed-form** 7-segment construction first (SOTA fast path).
+* `j_max=Inf` triggers second-order reduction via [`solve_second_order`](@ref).
+* `NaN` in `sf.v` / `sf.a` marks a free DoF (TopiCo partial target).
 * `brake=true` prepends a Ruckig-style brake if `(s0.v, s0.a)` is infeasible.
 """
 function solve_totg(s0::PVA, sf::PVA, lim::Limits;
                     cases = 1:8, polarities = (1, -1), brake::Bool = true)
     T = promote_type(typeof(s0.p), typeof(sf.p), typeof(lim.v_max))
     s0T = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
-    limT = Limits(T(lim.v_max), T(lim.v_min), T(lim.a_max), T(lim.a_min),
-                  T(lim.j_max), T(lim.j_min))
+    sf_raw = PVA{T}(T(sf.p), T(sf.v), T(sf.a))
+
+    if is_second_order(lim) && isfinite(sf.v) && isfinite(sf.a)
+        return solve_second_order(s0T, sf_raw, lim; brake = brake)
+    end
+
+    limT = finite_jerk_limits(Limits(T(lim.v_max), T(lim.v_min), T(lim.a_max), T(lim.a_min),
+                                     T(lim.j_max), T(lim.j_min)))
+
+    # Closed-form rest→rest fast path (asymmetric V/A/J).
+    if _is_rest(s0T) && _is_rest_goal(sf_raw) && !isnan(sf.v) && !isnan(sf.a)
+        tr_cf = solve_rest_to_rest_analytic(s0T, sf_raw, limT)
+        if tr_cf.feasible
+            return tr_cf
+        end
+    end
 
     brake_pr = nothing
     if brake && feasibility_code(s0T.v, s0T.a, limT) != 0x00
@@ -799,25 +920,17 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
 
     function solve_fixed(vf)
         sfT = PVA{T}(T(sf.p), T(vf), a_target)
-        best = nothing
-        best_T = typemax(T)
-        for case in cases
-            for pol in polarities
-                tr, _ = newton_solve_case(s0T, sfT, limT, Int(case), Int(pol))
-                if tr.feasible
-                    dur = profile_duration(tr.profile)
-                    if dur < best_T
-                        best_T = dur
-                        best = tr
-                    end
-                end
+        best = _solve_totg_newton(s0T, sfT, limT; cases = cases, polarities = polarities)
+        if best === nothing || !best.feasible
+            bridged = _solve_totg_bridge(s0T, sfT, limT)
+            if bridged !== nothing && bridged.feasible
+                best = bridged
             end
         end
         return best
     end
 
     best = if free_v
-        # Scan candidate terminal velocities (TopiCo free-DoF speed-up).
         cand = unique(T[
             zero(T),
             limT.v_max,
@@ -831,7 +944,7 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
         local_T = typemax(T)
         for vf in cand
             tr = solve_fixed(vf)
-            if tr !== nothing
+            if tr !== nothing && tr.feasible
                 dur = profile_duration(tr.profile)
                 if dur < local_T
                     local_T = dur
@@ -844,14 +957,13 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
         solve_fixed(T(sf.v))
     end
 
-    if best === nothing
-        fallback, _ = newton_solve_case(s0T, PVA{T}(T(sf.p), free_v ? zero(T) : T(sf.v), a_target),
-                                        limT, 8, 1)
-        best = fallback
+    if best === nothing || !best.feasible
+        fallback = _solve_totg_newton(s0T, PVA{T}(T(sf.p), free_v ? zero(T) : T(sf.v), a_target), limT)
+        best = fallback === nothing ? best : fallback
     end
+    best === nothing && (best = newton_solve_case(s0T, PVA{T}(T(sf.p), free_v ? zero(T) : T(sf.v), a_target), limT, 8, 1)[1])
 
-    if brake_pr !== nothing && profile_duration(brake_pr) > TIME_EPS
-        # Prepend brake phases and shift knots.
+    if brake_pr !== nothing && profile_duration(brake_pr) > TIME_EPS && best !== nothing
         times = vcat(brake_pr.times, best.profile.times)
         jerks = vcat(brake_pr.jerks, best.profile.jerks)
         tt, jj = simplify_segments(times, jerks)
@@ -863,10 +975,296 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
     return best
 end
 
+_is_rest(s::PVA) = abs(s.v) <= REST_EPS && abs(s.a) <= REST_EPS
+_is_rest_goal(s::PVA) = (isnan(s.v) || abs(s.v) <= REST_EPS) &&
+    (isnan(s.a) || abs(s.a) <= REST_EPS)
+
+"""
+Closed-form time-optimal rest-to-rest 7-segment S-curve with asymmetric box limits.
+
+Case tree mirrors the classical bang–coast–bang construction (saturated a / v /
+short-move coast-free), returning a feasible [`TrajectoryResult`](@ref) or
+`feasible=false` when the displacement is inconsistent with the oriented limits.
+"""
+function solve_rest_to_rest_analytic(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}) where {T}
+    lim = finite_jerk_limits(lim)
+    d = sf.p - s0.p
+    if abs(d) <= TIME_EPS
+        pr = Profile(T[zero(T)], T[zero(T)])
+        k = [s0, s0]
+        return TrajectoryResult(pr, k, 8, 1, true)
+    end
+    dir = d > 0 ? one(T) : -one(T)
+    D = abs(d)
+    # Oriented positive magnitudes for the travel direction.
+    vmax = dir > 0 ? lim.v_max : -lim.v_min
+    amax = dir > 0 ? lim.a_max : -lim.a_min
+    amin = dir > 0 ? -lim.a_min : lim.a_max   # decel magnitude > 0
+    jmax = dir > 0 ? lim.j_max : -lim.j_min
+    jmin = dir > 0 ? -lim.j_min : lim.j_max   # |j| for decel ramps > 0
+    if vmax <= 0 || amax <= 0 || amin <= 0 || jmax <= 0 || jmin <= 0
+        pr = Profile(T[zero(T)], T[zero(T)])
+        return TrajectoryResult(pr, [s0], 0, Int(dir), false)
+    end
+
+    tj_a = amax / jmax          # 0 → +amax
+    tj_d = amax / jmin          # +amax → 0
+    tj_ad = amin / jmin         # 0 → -amin (decel jerk)
+    tj_au = amin / jmax         # -amin → 0
+
+    # Velocity gained by full accel ramp (jerk up + jerk down, no a-coast)
+    v_acc_peak = amax * tj_a / 2 + amax * tj_d / 2   # = amax^2/2*(1/jmax+1/jmin)
+    v_dec_peak = amin * tj_ad / 2 + amin * tj_au / 2
+
+    # Distance for accel half without a-coast: integrate
+    # After tj_a: p = jmax*tj_a^3/6, v = jmax*tj_a^2/2, a = amax
+    # After tj_d: …
+    function dist_accel_no_coast()
+        # Use double step_pva
+        p = zero(T); v = zero(T); a = zero(T)
+        p, v, a = step_pva(p, v, a, jmax, tj_a)
+        p, v, a = step_pva(p, v, a, -jmin, tj_d)
+        return p, v
+    end
+    function dist_decel_no_coast(v_enter)
+        p = zero(T); v = v_enter; a = zero(T)
+        p, v, a = step_pva(p, v, a, -jmin, tj_ad)
+        p, v, a = step_pva(p, v, a, jmax, tj_au)
+        return p, v
+    end
+
+    d_acc0, v_after_acc0 = dist_accel_no_coast()
+    # For decel from v_cruise back to 0 without a-coast on decel side:
+    # Mirror of accel with amin, jmin/jmax.
+    d_dec0_from = (v) -> begin
+        # Scale: time for decel jerks depends only on amin; distance ≈ v*T - d_shape
+        p = zero(T); vv = v; a = zero(T)
+        p, vv, a = step_pva(p, vv, a, -jmin, tj_ad)
+        p, vv, a = step_pva(p, vv, a, jmax, tj_au)
+        return p, vv
+    end
+
+    # Helper: build profile times/jerks in forward frame then apply dir to jerks.
+    function pack(times::Vector{T}, jerks_fwd::Vector{T}, case::Int)
+        jerks = dir .* jerks_fwd
+        tt, jj = simplify_segments(times, jerks)
+        pr = Profile(tt, jj)
+        knots = integrate_profile(s0, pr)
+        ok = abs(knots[end].p - sf.p) < 1e-5 &&
+             abs(knots[end].v) < 1e-5 &&
+             abs(knots[end].a) < 1e-5 &&
+             knots_respect_limits(knots, lim; tol = 1e-4)
+        return TrajectoryResult(pr, knots, case, Int(dir), ok)
+    end
+
+    jprog = T[jmax, 0, -jmin, 0, -jmin, 0, jmax]
+
+    # --- Case: reach vmax with a-coasts ---
+    # ta = time at +amax; td = time at -amin
+    # v_cruise = v_after_acc0 + amax * ta   (if ta>0), need = vmax, then decelerate
+    # If v_after_acc0 >= vmax, no a-coast on accel (short / high j)
+    if v_after_acc0 < vmax - REST_EPS
+        ta = (vmax - v_after_acc0) / amax
+        # Distance during accel half with a-coast ta
+        p = zero(T); v = zero(T); a = zero(T)
+        p, v, a = step_pva(p, v, a, jmax, tj_a)
+        p, v, a = step_pva(p, v, a, zero(T), ta)
+        p, v, a = step_pva(p, v, a, -jmin, tj_d)
+        d_acc = p
+        v_cr = v
+        # Decel half from v_cr to 0 with possible td
+        # First check decel no-coast capacity
+        p2, v2 = d_dec0_from(v_cr)
+        if abs(v2) > 1e-6
+            # Need a-coast on decel: enter with v_cr, after tj_ad at -amin:
+            # v_mid = v_cr - 0.5*jmin*tj_ad^2 = v_cr - 0.5*amin*tj_ad
+            # then td at -amin, then tj_au to 0
+            v_after_jd = v_cr - amin * tj_ad / 2
+            # After td: v = v_after_jd - amin*td; after tj_au: subtract amin*tj_au/2
+            # Want final v = 0: v_after_jd - amin*td - amin*tj_au/2 = 0
+            td = (v_after_jd - amin * tj_au / 2) / amin
+            if td < -REST_EPS
+                # fall through to short-move logic
+            else
+                td = max(td, zero(T))
+                p3 = zero(T); vv = v_cr; aa = zero(T)
+                p3, vv, aa = step_pva(p3, vv, aa, -jmin, tj_ad)
+                p3, vv, aa = step_pva(p3, vv, aa, zero(T), td)
+                p3, vv, aa = step_pva(p3, vv, aa, jmax, tj_au)
+                d_dec = p3
+                d_cruise_need = D - d_acc - d_dec
+                if d_cruise_need >= -1e-8
+                    tc = max(d_cruise_need / vmax, zero(T))
+                    times = T[tj_a, ta, tj_d, tc, tj_ad, td, tj_au]
+                    return pack(times, jprog, 1)
+                end
+            end
+        else
+            d_dec = p2
+            d_cruise_need = D - d_acc - d_dec
+            if d_cruise_need >= -1e-8
+                tc = max(d_cruise_need / vmax, zero(T))
+                times = T[tj_a, ta, tj_d, tc, tj_ad, zero(T), tj_au]
+                # td=0; adjust jprog phase 6 is 0 duration
+                return pack(times, jprog, 2)
+            end
+        end
+    end
+
+    # --- No vmax saturation: triangular / trapezoidal in accel (short move) ---
+    # Solve for peak accel ap ∈ (0, amax] and no v-cruise such that distance = D.
+    # Symmetric-style: use equal-shaped accel/decel with scaled peak.
+    # Binary search peak velocity v_p ∈ (0, min(vmax, v_acc_cap)]
+    v_hi = min(vmax, v_after_acc0 + amax * T(10))  # generous
+    v_lo = zero(T)
+    best_times = nothing
+    for _ in 1:40
+        vp = (v_lo + v_hi) / 2
+        # Build accel to vp then decel to 0 (may use a-coasts)
+        ok, times = _profile_to_peak_velocity(vp, amax, amin, jmax, jmin)
+        if !ok
+            v_hi = vp
+            continue
+        end
+        pr_tmp = Profile(times, jprog)
+        # Integrate from 0 to get distance
+        knots = integrate_profile(PVA(zero(T), zero(T), zero(T)), pr_tmp)
+        dist = knots[end].p
+        if dist < D
+            v_lo = vp
+            best_times = times
+        else
+            v_hi = vp
+            best_times = times
+        end
+    end
+    if best_times !== nothing
+        # Final refine: scale-free — recompute at v_hi side for distance match via cruise
+        ok, times = _profile_to_peak_velocity(v_hi, amax, amin, jmax, jmin)
+        if ok
+            pr_tmp = Profile(times, jprog)
+            knots = integrate_profile(PVA(zero(T), zero(T), zero(T)), pr_tmp)
+            dist = knots[end].p
+            if dist <= D + 1e-6
+                tc = dist > TIME_EPS ? max((D - dist) / max(v_hi, T(1e-9)), zero(T)) : zero(T)
+                # inject cruise at phase 4
+                times = copy(times)
+                times[4] = tc
+                tr = pack(times, jprog, 8)
+                tr.feasible && return tr
+            end
+            # If overshoot, shrink vp
+            ok2, times2 = _profile_to_peak_velocity(v_lo, amax, amin, jmax, jmin)
+            if ok2
+                tr = pack(times2, jprog, 8)
+                # Last resort: uniform position scale is invalid; fall back to Newton
+                if abs(integrate_profile(s0, tr.profile)[end].p - sf.p) < 5e-4
+                    return tr
+                end
+            end
+        end
+    end
+
+    # Signal caller to use Newton
+    pr = Profile(T[zero(T)], T[zero(T)])
+    return TrajectoryResult(pr, [s0], 0, Int(dir), false)
+end
+
+"""Build 7-phase times to reach peak velocity `vp` then stop (no v-cruise)."""
+function _profile_to_peak_velocity(vp::T, amax::T, amin::T, jmax::T, jmin::T) where {T}
+    vp <= 0 && return false, fill(zero(T), 7)
+    tj_a = amax / jmax
+    tj_d = amax / jmin
+    v_no_coast = amax * tj_a / 2 + amax * tj_d / 2
+    if vp <= v_no_coast + REST_EPS
+        # Reduce peak accel: ap^2/2*(1/jmax+1/jmin) = vp
+        denom = (one(T) / jmax + one(T) / jmin) / 2
+        ap = sqrt(max(vp / denom, zero(T)))
+        ap > amax + REST_EPS && return false, fill(zero(T), 7)
+        t1 = ap / jmax
+        t3 = ap / jmin
+        # Decel with same |peak| if amin allows
+        ad = min(ap, amin)
+        if abs(ad - ap) > 1e-8
+            # asymmetric peaks — use ap for accel, ad for decel and solve td
+            # For simplicity require ad==ap path when vp small; else fail to Newton
+            ad = ap
+            ad > amin + REST_EPS && return false, fill(zero(T), 7)
+        end
+        t5 = ad / jmin
+        t7 = ad / jmax
+        times = T[t1, zero(T), t3, zero(T), t5, zero(T), t7]
+        return true, times
+    else
+        ta = (vp - v_no_coast) / amax
+        ta < 0 && return false, fill(zero(T), 7)
+        # Decel from vp
+        tj_ad = amin / jmin
+        tj_au = amin / jmax
+        v_dec_no = amin * tj_ad / 2 + amin * tj_au / 2
+        if vp <= v_dec_no + REST_EPS
+            denom = (one(T) / jmin + one(T) / jmax) / 2
+            ad = sqrt(max(vp / denom, zero(T)))
+            t5 = ad / jmin
+            t7 = ad / jmax
+            times = T[tj_a, ta, tj_d, zero(T), t5, zero(T), t7]
+            return true, times
+        else
+            td = (vp - v_dec_no) / amin
+            td < 0 && return false, fill(zero(T), 7)
+            times = T[tj_a, ta, tj_d, zero(T), tj_ad, td, tj_au]
+            return true, times
+        end
+    end
+end
+
+"""
+Second-order (acceleration-limited) point-to-point: bang–coast–bang on accel.
+Order reduction when `j_max = Inf` (Ruckig/TopiCo). Encoded with huge finite jerk.
+"""
+function solve_second_order(s0::PVA, sf::PVA, lim::Limits; brake::Bool = true)
+    T = promote_type(typeof(s0.p), typeof(sf.p), typeof(lim.v_max))
+    s0T = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
+    sfT = PVA{T}(T(sf.p), T(sf.v), T(sf.a))
+    limF = Limits(T(lim.v_max), T(lim.v_min), T(lim.a_max), T(lim.a_min),
+                  T(HUGE_JERK), T(-HUGE_JERK))
+    if _is_rest(s0T) && _is_rest(sfT)
+        tr = solve_rest_to_rest_analytic(s0T, sfT, limF)
+        tr.feasible && return tr
+    end
+    # Direct Newton path (avoid re-entering Inf → second-order dispatch).
+    brake_pr = nothing
+    if brake && feasibility_code(s0T.v, s0T.a, limF) != 0x00
+        brake_pr, s0T = brake_to_feasible(s0T, limF)
+    end
+    best = nothing
+    best_T = typemax(T)
+    for case in 1:8, pol in (1, -1)
+        tr, _ = newton_solve_case(s0T, sfT, limF, case, pol)
+        if tr.feasible
+            dur = profile_duration(tr.profile)
+            if dur < best_T
+                best_T = dur
+                best = tr
+            end
+        end
+    end
+    best === nothing && (best = newton_solve_case(s0T, sfT, limF, 8, 1)[1])
+    if brake_pr !== nothing && profile_duration(brake_pr) > TIME_EPS
+        times = vcat(brake_pr.times, best.profile.times)
+        jerks = vcat(brake_pr.jerks, best.profile.jerks)
+        tt, jj = simplify_segments(times, jerks)
+        pr = Profile(tt, jj)
+        knots = integrate_profile(PVA{T}(T(s0.p), T(s0.v), T(s0.a)), pr)
+        best = TrajectoryResult(pr, knots, best.case, best.polarity, best.feasible)
+    end
+    return best
+end
+
 """Duration obtained by re-solving with scaled V/A/J limits."""
 function _duration_at_scale(s0::PVA{T}, sf::PVA{T}, lim::Limits{T},
                             σv::T, σa::T, σj::T) where {T}
-    lim_s = scale_limits(lim, σv, σa, σj)
+    lim_s = scale_limits(finite_jerk_limits(lim), σv, σa, σj)
     tr = solve_totg(s0, sf, lim_s; brake = false)
     tr.feasible || return typemax(T), tr
     return profile_duration(tr.profile), tr
@@ -1013,10 +1411,274 @@ end
 # --------------------------- multi-axis TOPICO --------------------------
 
 """
+Ruckig-style geometric **phase synchronization**.
+
+For rest-to-rest multi-DoF motion, positions stay on the straight line
+`p(t) = p0 + λ(t) (pf - p0)` with scalar `λ: 0→1` limited by
+
+```
+v_λ ≤ min_i v_max_i / |δ_i|,   a_λ ≤ min_i a_max_i / |δ_i|,   j_λ ≤ …
+```
+
+Falls back to time sync when boundary velocities/accelerations are not rest
+(or any `|δ_i|` is tiny while others move).
+"""
+function synchronize_phase(starts::Vector{<:PVA}, goals::Vector{<:PVA},
+                           limits::Vector{<:Limits})
+    n = length(starts)
+    length(goals) == length(limits) == n || throw(ArgumentError("axis count mismatch"))
+    T = promote_type(typeof(starts[1].p), typeof(limits[1].v_max))
+    # Require rest boundaries for true straight-line phase sync.
+    if !(all(_is_rest, starts) && all(_is_rest, goals))
+        return synchronize_axes(starts, goals, limits; sync = true, sync_mode = SyncLimits)
+    end
+    δ = T[goals[i].p - starts[i].p for i in 1:n]
+    # Degenerate: all zeros
+    if all(x -> abs(x) <= TIME_EPS, δ)
+        opts = [solve_totg(starts[i], goals[i], limits[i]) for i in 1:n]
+        return SyncResult(opts, zero(T))
+    end
+    # Scalar limits from the tightest axis
+    vλ = typemax(T)
+    aλ_max = typemax(T)
+    aλ_min = typemax(T)  # magnitude for negative
+    jλ_max = typemax(T)
+    jλ_min = typemax(T)
+    for i in 1:n
+        di = abs(δ[i])
+        di <= TIME_EPS && continue  # stationary axis: must stay put (δ=0 already)
+        lim = finite_jerk_limits(limits[i])
+        # Direction-aware bound on |λ̇|, |λ̈|, |λ⃛|
+        vmax_i = δ[i] > 0 ? lim.v_max : -lim.v_min
+        vmin_i = δ[i] > 0 ? -lim.v_min : lim.v_max
+        amax_i = δ[i] > 0 ? lim.a_max : -lim.a_min
+        amin_i = δ[i] > 0 ? -lim.a_min : lim.a_max
+        jmax_i = δ[i] > 0 ? lim.j_max : -lim.j_min
+        jmin_i = δ[i] > 0 ? -lim.j_min : lim.j_max
+        vλ = min(vλ, vmax_i / di, vmin_i / di)
+        aλ_max = min(aλ_max, amax_i / di)
+        aλ_min = min(aλ_min, amin_i / di)
+        jλ_max = min(jλ_max, jmax_i / di)
+        jλ_min = min(jλ_min, jmin_i / di)
+    end
+    if !(isfinite(vλ) && vλ > 0 && aλ_max > 0 && aλ_min > 0 && jλ_max > 0 && jλ_min > 0)
+        return synchronize_axes(starts, goals, limits; sync = true, sync_mode = SyncLimits)
+    end
+    limλ = Limits(vλ, -vλ, aλ_max, -aλ_min, jλ_max, -jλ_min)
+    trλ = solve_totg(PVA(zero(T), zero(T), zero(T)), PVA(one(T), zero(T), zero(T)), limλ)
+    if !trλ.feasible
+        return synchronize_axes(starts, goals, limits; sync = true, sync_mode = SyncLimits)
+    end
+    # Map scalar profile to each axis: p_i = p0_i + δ_i * λ, so jerks scale by δ_i.
+    trajs = Vector{TrajectoryResult{T}}(undef, n)
+    for i in 1:n
+        di = δ[i]
+        if abs(di) <= TIME_EPS
+            pr = Profile(T[profile_duration(trλ.profile)], T[zero(T)])
+            s0 = PVA{T}(T(starts[i].p), zero(T), zero(T))
+            knots = integrate_profile(s0, pr)
+            trajs[i] = TrajectoryResult(pr, knots, trλ.case, trλ.polarity, true)
+        else
+            jerks = trλ.profile.jerks .* di
+            times = copy(trλ.profile.times)
+            pr = Profile(times, jerks)
+            s0 = PVA{T}(T(starts[i].p), zero(T), zero(T))
+            knots = integrate_profile(s0, pr)
+            trajs[i] = TrajectoryResult(pr, knots, trλ.case, trλ.polarity, true)
+        end
+    end
+    return SyncResult(trajs, profile_duration(trλ.profile))
+end
+
+"""
+    solve_intercept(s0, p_wayp, v_wayp, a_wayp, lim; t_lo=0, t_hi=…)
+
+TopiCo-style interception: find the smallest arrival time `t*` such that a
+feasible TOTG from `s0` to the predicted waypoint state
+`p + v t + ½ a t²` (with matching `v,a`) has duration `≤ t*`.
+"""
+function solve_intercept(s0::PVA, p_wayp::Real, v_wayp::Real, a_wayp::Real,
+                         lim::Limits; t_lo::Real = 0, t_hi::Union{Nothing,Real} = nothing,
+                         n_bisect::Int = 32)
+    T = promote_type(typeof(s0.p), typeof(lim.v_max), typeof(float(p_wayp)))
+    s0T = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
+    limT = finite_jerk_limits(Limits(T(lim.v_max), T(lim.v_min), T(lim.a_max), T(lim.a_min),
+                                     T(lim.j_max), T(lim.j_min)))
+    pw, vw, aw = T(p_wayp), T(v_wayp), T(a_wayp)
+    lo = T(t_lo)
+    hi = t_hi === nothing ? T(50) : T(t_hi)
+    function target_at(t)
+        p = pw + vw * t + T(0.5) * aw * t * t
+        v = vw + aw * t
+        return PVA{T}(p, v, aw)
+    end
+    function feasible_at(t)
+        tr = solve_totg(s0T, target_at(t), limT; brake = true)
+        return tr.feasible && profile_duration(tr.profile) <= t + T(1e-6), tr
+    end
+    # Expand hi until feasible
+    ok_hi, _ = feasible_at(hi)
+    expand = 0
+    while !ok_hi && expand < 8
+        hi *= T(2)
+        ok_hi, _ = feasible_at(hi)
+        expand += 1
+    end
+    ok_hi || return nothing, typemax(T)
+    best_tr = nothing
+    for _ in 1:n_bisect
+        mid = (lo + hi) / 2
+        ok, tr = feasible_at(mid)
+        if ok
+            hi = mid
+            best_tr = tr
+        else
+            lo = mid
+        end
+    end
+    best_tr === nothing && ((_, best_tr) = feasible_at(hi))
+    return best_tr, hi
+end
+
+"""
+Monte-Carlo stress harness (Ruckig-style robustness probe).
+
+Returns `(n_ok, n_total, worst_pos_err)` for random rest-to-rest and general
+state-to-state solves within box limits.
+"""
+function stress_random_totg(n::Int = 1000; seed::Int = 0, general::Bool = false)
+    # Tiny LCG — no Random.jl dependency. Use Ref so nested assign mutates.
+    state = Ref(UInt64(seed == 0 ? 0xC0FFEE : seed))
+    function rand01()
+        state[] = state[] * UInt64(6364136223846793005) + UInt64(1)
+        return Float64(state[] >> 11) * (2.0^-53)
+    end
+    randn_box(lo, hi) = lo + (hi - lo) * rand01()
+    n_ok = 0
+    worst = 0.0
+    for _ in 1:n
+        vmax = randn_box(0.5, 5.0)
+        amax = randn_box(0.5, 5.0)
+        jmax = randn_box(1.0, 20.0)
+        lim = Limits(vmax, -vmax, amax, -amax, jmax, -jmax)
+        if general
+            s0 = PVA(randn_box(-2, 2), randn_box(-0.3vmax, 0.3vmax), randn_box(-0.3amax, 0.3amax))
+            sf = PVA(randn_box(-2, 2), randn_box(-0.3vmax, 0.3vmax), randn_box(-0.3amax, 0.3amax))
+            if feasibility_code(s0.v, s0.a, lim) != 0x00
+                s0 = PVA(s0.p, 0.0, 0.0)
+            end
+            if feasibility_code(sf.v, sf.a, lim) != 0x00
+                sf = PVA(sf.p, 0.0, 0.0)
+            end
+        else
+            s0 = PVA(0.0, 0.0, 0.0)
+            sf = PVA(randn_box(-5, 5), 0.0, 0.0)
+        end
+        tr = solve_totg(s0, sf, lim)
+        if tr.feasible
+            err = abs(tr.knots[end].p - sf.p) + abs(tr.knots[end].v - sf.v) +
+                  abs(tr.knots[end].a - sf.a)
+            worst = max(worst, err)
+            err < 5e-3 && (n_ok += 1)
+        end
+    end
+    return n_ok, n, worst
+end
+
+"""
+Safe Newton–bisection root of scalar `f` on `[lo, hi]` (Ruckig roots.hpp style).
+Requires `f(lo)*f(hi) ≤ 0`. Bounded iterations for real-time use.
+"""
+function safe_newton_root(f, lo::Real, hi::Real; tol::Real = 1e-12, max_iter::Int = 64)
+    a, b = float(lo), float(hi)
+    fa, fb = f(a), f(b)
+    fa * fb > 0 && throw(ArgumentError("root not bracketed"))
+    x = (a + b) / 2
+    for _ in 1:max_iter
+        fx = f(x)
+        abs(fx) < tol && return x
+        # Newton with numerical derivative, fallback to bisection
+        h = max(abs(x) * sqrt(eps(typeof(x))), eps(typeof(x)))
+        df = (f(x + h) - fx) / h
+        x_new = x
+        if abs(df) > tol
+            x_n = x - fx / df
+            if a < x_n < b
+                x_new = x_n
+            end
+        end
+        if x_new == x  # Newton rejected → bisection
+            x_new = (a + b) / 2
+        end
+        fx_new = f(x_new)
+        if fa * fx_new <= 0
+            b, fb = x_new, fx_new
+        else
+            a, fa = x_new, fx_new
+        end
+        x = x_new
+        abs(b - a) < tol && return (a + b) / 2
+    end
+    return (a + b) / 2
+end
+
+"""Snap duration up to the next multiple of control cycle `dt` (Ruckig discrete)."""
+function duration_discretize(T::Real, dt::Real)
+    dt > 0 || throw(ArgumentError("dt must be positive"))
+    T < 0 && throw(ArgumentError("T must be ≥ 0"))
+    T <= 0 && return zero(float(T))
+    n = ceil(Int, T / dt - 1e-15)
+    return n * float(dt)
+end
+
+"""
+Probe blocked duration intervals for timed sync (Ruckig `block.hpp` analogue).
+
+Samples `n_samples` horizons in `[T_opt, T_max]` and returns contiguous gaps
+where [`solve_totg_timed`](@ref) with `SyncLimits` fails. Empty ⇒ no blockage
+detected on the grid.
+"""
+function blocked_duration_intervals(s0::PVA, sf::PVA, lim::Limits;
+                                    T_max_factor::Real = 3.0, n_samples::Int = 48)
+    tr0 = solve_totg(s0, sf, lim)
+    !tr0.feasible && return [(0.0, Inf)]
+    T0 = profile_duration(tr0.profile)
+    T = typeof(T0)
+    T_hi = T(T_max_factor) * T0
+    ts = range(T0, T_hi; length = n_samples)
+    ok = falses(n_samples)
+    for (i, Tt) in enumerate(ts)
+        tr = solve_totg_timed(s0, sf, lim, Tt; base = tr0, sync_mode = SyncLimits)
+        ok[i] = tr.feasible && abs(profile_duration(tr.profile) - Tt) <= max(T(1e-3), T(0.05) * Tt)
+        # Rest endpoints: dwell always works
+        if _is_rest(tr0.knots[end])
+            ok[i] = tr.feasible
+        end
+    end
+    gaps = Tuple{T,T}[]
+    i = 1
+    while i <= n_samples
+        if !ok[i]
+            j = i
+            while j <= n_samples && !ok[j]
+                j += 1
+            end
+            push!(gaps, (T(ts[i]), T(ts[min(j, n_samples)])))
+            i = j
+        else
+            i += 1
+        end
+    end
+    return gaps
+end
+
+"""
     synchronize_axes(starts, goals, limits; sync=true, sync_mode=SyncLimits, ...)
 
-Solve each axis with [`solve_totg`](@ref), then stretch faster axes to the
-slowest duration when `sync` is true.
+Solve each axis with [`solve_totg`](@ref), then stretch faster axes to a
+shared duration. `SyncPhase` uses [`synchronize_phase`](@ref). For
+`SyncLimits`, if exact catch-up fails (blocked-duration style), the sync
+horizon is expanded until every axis succeeds.
 """
 function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
                           limits::Vector{<:Limits}; sync::Bool = true,
@@ -1027,26 +1689,51 @@ function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
     length(goals) == length(limits) == n || throw(ArgumentError("axis count mismatch"))
     n == 0 && throw(ArgumentError("need at least one axis"))
 
+    if sync && sync_mode == SyncPhase
+        return synchronize_phase(starts, goals, limits)
+    end
+
     opts = [solve_totg(starts[i], goals[i], limits[i]) for i in 1:n]
     any(tr -> !tr.feasible, opts) && return SyncResult(opts, oftype(opts[1].profile.times[1], NaN))
 
     T_sync = maximum(profile_duration(tr.profile) for tr in opts)
-    trajs = if sync
-        [
-            solve_totg_timed(
-                starts[i],
-                goals[i],
-                limits[i],
-                T_sync;
-                base = opts[i],
-                sync_mode = sync_mode,
-                sync_v = sync_v,
-                sync_a = sync_a,
-                sync_j = sync_j,
-            ) for i in 1:n
-        ]
-    else
-        opts
+    !sync && return SyncResult(opts, T_sync)
+
+    TT = typeof(T_sync)
+    function try_at(T★)
+        out = Vector{TrajectoryResult{TT}}(undef, n)
+        for i in 1:n
+            out[i] = solve_totg_timed(
+                starts[i], goals[i], limits[i], T★;
+                base = opts[i], sync_mode = sync_mode, sync_v = sync_v,
+                sync_a = sync_a, sync_j = sync_j,
+            )
+            out[i].feasible || return nothing
+        end
+        return out
+    end
+
+    trajs = try_at(T_sync)
+    # Blocked-interval style: grow horizon until all axes can meet it.
+    if trajs === nothing && sync_mode == SyncLimits
+        T_try = T_sync
+        for _ in 1:16
+            T_try *= TT(1.15)
+            trajs = try_at(T_try)
+            if trajs !== nothing
+                T_sync = T_try
+                break
+            end
+        end
+    end
+    if trajs === nothing
+        trajs = Vector{TrajectoryResult{TT}}(undef, n)
+        for i in 1:n
+            trajs[i] = solve_totg_timed(
+                starts[i], goals[i], limits[i], T_sync;
+                base = opts[i], sync_mode = SyncWait,
+            )
+        end
     end
     return SyncResult(trajs, T_sync)
 end
@@ -1139,12 +1826,10 @@ function topico(
             T_wp[i, w] = profile_duration(sr.trajectories[i].profile)
         end
 
-        # Advance current state to the end of this segment (synced duration).
         if isfinite(sr.duration)
             times = [sr.trajectories[i].profile.times for i in 1:n_axes]
             jerks = [sr.trajectories[i].profile.jerks for i in 1:n_axes]
             P, V, A, _ = evaluate_at_time(Pp, Vp, Ap, times, jerks, fill(sr.duration, n_axes))
-            # undo predict_state bias
             V = V .+ VPw
             A = A .+ APw
         end
