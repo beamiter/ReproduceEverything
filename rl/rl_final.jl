@@ -777,6 +777,7 @@ function discounted_returns(
     terminated = falses(length(rewards)),
 )
     length(terminated) == length(rewards) || throw(DimensionMismatch("terminated must match rewards"))
+    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
     discount = _probability("discount", discount)
     isfinite(bootstrap) || throw(ArgumentError("bootstrap must be finite"))
     returns = zeros(Float32, length(rewards))

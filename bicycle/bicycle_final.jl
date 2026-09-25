@@ -38,6 +38,7 @@ export
     # model / problem
     MyBicycleModel,
     BicycleCar,
+    front_overhang,
     MAX_BICYCLE_HORIZON,
     # geometry helpers used by tests
     constraint_state_indices,

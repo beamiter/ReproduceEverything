@@ -22,7 +22,7 @@ diffusion/
 
 | 范围 | 原状 | 现状 |
 | --- | --- | --- |
-| **平滑项死代码** | `return loss_flow` 后写 `loss_smooth` | `flow_matching_objective(; λ_smooth)` 真正相加 |
+| **平滑项死代码** | `return loss_flow` 后写 `loss_smooth` | `flow_matching_objective(; λ_smooth)` 真正相加；Round 32 已同步修 `rectified_flow_gpu.jl` |
 | **时间编码** | 各 notebook 复制，`emb_dim=2` 除零 | 复用 `embedding/embedding_final.jl` |
 | **训练副作用** | include / cell 即训练 | 仅数学内核；模型为可调用对象 |
 | **归一化** | 散落，`std .+ 1f-6` | `normalize_features` / `denormalize_features` |

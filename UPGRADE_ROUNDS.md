@@ -59,76 +59,53 @@ or underflow an intermediate calculation.
     state/control bound constraint, with the heading lower bound corrected from
     `Inf` to the intended unbounded `-Inf`.
 
-## Batch B — module extractions (rounds 21+)
+## Batch B — module extractions (rounds 21–28)
 
 21. **A* longitudinal search module.** Pluto notebook `a_star_search.jl`
-    (algorithm + `@show`/`@bind` + embedded Manifest) extracted to
-    `astar/astar_final.jl` (`JuliaFunAStar`). Fixed `Node` equality-via-hash
-    and missing acceleration in the hash; lattice open/closed sets use
-    `SearchKey`; `SearchLimits` validates discretization; `search_path` is
-    side-effect free with an expansion budget. Root file is a shim.
+    extracted to `astar/astar_final.jl` (`JuliaFunAStar`). Fixed `Node`
+    equality-via-hash and missing acceleration in the hash; lattice open/closed
+    sets use `SearchKey`; `SearchLimits` validates discretization; `search_path`
+    is side-effect free with an expansion budget. Root file is a shim.
 22. **Sinusoidal time embedding module.** Pluto demo `time_embedding_demo.jl`
     extracted to `embedding/embedding_final.jl` (`JuliaFunEmbedding`). Fixed
-    `emb_dim=2` divide-by-zero in the frequency schedule; require even
-    `emb_dim`; vector/(1,N) APIs with finite checks; no plot side effects.
+    `emb_dim=2` divide-by-zero; require even `emb_dim`; vector/(1,N) APIs.
 23. **Diffusion pure kernels (slice 1).** `diffusion/diffusion_final.jl`
-    (`JuliaFunDiffusion`) extracts RF interpolate / target velocity /
-    smoothness / Euler integrate without Flux/CUDA/Plots. Closed the
-    `rectified_flow_gpu.jl` dead-code bug where `λ_smooth` was unreachable
-    after an early `return loss_flow`. Reuses `JuliaFunEmbedding`.
-24. **Diffusion Flux-free vector field.** Added `DenseLayer` + conditioned
-    `FlowVectorField` MLP (notebook `vθ(xt,t,x0,xf)` shape) so objectives and
-    Euler sampling are end-to-end testable without Flux/CUDA.
+    (`JuliaFunDiffusion`) — RF interpolate / target / smoothness / Euler
+    without Flux/CUDA/Plots. Closed unreachable `λ_smooth` after early return.
+24. **Diffusion Flux-free vector field.** `DenseLayer` + conditioned
+    `FlowVectorField` MLP for end-to-end tests without Flux/CUDA.
 25. **TOTG SOTA leap (traj).** Closed-form rest-to-rest; Ruckig geometric
-    `SyncPhase` straight-line multi-DoF; TopiCo interception; order reduction
-    via `J=±Inf`; blocked-horizon sync expansion; `stress_random_totg` harness.
-    See `traj/OPTIMIZATION_REPORT.md`.
-26. **Diffusion SGD train step.** `rf_train_step!` — manual backprop through
-    swish/`DenseLayer` for one RF MSE (+ optional smoothness) update without
-    Flux/Zygote; regression asserts average loss drops over a short run.
-27. **Diffusion `rf_train!` + module test harness.** Multi-epoch trainer with
-    optional `patience` early-stop; root `run_module_tests.jl` runs
-    astar/embedding/diffusion headless suites.
-28. **A* path timeseries export.** `path_timeseries(path)` returns `(t,s,v,a,j)`
-    column vectors for logging/plotting without pulling Plots into the core.
+    `SyncPhase`; TopiCo interception; order reduction via `J=±Inf`; blocked-
+    horizon sync; `stress_random_totg`. See `traj/OPTIMIZATION_REPORT.md`.
+26. **TOTG SOTA hardening + RF train step.** Traj: multi-start Newton,
+    rest-bridge recovery, stress ≥98%. Diffusion: `rf_train_step!` manual
+    backprop SGD.
+27. **Diffusion `rf_train!` + module test harness.** Early-stop trainer;
+    root `run_module_tests.jl` for astar/embedding/diffusion.
+28. **A* path timeseries export.** `path_timeseries(path)` → `(t,s,v,a,j)`.
 
-### Session close (9h window)
+## Batch C — deepen & harden (rounds 29–37)
 
-The continuous-upgrade loop for this batch stopped at the scheduled deadline
-`2026-09-25T08:57:52+08:00`.  Batch B landed modules under `astar/`,
-`embedding/`, and `diffusion/`, plus the traj SOTA leap (round 25) and the
-headless harness `run_module_tests.jl`.  Pluto train notebooks under
-`diffusion/` remain for interactive GPU work; further cleanup can resume in a
-later batch.
-26. **TOTG SOTA hardening.** Multi-start extremal Newton + rest-bridge recovery;
-    fixed stress harness (rest vs general); `safe_newton_root`,
-    `duration_discretize`, `blocked_duration_intervals`; rest-to-rest stress ≥98%.
+29. **Ledger hygiene.** Deduplicated Batch B numbering; opened Batch C.
+30. **Positional embedding.** `positional_embedding(seq_len, emb_dim)` for
+    absolute Transformer positions on the shared frequency schedule.
+31. **A* goal modes.** `GoalHorizon` / `GoalDistance` / `GoalExact` via
+    `reach_goal` / `search_path(; goal_mode=…)`.
+32. **Notebook λ_smooth live.** Removed the early `return loss_flow` in
+    `diffusion/rectified_flow_gpu.jl` so smoothness actually trains.
+33. **Bicycle front overhang.** `front_overhang(model) = L - lr` helper + test.
+34. **Traj endpoint error.** `endpoint_error(tr, sf)` reports `|Δp|,|Δv|,|Δa|`.
+35. **Transformer sampling decode.** `greedy_decode(; temperature, top_k)` for
+    non-greedy next-token sampling (temperature `0` keeps argmax).
+36. **RL finite returns.** `discounted_returns` rejects non-finite rewards.
+37. **Module harness includes traj.** `run_module_tests.jl` also runs
+    `traj/traj_final_test.jl`.
 
-`runtests.jl` contains hand-derived dynamics/constraint values, independent
-finite-difference Jacobians for every custom family, return/in-place checks,
-extreme/tiny geometry regressions, and valid/invalid problem construction.  Run
-it on the current Julia 1.12 dependency line with:
+`runtests.jl` (bicycle) on Julia 1.12:
 
 ```bash
 julia --startup-file=no --compiled-modules=existing --project=. runtests.jl
-```
-
-`astar` suite:
-
-```bash
-julia --project=astar astar/astar_final_test.jl
-```
-
-`embedding` suite:
-
-```bash
-julia --project=embedding embedding/embedding_final_test.jl
-```
-
-`diffusion` kernel suite:
-
-```bash
-julia --project=diffusion diffusion/diffusion_final_test.jl
+julia --startup-file=no run_module_tests.jl
 ```
 
 The `--compiled-modules=existing` workaround remains necessary because the

@@ -220,9 +220,7 @@ function rectified_flow_loss(model, x1, x0_cond, xf_cond; sigma=1.0f0, D=5, T=41
     x1_hat = z0 .+ v_hat
 
     loss_flow = mean((v_hat .- v_star).^2)
-	return loss_flow
     loss_smooth = smoothness_loss(x1_hat, D, T; λ=λ_smooth)
-
     return loss_flow + loss_smooth
 end
 

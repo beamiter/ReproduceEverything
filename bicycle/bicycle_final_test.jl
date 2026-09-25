@@ -21,6 +21,7 @@ end
 
 @testset "bicycle dynamics" begin
   model = MyBicycleModel(; ref = :cg, L = 2.7, lr = 1.5)
+  @test front_overhang(model) ≈ 1.2
   state = SA[0.0, 0.0, 0.3, 0.4, 5.0, 0.2]
   control = SA[0.1, -0.2]
   beta = atan((model.lr / model.L) * tan(state[4]))

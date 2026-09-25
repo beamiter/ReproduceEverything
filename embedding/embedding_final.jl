@@ -8,6 +8,7 @@ module JuliaFunEmbedding
 
 export
     sinusoidal_time_embedding,
+    positional_embedding,
     time_frequencies,
     swish,
     relu
@@ -55,6 +56,24 @@ end
 
 function sinusoidal_time_embedding(t::AbstractVector, emb_dim::Integer; base::Real=10_000)
     return sinusoidal_time_embedding(reshape(t, 1, :), emb_dim; base=base)
+end
+
+"""
+    positional_embedding(seq_len, emb_dim; base=10_000, T=Float32)
+
+Classic Transformer absolute positions `0…seq_len-1` as an `(emb_dim, seq_len)`
+matrix (same frequency schedule as `sinusoidal_time_embedding`).
+"""
+function positional_embedding(
+    seq_len::Integer,
+    emb_dim::Integer;
+    base::Real=10_000,
+    T::Type{<:AbstractFloat}=Float32,
+)
+    seq_len = Int(seq_len)
+    seq_len < 1 && throw(ArgumentError("seq_len must be positive"))
+    pos = T.(0:(seq_len - 1))
+    return sinusoidal_time_embedding(pos, emb_dim; base=base)
 end
 
 @inline swish(x::Real) = x * (1 / (1 + exp(-x)))

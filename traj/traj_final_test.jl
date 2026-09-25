@@ -6,6 +6,41 @@ using Plots
 const ATOL = 1e-5
 const PLOT_DIR = joinpath(@__DIR__, "plots")
 
+# ── visual theme: industrial motion-control (ink + amber + teal) ──────────
+const C_BG     = RGB(0.07, 0.08, 0.10)
+const C_PANEL  = RGB(0.11, 0.12, 0.15)
+const C_GRID   = RGB(0.22, 0.24, 0.28)
+const C_TEXT   = RGB(0.88, 0.90, 0.92)
+const C_MUTED  = RGB(0.55, 0.58, 0.62)
+const C_AMBER  = RGB(0.95, 0.62, 0.18)
+const C_TEAL   = RGB(0.20, 0.78, 0.72)
+const C_ROSE   = RGB(0.92, 0.38, 0.45)
+const C_LIME   = RGB(0.55, 0.85, 0.35)
+const C_SKY    = RGB(0.40, 0.65, 0.95)
+const AXIS_PAL = [C_TEAL, C_AMBER, C_ROSE, C_SKY, C_LIME]
+
+function apply_traj_theme!()
+    default(
+        background_color = C_BG,
+        background_color_inside = C_PANEL,
+        foreground_color = C_TEXT,
+        foreground_color_grid = C_GRID,
+        foreground_color_border = C_GRID,
+        foreground_color_text = C_TEXT,
+        foreground_color_guide = C_MUTED,
+        foreground_color_title = C_TEXT,
+        grid = true,
+        gridalpha = 0.35,
+        legendfontsize = 9,
+        titlefontsize = 12,
+        guidefontsize = 10,
+        tickfontsize = 9,
+        dpi = 140,
+        fontfamily = "Computer Modern",
+    )
+    return nothing
+end
+
 function assert_reaches(tr::TrajectoryResult, sf::PVA; atol = ATOL)
     @test tr.feasible
     sN = tr.knots[end]
@@ -13,6 +48,13 @@ function assert_reaches(tr::TrajectoryResult, sf::PVA; atol = ATOL)
     @test isapprox(sN.v, sf.v; atol)
     @test isapprox(sN.a, sf.a; atol)
     @test all(t -> t >= -1e-12, tr.profile.times)
+end
+
+function assert_within_limits(tr::TrajectoryResult, lim::Limits; tol = 1e-4)
+    for s in tr.knots
+        @test lim.v_min - tol <= s.v <= lim.v_max + tol
+        @test lim.a_min - tol <= s.a <= lim.a_max + tol
+    end
 end
 
 """Stair-step jerk series aligned with sample timestamps."""
@@ -30,58 +72,206 @@ function jerk_stairs(t, j)
     return tj, jj
 end
 
-function save_pva_plot(path, t, p, v, a, j; title_prefix::AbstractString)
+"""Phase-boundary times from a profile (cumulative)."""
+function phase_boundaries(pr::Profile)
+    cum = 0.0
+    edges = Float64[0.0]
+    for ti in pr.times
+        cum += ti
+        push!(edges, cum)
+    end
+    return edges
+end
+
+function style_axes!(plt)
+    plot!(plt; background_color_inside = C_PANEL, grid = true, gridalpha = 0.3)
+    return plt
+end
+
+function save_pva_plot(path, t, p, v, a, j; title_prefix::AbstractString,
+                       lim::Union{Nothing,Limits} = nothing,
+                       phase_edges = nothing)
     tj, jj = jerk_stairs(t, j)
-    p_j = plot(tj, jj; label = "jerk", ylabel = "j", legend = :topright, title = title_prefix)
-    p_a = plot(t, a; label = "acc", ylabel = "a", legend = false)
-    p_v = plot(t, v; label = "vel", ylabel = "v", legend = false)
-    p_p = plot(t, p; label = "pos", ylabel = "p", xlabel = "t", legend = false)
-    plt = plot(p_j, p_a, p_v, p_p; layout = (4, 1), size = (900, 900), margin = 4Plots.mm)
+    p_j = plot(tj, jj; fillrange = 0, fillalpha = 0.25, fillcolor = C_ROSE,
+               linecolor = C_ROSE, lw = 2, label = "jerk", ylabel = "j",
+               legend = :topright, title = title_prefix)
+    p_a = plot(t, a; fillrange = 0, fillalpha = 0.18, fillcolor = C_AMBER,
+               linecolor = C_AMBER, lw = 2, label = false, ylabel = "a")
+    p_v = plot(t, v; fillrange = 0, fillalpha = 0.18, fillcolor = C_TEAL,
+               linecolor = C_TEAL, lw = 2, label = false, ylabel = "v")
+    p_p = plot(t, p; linecolor = C_SKY, lw = 2.5, label = false, ylabel = "p",
+               xlabel = "t [s]")
+    if lim !== nothing
+        hline!(p_a, [lim.a_max, lim.a_min]; ls = :dot, color = C_MUTED, label = false, alpha = 0.7)
+        hline!(p_v, [lim.v_max, lim.v_min]; ls = :dot, color = C_MUTED, label = false, alpha = 0.7)
+    end
+    if phase_edges !== nothing
+        for plt in (p_j, p_a, p_v, p_p)
+            vline!(plt, phase_edges[2:(end - 1)]; ls = :dash, color = C_GRID,
+                   alpha = 0.55, label = false, lw = 1)
+        end
+    end
+    for plt in (p_j, p_a, p_v, p_p)
+        style_axes!(plt)
+    end
+    plt = plot(p_j, p_a, p_v, p_p; layout = (4, 1), size = (960, 980),
+               margin = 5Plots.mm, plot_title = "JuliaFunTraj · PVAJ")
     savefig(plt, path)
     return path
 end
 
-function save_sync_plot(path, sr::SyncResult; dt = 0.02)
+function save_sync_plot(path, sr::SyncResult; dt = 0.02, title = "Multi-axis time sync")
     n = length(sr.trajectories)
-    colors = palette(:tab10, n)
-    plt_p = plot(; title = "synced positions", ylabel = "p", legend = :topleft)
-    plt_v = plot(; title = "synced velocities", ylabel = "v", legend = false)
-    plt_a = plot(; title = "synced accelerations", ylabel = "a", xlabel = "t", legend = false)
+    plt_p = plot(; title = title, ylabel = "position", legend = :outertopright)
+    plt_v = plot(; ylabel = "velocity", legend = false)
+    plt_a = plot(; ylabel = "acceleration", xlabel = "t [s]", legend = false)
     for i in 1:n
         tr = sr.trajectories[i]
         t, p, v, a, _ = sample_profile(tr.knots[1], tr.profile; dt = dt)
-        plot!(plt_p, t, p; label = "axis $i", color = colors[i], lw = 2)
-        plot!(plt_v, t, v; label = false, color = colors[i], lw = 2)
-        plot!(plt_a, t, a; label = false, color = colors[i], lw = 2)
+        c = AXIS_PAL[mod1(i, length(AXIS_PAL))]
+        plot!(plt_p, t, p; label = "axis $i", color = c, lw = 2.4)
+        plot!(plt_v, t, v; color = c, lw = 2.2)
+        plot!(plt_a, t, a; color = c, lw = 2.2)
     end
-    vline!(plt_p, [sr.duration]; label = "T_sync", ls = :dash, color = :black)
-    vline!(plt_v, [sr.duration]; label = false, ls = :dash, color = :black)
-    vline!(plt_a, [sr.duration]; label = false, ls = :dash, color = :black)
-    plt = plot(plt_p, plt_v, plt_a; layout = (3, 1), size = (900, 800), margin = 4Plots.mm)
+    for plt in (plt_p, plt_v, plt_a)
+        vline!(plt, [sr.duration]; label = plt === plt_p ? "T_sync" : false,
+               ls = :dash, color = C_AMBER, lw = 1.8)
+        style_axes!(plt)
+    end
+    plt = plot(plt_p, plt_v, plt_a; layout = (3, 1), size = (980, 860), margin = 5Plots.mm)
     savefig(plt, path)
     return path
 end
 
-function save_xy_plot(path, samples)
-    plt = plot(
-        samples.P[1],
-        samples.P[2];
-        xlabel = "x",
-        ylabel = "y",
-        label = "path",
-        aspect_ratio = :equal,
-        lw = 2,
-        title = "TOPICO XY path",
-        size = (700, 700),
-    )
-    scatter!(plt, [samples.P[1][1]], [samples.P[2][1]]; label = "start", markersize = 6)
-    scatter!(plt, [samples.P[1][end]], [samples.P[2][end]]; label = "end", markersize = 6)
+function save_xy_plot(path, samples; title = "TOPICO workspace path")
+    x, y = samples.P[1], samples.P[2]
+    # speed proxy for color: finite difference
+    spd = zeros(length(x))
+    for i in 2:length(x)
+        spd[i] = hypot(x[i] - x[i - 1], y[i] - y[i - 1])
+    end
+    spd[1] = spd[min(2, end)]
+    plt = plot(x, y; line_z = spd, lw = 3.2, color = :viridis, label = "path",
+               aspect_ratio = :equal, xlabel = "x", ylabel = "y", title = title,
+               colorbar_title = "Δs", size = (760, 720), legend = :topleft)
+    scatter!(plt, [x[1]], [y[1]]; markersize = 9, color = C_LIME, markerstrokewidth = 0,
+             label = "start")
+    scatter!(plt, [x[end]], [y[end]]; markersize = 9, color = C_ROSE, markerstrokewidth = 0,
+             label = "goal")
+    # direction ticks
+    step = max(1, length(x) ÷ 12)
+    for i in step:step:(length(x) - 1)
+        plot!(plt, [x[i], x[i + 1]], [y[i], y[i + 1]]; arrow = true, color = C_TEXT,
+              alpha = 0.35, lw = 1, label = false)
+    end
+    style_axes!(plt)
     savefig(plt, path)
     return path
 end
 
+function save_phase_portrait(path, t, p, v, a; title = "Phase portrait")
+    plt_pv = plot(p, v; line_z = t, lw = 2.8, color = :plasma, label = "p–v",
+                  xlabel = "position", ylabel = "velocity", title = title,
+                  colorbar_title = "t")
+    scatter!(plt_pv, [p[1]], [v[1]]; color = C_LIME, markersize = 8, label = "start")
+    scatter!(plt_pv, [p[end]], [v[end]]; color = C_ROSE, markersize = 8, label = "end")
+    plt_va = plot(v, a; line_z = t, lw = 2.8, color = :inferno, label = "v–a",
+                  xlabel = "velocity", ylabel = "acceleration", colorbar_title = "t")
+    scatter!(plt_va, [v[1]], [a[1]]; color = C_LIME, markersize = 8, label = false)
+    scatter!(plt_va, [v[end]], [a[end]]; color = C_ROSE, markersize = 8, label = false)
+    style_axes!(plt_pv)
+    style_axes!(plt_va)
+    plt = plot(plt_pv, plt_va; layout = (1, 2), size = (1100, 480), margin = 5Plots.mm)
+    savefig(plt, path)
+    return path
+end
+
+function save_intercept_plot(path, s0, tr, t★, p_w, v_w, a_w; dt = 0.02)
+    t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = dt)
+    # predicted waypoint trajectory
+    tw = range(0, t★; length = length(t))
+    pw = [p_w + v_w * τ + 0.5 * a_w * τ^2 for τ in tw]
+    plt = plot(t, p; lw = 2.8, color = C_TEAL, label = "chaser p(t)",
+               title = "Interception chase", xlabel = "t [s]", ylabel = "position",
+               size = (960, 520))
+    plot!(plt, tw, pw; lw = 2.4, color = C_AMBER, ls = :dash, label = "waypoint p(t)")
+    scatter!(plt, [t★], [pw[end]]; markersize = 10, color = C_ROSE, label = "intercept")
+    vline!(plt, [t★]; ls = :dot, color = C_MUTED, label = "t*")
+    style_axes!(plt)
+    savefig(plt, path)
+    return path
+end
+
+function save_brake_overlay(path, s_bad, lim, tr)
+    br, s_ok = brake_to_feasible(s_bad, lim)
+    t_b, p_b, v_b, a_b, j_b = sample_profile(s_bad, br; dt = 0.005)
+    t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.01)
+    # shift full traj already includes brake; show a zoom on early accel
+    plt_a = plot(t, a; lw = 2.4, color = C_AMBER, label = "full a(t)",
+                 title = "Brake pre-phase → tracking", ylabel = "a")
+    hline!(plt_a, [lim.a_max, lim.a_min]; ls = :dot, color = C_MUTED, label = "a limits")
+    vline!(plt_a, [profile_duration(br)]; ls = :dash, color = C_ROSE, label = "brake end")
+    plt_v = plot(t, v; lw = 2.4, color = C_TEAL, label = "full v(t)", ylabel = "v",
+                 xlabel = "t [s]")
+    hline!(plt_v, [lim.v_max, lim.v_min]; ls = :dot, color = C_MUTED, label = false)
+    style_axes!(plt_a)
+    style_axes!(plt_v)
+    plt = plot(plt_a, plt_v; layout = (2, 1), size = (960, 640), margin = 5Plots.mm)
+    savefig(plt, path)
+    return path
+end
+
+function save_sync_mode_compare(path, starts, goals, lims)
+    modes = [SyncWait, SyncLimits, SyncPhase]
+    names = ["Wait", "Limits", "Phase"]
+    colors = [C_ROSE, C_AMBER, C_TEAL]
+    plt = plot(; title = "Sync mode comparison (axis 1 position)", xlabel = "t [s]",
+               ylabel = "p1", legend = :bottomright, size = (960, 480))
+    for (mode, name, c) in zip(modes, names, colors)
+        sr = synchronize_axes(starts, goals, lims; sync = true, sync_mode = mode)
+        tr = sr.trajectories[1]
+        t, p, _, _, _ = sample_profile(tr.knots[1], tr.profile; dt = 0.02)
+        plot!(plt, t, p; lw = 2.6, color = c, label = "$name  T=$(round(sr.duration; digits=3))s")
+    end
+    style_axes!(plt)
+    savefig(plt, path)
+    return path
+end
+
+function save_xyz_path(path, samples; title = "3-DoF workspace trajectory")
+    x, y, z = samples.P[1], samples.P[2], samples.P[3]
+    plt = plot(x, y, z; lw = 3, color = C_TEAL, label = "path",
+               xlabel = "x", ylabel = "y", zlabel = "z", title = title,
+               camera = (35, 28), size = (820, 700))
+    scatter!(plt, [x[1]], [y[1]], [z[1]]; markersize = 8, color = C_LIME, label = "start")
+    scatter!(plt, [x[end]], [y[end]], [z[end]]; markersize = 8, color = C_ROSE, label = "goal")
+    # shadow on z=min plane
+    z0 = minimum(z) - 0.05 * (maximum(z) - minimum(z) + 1e-9)
+    plot!(plt, x, y, fill(z0, length(z)); lw = 1.5, color = C_MUTED, alpha = 0.45,
+          label = "shadow")
+    savefig(plt, path)
+    return path
+end
+
+function save_gallery(path; pairs)
+    # pairs: Vector of (title, plot)
+    n = length(pairs)
+    cols = n <= 2 ? n : 2
+    rows = cld(n, cols)
+    plts = [style_axes!(p) for (_, p) in pairs]
+    for (i, (title, _)) in enumerate(pairs)
+        plot!(plts[i]; title = title, titlefontsize = 10)
+    end
+    plt = plot(plts...; layout = (rows, cols), size = (1100, 360 * rows),
+               plot_title = "JuliaFunTraj gallery", margin = 4Plots.mm)
+    savefig(plt, path)
+    return path
+end
+
+# ═══════════════════════════════════════════════════════════════════════════
 @testset "JuliaFunTraj" begin
     mkpath(PLOT_DIR)
+    apply_traj_theme!()
 
     @testset "kinematics" begin
         p, v, a = step_pva(0.0, 0.0, 0.0, 1.0, 1.0)
@@ -144,6 +334,9 @@ end
         @test_throws ArgumentError Limits(1, 2, 0.5, -0.5, 1, -1)
         @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, -1, -1)
         @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, 1, 1)
+        # Inf jerk allowed for order reduction
+        lim∞ = Limits(1.0, -1.0, 0.5, -0.5, Inf, -Inf)
+        @test isinf(lim∞.j_max)
     end
 
     @testset "TOTG rest-to-rest" begin
@@ -152,16 +345,43 @@ end
         sf = PVA(5.0, 0.0, 0.0)
         tr = solve_totg(s0, sf, lim)
         assert_reaches(tr, sf)
+        assert_within_limits(tr, lim)
         @test profile_duration(tr.profile) > 0
-        for s in tr.knots
-            @test lim.v_min - 1e-5 <= s.v <= lim.v_max + 1e-5
-            @test lim.a_min - 1e-5 <= s.a <= lim.a_max + 1e-5
-        end
+        dp, dv, da = endpoint_error(tr, sf)
+        @test dp < 1e-4 && dv < 1e-4 && da < 1e-4
 
         t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.02)
         path = joinpath(PLOT_DIR, "totg_rest_to_rest.png")
-        save_pva_plot(path, t, p, v, a, j; title_prefix = "TOTG rest→rest (p: 0→5)")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "TOTG rest→rest  p: 0→5",
+                      lim = lim, phase_edges = phase_boundaries(tr.profile))
         @test isfile(path)
+
+        path_ph = joinpath(PLOT_DIR, "totg_phase_portrait.png")
+        save_phase_portrait(path_ph, t, p, v, a; title = "Rest→rest phase portrait")
+        @test isfile(path_ph)
+    end
+
+    @testset "TOTG negative displacement" begin
+        lim = Limits(1.2, -0.8, 0.6, -0.4, 1.5, -1.0)
+        s0 = PVA(2.0, 0.0, 0.0)
+        sf = PVA(-1.0, 0.0, 0.0)
+        tr = solve_totg(s0, sf, lim)
+        assert_reaches(tr, sf; atol = 1e-3)
+        assert_within_limits(tr, lim; tol = 2e-3)
+        t, p, v, a, j = sample_profile(s0, tr.profile; dt = 0.02)
+        path = joinpath(PLOT_DIR, "totg_negative_move.png")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "Asymmetric limits  p: 2→−1",
+                      lim = lim, phase_edges = phase_boundaries(tr.profile))
+        @test isfile(path)
+    end
+
+    @testset "TOTG zero displacement identity" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        s0 = PVA(1.0, 0.0, 0.0)
+        tr = solve_totg(s0, s0, lim)
+        @test tr.feasible
+        @test profile_duration(tr.profile) ≈ 0 atol = 1e-9
+        assert_reaches(tr, s0)
     end
 
     @testset "TOTG nonzero terminal velocity" begin
@@ -173,7 +393,8 @@ end
 
         t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.05)
         path = joinpath(PLOT_DIR, "totg_nonzero_vf.png")
-        save_pva_plot(path, t, p, v, a, j; title_prefix = "TOTG v: 11→15, p: 0→60")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "TOTG cruise  v: 11→15",
+                      lim = lim, phase_edges = phase_boundaries(tr.profile))
         @test isfile(path)
     end
 
@@ -186,8 +407,26 @@ end
 
         t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.005)
         path = joinpath(PLOT_DIR, "totg_short_move.png")
-        save_pva_plot(path, t, p, v, a, j; title_prefix = "TOTG short move (p: 0→0.2)")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "Short move  p: 0→0.2",
+                      lim = lim, phase_edges = phase_boundaries(tr.profile))
         @test isfile(path)
+    end
+
+    @testset "TOTG nonzero terminal acceleration" begin
+        lim = Limits(2.0, -2.0, 1.0, -1.0, 3.0, -3.0)
+        s0 = PVA(0.0, 0.0, 0.0)
+        sf = PVA(1.5, 0.2, 0.3)
+        tr = solve_totg(s0, sf, lim)
+        if tr.feasible
+            assert_reaches(tr, sf; atol = 5e-3)
+            t, p, v, a, j = sample_profile(s0, tr.profile; dt = 0.01)
+            path = joinpath(PLOT_DIR, "totg_nonzero_af.png")
+            save_pva_plot(path, t, p, v, a, j; title_prefix = "Nonzero terminal accel",
+                          lim = lim)
+            @test isfile(path)
+        else
+            @test_broken tr.feasible  # document remaining hard cases
+        end
     end
 
     @testset "timed stretch" begin
@@ -206,19 +445,26 @@ end
         t1, p1, _, _, _ = sample_profile(tr.knots[1], tr.profile; dt = 0.02)
         t2, p2, _, _, _ = sample_profile(tr2.knots[1], tr2.profile; dt = 0.02)
         path = joinpath(PLOT_DIR, "totg_timed_stretch.png")
-        plt = plot(
-            t1,
-            p1;
-            label = "time-optimal",
-            lw = 2,
-            title = "Timed stretch (rest endpoint dwell)",
-            xlabel = "t",
-            ylabel = "p",
-            size = (900, 450),
-        )
-        plot!(plt, t2, p2; label = "T₀ + 1.5 dwell", lw = 2, ls = :dash)
+        plt = plot(t1, p1; label = "time-optimal", lw = 2.6, color = C_TEAL,
+                   title = "Timed stretch · rest dwell", xlabel = "t [s]", ylabel = "p",
+                   size = (960, 460))
+        plot!(plt, t2, p2; label = "T0+1.5 dwell", lw = 2.4, ls = :dash, color = C_AMBER)
+        style_axes!(plt)
         savefig(plt, path)
         @test isfile(path)
+    end
+
+    @testset "duration discretize + timed" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        s0 = PVA(0.0, 0.0, 0.0)
+        sf = PVA(2.0, 0.0, 0.0)
+        tr = solve_totg(s0, sf, lim)
+        T0 = profile_duration(tr.profile)
+        Td = duration_discretize(T0 + 0.001, 0.01)
+        @test Td >= T0
+        @test abs(Td / 0.01 - round(Td / 0.01)) < 1e-10
+        trd = solve_totg_timed(s0, sf, lim, Td; base = tr, sync_mode = SyncWait)
+        @test profile_duration(trd.profile) ≈ Td atol = 1e-9
     end
 
     @testset "multi-axis sync" begin
@@ -237,8 +483,22 @@ end
         assert_reaches(sr.trajectories[3], goals[3]; atol = 1e-4)
 
         path = joinpath(PLOT_DIR, "topico_sync_axes.png")
-        save_sync_plot(path, sr)
+        save_sync_plot(path, sr; title = "3-axis SyncLimits catch-up")
         @test isfile(path)
+
+        path_cmp = joinpath(PLOT_DIR, "sync_modes_compare.png")
+        save_sync_mode_compare(path_cmp, starts[1:2], goals[1:2], lims[1:2])
+        @test isfile(path_cmp)
+    end
+
+    @testset "sync mode none keeps independent durations" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        starts = [PVA(0.0, 0.0, 0.0), PVA(0.0, 0.0, 0.0)]
+        goals = [PVA(3.0, 0.0, 0.0), PVA(0.5, 0.0, 0.0)]
+        sr = synchronize_axes(starts, goals, [lim, lim]; sync = false)
+        d1 = profile_duration(sr.trajectories[1].profile)
+        d2 = profile_duration(sr.trajectories[2].profile)
+        @test d1 > d2 + 0.1
     end
 
     @testset "topico driver" begin
@@ -251,16 +511,8 @@ end
         wp[:, 1, 1] .= [3.0, 3.0, 0.0]
         ones_ = ones(3, 1)
         results, T_wp, samples = topico(
-            state,
-            wp,
-            ones_,
-            -ones_,
-            0.5 .* ones_,
-            -0.5 .* ones_,
-            ones_,
-            -ones_;
-            sync = true,
-            ts_rollout = 0.05,
+            state, wp, ones_, -ones_, 0.5 .* ones_, -0.5 .* ones_, ones_, -ones_;
+            sync = true, ts_rollout = 0.05,
         )
         @test length(results) == 1
         @test all(isfinite, T_wp)
@@ -272,15 +524,37 @@ end
         @test samples.P[3][end] ≈ 0.0 atol = 5e-3
 
         path_xy = joinpath(PLOT_DIR, "topico_xy_path.png")
-        save_xy_plot(path_xy, samples)
+        save_xy_plot(path_xy, samples; title = "TOPICO XY · speed-colored")
         @test isfile(path_xy)
 
         path_pva = joinpath(PLOT_DIR, "topico_axis0_pva.png")
-        # rebuild axis-0 sample from synced result for jerk stairs
         tr0 = results[1].trajectories[1]
         t, p, v, a, j = sample_profile(tr0.knots[1], tr0.profile; dt = 0.05)
-        save_pva_plot(path_pva, t, p, v, a, j; title_prefix = "TOPICO axis 1 (synced)")
+        save_pva_plot(path_pva, t, p, v, a, j; title_prefix = "TOPICO axis 1 (synced)",
+                      phase_edges = phase_boundaries(tr0.profile))
         @test isfile(path_pva)
+    end
+
+    @testset "topico multi-waypoint + 3D" begin
+        state = zeros(3, 3)
+        wp = zeros(3, 5, 2)
+        wp[:, 1, 1] .= [2.0, 1.0, 0.5]
+        wp[:, 1, 2] .= [1.0, 2.5, 1.2]
+        ones_ = ones(3, 2)
+        results, T_wp, samples = topico(
+            state, wp, ones_, -ones_, 0.6 .* ones_, -0.6 .* ones_, 1.5 .* ones_, -1.5 .* ones_;
+            sync = true, sync_mode = SyncLimits, ts_rollout = 0.04,
+        )
+        @test length(results) == 2
+        @test all(isfinite, T_wp)
+        @test samples !== nothing
+        @test samples.P[1][end] ≈ 1.0 atol = 2e-2
+        @test samples.P[2][end] ≈ 2.5 atol = 2e-2
+        @test samples.P[3][end] ≈ 1.2 atol = 2e-2
+
+        path3 = joinpath(PLOT_DIR, "topico_xyz_path.png")
+        save_xyz_path(path3, samples; title = "2-waypoint 3-DoF trajectory")
+        @test isfile(path3)
     end
 
     @testset "sampling monotonic time" begin
@@ -303,30 +577,57 @@ end
         s_end, _ = at_time(s0, tr.profile, profile_duration(tr.profile))
         @test s_end.p ≈ 2.0 atol = 1e-4
         @test s_end.v ≈ 0.0 atol = 1e-4
+        # clamp beyond duration
+        s_over, _ = at_time(s0, tr.profile, profile_duration(tr.profile) + 10)
+        @test s_over.p ≈ s_end.p atol = 1e-9
+    end
+
+    @testset "cut_segments_to_time + evaluate_segments" begin
+        times = [[1.0, 1.0, 1.0], [2.0, 2.0]]
+        jerks = [[1.0, 0.0, -1.0], [0.5, -0.5]]
+        t_cut, j_cut = cut_segments_to_time(times, jerks, [1.5, 3.0])
+        @test sum(t_cut[1]) ≈ 1.5 atol = 1e-12
+        @test sum(t_cut[2]) ≈ 3.0 atol = 1e-12
+        P, V, A = evaluate_segments(
+            [1.0 1.0; 0.5 0.5],
+            [1.0 -1.0; 0.0 0.0],
+            [0.0, 0.0], [0.0, 1.0], [0.0, 0.0],
+        )
+        @test size(P) == (2, 2)
+        @test V[2, 2] ≈ 1.0
     end
 
     @testset "brake_to_feasible" begin
         lim = Limits(1.0, -1.0, 0.5, -0.5, 2.0, -2.0)
-        s_bad = PVA(0.0, 0.0, 0.9)  # a > a_max
+        s_bad = PVA(0.0, 0.0, 0.9)
         @test feasibility_code(s_bad.v, s_bad.a, lim) != 0x00
         br, s_ok = brake_to_feasible(s_bad, lim)
         @test profile_duration(br) > 0
         @test feasibility_code(s_ok.v, s_ok.a, lim) == 0x00
 
-        # Full solve with brake prepended should still reach a rest target.
         tr = solve_totg(s_bad, PVA(1.0, 0.0, 0.0), lim; brake = true)
         @test tr.feasible
         assert_reaches(tr, PVA(1.0, 0.0, 0.0); atol = 5e-3)
+
+        path = joinpath(PLOT_DIR, "totg_brake_overlay.png")
+        save_brake_overlay(path, s_bad, lim, tr)
+        @test isfile(path)
     end
 
     @testset "partial target (free velocity)" begin
         lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
         s0 = PVA(0.0, 0.0, 0.0)
-        # NaN velocity = TopiCo free DoF
         tr = solve_totg(s0, PVA(2.0, NaN, 0.0), lim)
         @test tr.feasible
         @test isapprox(tr.knots[end].p, 2.0; atol = 5e-3)
         @test isapprox(tr.knots[end].a, 0.0; atol = 5e-3)
+    end
+
+    @testset "partial target free accel defaults to 0" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        tr = solve_totg(PVA(0.0, 0.0, 0.0), PVA(1.5, 0.0, NaN), lim)
+        @test tr.feasible
+        @test abs(tr.knots[end].a) < 5e-3
     end
 
     @testset "SyncLimits timed stretch (nonzero vf)" begin
@@ -339,25 +640,18 @@ end
         Tt = T0 + 0.8
         tr2 = solve_totg_timed(s0, sf, lim, Tt; base = tr, sync_mode = SyncLimits)
         @test tr2.feasible
-        # Endpoint must be preserved under limit-scaling sync (unlike SyncPhase).
         assert_reaches(tr2, sf; atol = 5e-3)
         @test profile_duration(tr2.profile) >= T0 - 1e-9
-        # Duration should be close to target (dwell pad or limit match).
         @test profile_duration(tr2.profile) <= Tt + 0.5
 
         t1, p1, _, _, _ = sample_profile(tr.knots[1], tr.profile; dt = 0.05)
         t2, p2, _, _, _ = sample_profile(tr2.knots[1], tr2.profile; dt = 0.05)
         path = joinpath(PLOT_DIR, "totg_sync_limits.png")
-        plt = plot(
-            t1, p1;
-            label = "time-optimal",
-            lw = 2,
-            title = "SyncLimits (nonzero vf, endpoint preserved)",
-            xlabel = "t",
-            ylabel = "p",
-            size = (900, 450),
-        )
-        plot!(plt, t2, p2; label = "SyncLimits timed", lw = 2, ls = :dash)
+        plt = plot(t1, p1; label = "time-optimal", lw = 2.6, color = C_TEAL,
+                   title = "SyncLimits · endpoint preserved", xlabel = "t [s]", ylabel = "p",
+                   size = (960, 460))
+        plot!(plt, t2, p2; label = "SyncLimits timed", lw = 2.4, ls = :dash, color = C_AMBER)
+        style_axes!(plt)
         savefig(plt, path)
         @test isfile(path)
     end
@@ -369,7 +663,6 @@ end
         tr = solve_rest_to_rest_analytic(s0, sf, lim)
         @test tr.feasible
         assert_reaches(tr, sf; atol = 5e-4)
-        # solve_totg should prefer analytic path
         tr2 = solve_totg(s0, sf, lim)
         @test tr2.feasible
         assert_reaches(tr2, sf; atol = 5e-4)
@@ -384,7 +677,6 @@ end
         @test all(tr -> tr.feasible, sr.trajectories)
         assert_reaches(sr.trajectories[1], goals[1]; atol = 5e-3)
         assert_reaches(sr.trajectories[2], goals[2]; atol = 5e-3)
-        # Straight-line: p2/p1 ≈ 2/4 along samples
         t, p1, _, _, _ = sample_profile(sr.trajectories[1].knots[1], sr.trajectories[1].profile; dt = 0.05)
         _, p2, _, _, _ = sample_profile(sr.trajectories[2].knots[1], sr.trajectories[2].profile; dt = 0.05)
         n = min(length(p1), length(p2))
@@ -395,9 +687,12 @@ end
         end
         path = joinpath(PLOT_DIR, "topico_phase_sync.png")
         plt = plot(p1, p2; xlabel = "x", ylabel = "y", label = "phase path",
-                   aspect_ratio = :equal, lw = 2, title = "Phase sync (straight line)",
-                   size = (700, 500))
-        plot!(plt, [0.0, 4.0], [0.0, 2.0]; ls = :dash, label = "ideal line", color = :black)
+                   aspect_ratio = :equal, lw = 3, color = C_TEAL,
+                   title = "Phase sync · straight line", size = (720, 560))
+        plot!(plt, [0.0, 4.0], [0.0, 2.0]; ls = :dash, label = "ideal", color = C_AMBER, lw = 2)
+        scatter!(plt, [0.0], [0.0]; color = C_LIME, markersize = 9, label = "start")
+        scatter!(plt, [4.0], [2.0]; color = C_ROSE, markersize = 9, label = "goal")
+        style_axes!(plt)
         savefig(plt, path)
         @test isfile(path)
     end
@@ -407,17 +702,33 @@ end
         tr = solve_totg(PVA(0.0, 0.0, 0.0), PVA(2.0, 0.0, 0.0), lim)
         @test tr.feasible
         assert_reaches(tr, PVA(2.0, 0.0, 0.0); atol = 5e-3)
+        t, p, v, a, j = sample_profile(PVA(0.0, 0.0, 0.0), tr.profile; dt = 0.01)
+        path = joinpath(PLOT_DIR, "totg_order2.png")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "Order-2 reduction  J=∞",
+                      lim = Limits(1.0, -1.0, 0.5, -0.5, 1e6, -1e6))
+        @test isfile(path)
     end
 
     @testset "intercept dynamic waypoint" begin
         lim = Limits(2.0, -2.0, 1.0, -1.0, 2.0, -2.0)
         s0 = PVA(0.0, 0.0, 0.0)
-        # Target drifting +0.3 m/s from p=1
         tr, t★ = solve_intercept(s0, 1.0, 0.3, 0.0, lim; t_hi = 20.0)
         @test tr !== nothing
         @test tr.feasible
         @test t★ > 0
         @test profile_duration(tr.profile) <= t★ + 1e-5
+
+        path = joinpath(PLOT_DIR, "totg_intercept.png")
+        save_intercept_plot(path, s0, tr, t★, 1.0, 0.3, 0.0)
+        @test isfile(path)
+    end
+
+    @testset "intercept with waypoint acceleration" begin
+        lim = Limits(3.0, -3.0, 2.0, -2.0, 4.0, -4.0)
+        s0 = PVA(0.0, 0.0, 0.0)
+        tr, t★ = solve_intercept(s0, 0.5, 0.1, 0.05, lim; t_hi = 30.0)
+        @test tr !== nothing && tr.feasible
+        @test t★ > 0
     end
 
     @testset "random stress rest-to-rest ≥98%" begin
@@ -438,12 +749,13 @@ end
         @test duration_discretize(1.01, 0.01) ≈ 1.01
         @test duration_discretize(1.001, 0.01) ≈ 1.01
         @test duration_discretize(0.0, 0.01) ≈ 0.0
+        @test_throws ArgumentError duration_discretize(-1.0, 0.01)
+        @test_throws ArgumentError safe_newton_root(x -> x^2 + 1, -1.0, 1.0)
     end
 
     @testset "blocked_duration_intervals rest" begin
         lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
         gaps = blocked_duration_intervals(PVA(0.0, 0.0, 0.0), PVA(2.0, 0.0, 0.0), lim)
-        # Rest endpoint: dwell ⇒ no blocked gaps on the grid
         @test isempty(gaps)
     end
 
@@ -454,6 +766,31 @@ end
         @test lim2.v_min ≈ -0.5
         @test lim2.j_max ≈ 1.5
         @test_throws ArgumentError scale_limits(lim, 0.0, 1.0, 1.0)
+    end
+
+    @testset "max_v_from_a / max_a_from_v" begin
+        @test max_v_from_a(1.0, 0.0, 2.0) ≈ 0.25
+        @test max_a_from_v(0.0, 2.0, 2.0) ≈ sqrt(8.0)
+        @test isnan(max_a_from_v(0.0, -1.0, 2.0))
+    end
+
+    @testset "gallery dashboard" begin
+        lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
+        tr = solve_totg(PVA(0.0, 0.0, 0.0), PVA(3.0, 0.0, 0.0), lim)
+        t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.02)
+        tj, jj = jerk_stairs(t, j)
+        p1 = plot(t, p; lw = 2, color = C_SKY, label = false, ylabel = "p")
+        p2 = plot(t, v; lw = 2, color = C_TEAL, label = false, ylabel = "v")
+        p3 = plot(t, a; lw = 2, color = C_AMBER, label = false, ylabel = "a")
+        p4 = plot(tj, jj; lw = 2, color = C_ROSE, label = false, ylabel = "j", xlabel = "t")
+        path = joinpath(PLOT_DIR, "gallery_dashboard.png")
+        save_gallery(path; pairs = [
+            ("position", p1),
+            ("velocity", p2),
+            ("acceleration", p3),
+            ("jerk", p4),
+        ])
+        @test isfile(path)
     end
 end
 

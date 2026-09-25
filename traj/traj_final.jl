@@ -61,6 +61,7 @@ export
     duration_discretize,
     blocked_duration_intervals,
     safe_newton_root,
+    endpoint_error,
     topico
 
 const N_PHASES = 7
@@ -160,6 +161,12 @@ struct TrajectoryResult{T<:AbstractFloat}
     case::Int
     polarity::Int           # +1 or -1
     feasible::Bool
+end
+
+"""Absolute `(Δp, Δv, Δa)` between a solve's terminal knot and the requested goal."""
+function endpoint_error(tr::TrajectoryResult, sf::PVA)
+    sN = tr.knots[end]
+    return (abs(sN.p - sf.p), abs(sN.v - sf.v), abs(sN.a - sf.a))
 end
 
 """Multi-axis synchronized result."""

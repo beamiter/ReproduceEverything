@@ -647,8 +647,17 @@ Greedy autoregressive decoding for one source sample.
 The returned vector includes BOS and, if generated, EOS. Calling this function
 switches the model to test mode; call `Flux.trainmode!` before further training.
 """
-function greedy_decode(model::Seq2SeqTransformer, src; max_new_tokens::Int = 64)
+function greedy_decode(
+    model::Seq2SeqTransformer,
+    src;
+    max_new_tokens::Int = 64,
+    temperature::Real = 0.0,
+    top_k::Integer = 0,
+)
     max_new_tokens > 0 || throw(ArgumentError("max_new_tokens must be positive"))
+    temperature >= 0 || throw(ArgumentError("temperature must be nonnegative"))
+    top_k = Int(top_k)
+    top_k < 0 && throw(ArgumentError("top_k must be nonnegative"))
     src = _token_matrix(src, "greedy-decode source")
     size(src, 2) == 1 || throw(ArgumentError("greedy_decode supports batch size one"))
     max_new_tokens + 1 <= size(model.decoder.embedding.position.table, 2) ||
@@ -664,11 +673,34 @@ function greedy_decode(model::Seq2SeqTransformer, src; max_new_tokens::Int = 64)
         scores = Array(_next_token_logits(model, generated, memory, source_mask))
         scores[model.tgt_pad_id] = -Inf
         scores[model.bos_id] = -Inf
-        next_token = argmax(scores)
+        next_token = if temperature == 0 || !isfinite(temperature)
+            argmax(scores)
+        else
+            _sample_logits(scores; temperature=Float32(temperature), top_k=top_k)
+        end
         generated = _append_token(generated, next_token)
         next_token == model.eos_id && break
     end
     return vec(Array(generated))
+end
+
+function _sample_logits(scores::AbstractVector; temperature::Float32, top_k::Int)
+    logits = Float32.(scores) ./ temperature
+    if top_k > 0 && top_k < length(logits)
+        keep = partialsortperm(logits, 1:top_k; rev=true)
+        mask = fill(true, length(logits))
+        mask[keep] .= false
+        logits[mask] .= -Inf32
+    end
+    probs = softmax(logits)
+    # Sample without depending on Random.jl RNG state being imported at call site.
+    u = rand(Float32)
+    cdf = zero(Float32)
+    @inbounds for i in eachindex(probs)
+        cdf += probs[i]
+        cdf >= u && return i
+    end
+    return length(probs)
 end
 
 function _length_penalty(length_without_bos::Int, alpha::Real)

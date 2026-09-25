@@ -23,6 +23,9 @@ RD.@autodiff struct MyBicycleModel <: RD.ContinuousDynamics
   end
 end
 
+"""Front axle distance from CG / rear reference: `L - lr`."""
+front_overhang(m::MyBicycleModel) = m.L - m.lr
+
 const MAX_BICYCLE_HORIZON = 1_000_000
 
 function _validated_bicycle_horizon(N, tf)

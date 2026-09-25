@@ -15,6 +15,10 @@ export
     SearchLimits,
     Node,
     SearchResult,
+    GoalMode,
+    GoalHorizon,
+    GoalDistance,
+    GoalExact,
     quantize,
     neighbor_nodes,
     edge_cost,
@@ -213,14 +217,35 @@ function neighbor_nodes(current::Node{T}, lim::SearchLimits{T}) where {T}
 end
 
 """
-Goal test matching the notebook: horizon exhausted or travel distance reached.
-`goal` is retained for API symmetry / future exact-goal modes.
+Goal test modes:
+
+| mode | meaning |
+| --- | --- |
+| `GoalHorizon` | Notebook default: `t ≈ t_max` or `s ≥ s_max`. |
+| `GoalDistance` | Travel distance only: `s ≥ goal.s` (falls back to `s_max` if non-finite). |
+| `GoalExact` | Lattice match on `(t,s,v,a)` bins vs `goal`. |
 """
-function reach_goal(current::Node, goal::Node, lim::SearchLimits; t_tol=0.1)
-    # Notebook semantics: horizon exhausted or travel-distance cap.
-    # `goal` retained for API symmetry / future exact-goal modes.
-    _ = goal
-    return abs(current.t - lim.t_max) < t_tol || current.s >= lim.s_max
+@enum GoalMode begin
+    GoalHorizon
+    GoalDistance
+    GoalExact
+end
+
+function reach_goal(
+    current::Node,
+    goal::Node,
+    lim::SearchLimits;
+    mode::GoalMode=GoalHorizon,
+    t_tol=0.1,
+)
+    if mode == GoalHorizon
+        return abs(current.t - lim.t_max) < t_tol || current.s >= lim.s_max
+    elseif mode == GoalDistance
+        target_s = isfinite(goal.s) ? goal.s : lim.s_max
+        return current.s >= target_s
+    else  # GoalExact
+        return quantize(current, lim) == quantize(goal, lim)
+    end
 end
 
 function reconstruct_path(came_from::AbstractDict, current)
@@ -251,6 +276,8 @@ function search_path(
     goal::Node;
     lim::SearchLimits=SearchLimits(),
     max_expansions::Integer=200_000,
+    goal_mode::GoalMode=GoalHorizon,
+    t_tol=0.1,
 )
     max_expansions = Int(max_expansions)
     max_expansions < 1 && throw(ArgumentError("max_expansions must be positive"))
@@ -292,7 +319,7 @@ function search_path(
     while !isempty(open_set)
         current_key = dequeue!(open_set)
         current = current_key.node
-        if reach_goal(current, goal, limT)
+        if reach_goal(current, goal, limT; mode=goal_mode, t_tol=t_tol)
             # Reconstruct via keys, then map to nodes.
             key_path = reconstruct_path(came_from, current_key)
             path = [k.node for k in key_path]

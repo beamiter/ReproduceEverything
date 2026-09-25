@@ -176,6 +176,7 @@ const TEST_RNG = MersenneTwister(20260822)
 
     @testset "policy gradients, A2C, and PPO" begin
         @test discounted_returns(Float32[1, 1]; discount = 0.9) ≈ Float32[1.9, 1]
+        @test_throws ArgumentError discounted_returns(Float32[1, NaN])
         @test normalize_advantages(fill(2.0f0, 4)) == zeros(Float32, 4)
         advantages, returns = generalized_advantages(
             Float32[1, 2],

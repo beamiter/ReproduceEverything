@@ -98,6 +98,9 @@ end
     @test all(token -> 1 <= token <= model.tgt_vocab_size, greedy)
     @test model.tgt_pad_id ∉ greedy[2:end]
     @test model.bos_id ∉ greedy[2:end]
+    sampled = greedy_decode(model, src[:, 1]; max_new_tokens = 3, temperature = 1.0, top_k = 3)
+    @test first(sampled) == model.bos_id
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = -1)
 
     beam, score = beam_search_decode(model, src[:, 1]; beam_size = 3, max_new_tokens = 5)
     @test first(beam) == model.bos_id

@@ -66,6 +66,17 @@ end
     @test isempty(path_timeseries(Node{Float64}[]).t)
 end
 
+@testset "GoalMode variants" begin
+    lim = SearchLimits(t_max=2.0, s_max=100.0, a_num=5)
+    n = Node(2.0, 1.0, 5.0, 0.0, 0.0)
+    g = Node(2.0, 10.0, 5.0, 0.0, 0.0)
+    @test reach_goal(n, g, lim; mode=GoalHorizon)
+    @test !reach_goal(n, g, lim; mode=GoalDistance)
+    @test reach_goal(Node(0.0, 10.0, 0.0, 0.0, 0.0), g, lim; mode=GoalDistance)
+    @test reach_goal(g, g, lim; mode=GoalExact)
+    @test !reach_goal(n, g, lim; mode=GoalExact)
+end
+
 @testset "Budget and empty open-set failure modes" begin
     lim = SearchLimits(t_max=0.25, s_max=1e6, v_max=0.1, v_min=0.0, v_cruise=0.05, a_num=3)
     start = Node(0.0, 0.0, 0.05, 0.0, 0.0)

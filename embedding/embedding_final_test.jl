@@ -45,4 +45,11 @@ end
     @test emb[17, 1] ≈ cos(1.0f0) atol=1e-6
 end
 
+@testset "positional embedding" begin
+    pe = positional_embedding(8, 16)
+    @test size(pe) == (16, 8)
+    @test pe[:, 1] ≈ sinusoidal_time_embedding(Float32[0.0], 16)[:, 1]
+    @test_throws ArgumentError positional_embedding(0, 16)
+end
+
 println("embedding_final_test: all passed")
