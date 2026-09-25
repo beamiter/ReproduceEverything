@@ -38,6 +38,30 @@ Round 24 已补 Flux-free `DenseLayer` / `FlowVectorField`，可与
 
 Round 26 增加 `rf_train_step!`（手写 swish 反传 + SGD），短跑 loss 下降有断言。
 
+Round 27 增加 `rf_train!`（early-stop）。
+
+Round 38 增加 `heun_integrate_field` / `integrate_field(; method=:euler|:heun)`，
+与 `exp_final.integrate_flow` 对齐；对时间线性场 Heun 截断误差低于 Euler。
+
+Round 60 增加 `:midpoint`（显式 RK2）与 `midpoint_integrate_field`；exp
+`integrate_flow` 同步支持。线性时间场上 midpoint 与 Heun 同为精确。
+
+Round 89 增加 `:rk4`（经典四阶 Runge–Kutta）与 `rk4_integrate_field`；
+exp / e2e 同步支持。线性时间场上 RK4 与 Heun/midpoint 同为精确。
+
+Round 98 增加 `rf_sample_times` / `rf_batch_sample(; t_dist=:logit_normal)`
+（Esser/SD3 风格 logit-normal 时间采样）。
+
+Round 47 增加 Flux-free `RFAdam`（`init_adam` / `init_adam!`），经
+`rf_train_step!(…; opt=adam)` 做 bias-corrected 一阶矩更新；默认仍为 SGD。
+
+Round 52：`rectified_flow_{cpu,gpu}.jl` 用 `RUN_RF_MAIN=false` 挡住导入即训练；
+模块侧补 `copy_flow_field` / `polyak_update!`（EMA 目标网络）。
+
+Round 70：`rf_eval_loss`（无更新前向损失，便于 EMA 监控）与 `hard_update!`。
+
+Round 80：`rf_train!(…; ema, ema_τ)` 每步 Polyak 跟踪目标网络。
+
 ## 使用
 
 ```bash

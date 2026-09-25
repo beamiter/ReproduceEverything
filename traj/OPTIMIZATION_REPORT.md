@@ -28,6 +28,14 @@ pattern for a maintainable Julia implementation.
 | Duration discretization | ✓ | ✓ `duration_discretize` |
 | Safe Newton roots | ✓ | ✓ `safe_newton_root` |
 | Random stress | 1e9 suite | ✓ `stress_random_totg` (≥98% rest CI) |
+| Peak / limit audit | — | ✓ `peak_states` / `within_limits` / `limit_margins` (rounds 42, 49) |
+| Phase boundaries | plot helper | ✓ `phase_boundaries` (round 57) |
+| Jerk impulse / goal | — | ✓ `signed_jerk_impulse` / `abs_jerk_impulse` / `endpoint_within_tol` (round 67) |
+| Phase activity | — | ✓ `active_phase_count` / `coast_duration` (round 72) |
+| Jerk sign flips | — | ✓ `jerk_sign_changes` (round 81) |
+| Profile metrics | — | ✓ `profile_metrics` (round 90; A*-style summary) |
+| Accel sign flips | — | ✓ `accel_sign_changes` (round 103; knot audit) |
+| Velocity sign flips | — | ✓ `velocity_sign_changes` (round 108) |
 | Degree-6 closed profiles | ✓ | △ multi-start + bridge instead |
 | Formal optimality proof | ✓ | ✗ |
 

@@ -70,8 +70,12 @@ Pluto train/sample notebooks remain for interactive GPU work.
 julia --project=diffusion diffusion/diffusion_final_test.jl
 ```
 
-Extracted-module smoke (no Altro):
+Extracted-module smoke (no Altro; CPU Flux/Lux OK):
 
 ```bash
 julia --startup-file=no run_module_tests.jl
 ```
+
+Runs `astar`, `embedding`, `diffusion`, `traj`, `rl`, `dl`, and `exp`. Bicycle still
+needs `--compiled-modules=existing` (see above). E2E stays separate (heavier Flux
+graph).

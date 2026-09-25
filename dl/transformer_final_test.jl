@@ -85,6 +85,27 @@ end
     @test sequence_crossentropy(logits, targets; pad_id = 1) ≈
           sequence_crossentropy(changed_padding_logits, targets; pad_id = 1)
     @test 0 <= token_accuracy(logits, targets; pad_id = 1) <= 1
+    ppl = sequence_perplexity(logits, targets; pad_id = 1)
+    @test ppl ≈ exp(sequence_crossentropy(logits, targets; pad_id = 1))
+    @test ppl >= 1
+    # Exact match is ≤ token accuracy; perfect logits → both 1.
+    perfect = zeros(Float32, size(logits)...)
+    for t = 1:size(targets, 1), b = 1:size(targets, 2)
+        tid = targets[t, b]
+        tid == 1 && continue
+        perfect[tid, t, b] = 10.0f0
+    end
+    @test sequence_exact_match(perfect, targets; pad_id = 1) == 1
+    @test 0 <= sequence_exact_match(logits, targets; pad_id = 1) <= 1
+    @test sequence_exact_match(logits, targets; pad_id = 1) <=
+          token_accuracy(logits, targets; pad_id = 1) + 1e-12
+    f1_perfect = token_f1(perfect, targets; pad_id = 1)
+    @test f1_perfect.precision == 1 && f1_perfect.recall == 1 && f1_perfect.f1 == 1
+    f1_rand = token_f1(logits, targets; pad_id = 1)
+    @test 0 <= f1_rand.f1 <= 1
+    @test 0 <= f1_rand.precision <= 1 && 0 <= f1_rand.recall <= 1
+    @test parameter_count(model) > 0
+    @test parameter_count(model) == sum(length, Flux.trainables(model); init = 0)
 
     before = copy(model.output_projection.weight)
     optimizer_state = Flux.setup(Flux.Adam(1.0f-3), model)
@@ -100,7 +121,94 @@ end
     @test model.bos_id ∉ greedy[2:end]
     sampled = greedy_decode(model, src[:, 1]; max_new_tokens = 3, temperature = 1.0, top_k = 3)
     @test first(sampled) == model.bos_id
+    nucleus = greedy_decode(
+        model,
+        src[:, 1];
+        max_new_tokens = 3,
+        temperature = 1.0,
+        top_k = 5,
+        top_p = 0.9,
+    )
+    @test first(nucleus) == model.bos_id
     @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = -1)
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = 1.0, top_p = 0)
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = 1.0, top_p = 1.5)
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; repetition_penalty = 0)
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = 1.0, min_p = -0.1)
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; temperature = 1.0, min_p = 1.5)
+    minp_out = greedy_decode(
+        model,
+        src[:, 1];
+        max_new_tokens = 3,
+        temperature = 1.0,
+        top_k = 5,
+        min_p = 0.1,
+    )
+    @test first(minp_out) == model.bos_id
+    penalized = greedy_decode(
+        model,
+        src[:, 1];
+        max_new_tokens = 3,
+        temperature = 0.0,
+        repetition_penalty = 1.2,
+    )
+    @test first(penalized) == model.bos_id
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; frequency_penalty = Inf)
+    freq_out = greedy_decode(
+        model,
+        src[:, 1];
+        max_new_tokens = 3,
+        temperature = 0.0,
+        frequency_penalty = 0.5,
+    )
+    @test first(freq_out) == model.bos_id
+    # Unit check: count=2 of token 2 subtracts 2*penalty from that logit.
+    scores = Float32[0, 10, 0]
+    JuliaFunTransformers._apply_frequency_penalty!(scores, [2, 2], 1.0f0)
+    @test scores ≈ Float32[0, 8, 0]
+    @test_throws ArgumentError greedy_decode(model, src[:, 1]; presence_penalty = Inf)
+    pres_out = greedy_decode(
+        model,
+        src[:, 1];
+        max_new_tokens = 3,
+        temperature = 0.0,
+        presence_penalty = 0.5,
+    )
+    @test first(pres_out) == model.bos_id
+    # Presence: token 2 appears twice but only subtracts once.
+    scores_p = Float32[0, 10, 0]
+    JuliaFunTransformers._apply_presence_penalty!(scores_p, [2, 2], 1.0f0)
+    @test scores_p ≈ Float32[0, 9, 0]
+
+    # Nucleus must keep the smallest prefix whose cumulative mass ≥ top_p.
+    # Softmax([3,2,1,…]) ≈ [0.67, 0.24, 0.09, …]; top_p=0.8 keeps indices 1–2.
+    logits = Float32[3, 2, 1, -10, -10]
+    Random.seed!(0)
+    picks = [
+        JuliaFunTransformers._sample_logits(
+            logits;
+            temperature = 1.0f0,
+            top_k = 0,
+            top_p = 0.8f0,
+        ) for _ = 1:40
+    ]
+    @test all(i -> i in (1, 2), picks)
+    @test 1 in picks  # highest-prob token remains reachable
+    @test !(3 in picks)
+
+    # min_p relative to max: Softmax([5,0,0]) ≈ [0.986, 0.007, 0.007].
+    # min_p=0.05 → thresh ≈ 0.049 → only index 1 survives.
+    sharp = Float32[5, 0, 0]
+    Random.seed!(1)
+    min_picks = [
+        JuliaFunTransformers._sample_logits(
+            sharp;
+            temperature = 1.0f0,
+            top_k = 0,
+            min_p = 0.05f0,
+        ) for _ = 1:30
+    ]
+    @test all(==(1), min_picks)
 
     beam, score = beam_search_decode(model, src[:, 1]; beam_size = 3, max_new_tokens = 5)
     @test first(beam) == model.bos_id

@@ -27,12 +27,37 @@ const TEST_RNG = MersenneTwister(20260822)
         logits = Float32[4 0; 0 3; -1 -1]
         @test accuracy_from_logits(logits, [1, 2]) == 1
         @test accuracy_from_logits(logits, Float32[1 0; 0 1; 0 0]) == 1
+        @test top_k_accuracy(logits, [1, 2]; k = 1) == 1
+        @test top_k_accuracy(Float32[1 5; 3 0; 2 4], [2, 3]; k = 1) == 0.5
+        @test top_k_accuracy(Float32[1 5; 3 0; 2 4], [2, 3]; k = 2) == 1
+        @test_throws ArgumentError top_k_accuracy(logits, [1, 2]; k = 0)
+        @test_throws ArgumentError top_k_accuracy(logits, [1, 2]; k = 4)
+        @test mean_reciprocal_rank(logits, [1, 2]) == 1
+        # col1: logits [1,3,2] → order 2,3,1; label 2 → rank 1
+        # col2: logits [5,0,4] → order 1,3,2; label 3 → rank 2 → MRR = (1+0.5)/2
+        @test mean_reciprocal_rank(Float32[1 5; 3 0; 2 4], [2, 3]) == 0.75
+        @test ndcg_at_k(logits, [1, 2]; k = 1) == 1
+        # same batch: ranks 1 and 2 → NDCG = (1 + 1/log2(3)) / 2
+        @test ndcg_at_k(Float32[1 5; 3 0; 2 4], [2, 3]; k = 2) ≈
+              (1 + 1 / log2(3)) / 2
+        @test ndcg_at_k(Float32[1 5; 3 0; 2 4], [2, 3]; k = 1) == 0.5  # only first hits
+        @test_throws ArgumentError ndcg_at_k(logits, [1, 2]; k = 0)
+        # MAP@k: ranks 1 and 2 → (1 + 0.5) / 2 = 0.75; @1 → only first hits → 0.5
+        @test map_at_k(Float32[1 5; 3 0; 2 4], [2, 3]; k = 2) == 0.75
+        @test map_at_k(Float32[1 5; 3 0; 2 4], [2, 3]; k = 1) == 0.5
+        @test map_at_k(logits, [1, 2]; k = 1) == 1
+        @test_throws ArgumentError map_at_k(logits, [1, 2]; k = 0)
         @test cross_entropy_from_logits(logits, [1, 2]) < 0.1
         @test linear_schedule(5, 0, 10, 0, 1) == 0.5
         @test linear_schedule(20, 0, 10, 0, 1) == 1
         @test cosine_schedule(0, 10, 1, 0) == 1
         @test cosine_schedule(10, 10, 1, 0) ≈ 0 atol = 1.0e-7
         @test_throws ArgumentError cosine_schedule(NaN, 10, 1, 0)
+        @test warmup_cosine_schedule(0, 2, 10, 0, 1, 0) == 0
+        @test warmup_cosine_schedule(2, 2, 10, 0, 1, 0) == 1
+        @test warmup_cosine_schedule(10, 2, 10, 0, 1, 0) ≈ 0 atol = 1.0e-7
+        @test warmup_cosine_schedule(1, 2, 10, 0, 1, 0) == 0.5
+        @test_throws ArgumentError warmup_cosine_schedule(0, 11, 10, 0, 1, 0)
     end
 
     @testset "generative numerical kernels" begin
@@ -79,7 +104,18 @@ const TEST_RNG = MersenneTwister(20260822)
         @test flow.target_velocity ≈ clean .- flow.noise
         euler = integrate_flow((state, time) -> state, Float32[1]; steps = 20, method = :euler)
         heun = integrate_flow((state, time) -> state, Float32[1]; steps = 20, method = :heun)
+        mid = integrate_flow((state, time) -> state, Float32[1]; steps = 20, method = :midpoint)
+        rk4 = integrate_flow((state, time) -> state, Float32[1]; steps = 20, method = :rk4)
         @test abs(heun[1] - exp(1)) < abs(euler[1] - exp(1))
+        @test abs(mid[1] - exp(1)) < abs(euler[1] - exp(1))
+        @test abs(rk4[1] - exp(1)) < abs(euler[1] - exp(1))
+        # ∫ t dt from 0→1 = 1/2: midpoint/RK4 exact on linear slopes
+        lin = integrate_flow((state, time) -> fill(Float32(time), size(state)), zeros(Float32, 1);
+                             steps = 8, method = :midpoint)
+        @test only(lin) ≈ 0.5f0 atol = 1.0f-5
+        lin_rk4 = integrate_flow((state, time) -> fill(Float32(time), size(state)), zeros(Float32, 1);
+                                 steps = 8, method = :rk4)
+        @test only(lin_rk4) ≈ 0.5f0 atol = 1.0f-5
     end
 
     @testset "PPO and GRPO" begin
@@ -250,13 +286,32 @@ const TEST_RNG = MersenneTwister(20260822)
             SamplingConfig(temperature = 1, top_k = 1),
         )
         @test sampled == 2
+        # Softmax([5,0,0]) ≈ [0.986, 0.007, 0.007]; min_p=0.05 keeps only index 1.
+        sharp_picks = [
+            sample_token(
+                MersenneTwister(i),
+                Float32[5, 0, 0],
+                SamplingConfig(temperature = 1, min_p = 0.05f0),
+            ) for i = 1:25
+        ]
+        @test all(==(1), sharp_picks)
+        @test_throws ArgumentError sample_token(
+            copy(TEST_RNG),
+            Float32[1, 2],
+            SamplingConfig(min_p = -0.1f0),
+        )
+        @test_throws ArgumentError sample_token(
+            copy(TEST_RNG),
+            Float32[1, 2],
+            SamplingConfig(min_p = 1.5f0),
+        )
     end
 
     @testset "invalid inputs fail early" begin
         @test_throws ArgumentError ConvMixer(patch_size = 3)
         @test_throws ArgumentError sinusoidal_embedding(zeros(Float32, 1, 1, 1, 1), 1, 2, 3)
         @test_throws ArgumentError diffusion_rates(Float32[-0.1])
-        @test_throws ArgumentError integrate_flow((state, time) -> state, Float32[1]; method = :rk4)
+        @test_throws ArgumentError integrate_flow((state, time) -> state, Float32[1]; method = :dopri5)
         @test_throws ArgumentError sample_categorical(copy(TEST_RNG), Float32[0, 0])
         @test_throws ArgumentError SumTree(3)
         @test_throws ArgumentError get_padded_size(4097, 4096)

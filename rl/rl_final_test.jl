@@ -32,6 +32,12 @@ const TEST_RNG = MersenneTwister(20260822)
         @test select_action(q_agent, (1, 1); explore = false) == 1
         @test epsilon_schedule(0) == 1.0f0
         @test epsilon_schedule(10_000) == 0.05f0
+        @test exponential_epsilon_schedule(0; start = 1, stop = 0.1, decay = 0.9) ≈ 1.0f0
+        @test exponential_epsilon_schedule(1; start = 1, stop = 0.1, decay = 0.9) ≈
+              0.1f0 + 0.9f0 * 0.9f0
+        @test exponential_epsilon_schedule(1000; start = 1, stop = 0.05, decay = 0.99) >= 0.05f0
+        @test_throws ArgumentError exponential_epsilon_schedule(0; decay = 0)
+        @test_throws ArgumentError exponential_epsilon_schedule(0; start = 0.1, stop = 0.5)
     end
 
     @testset "typed replay, prioritized replay, and n-step returns" begin
@@ -127,9 +133,11 @@ const TEST_RNG = MersenneTwister(20260822)
         ) ≈ Float32[9.1, 1]
 
         values = Float32[2 7; 5 3]
+        @test JuliaFunRL.td_errors(values, [2, 1], Float32[4, 6]) == Float32[1, 1]
         loss, errors = dqn_loss(values, [2, 1], Float32[4, 6])
         @test errors == Float32[1, 1]
         @test loss ≈ 0.5f0
+        @test_throws ArgumentError JuliaFunRL.td_errors(values, [1, 2], Float32[1, NaN])
 
         online = Flux.Chain(Flux.Dense(2 => 8, relu), Flux.Dense(8 => 2))
         target = deepcopy(online)
@@ -138,10 +146,10 @@ const TEST_RNG = MersenneTwister(20260822)
             Transition(Float32[0, 0], 1, 1, Float32[1, 0], false),
             Transition(Float32[1, 0], 2, -1, Float32[1, 1], true),
         ]
-        update_loss, td_errors = dqn_update!(online, target, optimizer_state, transitions)
+        update_loss, batch_td = dqn_update!(online, target, optimizer_state, transitions)
         @test isfinite(update_loss)
-        @test length(td_errors) == 2
-        @test all(isfinite, td_errors)
+        @test length(batch_td) == 2
+        @test all(isfinite, batch_td)
     end
 
     @testset "distributional DQN" begin
@@ -177,6 +185,14 @@ const TEST_RNG = MersenneTwister(20260822)
     @testset "policy gradients, A2C, and PPO" begin
         @test discounted_returns(Float32[1, 1]; discount = 0.9) ≈ Float32[1.9, 1]
         @test_throws ArgumentError discounted_returns(Float32[1, NaN])
+        # n=1: G_t = r_t + γ·bootstrap for every non-terminal step
+        @test n_step_returns(Float32[1, 2, 3]; n = 1, discount = 0.9, bootstrap = 0.5) ≈
+              Float32[1.45, 2.45, 3.45]
+        @test n_step_returns(Float32[1, 1, 1]; n = 2, discount = 1.0, bootstrap = 0) ≈
+              Float32[2, 2, 1]
+        @test n_step_returns(Float32[1, 1]; n = 2, discount = 0.5, terminated = Bool[true, false]) ≈
+              Float32[1, 1]
+        @test_throws ArgumentError n_step_returns(Float32[1]; n = 0)
         @test normalize_advantages(fill(2.0f0, 4)) == zeros(Float32, 4)
         advantages, returns = generalized_advantages(
             Float32[1, 2],
@@ -187,6 +203,27 @@ const TEST_RNG = MersenneTwister(20260822)
         )
         @test all(isfinite, advantages)
         @test returns ≈ advantages .+ Float32[0.5, 0.25]
+
+        # Truncation bootstraps next_values but cuts the eligibility trace.
+        adv_trunc, _ = generalized_advantages(
+            Float32[1.0],
+            Float32[0.0],
+            Float32[10.0],
+            Bool[false];
+            truncated = Bool[true],
+            discount = 1.0,
+            lambda = 1.0,
+            normalize = false,
+        )
+        @test adv_trunc[1] ≈ 11.0f0  # r + 1·V_next - V, no carry-in
+        @test_throws DimensionMismatch generalized_advantages(
+            Float32[1], Float32[0], Float32[0], Bool[false];
+            truncated = Bool[true, false],
+        )
+        @test explained_variance(Float32[1, 2, 3], Float32[1, 2, 3]) ≈ 1
+        @test explained_variance(Float32[1, 2, 3], Float32[0, 0, 0]) < 1
+        @test explained_variance(Float32[5, 5, 5], Float32[1, 2, 3]) == 0
+        @test_throws DimensionMismatch explained_variance(Float32[1], Float32[1, 2])
 
         logits = Float32[1 0; 0 1]
         actions = [1, 2]
@@ -216,6 +253,20 @@ const TEST_RNG = MersenneTwister(20260822)
         @test isfinite(ppo.loss)
         @test ppo.approximate_kl ≈ 0 atol = 1.0f-6
         @test ppo.clip_fraction == 0
+        @test approximate_kl(logprobs, logprobs) ≈ 0 atol = 1.0f-6
+        @test policy_clip_fraction(logprobs, logprobs) == 0
+        shifted = logprobs .+ Float32[1.0, -0.5]
+        @test approximate_kl(shifted, logprobs) > 0
+        @test policy_clip_fraction(shifted, logprobs; clip_ratio = 0.05) > 0
+        @test importance_sampling_ratio(logprobs, logprobs) ≈ ones(Float32, length(logprobs))
+        @test importance_sampling_ratio(shifted, logprobs) ≈ exp.(shifted .- logprobs)
+        clipped = clipped_importance_ratio(shifted, logprobs; clip_ratio = 0.2)
+        @test all(0.8f0 .<= clipped .<= 1.2f0)
+        @test clipped_importance_ratio(logprobs, logprobs) ≈ ones(Float32, length(logprobs))
+        @test_throws ArgumentError clipped_importance_ratio(logprobs, logprobs; clip_ratio = 0)
+        @test_throws DimensionMismatch approximate_kl(Float32[1], Float32[1, 2])
+        @test_throws ArgumentError policy_clip_fraction(logprobs, logprobs; clip_ratio = 0)
+        @test_throws ArgumentError importance_sampling_ratio(Float32[], Float32[])
     end
 
     @testset "Retrace, ACER, and DDPG" begin

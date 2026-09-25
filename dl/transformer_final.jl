@@ -16,6 +16,10 @@ export TransformerConfig,
     sequence_crossentropy,
     supervised_loss,
     token_accuracy,
+    token_f1,
+    sequence_exact_match,
+    sequence_perplexity,
+    parameter_count,
     train_step!,
     greedy_decode,
     beam_search_decode
@@ -609,6 +613,87 @@ function token_accuracy(logits, targets; pad_id::Integer)
     return sum((predictions .== targets) .& valid) / count(valid)
 end
 
+"""
+    token_f1(logits, targets; pad_id) -> NamedTuple
+
+Padding-aware micro token precision / recall / F1.  True positives are
+non-pad positions where `argmax` matches the target; precision denominates
+non-pad predictions, recall denominates non-pad targets.
+"""
+function token_f1(logits, targets; pad_id::Integer)
+    targets = _token_matrix(targets, "f1 targets")
+    size(logits, 2) == size(targets, 1) ||
+        throw(DimensionMismatch("logit and target sequence lengths must match"))
+    size(logits, 3) == size(targets, 2) ||
+        throw(DimensionMismatch("logit and target batch sizes must match"))
+    predictions = dropdims(argmax(logits; dims = 1); dims = 1)
+    predictions = getindex.(predictions, 1)
+    target_valid = targets .!= pad_id
+    pred_valid = predictions .!= pad_id
+    tp = sum((predictions .== targets) .& target_valid)
+    n_pred = count(pred_valid)
+    n_tgt = count(target_valid)
+    n_tgt > 0 || throw(ArgumentError("targets contain only padding"))
+    n_pred > 0 || throw(ArgumentError("predictions contain only padding"))
+    precision = tp / n_pred
+    recall = tp / n_tgt
+    f1 = (precision + recall) > 0 ? 2 * precision * recall / (precision + recall) : 0.0
+    return (; precision, recall, f1)
+end
+
+"""
+    sequence_exact_match(logits, targets; pad_id) -> Real
+
+Fraction of batch sequences whose every non-pad token matches `argmax` of the
+logits (stricter than [`token_accuracy`](@ref)).
+"""
+function sequence_exact_match(logits, targets; pad_id::Integer)
+    targets = _token_matrix(targets, "exact-match targets")
+    size(logits, 2) == size(targets, 1) ||
+        throw(DimensionMismatch("logit and target sequence lengths must match"))
+    size(logits, 3) == size(targets, 2) ||
+        throw(DimensionMismatch("logit and target batch sizes must match"))
+    predictions = dropdims(argmax(logits; dims = 1); dims = 1)
+    predictions = getindex.(predictions, 1)
+    B = size(targets, 2)
+    hits = 0
+    @inbounds for b = 1:B
+        ok = true
+        has_token = false
+        for t = 1:size(targets, 1)
+            targets[t, b] == pad_id && continue
+            has_token = true
+            if predictions[t, b] != targets[t, b]
+                ok = false
+                break
+            end
+        end
+        has_token || throw(ArgumentError("sequence $b contains only padding"))
+        hits += Int(ok)
+    end
+    return hits / B
+end
+
+"""
+`exp(sequence_crossentropy(...))` — padding-aware perplexity on the same
+token set as the training loss.
+"""
+function sequence_perplexity(logits, targets; pad_id::Integer, label_smoothing::Real = 0.0)
+    return exp(
+        sequence_crossentropy(
+            logits,
+            targets;
+            pad_id = pad_id,
+            label_smoothing = label_smoothing,
+        ),
+    )
+end
+
+"""Total number of scalar parameters in a Flux model (via `Flux.trainables`)."""
+function parameter_count(model)
+    return sum(length, Flux.trainables(model); init = 0)
+end
+
 function train_step!(
     model::Seq2SeqTransformer,
     optimizer_state,
@@ -653,11 +738,22 @@ function greedy_decode(
     max_new_tokens::Int = 64,
     temperature::Real = 0.0,
     top_k::Integer = 0,
+    top_p::Real = 1.0,
+    min_p::Real = 0.0,
+    repetition_penalty::Real = 1.0,
+    frequency_penalty::Real = 0.0,
+    presence_penalty::Real = 0.0,
 )
     max_new_tokens > 0 || throw(ArgumentError("max_new_tokens must be positive"))
     temperature >= 0 || throw(ArgumentError("temperature must be nonnegative"))
     top_k = Int(top_k)
     top_k < 0 && throw(ArgumentError("top_k must be nonnegative"))
+    (0 < top_p <= 1 && isfinite(top_p)) || throw(ArgumentError("top_p must be in (0, 1]"))
+    (0 <= min_p <= 1 && isfinite(min_p)) || throw(ArgumentError("min_p must be in [0, 1]"))
+    repetition_penalty > 0 && isfinite(repetition_penalty) ||
+        throw(ArgumentError("repetition_penalty must be finite and positive"))
+    isfinite(frequency_penalty) || throw(ArgumentError("frequency_penalty must be finite"))
+    isfinite(presence_penalty) || throw(ArgumentError("presence_penalty must be finite"))
     src = _token_matrix(src, "greedy-decode source")
     size(src, 2) == 1 || throw(ArgumentError("greedy_decode supports batch size one"))
     max_new_tokens + 1 <= size(model.decoder.embedding.position.table, 2) ||
@@ -668,15 +764,33 @@ function greedy_decode(
     memory = model.encoder(src; mask = source_mask)
     generated = similar(src, eltype(src), 1, 1)
     generated .= model.bos_id
+    penalty = Float32(repetition_penalty)
+    freq_pen = Float32(frequency_penalty)
+    pres_pen = Float32(presence_penalty)
 
     for _ = 1:max_new_tokens
         scores = Array(_next_token_logits(model, generated, memory, source_mask))
         scores[model.tgt_pad_id] = -Inf
         scores[model.bos_id] = -Inf
+        if penalty != 1
+            _apply_repetition_penalty!(scores, generated, penalty)
+        end
+        if freq_pen != 0
+            _apply_frequency_penalty!(scores, generated, freq_pen)
+        end
+        if pres_pen != 0
+            _apply_presence_penalty!(scores, generated, pres_pen)
+        end
         next_token = if temperature == 0 || !isfinite(temperature)
             argmax(scores)
         else
-            _sample_logits(scores; temperature=Float32(temperature), top_k=top_k)
+            _sample_logits(
+                scores;
+                temperature = Float32(temperature),
+                top_k = top_k,
+                top_p = Float32(top_p),
+                min_p = Float32(min_p),
+            )
         end
         generated = _append_token(generated, next_token)
         next_token == model.eos_id && break
@@ -684,15 +798,99 @@ function greedy_decode(
     return vec(Array(generated))
 end
 
-function _sample_logits(scores::AbstractVector; temperature::Float32, top_k::Int)
+"""
+HuggingFace-style repetition penalty: for each token already in `generated`,
+shrink positive logits (`/penalty`) and amplify negative logits (`*penalty`).
+"""
+function _apply_repetition_penalty!(scores::AbstractVector, generated, penalty::Float32)
+    penalty == 1 && return scores
+    seen = Set{Int}(Int(t) for t in vec(generated))
+    @inbounds for token in seen
+        1 <= token <= length(scores) || continue
+        s = scores[token]
+        scores[token] = s > 0 ? s / penalty : s * penalty
+    end
+    return scores
+end
+
+"""
+OpenAI/HF-style frequency penalty: subtract `penalty * count(token)` from each
+logit for tokens already present in `generated` (count includes multiples).
+"""
+function _apply_frequency_penalty!(scores::AbstractVector, generated, penalty::Float32)
+    penalty == 0 && return scores
+    counts = Dict{Int,Int}()
+    @inbounds for t in vec(generated)
+        tok = Int(t)
+        counts[tok] = get(counts, tok, 0) + 1
+    end
+    @inbounds for (token, c) in counts
+        1 <= token <= length(scores) || continue
+        scores[token] -= penalty * Float32(c)
+    end
+    return scores
+end
+
+"""
+OpenAI/HF-style presence penalty: subtract `penalty` once from each logit for
+tokens that appear at least once in `generated` (count-independent).
+"""
+function _apply_presence_penalty!(scores::AbstractVector, generated, penalty::Float32)
+    penalty == 0 && return scores
+    seen = Set{Int}(Int(t) for t in vec(generated))
+    @inbounds for token in seen
+        1 <= token <= length(scores) || continue
+        scores[token] -= penalty
+    end
+    return scores
+end
+
+"""
+Sample one token index from logits with temperature, optional top-k, nucleus
+(top-p), and min-p filtering.  Filters apply in order: temperature → top-k →
+top-p → min-p → categorical draw.
+
+`min_p` (Nguyen et al. 2024-style) drops tokens with probability below
+`min_p * max(p)` after the temperature / nucleus stages, then renormalizes.
+`min_p = 0` disables the filter.
+"""
+function _sample_logits(
+    scores::AbstractVector;
+    temperature::Float32,
+    top_k::Int,
+    top_p::Float32 = 1.0f0,
+    min_p::Float32 = 0.0f0,
+)
     logits = Float32.(scores) ./ temperature
     if top_k > 0 && top_k < length(logits)
-        keep = partialsortperm(logits, 1:top_k; rev=true)
+        keep = partialsortperm(logits, 1:top_k; rev = true)
         mask = fill(true, length(logits))
         mask[keep] .= false
         logits[mask] .= -Inf32
     end
     probs = softmax(logits)
+    if top_p < 1
+        order = sortperm(probs; rev = true)
+        cumulative = cumsum(probs[order])
+        keep_count = max(1, something(findfirst(>=(top_p), cumulative), length(order)))
+        keep = order[1:keep_count]
+        filtered = zeros(Float32, length(probs))
+        @inbounds for i in keep
+            filtered[i] = probs[i]
+        end
+        total = sum(filtered)
+        total > 0 || return argmax(scores)
+        probs = filtered ./ total
+    end
+    if min_p > 0
+        thresh = min_p * maximum(probs)
+        filtered = ifelse.(probs .>= thresh, probs, zero(Float32))
+        # Always keep the mode so the distribution cannot collapse to empty.
+        filtered[argmax(probs)] = probs[argmax(probs)]
+        total = sum(filtered)
+        total > 0 || return argmax(scores)
+        probs = filtered ./ total
+    end
     # Sample without depending on Random.jl RNG state being imported at call site.
     u = rand(Float32)
     cdf = zero(Float32)
@@ -702,7 +900,6 @@ function _sample_logits(scores::AbstractVector; temperature::Float32, top_k::Int
     end
     return length(probs)
 end
-
 function _length_penalty(length_without_bos::Int, alpha::Real)
     return ((5 + length_without_bos) / 6)^alpha
 end

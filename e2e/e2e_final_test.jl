@@ -122,6 +122,52 @@ end
             gs = Flux.gradient(t -> sum(abs2, normalize_xy(t)), traj)
             @test all(isfinite, gs[1])
         end
+
+        @testset "轨迹路径度量" begin
+            # unit square path: (0,0)→(1,0)→(1,1) → length 2, displacement √2
+            line = Float32[0 1 1; 0 0 1]
+            line_b = reshape(line, 2, 3, 1)
+            @test trajectory_path_length(line) ≈ Float32[2]
+            @test trajectory_path_length(line_b) ≈ Float32[2]
+            m = trajectory_metrics(line_b)
+            @test m.n == 3
+            @test m.path_length ≈ Float32[2]
+            @test m.displacement ≈ Float32[√2]
+            @test m.peak_abs_x ≈ Float32[1] && m.peak_abs_y ≈ Float32[1]
+            @test trajectory_path_length(cat(Float32[0 1; 0 0], Float32[0 0; 0 3]; dims = 3)) ≈
+                  Float32[1, 3]
+            @test_throws ArgumentError trajectory_metrics(randn(Float32, 3, 4, 2))
+            @test all(trajectory_path_length(randn(Float32, 2, 1, 2)) .== 0)
+
+            pred = Float32[0 1 2; 0 0 0]
+            gt = Float32[0 0 0; 0 0 0]
+            # distances: 0, 1, 2 → ADE = 1, FDE = 2
+            @test average_displacement_error(pred, gt) ≈ Float32[1]
+            @test final_displacement_error(pred, gt) ≈ Float32[2]
+            @test average_displacement_error(pred, pred) ≈ Float32[0]
+            @test miss_rate(pred, gt; threshold = 1.5) == 1.0f0  # FDE=2 > 1.5
+            @test miss_rate(pred, gt; threshold = 2.0) == 0.0f0
+            @test miss_rate(pred, pred; threshold = 0.1) == 0.0f0
+            @test miss_rate(pred, gt; threshold = 1.5) ==
+                  miss_rate(pred, gt; threshold = 1.5, metric = :fde)
+            # ADE=1: miss at 0.5, hit at 1.0
+            @test miss_rate(pred, gt; threshold = 0.5, metric = :ade) == 1.0f0
+            @test miss_rate(pred, gt; threshold = 1.0, metric = :ade) == 0.0f0
+            @test_throws ArgumentError miss_rate(pred, gt; threshold = -1)
+            @test_throws ArgumentError miss_rate(pred, gt; metric = :rmse)
+            # Stationary GT → default tangent +x: along = |Δx|, cross = |Δy|
+            @test along_track_error(pred, gt) ≈ Float32[1]  # mean(|0|,|1|,|2|)
+            @test cross_track_error(pred, gt) ≈ Float32[0]
+            # GT along +y: pred offset in x is pure cross-track
+            gt_y = Float32[0 0 0; 0 1 2]
+            pred_x = Float32[1 1 1; 0 1 2]
+            @test along_track_error(pred_x, gt_y) ≈ Float32[0] atol = 1.0f-6
+            @test cross_track_error(pred_x, gt_y) ≈ Float32[1] atol = 1.0f-6
+            @test_throws DimensionMismatch average_displacement_error(
+                randn(Float32, 2, 3, 1),
+                randn(Float32, 2, 4, 1),
+            )
+        end
     end
 
     # ═══════════════════════════════════════════════════════════════════════
@@ -479,6 +525,20 @@ end
             @test all(isfinite, traj)
             @test sample_posterior_euler(fm, enc, B; n_steps = 2, rng = rng()) ≈ traj
             @test_throws ArgumentError sample_posterior_euler(fm, enc, B; n_steps = 0)
+            x_noise = randn(rng(), Float32, 2, 5, B)
+            traj_e = sample_posterior(fm, enc, B; n_steps = 2, method = :euler, x0 = copy(x_noise))
+            traj_h = sample_posterior_heun(fm, enc, B; n_steps = 2, x0 = copy(x_noise))
+            traj_m = sample_posterior_midpoint(fm, enc, B; n_steps = 2, x0 = copy(x_noise))
+            traj_r = sample_posterior_rk4(fm, enc, B; n_steps = 2, x0 = copy(x_noise))
+            @test size(traj_h) == (2, 5, B) && all(isfinite, traj_h)
+            @test size(traj_m) == (2, 5, B) && all(isfinite, traj_m)
+            @test size(traj_r) == (2, 5, B) && all(isfinite, traj_r)
+            @test traj_e ≈ sample_posterior_euler(fm, enc, B; n_steps = 2, x0 = copy(x_noise))
+            @test traj_m ≈
+                  sample_posterior(fm, enc, B; n_steps = 2, method = :midpoint, x0 = copy(x_noise))
+            @test traj_r ≈
+                  sample_posterior(fm, enc, B; n_steps = 2, method = :rk4, x0 = copy(x_noise))
+            @test_throws ArgumentError sample_posterior(fm, enc, B; method = :dopri5)
 
             gt = randn(rng(), Float32, 2, 5, B) .* 10.0f0
             loss, v_pred, v_target = flow_matching_loss(fm, enc, gt; rng = rng())
@@ -498,6 +558,9 @@ end
             @test all(minimum(mm, dims = 2) .== 0) && all(maximum(mm, dims = 2) .== 1)
             @test all(isfinite, grpo_advantages(ones(Float32, 1, 4, 2); mode = :minmax))
             @test all(isfinite, grpo_advantages(ones(Float32, 1, 4, 2); mode = :positive_normal))
+            zs = grpo_advantages(r; mode = :zscore)
+            @test all(abs.(mean(zs, dims = 2)) .< 1.0f-5)
+            @test all(isfinite, grpo_advantages(ones(Float32, 1, 4, 2); mode = :zscore))
             @test_throws ArgumentError grpo_advantages(r; mode = :nope)
             @test_throws ArgumentError grpo_advantages(randn(Float32, 4, 2))
 
@@ -595,6 +658,49 @@ end
         @test size(infer["traj_short"]) == (2, 2, B)
         @test size(infer["traj_long"]) == (2, 3, B)
         @test all(isfinite, infer["trajectory"])
+        tm = trajectory_metrics(infer["trajectory"])
+        @test tm.n == 5 && length(tm.path_length) == B && all(isfinite, tm.path_length)
+
+        heun_out = pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            n_steps = 2,
+            method = :heun,
+            rng = MersenneTwister(7),
+        )
+        @test size(heun_out["trajectory"]) == (2, 5, B) && all(isfinite, heun_out["trajectory"])
+        rk4_out = pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            n_steps = 2,
+            method = :rk4,
+            rng = MersenneTwister(7),
+        )
+        @test size(rk4_out["trajectory"]) == (2, 5, B) && all(isfinite, rk4_out["trajectory"])
+        @test_throws ArgumentError pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            method = :dopri5,
+            rng = rng(),
+        )
 
         train =
             pipe(cam, weights, egopose, ts, sd, agents, statics, tfl; gt_traj = gt, mode = :train)

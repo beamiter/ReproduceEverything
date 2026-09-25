@@ -27,6 +27,8 @@ embedding/
 | **`emb_dim=2`** | `half_dim-1 = 0` 除零 | `half_dim==1` 时频率为 `[1]` |
 | **奇数维** | 静默截断 | 要求偶数 `emb_dim` |
 | **输入** | 假定 `(1,N)` 矩阵 | 接受向量或 `(1,N)`；校验有限值 |
+| **相对位置** | 无 | Round 44：`relative_positional_embedding` |
+| **激活** | Swish/ReLU 对比 | Round 56：补 `gelu`（tanh 近似，无 NNlib）；Round 66：`mish` + `silu`（=`swish`）；Round 78：`softplus` / `leaky_relu`；Round 95：`elu`；Round 104：`softsign`；Round 109：`hardtanh` |
 
 ## 使用
 

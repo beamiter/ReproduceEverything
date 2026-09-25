@@ -22,9 +22,76 @@ end
 @testset "bicycle dynamics" begin
   model = MyBicycleModel(; ref = :cg, L = 2.7, lr = 1.5)
   @test front_overhang(model) ≈ 1.2
+  @test front_to_cg(model) == front_overhang(model)
+  @test wheelbase(model) == 2.7
+  @test rear_to_cg(model) == 1.5
   state = SA[0.0, 0.0, 0.3, 0.4, 5.0, 0.2]
   control = SA[0.1, -0.2]
-  beta = atan((model.lr / model.L) * tan(state[4]))
+  beta = sideslip_angle(model, state[4])
+  @test beta ≈ atan((model.lr / model.L) * tan(state[4]))
+  @test sideslip_angle(model, 0.0) == 0.0
+  @test_throws ArgumentError sideslip_angle(model, Inf)
+  @test path_curvature(model, 0.0) == 0.0
+  @test path_curvature(model, state[4]) ≈
+        cos(beta) * tan(state[4]) / model.L
+  @test turning_radius(model, state[4]) ≈ 1 / path_curvature(model, state[4])
+  @test isinf(turning_radius(model, 0.0))
+  @test yaw_rate(model, state[5], state[4]) ≈
+        state[5] * path_curvature(model, state[4])
+  @test yaw_rate(model, state[5], state[4]) ≈
+        RD.dynamics(model, state, control)[3]
+  @test yaw_rate(model, 0.0, 0.4) == 0.0
+  @test_throws ArgumentError yaw_rate(model, Inf, 0.1)
+  @test_throws ArgumentError yaw_rate(model, true, 0.1)
+  δ_yaw = steer_for_yaw_rate(model, state[5], yaw_rate(model, state[5], state[4]))
+  @test δ_yaw ≈ state[4] atol = 1e-10
+  @test_throws ArgumentError steer_for_yaw_rate(model, 0.0, 1.0)
+  @test_throws ArgumentError steer_for_yaw_rate(model, 5.0, Inf)
+  # steer ↔ curvature round-trip for each reference frame
+  for (ref, δ) in ((:cg, 0.4), (:rear, 0.4), (:front, 0.3))
+    mref = MyBicycleModel(; ref = ref, L = 2.7, lr = 1.5)
+    κ = path_curvature(mref, δ)
+    @test steer_for_curvature(mref, κ) ≈ δ atol = 1e-10
+    @test path_curvature(mref, steer_for_curvature(mref, κ)) ≈ κ atol = 1e-10
+  end
+  @test steer_for_curvature(model, 0.0) == 0.0
+  @test_throws ArgumentError steer_for_curvature(model, Inf)
+  @test_throws ArgumentError steer_for_curvature(
+    MyBicycleModel(; ref = :front, L = 2.7, lr = 1.5),
+    2.0 / 2.7,
+  )  # |κL| > 1
+  rear = MyBicycleModel(; ref = :rear, L = 2.7, lr = 1.5)
+  @test path_curvature(rear, 0.4) ≈ tan(0.4) / 2.7
+  front = MyBicycleModel(; ref = :front, L = 2.7, lr = 1.5)
+  @test path_curvature(front, 0.4) ≈ sin(0.4) / 2.7
+  @test course_angle(rear, 0.5, 0.4) ≈ 0.5
+  @test course_angle(front, 0.5, 0.4) ≈ 0.5 + 0.4
+  @test course_angle(model, 0.5, state[4]) ≈ 0.5 + beta
+  # velocity direction from dynamics matches course_angle
+  xdot_cg = RD.dynamics(model, state, control)
+  ψ = course_angle(model, state[3], state[4])
+  @test xdot_cg[1] ≈ state[5] * cos(ψ)
+  @test xdot_cg[2] ≈ state[5] * sin(ψ)
+  @test_throws ArgumentError course_angle(model, Inf, 0.0)
+  @test lateral_acceleration(model, state[5], state[4]) ≈
+        state[5]^2 * path_curvature(model, state[4])
+  @test lateral_acceleration(model, 0.0, 0.4) == 0.0
+  @test_throws ArgumentError lateral_acceleration(model, Inf, 0.1)
+  δ_lat = steer_for_lateral_acceleration(model, state[5], lateral_acceleration(model, state[5], state[4]))
+  @test δ_lat ≈ state[4] atol = 1e-10
+  @test_throws ArgumentError steer_for_lateral_acceleration(model, 0.0, 1.0)
+  @test_throws ArgumentError steer_for_lateral_acceleration(model, 5.0, Inf)
+  # |a_y| = v²|κ| ≤ budget → v ≤ sqrt(budget/|κ|)
+  ay_budget = abs(lateral_acceleration(model, state[5], state[4]))
+  @test max_speed_for_lateral_acceleration(model, state[4], ay_budget) ≈ abs(state[5]) atol = 1e-10
+  @test isinf(max_speed_for_lateral_acceleration(model, 0.0, 5.0))
+  @test max_speed_for_lateral_acceleration(model, 0.4, 0.0) == 0.0
+  @test_throws ArgumentError max_speed_for_lateral_acceleration(model, 0.1, Inf)
+  Rmin = min_turning_radius_for_speed(model, state[5], ay_budget)
+  @test Rmin ≈ state[5]^2 / ay_budget atol = 1e-10
+  @test isinf(min_turning_radius_for_speed(model, 5.0, 0.0))
+  @test min_turning_radius_for_speed(model, 0.0, 5.0) == 0.0
+  @test_throws ArgumentError min_turning_radius_for_speed(model, Inf, 1.0)
   expected = SA[
     state[5] * cos(state[3] + beta),
     state[5] * sin(state[3] + beta),
@@ -38,6 +105,17 @@ end
   in_place = zeros(6)
   RD.dynamics!(model, in_place, state, control)
   @test in_place ≈ expected
+
+  # δ = 0: planar kinematics agree across reference frames (β = 0, ω = 0).
+  straight = SA[1.0, 2.0, 0.5, 0.0, 3.0, 0.0]
+  u0 = SA[0.0, 0.0]
+  for ref in (:cg, :rear, :front)
+    mref = MyBicycleModel(; ref = ref, L = 2.7, lr = 1.5)
+    xdot = RD.dynamics(mref, straight, u0)
+    @test xdot[1] ≈ 3.0 * cos(0.5)
+    @test xdot[2] ≈ 3.0 * sin(0.5)
+    @test xdot[3] ≈ 0.0 atol = 1e-12
+  end
 
   # Independent hand-computed oracle: tan(δ)=1 and lr/L=1/2 give
   # β=atan(1/2), hence cos(β)=2/√5 and sin(β)=1/√5.

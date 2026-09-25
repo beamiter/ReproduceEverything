@@ -52,4 +52,9 @@ result = search_path(start, goal; lim=lim)
 ## 验证
 
 `astar_final_test.jl` 覆盖：极限契约、格子相等性回归、邻居 jerk/速度箱、
-笔记本同款巡航起点搜索、扩展预算终止。
+笔记本同款巡航起点搜索、扩展预算终止、`path_timeseries` / `path_metrics`
+（含 Round 86 `mean_abs_j`、Round 100 `mean_abs_v` / `mean_abs_a`）、
+`path_within_limits` / `path_time_consistent` / `path_kinematics_consistent`
+（Round 61：恒加速度邻居公式审计）/ `path_edge_cost_sum`（Round 71：与
+`g_cost` 对齐）/ `path_jerk_sign_changes`（Round 77：jerk 符号翻转舒适度）/
+`path_accel_sign_changes`（Round 91：加速度符号翻转）。

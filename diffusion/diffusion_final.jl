@@ -30,12 +30,24 @@ export
     path_smoothness,
     flow_matching_objective,
     euler_integrate_field,
+    heun_integrate_field,
+    midpoint_integrate_field,
+    rk4_integrate_field,
+    integrate_field,
     rf_batch_sample,
+    rf_sample_times,
     DenseLayer,
     FlowVectorField,
     swish,
     rf_train_step!,
-    rf_train!
+    rf_train!,
+    rf_eval_loss,
+    RFAdam,
+    init_adam,
+    init_adam!,
+    copy_flow_field,
+    polyak_update!,
+    hard_update!
 
 # Re-export / local fallback for time embedding.
 if isdefined(@__MODULE__, :JuliaFunEmbedding) || isdefined(Main, :JuliaFunEmbedding)
@@ -141,38 +153,127 @@ function flow_matching_objective(
 end
 
 """
-Euler integrate a vector field callable `field(x, tmat)` from noise toward data
-over `K` equal steps on `[0,1)`.
+    integrate_field(field, x0; K=10, method=:euler)
+
+Integrate a vector field callable `field(x, tmat)` from noise toward data over
+`K` equal steps on `[0,1)`.  `method` is `:euler` (forward Euler), `:heun`
+(trapezoidal predictor–corrector), `:midpoint` (explicit RK2), or `:rk4`
+(classical fourth-order Runge–Kutta).
 """
-function euler_integrate_field(field, x0::AbstractMatrix; K::Integer=10)
+function integrate_field(field, x0::AbstractMatrix; K::Integer=10, method::Symbol=:euler)
     K = Int(K)
     K < 1 && throw(ArgumentError("K must be positive"))
+    method in (:euler, :heun, :midpoint, :rk4) ||
+        throw(ArgumentError("method must be :euler, :heun, :midpoint, or :rk4"))
     x = copy(x0)
-    dt = eltype(x)(1) / K
+    T = eltype(x)
+    dt = T(1) / K
     B = size(x, 2)
     for k in 0:(K - 1)
-        tmat = fill(eltype(x)(k) / K, 1, B)
-        x = x .+ dt .* field(x, tmat)
+        t0 = T(k) / K
+        tmat = fill(t0, 1, B)
+        k1 = field(x, tmat)
+        size(k1) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+        if method === :euler
+            x = x .+ dt .* k1
+        elseif method === :midpoint
+            half = dt / T(2)
+            mid = x .+ half .* k1
+            tmat_m = fill(t0 + half, 1, B)
+            k2 = field(mid, tmat_m)
+            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+            x = x .+ dt .* k2
+        elseif method === :heun
+            predictor = x .+ dt .* k1
+            tmat1 = fill(t0 + dt, 1, B)
+            k2 = field(predictor, tmat1)
+            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+            x = x .+ (dt / T(2)) .* (k1 .+ k2)
+        else  # :rk4
+            half = dt / T(2)
+            t_half = t0 + half
+            t_end = t0 + dt
+            k2 = field(x .+ half .* k1, fill(t_half, 1, B))
+            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+            k3 = field(x .+ half .* k2, fill(t_half, 1, B))
+            size(k3) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+            k4 = field(x .+ dt .* k3, fill(t_end, 1, B))
+            size(k4) == size(x) || throw(DimensionMismatch("field output must match state shape"))
+            x = x .+ (dt / T(6)) .* (k1 .+ T(2) .* k2 .+ T(2) .* k3 .+ k4)
+        end
     end
     return x
 end
 
-"""Sample `(z0, t)` for a rectified-flow batch; returns `(z0, t, xt)`."""
+euler_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
+    integrate_field(field, x0; K=K, method=:euler)
+
+heun_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
+    integrate_field(field, x0; K=K, method=:heun)
+
+midpoint_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
+    integrate_field(field, x0; K=K, method=:midpoint)
+
+rk4_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
+    integrate_field(field, x0; K=K, method=:rk4)
+
+"""
+    rf_sample_times(B; T=Float32, dist=:uniform, logit_mean=0, logit_std=1, rng=…)
+
+Draw a `(1, B)` rectified-flow time batch.  `dist=:uniform` samples `U(0,1)`;
+`dist=:logit_normal` samples `σ(m + s·ε)` with `ε∼N(0,1)` (Esser / SD3-style
+logit-normal schedule — denser near mid-times when `m≈0`).
+"""
+function rf_sample_times(
+    B::Integer;
+    T::Type{<:AbstractFloat} = Float32,
+    dist::Symbol = :uniform,
+    logit_mean::Real = 0,
+    logit_std::Real = 1,
+    rng::AbstractRNG = default_rng(),
+)
+    B = Int(B)
+    B >= 0 || throw(ArgumentError("B must be nonnegative"))
+    dist in (:uniform, :logit_normal) ||
+        throw(ArgumentError("dist must be :uniform or :logit_normal"))
+    if dist === :uniform
+        return rand(rng, T, 1, B)
+    end
+    s = T(logit_std)
+    s > 0 && isfinite(s) || throw(ArgumentError("logit_std must be finite and positive"))
+    m = T(logit_mean)
+    isfinite(m) || throw(ArgumentError("logit_mean must be finite"))
+    u = m .+ s .* randn(rng, T, 1, B)
+    return T(1) ./ (T(1) .+ exp.(-u))
+end
+
+"""Sample `(z0, t)` for a rectified-flow batch; returns `(z0, t, xt)`.
+
+`t_dist` forwards to [`rf_sample_times`](@ref) (`:uniform` or `:logit_normal`).
+"""
 function rf_batch_sample(
     x1::AbstractMatrix;
     sigma::Real=1,
     rng::AbstractRNG=default_rng(),
+    t_dist::Symbol=:uniform,
+    logit_mean::Real=0,
+    logit_std::Real=1,
 )
     sigma > 0 || throw(ArgumentError("sigma must be positive"))
     T = float(eltype(x1))
     B = size(x1, 2)
-    t = rand(rng, T, 1, B)
+    t = rf_sample_times(
+        B;
+        T = T,
+        dist = t_dist,
+        logit_mean = logit_mean,
+        logit_std = logit_std,
+        rng = rng,
+    )
     z0 = T(sigma) .* randn(rng, T, size(x1)...)
     xt = rf_interpolate(z0, x1, t)
     return z0, t, xt
 end
-
-export rf_batch_sample
 
 @inline swish(x::Real) = x * (1 / (1 + exp(-x)))
 
@@ -250,12 +351,95 @@ end
 @inline _swish_deriv(x::Real) = (s = _sigmoid(x); s + x * s * (1 - s))
 @inline _act_deriv(σ, z) = σ === identity ? one(z) : _swish_deriv(z)
 
-"""
-    rf_train_step!(model, x1, x0, xf; lr=1e-3, sigma=1, λ_smooth=0, D=nothing, T=nothing, rng=…)
+"""Per-layer first/second moment buffers for Adam."""
+struct AdamLayerState{TW<:AbstractMatrix,Tb<:AbstractVector}
+    mW::TW
+    vW::TW
+    mb::Tb
+    vb::Tb
+end
 
-One SGD step on `‖vθ - (x1 - z0)‖²` (+ optional smoothness).  Manual backprop
-through `DenseLayer` / swish — no Flux/Zygote.  Returns the scalar loss before
-the update.
+"""
+Mutable Adam state for a [`FlowVectorField`](@ref).  Construct with
+[`init_adam`](@ref) / [`init_adam!`](@ref).
+"""
+mutable struct RFAdam{L<:Tuple}
+    layers::L
+    β1::Float32
+    β2::Float32
+    ε::Float32
+    step::Int
+end
+
+"""Allocate zeroed Adam moments matching `model` weights."""
+function init_adam(
+    model::FlowVectorField;
+    β1::Real = 0.9f0,
+    β2::Real = 0.999f0,
+    ε::Real = 1.0f-8,
+)
+    (0 <= β1 < 1 && isfinite(β1)) || throw(ArgumentError("β1 must be in [0, 1)"))
+    (0 <= β2 < 1 && isfinite(β2)) || throw(ArgumentError("β2 must be in [0, 1)"))
+    ε > 0 || throw(ArgumentError("ε must be positive"))
+    states = ntuple(length(model.layers)) do i
+        layer = model.layers[i]
+        AdamLayerState(zero(layer.W), zero(layer.W), zero(layer.b), zero(layer.b))
+    end
+    return RFAdam(states, Float32(β1), Float32(β2), Float32(ε), 0)
+end
+
+"""Reset moments and step counter in-place (or allocate if `opt === nothing`)."""
+function init_adam!(model::FlowVectorField, opt::Union{Nothing,RFAdam} = nothing; kwargs...)
+    fresh = init_adam(model; kwargs...)
+    opt === nothing && return fresh
+    length(opt.layers) == length(model.layers) ||
+        throw(ArgumentError("Adam state / model layer count mismatch"))
+    for i in eachindex(opt.layers)
+        size(opt.layers[i].mW) == size(model.layers[i].W) ||
+            throw(ArgumentError("Adam state / model weight shape mismatch at layer $i"))
+        opt.layers[i].mW .= 0
+        opt.layers[i].vW .= 0
+        opt.layers[i].mb .= 0
+        opt.layers[i].vb .= 0
+    end
+    opt.β1 = fresh.β1
+    opt.β2 = fresh.β2
+    opt.ε = fresh.ε
+    opt.step = 0
+    return opt
+end
+
+function _adam_update!(
+    layer::DenseLayer,
+    st::AdamLayerState,
+    gW,
+    gb,
+    lr,
+    β1::Float32,
+    β2::Float32,
+    ε::Float32,
+    step::Int,
+)
+    T = eltype(layer.W)
+    b1 = T(β1); b2 = T(β2); epsT = T(ε); lrT = T(lr)
+    st.mW .= b1 .* st.mW .+ (1 - b1) .* gW
+    st.vW .= b2 .* st.vW .+ (1 - b2) .* (gW .^ 2)
+    st.mb .= b1 .* st.mb .+ (1 - b1) .* gb
+    st.vb .= b2 .* st.vb .+ (1 - b2) .* (gb .^ 2)
+    # Bias correction
+    corr1 = 1 - b1^step
+    corr2 = 1 - b2^step
+    layer.W .-= lrT .* (st.mW ./ corr1) ./ (sqrt.(st.vW ./ corr2) .+ epsT)
+    layer.b .-= lrT .* (st.mb ./ corr1) ./ (sqrt.(st.vb ./ corr2) .+ epsT)
+    return nothing
+end
+
+"""
+    rf_train_step!(model, x1, x0, xf; lr=1e-3, opt=nothing, …)
+
+One optimizer step on `‖vθ - (x1 - z0)‖²` (+ optional smoothness).  Manual
+backprop through `DenseLayer` / swish — no Flux/Zygote.  Pass `opt::RFAdam`
+for Adam, or omit for plain SGD.  Returns the scalar loss before the update.
 """
 function rf_train_step!(
     model::FlowVectorField,
@@ -267,9 +451,14 @@ function rf_train_step!(
     λ_smooth::Real=0,
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
+    opt::Union{Nothing,RFAdam}=nothing,
     rng::AbstractRNG=default_rng(),
 )
     lr > 0 || throw(ArgumentError("lr must be positive"))
+    if opt !== nothing
+        length(opt.layers) == length(model.layers) ||
+            throw(ArgumentError("Adam state / model layer count mismatch"))
+    end
     z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
     t_emb = sinusoidal_time_embedding(t, model.time_emb_dim)
     h0 = vcat(xt, t_emb, x0, xf)
@@ -287,7 +476,6 @@ function rf_train_step!(
     v_hat = h
     v_star = rf_target_velocity(x1, z0)
     diff = v_hat .- v_star
-    B = size(x1, 2)
     loss = mean(diff .^ 2)
 
     if λ_smooth > 0
@@ -301,6 +489,10 @@ function rf_train_step!(
     n = length(diff)
     δ = (eltype(diff)(2) / n) .* diff
 
+    if opt !== nothing
+        opt.step += 1
+    end
+
     # Backward through layers (last → first).
     for i in length(model.layers):-1:1
         layer = model.layers[i]
@@ -310,18 +502,24 @@ function rf_train_step!(
         gW = δz * x_in'
         gb = vec(sum(δz; dims=2))
         δ = layer.W' * δz
-        layer.W .-= eltype(layer.W)(lr) .* gW
-        layer.b .-= eltype(layer.b)(lr) .* gb
+        if opt === nothing
+            layer.W .-= eltype(layer.W)(lr) .* gW
+            layer.b .-= eltype(layer.b)(lr) .* gb
+        else
+            _adam_update!(layer, opt.layers[i], gW, gb, lr, opt.β1, opt.β2, opt.ε, opt.step)
+        end
     end
 
     return loss
 end
 
 """
-    rf_train!(model, x1, x0, xf; epochs=50, lr=1e-3, …)
+    rf_train!(model, x1, x0, xf; epochs=50, lr=1e-3, opt=nothing, …)
 
 Repeated `rf_train_step!`.  Returns the vector of per-step losses.  Optional
-`patience` stops early when the trailing mean no longer improves.
+`patience` stops early when the trailing mean no longer improves.  Pass
+`opt::RFAdam` for Adam (see [`init_adam`](@ref)).  Optional `ema` receives a
+Polyak update with rate `ema_τ` after each step.
 """
 function rf_train!(
     model::FlowVectorField,
@@ -335,12 +533,18 @@ function rf_train!(
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
     patience::Integer=0,
+    opt::Union{Nothing,RFAdam}=nothing,
+    ema::Union{Nothing,FlowVectorField}=nothing,
+    ema_τ::Real=0.01,
     rng::AbstractRNG=default_rng(),
 )
     epochs = Int(epochs)
     patience = Int(patience)
     epochs < 1 && throw(ArgumentError("epochs must be positive"))
     patience < 0 && throw(ArgumentError("patience must be non-negative"))
+    if ema !== nothing
+        (0 < ema_τ <= 1 && isfinite(ema_τ)) || throw(ArgumentError("ema_τ must be in (0, 1]"))
+    end
     losses = Vector{float(eltype(x1))}(undef, 0)
     best = typemax(eltype(x1))
     stall = 0
@@ -348,9 +552,12 @@ function rf_train!(
         ℓ = rf_train_step!(
             model, x1, x0, xf;
             lr=lr, sigma=sigma, λ_smooth=λ_smooth, D=D, T=T,
-            rng=rng,
+            opt=opt, rng=rng,
         )
         push!(losses, ℓ)
+        if ema !== nothing
+            polyak_update!(ema, model, ema_τ)
+        end
         if patience > 0
             if ℓ + eps(typeof(ℓ)) < best
                 best = ℓ
@@ -363,5 +570,60 @@ function rf_train!(
     end
     return losses
 end
+
+"""
+    rf_eval_loss(model, x1, x0, xf; sigma=1, λ_smooth=0, …) -> loss
+
+Forward-only flow-matching loss (no parameter update).  Useful for monitoring
+an EMA target via [`polyak_update!`](@ref) without touching the online weights.
+"""
+function rf_eval_loss(
+    model::FlowVectorField,
+    x1::AbstractMatrix,
+    x0::AbstractMatrix,
+    xf::AbstractMatrix;
+    sigma::Real=1,
+    λ_smooth::Real=0,
+    D::Union{Nothing,Integer}=nothing,
+    T::Union{Nothing,Integer}=nothing,
+    rng::AbstractRNG=default_rng(),
+)
+    z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
+    v_hat = model(xt, t, x0, xf)
+    return flow_matching_objective(v_hat, x1, z0, t; D=D, T=T, λ_smooth=λ_smooth)
+end
+
+"""Deep-copy a [`FlowVectorField`](@ref) (independent weight storage)."""
+function copy_flow_field(model::FlowVectorField)
+    layers = ntuple(length(model.layers)) do i
+        layer = model.layers[i]
+        DenseLayer(copy(layer.W), copy(layer.b), layer.σ)
+    end
+    return FlowVectorField(model.time_emb_dim, layers)
+end
+
+"""
+Polyak / EMA update: `target ← (1-τ)·target + τ·source` for matching
+`FlowVectorField` architectures.  `τ = 1` hard-copies source into target.
+"""
+function polyak_update!(target::FlowVectorField, source::FlowVectorField, τ::Real)
+    (0 < τ <= 1 && isfinite(τ)) || throw(ArgumentError("τ must be in (0, 1]"))
+    length(target.layers) == length(source.layers) ||
+        throw(ArgumentError("target/source layer count mismatch"))
+    target.time_emb_dim == source.time_emb_dim ||
+        throw(ArgumentError("target/source time_emb_dim mismatch"))
+    τT = float(τ)
+    for i in eachindex(target.layers)
+        tw, sw = target.layers[i], source.layers[i]
+        size(tw.W) == size(sw.W) || throw(ArgumentError("weight shape mismatch at layer $i"))
+        tw.W .= (1 - τT) .* tw.W .+ τT .* sw.W
+        tw.b .= (1 - τT) .* tw.b .+ τT .* sw.b
+    end
+    return target
+end
+
+"""Hard-copy source weights into target (`polyak_update!(…, 1)`)."""
+hard_update!(target::FlowVectorField, source::FlowVectorField) =
+    polyak_update!(target, source, 1)
 
 end # module

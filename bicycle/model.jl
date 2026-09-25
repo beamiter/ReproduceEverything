@@ -23,8 +23,228 @@ RD.@autodiff struct MyBicycleModel <: RD.ContinuousDynamics
   end
 end
 
-"""Front axle distance from CG / rear reference: `L - lr`."""
+"""Front axle distance from CG: `L - lr` (also `front_to_cg`)."""
 front_overhang(m::MyBicycleModel) = m.L - m.lr
+front_to_cg(m::MyBicycleModel) = front_overhang(m)
+wheelbase(m::MyBicycleModel) = m.L
+rear_to_cg(m::MyBicycleModel) = m.lr
+
+"""
+Bicycle kinematic sideslip at the CG reference:
+
+`β = atan((lr / L) * tan(δ))`.
+
+For `:rear` / `:front` reference frames the planar model does not apply this
+β to the heading; callers still use it when converting CG quantities.
+"""
+function sideslip_angle(m::MyBicycleModel, δ::Real)
+  !(δ isa Bool) || throw(ArgumentError("steer angle must be a non-Boolean real"))
+  δf = float(δ)
+  isfinite(δf) || throw(ArgumentError("steer angle must be finite"))
+  return atan((m.lr / m.L) * tan(δf))
+end
+
+"""
+Instantaneous path curvature `κ = ω / v` of the kinematic bicycle at steer `δ`
+(independent of speed).  At `δ = 0` the result is `0`.
+"""
+function path_curvature(m::MyBicycleModel, δ::Real)
+  !(δ isa Bool) || throw(ArgumentError("steer angle must be a non-Boolean real"))
+  δf = float(δ)
+  isfinite(δf) || throw(ArgumentError("steer angle must be finite"))
+  if m.ref == :rear
+    return tan(δf) / m.L
+  elseif m.ref == :cg
+    β = sideslip_angle(m, δf)
+    return cos(β) * tan(δf) / m.L
+  else  # :front
+    return sin(δf) / m.L
+  end
+end
+
+"""
+Signed turning radius `1/κ`.  Returns `±Inf` when `|κ|` is below `atol`
+(straight-line motion).
+"""
+function turning_radius(m::MyBicycleModel, δ::Real; atol::Real = 1e-12)
+  atol >= 0 || throw(ArgumentError("atol must be nonnegative"))
+  κ = path_curvature(m, δ)
+  abs(κ) <= atol && return copysign(Inf, κ == 0 ? one(κ) : κ)
+  return 1 / κ
+end
+
+"""
+    yaw_rate(model, v, δ) -> ω
+
+Instantaneous yaw rate `ω = v · κ(δ)` of the kinematic bicycle (same formula
+as the heading channel of [`RobotDynamics.dynamics`](@ref)).  Speed may be
+negative (reverse); boolean inputs are rejected.
+"""
+function yaw_rate(m::MyBicycleModel, v::Real, δ::Real)
+  !(v isa Bool) || throw(ArgumentError("speed must be a non-Boolean real"))
+  vf = float(v)
+  isfinite(vf) || throw(ArgumentError("speed must be finite"))
+  return vf * path_curvature(m, δ)
+end
+
+"""
+    steer_for_yaw_rate(model, v, ω) -> δ
+
+Invert [`yaw_rate`](@ref): steer realizing yaw rate `ω` at speed `v` via
+`κ = ω / v` and [`steer_for_curvature`](@ref).  Requires `|v| > 0`.
+"""
+function steer_for_yaw_rate(m::MyBicycleModel, v::Real, ω::Real)
+  !(v isa Bool) || throw(ArgumentError("speed must be a non-Boolean real"))
+  !(ω isa Bool) || throw(ArgumentError("yaw rate must be a non-Boolean real"))
+  vf = float(v)
+  ωf = float(ω)
+  isfinite(vf) || throw(ArgumentError("speed must be finite"))
+  isfinite(ωf) || throw(ArgumentError("yaw rate must be finite"))
+  abs(vf) > 0 || throw(ArgumentError("speed must be nonzero to invert yaw rate"))
+  return steer_for_curvature(m, ωf / vf)
+end
+
+"""
+    steer_for_curvature(model, κ) -> δ
+
+Invert [`path_curvature`](@ref): steer angle that realizes path curvature `κ`
+in the model's reference frame.
+
+* `:rear` — `δ = atan(κ · L)`
+* `:front` — `δ = asin(κ · L)` when `|κ · L| ≤ 1`
+* `:cg` — closed form from `κ = cos(β) tan(δ) / L` with `β = atan((lr/L) tan(δ))`
+
+Throws when the curvature is unreachable (front axle `|κ L| > 1`, or CG
+`|κ lr| ≥ 1`).
+"""
+function steer_for_curvature(m::MyBicycleModel, κ::Real)
+  !(κ isa Bool) || throw(ArgumentError("curvature must be a non-Boolean real"))
+  κf = float(κ)
+  isfinite(κf) || throw(ArgumentError("curvature must be finite"))
+  if m.ref == :rear
+    return atan(κf * m.L)
+  elseif m.ref == :front
+    arg = κf * m.L
+    abs(arg) <= 1 || throw(ArgumentError(
+      "front-ref curvature unreachable: |κ·L| = $(abs(arg)) > 1",
+    ))
+    return asin(arg)
+  else  # :cg
+    # κ L = u / √(1 + γ² u²), u = tan(δ), γ = lr/L
+    # → u² = (κ L)² / (1 − γ² (κ L)²)
+    γ = m.lr / m.L
+    kL = κf * m.L
+    denom = 1 - (γ * kL)^2
+    denom > 0 || throw(ArgumentError(
+      "CG-ref curvature unreachable: |κ·lr| = $(abs(κf * m.lr)) ≥ 1",
+    ))
+    u = copysign(sqrt(kL^2 / denom), kL)
+    return atan(u)
+  end
+end
+
+"""
+    course_angle(model, θ, δ) -> ψ
+
+Instantaneous velocity heading used by the planar kinematics:
+
+* `:rear` — `ψ = θ`
+* `:cg` — `ψ = θ + β(δ)` with [`sideslip_angle`](@ref)
+* `:front` — `ψ = θ + δ`
+
+Matches the `sincos` argument in [`RobotDynamics.dynamics`](@ref).
+"""
+function course_angle(m::MyBicycleModel, θ::Real, δ::Real)
+  !(θ isa Bool) || throw(ArgumentError("heading must be a non-Boolean real"))
+  !(δ isa Bool) || throw(ArgumentError("steer angle must be a non-Boolean real"))
+  θf = float(θ)
+  δf = float(δ)
+  isfinite(θf) || throw(ArgumentError("heading must be finite"))
+  isfinite(δf) || throw(ArgumentError("steer angle must be finite"))
+  if m.ref == :rear
+    return θf
+  elseif m.ref == :cg
+    return θf + sideslip_angle(m, δf)
+  else  # :front
+    return θf + δf
+  end
+end
+
+"""
+    lateral_acceleration(model, v, δ) -> a_y
+
+Centripetal lateral acceleration `a_y = v² · κ(δ)` in the body/path frame
+of the kinematic bicycle (independent of heading).
+"""
+function lateral_acceleration(m::MyBicycleModel, v::Real, δ::Real)
+  !(v isa Bool) || throw(ArgumentError("speed must be a non-Boolean real"))
+  vf = float(v)
+  isfinite(vf) || throw(ArgumentError("speed must be finite"))
+  return vf * vf * path_curvature(m, δ)
+end
+
+"""
+    steer_for_lateral_acceleration(model, v, a_y) -> δ
+
+Invert [`lateral_acceleration`](@ref): steer realizing centripetal `a_y` at
+speed `v` via `κ = a_y / v²` and [`steer_for_curvature`](@ref).  Requires
+`|v| > 0`.
+"""
+function steer_for_lateral_acceleration(m::MyBicycleModel, v::Real, a_y::Real)
+  !(v isa Bool) || throw(ArgumentError("speed must be a non-Boolean real"))
+  !(a_y isa Bool) || throw(ArgumentError("lateral acceleration must be a non-Boolean real"))
+  vf = float(v)
+  ay = float(a_y)
+  isfinite(vf) || throw(ArgumentError("speed must be finite"))
+  isfinite(ay) || throw(ArgumentError("lateral acceleration must be finite"))
+  abs(vf) > 0 || throw(ArgumentError("speed must be nonzero to invert lateral acceleration"))
+  return steer_for_curvature(m, ay / (vf * vf))
+end
+
+"""
+    max_speed_for_lateral_acceleration(model, δ, a_y_max) -> v_max
+
+Largest nonnegative speed whose centripetal `|a_y| = v²·|κ(δ)|` does not
+exceed `|a_y_max|`.  Returns `+Inf` when `|κ|` is below `atol` (straight-line
+steer).  Requires `a_y_max` finite; uses absolute value so the bound is a
+comfort / tire budget magnitude.
+"""
+function max_speed_for_lateral_acceleration(
+    m::MyBicycleModel,
+    δ::Real,
+    a_y_max::Real;
+    atol::Real = 1e-12,
+)
+  !(a_y_max isa Bool) || throw(ArgumentError("lateral acceleration must be a non-Boolean real"))
+  ay = float(a_y_max)
+  isfinite(ay) || throw(ArgumentError("lateral acceleration must be finite"))
+  atol_f = float(atol)
+  atol_f >= 0 || throw(ArgumentError("atol must be nonnegative"))
+  κ = path_curvature(m, δ)
+  absκ = abs(κ)
+  absκ <= atol_f && return oftype(float(κ), Inf)
+  return sqrt(abs(ay) / absκ)
+end
+
+"""
+    min_turning_radius_for_speed(model, v, a_y_max) -> R_min
+
+Smallest nonnegative turning radius compatible with speed `v` under a
+lateral-acceleration budget `|a_y| ≤ |a_y_max|`: `R = v² / |a_y_max|`.
+Returns `+Inf` when the budget is zero.  (`model` is unused; kept for API
+symmetry with other bicycle helpers.)
+"""
+function min_turning_radius_for_speed(::MyBicycleModel, v::Real, a_y_max::Real)
+  !(v isa Bool) || throw(ArgumentError("speed must be a non-Boolean real"))
+  !(a_y_max isa Bool) || throw(ArgumentError("lateral acceleration must be a non-Boolean real"))
+  vf = float(v)
+  ay = float(a_y_max)
+  isfinite(vf) || throw(ArgumentError("speed must be finite"))
+  isfinite(ay) || throw(ArgumentError("lateral acceleration must be finite"))
+  abs_ay = abs(ay)
+  abs_ay == 0 && return oftype(vf, Inf)
+  return (vf * vf) / abs_ay
+end
 
 const MAX_BICYCLE_HORIZON = 1_000_000
 

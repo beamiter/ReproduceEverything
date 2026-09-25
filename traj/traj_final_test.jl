@@ -51,6 +51,7 @@ function assert_reaches(tr::TrajectoryResult, sf::PVA; atol = ATOL)
 end
 
 function assert_within_limits(tr::TrajectoryResult, lim::Limits; tol = 1e-4)
+    @test within_limits(tr, lim; tol = tol)
     for s in tr.knots
         @test lim.v_min - tol <= s.v <= lim.v_max + tol
         @test lim.a_min - tol <= s.a <= lim.a_max + tol
@@ -72,16 +73,7 @@ function jerk_stairs(t, j)
     return tj, jj
 end
 
-"""Phase-boundary times from a profile (cumulative)."""
-function phase_boundaries(pr::Profile)
-    cum = 0.0
-    edges = Float64[0.0]
-    for ti in pr.times
-        cum += ti
-        push!(edges, cum)
-    end
-    return edges
-end
+"""Phase-boundary times from a profile (cumulative) — provided by JuliaFunTraj."""
 
 function style_axes!(plt)
     plot!(plt; background_color_inside = C_PANEL, grid = true, gridalpha = 0.3)
@@ -349,6 +341,71 @@ end
         @test profile_duration(tr.profile) > 0
         dp, dv, da = endpoint_error(tr, sf)
         @test dp < 1e-4 && dv < 1e-4 && da < 1e-4
+        peaks = peak_states(tr)
+        @test peaks.v_min >= lim.v_min - 1e-4
+        @test peaks.v_max <= lim.v_max + 1e-4
+        @test peaks.j_min >= lim.j_min - 1e-12
+        @test peaks.j_max <= lim.j_max + 1e-12
+        @test within_limits(tr, lim; tol = 1e-4)
+        @test_throws ArgumentError within_limits(tr, lim; tol = -1)
+        margins = limit_margins(tr, lim)
+        @test margins.v_lo >= -1e-4 && margins.v_hi >= -1e-4
+        @test margins.a_lo >= -1e-4 && margins.a_hi >= -1e-4
+        @test margins.j_lo >= -1e-12 && margins.j_hi >= -1e-12
+        edges = phase_boundaries(tr.profile)
+        @test first(edges) == 0
+        @test last(edges) ≈ profile_duration(tr.profile)
+        @test length(edges) == length(tr.profile.times) + 1
+        @test issorted(edges)
+        # Net jerk impulse equals Δa across knots; |j| impulse is nonnegative.
+        @test signed_jerk_impulse(tr.profile) ≈
+              (tr.knots[end].a - tr.knots[1].a) atol = 1e-9
+        @test abs_jerk_impulse(tr.profile) >= abs(signed_jerk_impulse(tr.profile)) - 1e-12
+        @test endpoint_within_tol(tr, sf; atol = 1e-3)
+        @test !endpoint_within_tol(tr, PVA(100.0, 0.0, 0.0); atol = 1e-3)
+        @test_throws ArgumentError endpoint_within_tol(tr, sf; atol = -1)
+        hand = Profile([1.0, 2.0], [0.5, -0.25])
+        @test signed_jerk_impulse(hand) ≈ 0.5 * 1.0 + (-0.25) * 2.0
+        @test abs_jerk_impulse(hand) ≈ 0.5 + 0.5
+        @test active_phase_count(tr.profile) >= 1
+        @test active_phase_count(tr.profile) <= length(tr.profile.times)
+        @test coast_duration(tr.profile) >= 0
+        @test coast_duration(tr.profile) <= profile_duration(tr.profile) + 1e-12
+        # Hand profile: only the middle zero-jerk phase counts as coast.
+        coast_pr = Profile([0.5, 1.0, 0.5], [1.0, 0.0, -1.0])
+        @test active_phase_count(coast_pr) == 3
+        @test coast_duration(coast_pr) ≈ 1.0
+        @test active_phase_count(Profile([0.0, 1.0], [1.0, 0.0])) == 1
+        @test jerk_sign_changes(coast_pr) == 1  # +1 → -1 across the coast
+        @test jerk_sign_changes(Profile([1.0, 1.0], [1.0, 1.0])) == 0
+        @test jerk_sign_changes(tr.profile) >= 0
+        @test_throws ArgumentError active_phase_count(tr.profile; time_eps = -1)
+        pm = profile_metrics(tr.profile)
+        @test pm.duration ≈ profile_duration(tr.profile)
+        @test pm.abs_jerk_impulse ≈ abs_jerk_impulse(tr.profile)
+        @test pm.mean_abs_jerk ≈ abs_jerk_impulse(tr.profile) / profile_duration(tr.profile)
+        @test pm.coast_duration ≈ coast_duration(tr.profile)
+        @test pm.active_phases == active_phase_count(tr.profile)
+        @test pm.jerk_sign_changes == jerk_sign_changes(tr.profile)
+        pm_hand = profile_metrics(coast_pr)
+        @test pm_hand.duration ≈ 2.0
+        @test pm_hand.abs_jerk_impulse ≈ 1.0  # |1|*0.5 + 0 + |-1|*0.5
+        @test pm_hand.mean_abs_jerk ≈ 0.5
+        @test pm_hand.coast_duration ≈ 1.0
+        @test pm_hand.jerk_sign_changes == 1
+        @test profile_metrics(Profile(Float64[], Float64[])).mean_abs_jerk == 0
+        @test accel_sign_changes(tr) >= 0
+        @test accel_sign_changes(PVA{Float64}[]) == 0
+        # Hand knots: +a → −a → +a with a zero in between
+        aflip = [PVA(0.0, 0.0, 1.0), PVA(0.0, 0.0, 1.0), PVA(0.0, 0.0, -1.0),
+                 PVA(0.0, 0.0, 0.0), PVA(0.0, 0.0, -1.0), PVA(0.0, 0.0, 1.0)]
+        @test accel_sign_changes(aflip) == 2
+        @test_throws ArgumentError accel_sign_changes(tr; atol = -1)
+        @test velocity_sign_changes(tr) >= 0
+        vflip = [PVA(0.0, 1.0, 0.0), PVA(0.0, 1.0, 0.0), PVA(0.0, -1.0, 0.0),
+                 PVA(0.0, 0.0, 0.0), PVA(0.0, -1.0, 0.0), PVA(0.0, 1.0, 0.0)]
+        @test velocity_sign_changes(vflip) == 2
+        @test velocity_sign_changes(PVA{Float64}[]) == 0
 
         t, p, v, a, j = sample_profile(tr.knots[1], tr.profile; dt = 0.02)
         path = joinpath(PLOT_DIR, "totg_rest_to_rest.png")

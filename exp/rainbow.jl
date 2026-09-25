@@ -905,43 +905,22 @@ begin
 end
 
 # ╔═╡ fb2a8269-9c0a-4264-b9a0-2b5dadf5b6c4
-#=╠═╡
-begin
-    import Pkg
-    Pkg.activate() # 括号内留空，默认就是激活当前的 Julia 主环境
-end
-  ╠═╡ =#
+# Dependencies live in `exp/Project.toml`.  Do **not** `Pkg.activate()` /
+# `Pkg.add` here — that mutates the global Julia environment (round 53 hygiene).
+# Run with: `julia --project=exp rainbow.jl`
 
 # ╔═╡ 8e2ff079-8a9e-450e-bdf2-feed061c9790
 # ╠═╡ disabled = true
 #=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "5a3b485e4acfa21c654f6965678a951a0d1e56b7",
-    ))
-end
+# Removed: ad-hoc Pkg.add of Lux / WeightInitializers.  Use the project manifest.
+nothing
   ╠═╡ =#
 
 # ╔═╡ 44baf853-13b4-43c6-bfee-da961394780a
 # ╠═╡ disabled = true
 #=╠═╡
-begin
-    import Pkg
-
-    Pkg.add("Lux")
-
-    Pkg.add(Pkg.PackageSpec(
-        url = "https://github.com/LuxDL/Lux.jl.git",
-        subdir = "lib/WeightInitializers",
-        rev = "main",
-    ))
-end
+# Removed: ad-hoc Pkg.add of Lux from git main.  Use `exp/Project.toml`.
+nothing
   ╠═╡ =#
 
 # ╔═╡ Cell order:

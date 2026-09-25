@@ -78,7 +78,17 @@ Pluto Manifest，真正的实现只有约 7,400 行。这 7,400 行里同一批 
 * **训练循环**（`train_one_epoch!` / `validate` / `train_model` / `MockDataLoader`，仅 v2 有）——
   这部分代码从未被执行过，且训练的模型当时还不可微。统一实现提供
   `flow_matching_loss`、`MultiTaskLoss`、`planning_l2`、`bev_l2_regularizer` 这些损失内核，
-  训练策略与优化器由调用方决定。
+  训练策略与优化器由调用方决定。Round 46 起后验采样支持 Heun
+  （`sample_posterior(; method=:heun)` / `sample_posterior_heun`），与 diffusion 对齐。
+  Round 59：`trajectory_path_length` / `trajectory_metrics` 审计 `[2,T,B]` 路径；
+  `E2EPipeline` 推理暴露 `method=:euler|:heun`。
+  Round 63：`sample_posterior` / 流水线支持 `:midpoint`（与 diffusion/exp RK2 对齐）。
+  Round 89：`:rk4` / `sample_posterior_rk4`（与 diffusion/exp 对齐）。
+  Round 73：`average_displacement_error` / `final_displacement_error`（ADE/FDE）。
+  Round 82：`grpo_advantages(; mode=:zscore)`。
+  Round 87：`miss_rate`（FDE 阈值 miss）。
+  Round 92：`miss_rate(; metric=:ade|:fde)`。
+  Round 101：`along_track_error` / `cross_track_error`。
 * **可视化与统计打印**（`visualize_2d_sincos_pe`、`visualize_2d_bev_pe`、
   `visualize_temporal_pe`、`visualize_attention_weights`、`compare_attention_heads`）——
   属于 notebook 交互产物。位置编码本身已是纯函数可直接绘制；注意力权重通过

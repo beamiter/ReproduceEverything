@@ -42,14 +42,41 @@ end
     @test path_smoothness(path, D, Tlen; λ=1f0) ≈ loss1
 end
 
-@testset "Euler integrate identity field" begin
+@testset "Euler / Heun / Midpoint / RK4 integrate" begin
     field = (x, tmat) -> zero(x)
     x0 = Float32[1 2; 3 4]
     @test euler_integrate_field(field, x0; K=5) == x0
-    # Constant velocity field → linear displacement.
+    @test heun_integrate_field(field, x0; K=5) == x0
+    @test midpoint_integrate_field(field, x0; K=5) == x0
+    @test rk4_integrate_field(field, x0; K=5) == x0
+    # Constant velocity field → linear displacement (exact for all methods).
     field2 = (x, tmat) -> ones(Float32, size(x))
-    out = euler_integrate_field(field2, zeros(Float32, 2, 1); K=4)
-    @test out ≈ ones(Float32, 2, 1) atol=1e-5
+    out_e = euler_integrate_field(field2, zeros(Float32, 2, 1); K=4)
+    out_h = heun_integrate_field(field2, zeros(Float32, 2, 1); K=4)
+    out_m = midpoint_integrate_field(field2, zeros(Float32, 2, 1); K=4)
+    out_r = rk4_integrate_field(field2, zeros(Float32, 2, 1); K=4)
+    @test out_e ≈ ones(Float32, 2, 1) atol=1e-5
+    @test out_h ≈ ones(Float32, 2, 1) atol=1e-5
+    @test out_m ≈ ones(Float32, 2, 1) atol=1e-5
+    @test out_r ≈ ones(Float32, 2, 1) atol=1e-5
+    # Time-linear field v=t: ∫_0^1 t dt = 1/2.  Heun/midpoint/RK4 are exact on
+    # linear slopes; Euler underestimates with a first-order residual.
+    field_t = (x, tmat) -> fill(tmat[1, 1], size(x))
+    z = zeros(Float32, 1, 1)
+    euler_err = abs(only(euler_integrate_field(field_t, z; K=8)) - 0.5f0)
+    heun_err = abs(only(heun_integrate_field(field_t, z; K=8)) - 0.5f0)
+    mid_err = abs(only(midpoint_integrate_field(field_t, z; K=8)) - 0.5f0)
+    rk4_err = abs(only(rk4_integrate_field(field_t, z; K=8)) - 0.5f0)
+    @test heun_err < euler_err
+    @test mid_err < euler_err
+    @test rk4_err < euler_err
+    @test heun_err < 1f-5
+    @test mid_err < 1f-5
+    @test rk4_err < 1f-5
+    @test integrate_field(field2, zeros(Float32, 2, 1); K=4, method=:heun) ≈ out_h
+    @test integrate_field(field2, zeros(Float32, 2, 1); K=4, method=:midpoint) ≈ out_m
+    @test integrate_field(field2, zeros(Float32, 2, 1); K=4, method=:rk4) ≈ out_r
+    @test_throws ArgumentError integrate_field(field, x0; method=:dopri5)
 end
 
 @testset "batch sample shapes" begin
@@ -59,6 +86,16 @@ end
     @test size(z0) == size(x1)
     @test size(t) == (1, 4)
     @test size(xt) == size(x1)
+    @test all(0 .<= t .<= 1)
+    t_uni = rf_sample_times(5; T = Float32, dist = :uniform, rng = MersenneTwister(0))
+    @test size(t_uni) == (1, 5)
+    t_ln = rf_sample_times(8; T = Float32, dist = :logit_normal, rng = MersenneTwister(1))
+    @test size(t_ln) == (1, 8)
+    @test all(0 .< t_ln .< 1)  # sigmoid of finite noise stays interior
+    z0b, tb, xtb = rf_batch_sample(x1; t_dist = :logit_normal, rng = MersenneTwister(2))
+    @test size(tb) == (1, 4) && size(xtb) == size(x1)
+    @test_throws ArgumentError rf_sample_times(2; dist = :beta)
+    @test_throws ArgumentError rf_sample_times(2; dist = :logit_normal, logit_std = 0)
 end
 
 @testset "time embedding available" begin
@@ -120,6 +157,75 @@ end
     @test 1 <= length(losses) <= 100
     @test all(isfinite, losses)
     @test_throws ArgumentError rf_train!(m, x1, x0, xf; epochs=0)
+    # EMA target tracks online weights during training
+    m2 = FlowVectorField(traj_dim, D; hidden_dim=8, time_emb_dim=4, n_hidden=1,
+                         rng=MersenneTwister(12))
+    ema = copy_flow_field(m2)
+    W_before = copy(ema.layers[1].W)
+    rf_train!(m2, x1, x0, xf; epochs=5, lr=1f-2, sigma=0.5f0,
+              ema=ema, ema_τ=0.5f0, rng=MersenneTwister(13))
+    @test ema.layers[1].W != W_before
+    @test_throws ArgumentError rf_train!(m2, x1, x0, xf; epochs=1, ema=ema, ema_τ=0)
+end
+
+@testset "Adam rf_train_step!" begin
+    Random.seed!(21)
+    D, Tlen, B = 2, 4, 8
+    traj_dim = D * Tlen
+    m = FlowVectorField(traj_dim, D; hidden_dim=16, time_emb_dim=4, n_hidden=1,
+                        rng=MersenneTwister(5))
+    opt = init_adam(m)
+    @test opt.step == 0
+    @test length(opt.layers) == length(m.layers)
+    x1 = randn(Float32, traj_dim, B)
+    x0 = randn(Float32, D, B)
+    xf = randn(Float32, D, B)
+    losses = Float32[]
+    for i in 1:40
+        push!(losses, rf_train_step!(m, x1, x0, xf; lr=1f-2, sigma=0.5f0,
+                                     opt=opt, rng=MersenneTwister(200 + i)))
+    end
+    @test opt.step == 40
+    @test all(isfinite, losses)
+    @test mean(losses[end-4:end]) < mean(losses[1:5])
+    init_adam!(m, opt)
+    @test opt.step == 0
+    @test all(iszero, opt.layers[1].mW)
+    @test_throws ArgumentError init_adam(m; β1 = 1.5f0)
+end
+
+@testset "polyak_update! EMA" begin
+    Random.seed!(3)
+    m = FlowVectorField(8, 2; hidden_dim=8, time_emb_dim=4, n_hidden=1,
+                        rng=MersenneTwister(1))
+    ema = copy_flow_field(m)
+    @test ema.layers[1].W == m.layers[1].W
+    m.layers[1].W .+= 1
+    polyak_update!(ema, m, 0.5f0)
+    @test ema.layers[1].W ≈ (m.layers[1].W .+ (m.layers[1].W .- 1)) ./ 2
+    hard = copy_flow_field(ema)
+    polyak_update!(hard, m, 1.0f0)
+    @test hard.layers[1].W == m.layers[1].W
+    hard_update!(ema, m)
+    @test ema.layers[1].W == m.layers[1].W
+    @test_throws ArgumentError polyak_update!(ema, m, 0.0f0)
+end
+
+@testset "rf_eval_loss no weight change" begin
+    D, Tlen, B = 2, 3, 4
+    traj_dim = D * Tlen
+    m = FlowVectorField(traj_dim, D; hidden_dim=8, time_emb_dim=4, n_hidden=1,
+                        rng=MersenneTwister(4))
+    x1 = randn(Float32, traj_dim, B)
+    x0 = randn(Float32, D, B)
+    xf = randn(Float32, D, B)
+    W0 = copy(m.layers[1].W)
+    ℓ = rf_eval_loss(m, x1, x0, xf; sigma=0.5f0, rng=MersenneTwister(8))
+    @test isfinite(ℓ) && ℓ >= 0
+    @test m.layers[1].W == W0
+    ℓ2 = rf_eval_loss(m, x1, x0, xf; sigma=0.5f0, λ_smooth=1f-3, D=D, T=Tlen,
+                      rng=MersenneTwister(8))
+    @test ℓ2 >= ℓ  # smoothness adds nonnegative term
 end
 
 println("diffusion_final_test: all passed")

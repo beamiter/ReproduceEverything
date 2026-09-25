@@ -30,19 +30,27 @@ export GridWorld,
     hard_update!,
     polyak_update!,
     epsilon_schedule,
+    exponential_epsilon_schedule,
     epsilon_greedy,
     gather_actions,
     huber_loss,
     dqn_targets,
     dqn_loss,
+    td_errors,
     DQNConfig,
     dqn_update!,
     c51_expected_values,
     c51_projection,
     c51_loss,
     discounted_returns,
+    n_step_returns,
     normalize_advantages,
     generalized_advantages,
+    explained_variance,
+    approximate_kl,
+    policy_clip_fraction,
+    importance_sampling_ratio,
+    clipped_importance_ratio,
     action_logprobs,
     categorical_entropy,
     sample_categorical,
@@ -572,6 +580,26 @@ function epsilon_schedule(
     return start + fraction * (stop - start)
 end
 
+"""
+    exponential_epsilon_schedule(step; start=1, stop=0.05, decay=0.995) -> Float32
+
+Geometric exploration decay: `ε = stop + (start − stop) · decay^step`.
+Always ≥ `stop`; `decay` must be in `(0, 1]`.
+"""
+function exponential_epsilon_schedule(
+    step::Integer;
+    start::Real = 1.0,
+    stop::Real = 0.05,
+    decay::Real = 0.995,
+)
+    step >= 0 || throw(ArgumentError("step must be nonnegative"))
+    start = _probability("start", start)
+    stop = _probability("stop", stop)
+    start >= stop || throw(ArgumentError("start must be no smaller than stop"))
+    (0 < decay <= 1 && isfinite(decay)) || throw(ArgumentError("decay must be in (0, 1]"))
+    return Float32(stop + (start - stop) * Float32(decay)^step)
+end
+
 function epsilon_greedy(
     model,
     state,
@@ -642,9 +670,18 @@ function dqn_targets(
 end
 
 function dqn_loss(values::AbstractMatrix, actions, targets; weights = nothing, delta::Real = 1.0)
-    length(targets) == size(values, 2) || throw(DimensionMismatch("targets must match batch size"))
-    errors = gather_actions(values, actions) .- targets
+    errors = td_errors(values, actions, targets)
     return huber_loss(errors; delta = delta, weights = weights), errors
+end
+
+"""
+Per-sample TD residuals `Q(s,a) - target`.  Used by Huber DQN loss and as the
+raw signal for prioritized-replay priority updates (`|δ| + ε`).
+"""
+function td_errors(values::AbstractMatrix, actions, targets)
+    length(targets) == size(values, 2) || throw(DimensionMismatch("targets must match batch size"))
+    all(isfinite, targets) || throw(ArgumentError("targets must be finite"))
+    return gather_actions(values, actions) .- Float32.(targets)
 end
 
 struct DQNConfig
@@ -789,6 +826,66 @@ function discounted_returns(
     return returns
 end
 
+"""
+    n_step_returns(rewards; n=5, discount=0.99, bootstrap=0, terminated=…) -> Vector
+
+Finite-horizon n-step returns.  For each `t`, accumulate up to `n` rewards
+with discount `γ`, stopping at episode ends in `terminated`.  If a full
+non-terminal window of length `n` is available, add `γ^n · bootstrap` where
+`bootstrap` is a scalar or a per-timestep vector (indexed at `t + n`).
+"""
+function n_step_returns(
+    rewards;
+    n::Integer = 5,
+    discount::Real = 0.99,
+    bootstrap = 0.0,
+    terminated = falses(length(rewards)),
+)
+    n = _positive_integer("n", n)
+    length(terminated) == length(rewards) || throw(DimensionMismatch("terminated must match rewards"))
+    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
+    discount = _probability("discount", discount)
+    Tlen = length(rewards)
+    boot_is_scalar = bootstrap isa Real
+    if boot_is_scalar
+        isfinite(bootstrap) || throw(ArgumentError("bootstrap must be finite"))
+    else
+        length(bootstrap) == Tlen || throw(DimensionMismatch("bootstrap must match rewards"))
+        all(isfinite, bootstrap) || throw(ArgumentError("bootstrap must be finite"))
+    end
+    γ = Float32(discount)
+    returns = zeros(Float32, Tlen)
+    @inbounds for t in eachindex(rewards)
+        g = 0.0f0
+        disc = 1.0f0
+        steps = 0
+        stopped = false
+        for k = 0:(n - 1)
+            idx = t + k
+            idx > Tlen && break
+            g += disc * Float32(rewards[idx])
+            steps += 1
+            if terminated[idx]
+                stopped = true
+                break
+            end
+            disc *= γ
+        end
+        if !stopped && steps == n
+            if boot_is_scalar
+                g += disc * Float32(bootstrap)
+            else
+                boot_idx = t + n
+                if boot_idx <= Tlen
+                    g += disc * Float32(bootstrap[boot_idx])
+                end
+            end
+        end
+        returns[t] = g
+    end
+    return returns
+end
+
 function normalize_advantages(advantages; epsilon::Real = 1.0f-8)
     isempty(advantages) && throw(ArgumentError("advantages cannot be empty"))
     epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
@@ -805,25 +902,128 @@ function generalized_advantages(
     values,
     next_values,
     terminated;
+    truncated = nothing,
     discount::Real = 0.99,
     lambda::Real = 0.95,
     normalize::Bool = true,
 )
     length(rewards) == length(values) == length(next_values) == length(terminated) ||
         throw(DimensionMismatch("GAE inputs must have equal lengths"))
+    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
+    all(isfinite, values) || throw(ArgumentError("values must be finite"))
+    all(isfinite, next_values) || throw(ArgumentError("next_values must be finite"))
+    trunc_flags = if truncated === nothing
+        falses(length(terminated))
+    else
+        length(truncated) == length(terminated) ||
+            throw(DimensionMismatch("truncated must match rewards"))
+        truncated
+    end
     discount = _probability("discount", discount)
     lambda = _probability("lambda", lambda)
     advantages = zeros(Float32, length(rewards))
     running = 0.0f0
     for index in reverse(eachindex(rewards))
-        continuation = 1.0f0 - Float32(terminated[index])
-        delta = Float32(rewards[index]) + discount * continuation * Float32(next_values[index]) -
+        # True episode end: no value bootstrap.  Time-limit truncation still
+        # bootstraps `next_values` but cuts the GAE eligibility trace.
+        term = Float32(terminated[index])
+        trunc = Float32(trunc_flags[index])
+        bootstrap = 1.0f0 - term
+        eligibility = 1.0f0 - max(term, trunc)
+        delta = Float32(rewards[index]) + discount * bootstrap * Float32(next_values[index]) -
             Float32(values[index])
-        running = delta + discount * lambda * continuation * running
+        running = delta + discount * lambda * eligibility * running
         advantages[index] = running
     end
     returns = advantages .+ Float32.(values)
     return normalize ? normalize_advantages(advantages) : advantages, returns
+end
+
+"""
+Fraction of target variance explained by predictions:
+
+`1 - Var(y - ŷ) / Var(y)`.
+
+Returns `0` when `y` is (near-)constant so the ratio is undefined.
+"""
+function explained_variance(y_true, y_pred; epsilon::Real = 1.0f-8)
+    length(y_true) == length(y_pred) || throw(DimensionMismatch("y_true and y_pred length mismatch"))
+    isempty(y_true) && throw(ArgumentError("y_true cannot be empty"))
+    epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
+    all(isfinite, y_true) || throw(ArgumentError("y_true must be finite"))
+    all(isfinite, y_pred) || throw(ArgumentError("y_pred must be finite"))
+    y = Float32.(y_true)
+    residual = y .- Float32.(y_pred)
+    y_var = mean(abs2, y .- mean(y))
+    if !isfinite(y_var) || y_var <= Float32(epsilon)
+        return 0.0f0
+    end
+    return Float32(1) - mean(abs2, residual .- mean(residual)) / y_var
+end
+
+"""
+    approximate_kl(new_logprobs, old_logprobs) -> Float32
+
+Schulman estimator `E[r − log r − 1]` with `r = exp(new − old)`.  Non-negative
+for finite log-probs; used by PPO early-stopping diagnostics.
+"""
+function approximate_kl(new_logprobs, old_logprobs)
+    length(new_logprobs) == length(old_logprobs) ||
+        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
+    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
+    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
+    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
+    log_ratio = Float32.(new_logprobs) .- Float32.(old_logprobs)
+    ratio = exp.(log_ratio)
+    return mean(ratio .- log_ratio .- Float32(1))
+end
+
+"""
+    policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio=0.2) -> Float32
+
+Fraction of samples whose importance ratio `|r − 1|` exceeds `clip_ratio`.
+"""
+function policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio::Real = 0.2)
+    length(new_logprobs) == length(old_logprobs) ||
+        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
+    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
+    clip_ratio > 0 || throw(ArgumentError("clip_ratio must be positive"))
+    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
+    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
+    ratio = exp.(Float32.(new_logprobs) .- Float32.(old_logprobs))
+    return mean(abs.(ratio .- Float32(1)) .> Float32(clip_ratio))
+end
+
+"""
+    importance_sampling_ratio(new_logprobs, old_logprobs) -> Vector{Float32}
+
+Per-sample PPO importance ratio `r = exp(new − old)`.  Shared building block
+for [`approximate_kl`](@ref) / [`policy_clip_fraction`](@ref).
+"""
+function importance_sampling_ratio(new_logprobs, old_logprobs)
+    length(new_logprobs) == length(old_logprobs) ||
+        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
+    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
+    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
+    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
+    return exp.(Float32.(new_logprobs) .- Float32.(old_logprobs))
+end
+
+"""
+    clipped_importance_ratio(new_logprobs, old_logprobs; clip_ratio=0.2) -> Vector{Float32}
+
+PPO surrogate ratio `clamp(r, 1−ε, 1+ε)` with `r = exp(new − old)`.
+"""
+function clipped_importance_ratio(
+    new_logprobs,
+    old_logprobs;
+    clip_ratio::Real = 0.2,
+)
+    clip_ratio > 0 && isfinite(clip_ratio) ||
+        throw(ArgumentError("clip_ratio must be finite and positive"))
+    ratio = importance_sampling_ratio(new_logprobs, old_logprobs)
+    ε = Float32(clip_ratio)
+    return clamp.(ratio, Float32(1) - ε, Float32(1) + ε)
 end
 
 function action_logprobs(logits::AbstractMatrix, actions)
@@ -909,16 +1109,16 @@ function ppo_loss(
     clipped_values = old_values .+ clamp.(new_values .- old_values, -value_clip, value_clip)
     value = 0.5f0 * mean(max.((new_values .- returns) .^ 2, (clipped_values .- returns) .^ 2))
     entropy = mean(categorical_entropy(new_logits))
-    approximate_kl = mean(ratio .- log_ratio .- 1)
-    clip_fraction = mean(abs.(ratio .- 1) .> clip_ratio)
+    kl = approximate_kl(new_logprobs, old_logprobs)
+    clip_frac = policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio = clip_ratio)
     total = policy + value_coefficient * value - entropy_coefficient * entropy
     return (
         loss = total,
         policy_loss = policy,
         value_loss = value,
         entropy = entropy,
-        approximate_kl = approximate_kl,
-        clip_fraction = clip_fraction,
+        approximate_kl = kl,
+        clip_fraction = clip_frac,
     )
 end
 

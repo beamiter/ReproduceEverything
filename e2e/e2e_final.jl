@@ -73,6 +73,13 @@ export
     temporal_position_encoding,
     normalize_xy,
     unnormalize_xy,
+    trajectory_path_length,
+    trajectory_metrics,
+    average_displacement_error,
+    final_displacement_error,
+    miss_rate,
+    along_track_error,
+    cross_track_error,
     TRAJ_MEAN,
     TRAJ_STD,
     # 注意力基元
@@ -115,6 +122,10 @@ export
     sample_optimal_transport,
     flow_velocity,
     sample_posterior_euler,
+    sample_posterior_heun,
+    sample_posterior_midpoint,
+    sample_posterior_rk4,
+    sample_posterior,
     flow_matching_loss,
     grpo_advantages,
     fpo_loss,
@@ -352,6 +363,195 @@ unnormalize_xy(traj_norm::AbstractArray) = vcat(
     traj_norm[1:1, :, :] .* TRAJ_STD[1] .+ TRAJ_MEAN[1],
     traj_norm[2:2, :, :] .* TRAJ_STD[2] .+ TRAJ_MEAN[2],
 )
+
+"""
+    trajectory_path_length(traj) -> Vector
+
+Arc length along an xy trajectory `[2, T, B]` (or `[2, T]` → length scalar as
+length-1 vector).  Uses `hypot` segment sums so extreme deltas stay finite.
+"""
+function trajectory_path_length(traj::AbstractArray)
+    ndims(traj) == 2 && size(traj, 1) == 2 &&
+        return trajectory_path_length(reshape(traj, 2, size(traj, 2), 1))
+    (ndims(traj) == 3 && size(traj, 1) == 2) ||
+        throw(ArgumentError("traj 需为 [2, T] 或 [2, T, B]，收到 size=$(size(traj))"))
+    T, B = size(traj, 2), size(traj, 3)
+    out = zeros(Float32, B)
+    T < 2 && return out
+    @inbounds for b = 1:B
+        s = 0.0f0
+        for t = 1:(T-1)
+            s += hypot(traj[1, t+1, b] - traj[1, t, b], traj[2, t+1, b] - traj[2, t, b])
+        end
+        out[b] = s
+    end
+    return out
+end
+
+"""
+    trajectory_metrics(traj) -> NamedTuple
+
+Public audit for sampled / GT trajectories `[2, T, B]`:
+`n`, `path_length`, `displacement`, `peak_abs_x`, `peak_abs_y` (per-batch vectors
+except `n`).
+"""
+function trajectory_metrics(traj::AbstractArray)
+    ndims(traj) == 2 && size(traj, 1) == 2 &&
+        return trajectory_metrics(reshape(traj, 2, size(traj, 2), 1))
+    (ndims(traj) == 3 && size(traj, 1) == 2) ||
+        throw(ArgumentError("traj 需为 [2, T] 或 [2, T, B]，收到 size=$(size(traj))"))
+    T, B = size(traj, 2), size(traj, 3)
+    path_length = trajectory_path_length(traj)
+    displacement = zeros(Float32, B)
+    peak_abs_x = zeros(Float32, B)
+    peak_abs_y = zeros(Float32, B)
+    @inbounds for b = 1:B
+        px = py = 0.0f0
+        for t = 1:T
+            px = max(px, abs(traj[1, t, b]))
+            py = max(py, abs(traj[2, t, b]))
+        end
+        peak_abs_x[b] = px
+        peak_abs_y[b] = py
+        if T >= 1
+            displacement[b] =
+                hypot(traj[1, T, b] - traj[1, 1, b], traj[2, T, b] - traj[2, 1, b])
+        end
+    end
+    return (; n = T, path_length, displacement, peak_abs_x, peak_abs_y)
+end
+
+"""
+    average_displacement_error(pred, target) -> Vector{Float32}
+
+Per-batch ADE: mean Euclidean distance over time between predicted and GT
+xy trajectories `[2, T, B]` (or `[2, T]`).
+"""
+function average_displacement_error(pred::AbstractArray, target::AbstractArray)
+    pred, target = _traj_pair(pred, target)
+    T, B = size(pred, 2), size(pred, 3)
+    out = zeros(Float32, B)
+    T < 1 && return out
+    @inbounds for b = 1:B
+        s = 0.0f0
+        for t = 1:T
+            s += hypot(pred[1, t, b] - target[1, t, b], pred[2, t, b] - target[2, t, b])
+        end
+        out[b] = s / Float32(T)
+    end
+    return out
+end
+
+"""
+    final_displacement_error(pred, target) -> Vector{Float32}
+
+Per-batch FDE: Euclidean distance at the last timestep.
+"""
+function final_displacement_error(pred::AbstractArray, target::AbstractArray)
+    pred, target = _traj_pair(pred, target)
+    T, B = size(pred, 2), size(pred, 3)
+    out = zeros(Float32, B)
+    T < 1 && return out
+    @inbounds for b = 1:B
+        out[b] = hypot(pred[1, T, b] - target[1, T, b], pred[2, T, b] - target[2, T, b])
+    end
+    return out
+end
+
+"""
+    miss_rate(pred, target; threshold=2, metric=:fde) -> Float32
+
+Fraction of batch samples whose displacement error exceeds `threshold`.
+`metric` is `:fde` (default — standard trajectory-prediction miss rate on
+[`final_displacement_error`](@ref)) or `:ade` (on
+[`average_displacement_error`](@ref)).
+"""
+function miss_rate(
+    pred::AbstractArray,
+    target::AbstractArray;
+    threshold::Real = 2,
+    metric::Symbol = :fde,
+)
+    thr = Float32(threshold)
+    thr >= 0 && isfinite(thr) || throw(ArgumentError("threshold must be finite and nonnegative"))
+    metric in (:fde, :ade) ||
+        throw(ArgumentError("metric must be :fde or :ade, got $metric"))
+    err = metric === :fde ? final_displacement_error(pred, target) :
+          average_displacement_error(pred, target)
+    isempty(err) && return 0.0f0
+    return Float32(count(>(thr), err) / length(err))
+end
+
+"""
+    along_track_error(pred, target) -> Vector{Float32}
+
+Mean absolute along-track error: projection of `pred − target` onto the GT
+path tangent (from previous GT point; `+x` if the segment is degenerate).
+"""
+function along_track_error(pred::AbstractArray, target::AbstractArray)
+    return _track_errors(pred, target).along
+end
+
+"""
+    cross_track_error(pred, target) -> Vector{Float32}
+
+Mean absolute cross-track error: projection of `pred − target` onto the left
+normal of the GT tangent (same tangent rule as [`along_track_error`](@ref)).
+"""
+function cross_track_error(pred::AbstractArray, target::AbstractArray)
+    return _track_errors(pred, target).cross
+end
+
+function _track_errors(pred::AbstractArray, target::AbstractArray)
+    pred, target = _traj_pair(pred, target)
+    Tlen, B = size(pred, 2), size(pred, 3)
+    along = zeros(Float32, B)
+    cross = zeros(Float32, B)
+    Tlen < 1 && return (; along, cross)
+    @inbounds for b = 1:B
+        s_a = 0.0f0
+        s_c = 0.0f0
+        for t = 1:Tlen
+            # GT tangent from previous sample (or next if t==1 singleton handled below)
+            if Tlen == 1
+                ux, uy = 1.0f0, 0.0f0
+            elseif t == 1
+                dx = target[1, 2, b] - target[1, 1, b]
+                dy = target[2, 2, b] - target[2, 1, b]
+                n = hypot(dx, dy)
+                ux, uy = n < 1.0f-8 ? (1.0f0, 0.0f0) : (dx / n, dy / n)
+            else
+                dx = target[1, t, b] - target[1, t - 1, b]
+                dy = target[2, t, b] - target[2, t - 1, b]
+                n = hypot(dx, dy)
+                ux, uy = n < 1.0f-8 ? (1.0f0, 0.0f0) : (dx / n, dy / n)
+            end
+            ex = pred[1, t, b] - target[1, t, b]
+            ey = pred[2, t, b] - target[2, t, b]
+            s_a += abs(ex * ux + ey * uy)
+            s_c += abs(-ex * uy + ey * ux)
+        end
+        along[b] = s_a / Float32(Tlen)
+        cross[b] = s_c / Float32(Tlen)
+    end
+    return (; along, cross)
+end
+
+function _traj_pair(pred::AbstractArray, target::AbstractArray)
+    if ndims(pred) == 2 && size(pred, 1) == 2
+        pred = reshape(pred, 2, size(pred, 2), 1)
+    end
+    if ndims(target) == 2 && size(target, 1) == 2
+        target = reshape(target, 2, size(target, 2), 1)
+    end
+    (ndims(pred) == 3 && size(pred, 1) == 2) ||
+        throw(ArgumentError("pred 需为 [2, T] 或 [2, T, B]，收到 size=$(size(pred))"))
+    (ndims(target) == 3 && size(target, 1) == 2) ||
+        throw(ArgumentError("target 需为 [2, T] 或 [2, T, B]，收到 size=$(size(target))"))
+    size(pred) == size(target) ||
+        throw(DimensionMismatch("pred $(size(pred)) 与 target $(size(target)) 形状不一致"))
+    return pred, target
+end
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 3. 注意力基元
@@ -1717,30 +1917,71 @@ function sample_optimal_transport(x1::AbstractArray; rng::AbstractRNG = Random.d
 end
 
 """
-    sample_posterior_euler(model, encoding, B; n_steps=10, rng=..., x0=nothing)
+    sample_posterior(model, encoding, B; n_steps=10, method=:euler, rng=..., x0=nothing)
 
-Euler 法求解 `dx/dt = v_θ(x, t)`，从 `t=0` 的噪声积分到 `t=1`。
-OT 路径下速度场接近恒定，一阶 Euler 已足够；高阶方法每步要多跑几次前向，
-而车端 latency 预算很紧。返回归一化空间中的轨迹 `[2, horizon, B]`。
+Integrate `dx/dt = v_θ(x, t)` from noise at `t=0` to data at `t=1`.
+
+`method` is `:euler` (one field eval / step), `:heun` (trapezoidal
+predictor–corrector), `:midpoint` (explicit RK2), or `:rk4` (classical
+fourth-order Runge–Kutta) — aligned with diffusion `integrate_field` /
+exp `integrate_flow`.  Returns a normalized-space trajectory `[2, horizon, B]`.
 """
-function sample_posterior_euler(
+function sample_posterior(
     m::FlowTrajModel,
     encoding::AbstractDict,
     B::Int;
     n_steps::Int = 10,
+    method::Symbol = :euler,
     rng::AbstractRNG = Random.default_rng(),
     x0::Union{Nothing,AbstractArray} = nothing,
 )
     n_steps > 0 || throw(ArgumentError("n_steps 必须为正，收到 $n_steps"))
+    method in (:euler, :heun, :midpoint, :rk4) ||
+        throw(ArgumentError("method 必须是 :euler / :heun / :midpoint / :rk4，收到 $method"))
     ref = encoding["bev"]
     x = x0 === nothing ? _like(ref, randn(rng, Float32, 2, horizon(m), B)) : x0
     dt = 1.0f0 / n_steps
     for i = 0:(n_steps-1)
-        t = fill(Float32(i) * dt, B)
-        x = x .+ flow_velocity(m, x, t, encoding) .* dt
+        t0 = Float32(i) * dt
+        t = fill(t0, B)
+        k1 = flow_velocity(m, x, t, encoding)
+        if method === :euler
+            x = x .+ k1 .* dt
+        elseif method === :midpoint
+            half = dt / 2.0f0
+            mid = x .+ k1 .* half
+            t_mid = fill(t0 + half, B)
+            k2 = flow_velocity(m, mid, t_mid, encoding)
+            x = x .+ k2 .* dt
+        elseif method === :heun
+            predictor = x .+ k1 .* dt
+            t1 = fill(t0 + dt, B)
+            k2 = flow_velocity(m, predictor, t1, encoding)
+            x = x .+ (dt / 2.0f0) .* (k1 .+ k2)
+        else  # :rk4
+            half = dt / 2.0f0
+            t_half = fill(t0 + half, B)
+            t_end = fill(t0 + dt, B)
+            k2 = flow_velocity(m, x .+ k1 .* half, t_half, encoding)
+            k3 = flow_velocity(m, x .+ k2 .* half, t_half, encoding)
+            k4 = flow_velocity(m, x .+ k3 .* dt, t_end, encoding)
+            x = x .+ (dt / 6.0f0) .* (k1 .+ 2.0f0 .* k2 .+ 2.0f0 .* k3 .+ k4)
+        end
     end
     return x
 end
+
+sample_posterior_euler(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...) =
+    sample_posterior(m, encoding, B; method = :euler, kwargs...)
+
+sample_posterior_heun(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...) =
+    sample_posterior(m, encoding, B; method = :heun, kwargs...)
+
+sample_posterior_midpoint(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...) =
+    sample_posterior(m, encoding, B; method = :midpoint, kwargs...)
+
+sample_posterior_rk4(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...) =
+    sample_posterior(m, encoding, B; method = :rk4, kwargs...)
 
 """
     flow_matching_loss(model, encoding, gt_traj; rng=...) -> (loss, v_pred, v_target)
@@ -1767,7 +2008,8 @@ end
 
 * `:positive` —— `r - r_min`，最差的 rollout 权重为 0；
 * `:minmax` —— 归一化到 `[0, 1]`，消除奖励绝对尺度；
-* `:positive_normal` —— 减最小值后除以标准差，兼顾尺度与分布。
+* `:positive_normal` —— 减最小值后除以标准差，兼顾尺度与分布；
+* `:zscore` —— 在 rollout 轴上做标准 z-score（减均值除标准差）。
 """
 function grpo_advantages(rewards::AbstractArray; mode::Symbol = :positive, eps::Real = 1.0f-6)
     ndims(rewards) == 3 ||
@@ -1783,8 +2025,14 @@ function grpo_advantages(rewards::AbstractArray; mode::Symbol = :positive, eps::
         centered = rewards .- r_min
         sd = sqrt.(mean((centered .- mean(centered, dims = 2)) .^ 2, dims = 2))
         return centered ./ max.(sd, e)
+    elseif mode === :zscore
+        μ = mean(rewards, dims = 2)
+        sd = sqrt.(mean((rewards .- μ) .^ 2, dims = 2))
+        return (rewards .- μ) ./ max.(sd, e)
     end
-    throw(ArgumentError("未知的归一化方式 $(mode)，可选 :positive / :minmax / :positive_normal"))
+    throw(ArgumentError(
+        "未知的归一化方式 $(mode)，可选 :positive / :minmax / :positive_normal / :zscore",
+    ))
 end
 
 """
@@ -2061,6 +2309,7 @@ function (m::E2EPipeline)(
     gt_traj::Union{Nothing,AbstractArray} = nothing,
     mode::Symbol = :inference,
     n_steps::Int = 10,
+    method::Symbol = :euler,
     rng::AbstractRNG = Random.default_rng(),
 )
     mode in (:train, :inference) ||
@@ -2085,7 +2334,14 @@ function (m::E2EPipeline)(
 
     B = size(cam_feat, ndims(cam_feat))
     traj = unnormalize_xy(
-        sample_posterior_euler(m.flow_model, encoding, B; n_steps = n_steps, rng = rng),
+        sample_posterior(
+            m.flow_model,
+            encoding,
+            B;
+            n_steps = n_steps,
+            method = method,
+            rng = rng,
+        ),
     )
     base["trajectory"] = traj
     base["traj_short"] = traj[:, 1:m.flow_model.traj_len, :]

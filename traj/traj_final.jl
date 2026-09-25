@@ -37,6 +37,7 @@ export
     sample_profile,
     at_time,
     profile_duration,
+    phase_boundaries,
     simplify_segments,
     compensate_global,
     evolve_waypoints,
@@ -62,6 +63,18 @@ export
     blocked_duration_intervals,
     safe_newton_root,
     endpoint_error,
+    peak_states,
+    within_limits,
+    limit_margins,
+    signed_jerk_impulse,
+    abs_jerk_impulse,
+    endpoint_within_tol,
+    active_phase_count,
+    coast_duration,
+    jerk_sign_changes,
+    accel_sign_changes,
+    velocity_sign_changes,
+    profile_metrics,
     topico
 
 const N_PHASES = 7
@@ -154,6 +167,22 @@ end
 
 profile_duration(pr::Profile) = sum(pr.times)
 
+"""
+Cumulative phase-boundary times `[0, t₁, t₁+t₂, …, T]` for plotting ticks or
+segment lookups.  Zero-duration phases still advance the knot index but do not
+move the clock.
+"""
+function phase_boundaries(pr::Profile{T}) where {T}
+    edges = Vector{T}(undef, length(pr.times) + 1)
+    edges[1] = zero(T)
+    acc = zero(T)
+    @inbounds for i in eachindex(pr.times)
+        acc += pr.times[i]
+        edges[i + 1] = acc
+    end
+    return edges
+end
+
 """Single-axis solve result."""
 struct TrajectoryResult{T<:AbstractFloat}
     profile::Profile{T}
@@ -167,6 +196,262 @@ end
 function endpoint_error(tr::TrajectoryResult, sf::PVA)
     sN = tr.knots[end]
     return (abs(sN.p - sf.p), abs(sN.v - sf.v), abs(sN.a - sf.a))
+end
+
+"""
+Extremal velocity / acceleration on trajectory knots, plus commanded jerk
+extrema from the profile.  Useful for limit audits without dense resampling.
+"""
+function peak_states(tr::TrajectoryResult{T}) where {T}
+    isempty(tr.knots) && throw(ArgumentError("trajectory has no knots"))
+    vmin = vmax = tr.knots[1].v
+    amin = amax = tr.knots[1].a
+    @inbounds for i in 2:length(tr.knots)
+        s = tr.knots[i]
+        vmin = min(vmin, s.v); vmax = max(vmax, s.v)
+        amin = min(amin, s.a); amax = max(amax, s.a)
+    end
+    if isempty(tr.profile.jerks)
+        jmin = jmax = zero(T)
+    else
+        jmin = minimum(tr.profile.jerks)
+        jmax = maximum(tr.profile.jerks)
+    end
+    return (; v_min = vmin, v_max = vmax, a_min = amin, a_max = amax,
+              j_min = jmin, j_max = jmax)
+end
+
+"""
+Return `true` when every knot's `(v,a)` and every commanded jerk lie inside
+`lim` (expanded by `tol`).  Infinite jerk limits always pass the jerk check.
+"""
+function within_limits(tr::TrajectoryResult, lim::Limits; tol::Real = 0)
+    tolT = float(tol)
+    tolT >= 0 || throw(ArgumentError("tol must be nonnegative"))
+    peaks = peak_states(tr)
+    peaks.v_min >= lim.v_min - tolT || return false
+    peaks.v_max <= lim.v_max + tolT || return false
+    peaks.a_min >= lim.a_min - tolT || return false
+    peaks.a_max <= lim.a_max + tolT || return false
+    if isfinite(lim.j_min)
+        peaks.j_min >= lim.j_min - tolT || return false
+    end
+    if isfinite(lim.j_max)
+        peaks.j_max <= lim.j_max + tolT || return false
+    end
+    return true
+end
+
+"""
+Signed headroom from attained extrema to each box face.  Positive means the
+trajectory still has room; negative means a limit was breached (same `tol`
+semantics as [`within_limits`](@ref) are left to the caller).  Infinite jerk
+limits report `Inf` headroom on that face.
+"""
+function limit_margins(tr::TrajectoryResult, lim::Limits)
+    peaks = peak_states(tr)
+    j_lo = isfinite(lim.j_min) ? peaks.j_min - lim.j_min : oftype(peaks.j_min, Inf)
+    j_hi = isfinite(lim.j_max) ? lim.j_max - peaks.j_max : oftype(peaks.j_max, Inf)
+    return (;
+        v_lo = peaks.v_min - lim.v_min,
+        v_hi = lim.v_max - peaks.v_max,
+        a_lo = peaks.a_min - lim.a_min,
+        a_hi = lim.a_max - peaks.a_max,
+        j_lo = j_lo,
+        j_hi = j_hi,
+    )
+end
+
+"""
+    signed_jerk_impulse(pr) -> number
+
+Net jerk×time impulse `Σ jᵢ Δtᵢ`, equal to the net acceleration change across
+the profile (`a_final − a_initial` for a continuous knot chain).
+"""
+function signed_jerk_impulse(pr::Profile{T}) where {T}
+    length(pr.times) == length(pr.jerks) ||
+        throw(ArgumentError("times/jerks length mismatch"))
+    s = zero(T)
+    @inbounds for i in eachindex(pr.times)
+        s += pr.jerks[i] * pr.times[i]
+    end
+    return s
+end
+
+"""
+    abs_jerk_impulse(pr) -> number
+
+Total absolute jerk effort `Σ |jᵢ| Δtᵢ` (always nonnegative).
+"""
+function abs_jerk_impulse(pr::Profile{T}) where {T}
+    length(pr.times) == length(pr.jerks) ||
+        throw(ArgumentError("times/jerks length mismatch"))
+    s = zero(T)
+    @inbounds for i in eachindex(pr.times)
+        s += abs(pr.jerks[i]) * pr.times[i]
+    end
+    return s
+end
+
+"""
+    endpoint_within_tol(tr, sf; atol=1e-6) -> Bool
+
+`true` when each component of [`endpoint_error`](@ref) is ≤ `atol`.
+"""
+function endpoint_within_tol(tr::TrajectoryResult, sf::PVA; atol::Real = 1e-6)
+    atolT = float(atol)
+    atolT >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    dp, dv, da = endpoint_error(tr, sf)
+    return dp <= atolT && dv <= atolT && da <= atolT
+end
+
+"""
+    active_phase_count(pr; time_eps=TIME_EPS) -> Int
+
+Number of phases whose duration exceeds `time_eps` (zero-duration pins from
+order reduction / simplification are ignored).
+"""
+function active_phase_count(pr::Profile; time_eps::Real = TIME_EPS)
+    epsT = float(time_eps)
+    epsT >= 0 || throw(ArgumentError("time_eps must be nonnegative"))
+    n = 0
+    @inbounds for t in pr.times
+        t > epsT && (n += 1)
+    end
+    return n
+end
+
+"""
+    coast_duration(pr; jerk_atol=0, time_eps=TIME_EPS) -> number
+
+Total time spent in near-zero-jerk phases (`|j| ≤ jerk_atol`), excluding
+zero-duration pins.
+"""
+function coast_duration(pr::Profile{T}; jerk_atol::Real = 0, time_eps::Real = TIME_EPS) where {T}
+    length(pr.times) == length(pr.jerks) ||
+        throw(ArgumentError("times/jerks length mismatch"))
+    jtol = float(jerk_atol)
+    epsT = float(time_eps)
+    jtol >= 0 || throw(ArgumentError("jerk_atol must be nonnegative"))
+    epsT >= 0 || throw(ArgumentError("time_eps must be nonnegative"))
+    s = zero(T)
+    @inbounds for i in eachindex(pr.times)
+        if pr.times[i] > epsT && abs(pr.jerks[i]) <= jtol
+            s += pr.times[i]
+        end
+    end
+    return s
+end
+
+"""
+    jerk_sign_changes(pr; time_eps=TIME_EPS, jerk_atol=0) -> Int
+
+Count consecutive nonzero jerk sign flips across phases with duration
+`> time_eps` and `|j| > jerk_atol` (comfort / switching audit; same idea as
+A* `path_jerk_sign_changes`).
+"""
+function jerk_sign_changes(pr::Profile; time_eps::Real = TIME_EPS, jerk_atol::Real = 0)
+    length(pr.times) == length(pr.jerks) ||
+        throw(ArgumentError("times/jerks length mismatch"))
+    epsT = float(time_eps)
+    jtol = float(jerk_atol)
+    epsT >= 0 || throw(ArgumentError("time_eps must be nonnegative"))
+    jtol >= 0 || throw(ArgumentError("jerk_atol must be nonnegative"))
+    changes = 0
+    prev_sign = 0
+    @inbounds for i in eachindex(pr.times)
+        pr.times[i] > epsT || continue
+        j = pr.jerks[i]
+        abs(j) <= jtol && continue
+        s = j > 0 ? 1 : -1
+        if prev_sign != 0 && s != prev_sign
+            changes += 1
+        end
+        prev_sign = s
+    end
+    return changes
+end
+
+"""
+    accel_sign_changes(knots; atol=0) -> Int
+    accel_sign_changes(tr::TrajectoryResult; atol=0) -> Int
+
+Count consecutive nonzero acceleration sign flips along PVA knots (comfort
+proxy aligned with A* [`path_accel_sign_changes`](@ref)-style audits).
+Zero-|a| samples (within `atol`) do not flip the remembered sign.
+"""
+function accel_sign_changes(knots::AbstractVector{<:PVA}; atol::Real = 0)
+    atol_f = float(atol)
+    atol_f >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    length(knots) <= 1 && return 0
+    changes = 0
+    prev_sign = 0
+    @inbounds for s in knots
+        a = s.a
+        abs(a) <= atol_f && continue
+        sg = a > 0 ? 1 : -1
+        if prev_sign != 0 && sg != prev_sign
+            changes += 1
+        end
+        prev_sign = sg
+    end
+    return changes
+end
+
+accel_sign_changes(tr::TrajectoryResult; atol::Real = 0) =
+    accel_sign_changes(tr.knots; atol = atol)
+
+"""
+    velocity_sign_changes(knots; atol=0) -> Int
+    velocity_sign_changes(tr::TrajectoryResult; atol=0) -> Int
+
+Count consecutive nonzero velocity sign flips along PVA knots (direction
+reversal audit).  Zero-|v| samples (within `atol`) do not flip the remembered
+sign.
+"""
+function velocity_sign_changes(knots::AbstractVector{<:PVA}; atol::Real = 0)
+    atol_f = float(atol)
+    atol_f >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    length(knots) <= 1 && return 0
+    changes = 0
+    prev_sign = 0
+    @inbounds for s in knots
+        v = s.v
+        abs(v) <= atol_f && continue
+        sg = v > 0 ? 1 : -1
+        if prev_sign != 0 && sg != prev_sign
+            changes += 1
+        end
+        prev_sign = sg
+    end
+    return changes
+end
+
+velocity_sign_changes(tr::TrajectoryResult; atol::Real = 0) =
+    velocity_sign_changes(tr.knots; atol = atol)
+
+"""
+    profile_metrics(pr) -> NamedTuple
+
+Comfort / effort summary for a jerk profile: duration, absolute jerk impulse,
+time-weighted mean `|j|`, coast time, active phase count, and jerk sign flips
+(aligned in spirit with A* `path_metrics`).
+"""
+function profile_metrics(pr::Profile{T}) where {T}
+    length(pr.times) == length(pr.jerks) ||
+        throw(ArgumentError("times/jerks length mismatch"))
+    dur = profile_duration(pr)
+    abs_j = abs_jerk_impulse(pr)
+    mean_j = dur == zero(T) ? zero(T) : abs_j / dur
+    return (;
+        n_phases = length(pr.times),
+        duration = dur,
+        abs_jerk_impulse = abs_j,
+        mean_abs_jerk = mean_j,
+        coast_duration = coast_duration(pr),
+        active_phases = active_phase_count(pr),
+        jerk_sign_changes = jerk_sign_changes(pr),
+    )
 end
 
 """Multi-axis synchronized result."""

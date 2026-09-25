@@ -22,6 +22,18 @@ bicycle/
 算法与 UPGRADE_ROUNDS 里的输入契约**未改语义**；本轮是归类、解耦与可视化清理。
 根目录曾经的 `bicycle.jl` / `runtests.jl` shim 已删除，直接用上表入口。
 
+Round 33 增加 `front_overhang`；Round 41 增加 `wheelbase` / `rear_to_cg` /
+`front_to_cg` 与 `sideslip_angle`，并用 δ=0 跨参考系一致性回归。
+Round 51 增加 `path_curvature` / `turning_radius`（按参考系给出 `κ = ω/v`）。
+Round 62 增加 `yaw_rate(model, v, δ) = v·κ(δ)`，与动力学航向通道一致。
+Round 68 增加 `steer_for_curvature`（`path_curvature` 的闭式反函数，三分参考系）。
+Round 74 增加 `course_angle`（速度航向，与动力学 `sincos` 参数一致）。
+Round 79 增加 `lateral_acceleration = v²·κ`。
+Round 84 增加 `steer_for_lateral_acceleration`（`a_y/v² → δ`）。
+Round 93 增加 `max_speed_for_lateral_acceleration`（`√(|a_y|/|κ|)` 速度上限）。
+Round 102 增加 `steer_for_yaw_rate`（`ω/v → δ`）。
+Round 107 增加 `min_turning_radius_for_speed`（`v²/|a_y|` 半径下限）。
+
 ## 问题与处理
 
 | 范围 | 原状 | 现状 |

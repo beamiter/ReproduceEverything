@@ -11,9 +11,14 @@ export ClassificationConfig,
     ConvMixer,
     ResNet20,
     accuracy_from_logits,
+    top_k_accuracy,
+    mean_reciprocal_rank,
+    ndcg_at_k,
+    map_at_k,
     cross_entropy_from_logits,
     linear_schedule,
     cosine_schedule,
+    warmup_cosine_schedule,
     sinusoidal_embedding,
     vae_objective,
     reparameterize,
@@ -278,6 +283,100 @@ function accuracy_from_logits(logits::AbstractMatrix, labels)
     return count(==(true), predictions .== targets) / batch_size
 end
 
+"""
+Fraction of samples whose true class is among the top-`k` logit predictions.
+`k == 1` matches [`accuracy_from_logits`](@ref).
+"""
+function top_k_accuracy(logits::AbstractMatrix, labels; k::Integer = 5)
+    classes, batch_size = size(logits)
+    batch_size > 0 || throw(ArgumentError("batch cannot be empty"))
+    k = _positive_integer("k", k)
+    k <= classes || throw(ArgumentError("k cannot exceed the number of classes"))
+    targets = _label_indices(labels, classes, batch_size)
+    hits = 0
+    @inbounds for col in axes(logits, 2)
+        ranking = partialsortperm(view(logits, :, col), 1:k; rev = true)
+        hits += Int(targets[col] in ranking)
+    end
+    return hits / batch_size
+end
+
+"""
+    mean_reciprocal_rank(logits, labels) -> Real
+
+Mean reciprocal rank of the true class under descending logit order.
+Perfect top-1 predictions yield `1`; worse ranks contribute `1/rank`.
+"""
+function mean_reciprocal_rank(logits::AbstractMatrix, labels)
+    classes, batch_size = size(logits)
+    batch_size > 0 || throw(ArgumentError("batch cannot be empty"))
+    targets = _label_indices(labels, classes, batch_size)
+    total = 0.0
+    @inbounds for col in axes(logits, 2)
+        order = sortperm(view(logits, :, col); rev = true)
+        rank = findfirst(==(targets[col]), order)
+        rank === nothing && throw(ArgumentError("label index out of range"))
+        total += 1 / rank
+    end
+    return total / batch_size
+end
+
+"""
+    ndcg_at_k(logits, labels; k=5) -> Real
+
+Normalized discounted cumulative gain at cutoff `k` with binary relevance
+(true class gain `1`, others `0`).  Perfect top-1 placement scores `1`.
+"""
+function ndcg_at_k(logits::AbstractMatrix, labels; k::Integer = 5)
+    classes, batch_size = size(logits)
+    batch_size > 0 || throw(ArgumentError("batch cannot be empty"))
+    k = _positive_integer("k", k)
+    k <= classes || throw(ArgumentError("k cannot exceed the number of classes"))
+    targets = _label_indices(labels, classes, batch_size)
+    idcg = 1 / log2(2)  # single relevant item at rank 1
+    total = 0.0
+    @inbounds for col in axes(logits, 2)
+        ranking = partialsortperm(view(logits, :, col), 1:k; rev = true)
+        dcg = 0.0
+        for rank in 1:k
+            if ranking[rank] == targets[col]
+                dcg = 1 / log2(rank + 1)
+                break
+            end
+        end
+        total += dcg / idcg
+    end
+    return total / batch_size
+end
+
+"""
+    map_at_k(logits, labels; k=5) -> Real
+
+Mean average precision at cutoff `k` with binary relevance (true class = 1).
+Equals `1/rank` when the true class is among the top-`k`, else `0`, then
+averaged over the batch — matches single-label AP@k.
+"""
+function map_at_k(logits::AbstractMatrix, labels; k::Integer = 5)
+    classes, batch_size = size(logits)
+    batch_size > 0 || throw(ArgumentError("batch cannot be empty"))
+    k = _positive_integer("k", k)
+    k <= classes || throw(ArgumentError("k cannot exceed the number of classes"))
+    targets = _label_indices(labels, classes, batch_size)
+    total = 0.0
+    @inbounds for col in axes(logits, 2)
+        ranking = partialsortperm(view(logits, :, col), 1:k; rev = true)
+        ap = 0.0
+        for rank in 1:k
+            if ranking[rank] == targets[col]
+                ap = 1 / rank
+                break
+            end
+        end
+        total += ap
+    end
+    return total / batch_size
+end
+
 function cross_entropy_from_logits(logits::AbstractMatrix, labels)
     classes, batch_size = size(logits)
     batch_size > 0 || throw(ArgumentError("batch cannot be empty"))
@@ -303,6 +402,33 @@ function cosine_schedule(step::Real, total_steps::Real, start_value::Real, end_v
     fraction = clamp(step / total_steps, 0, 1)
     weight = (1 + cos(pi * fraction)) / 2
     return end_value + weight * (start_value - end_value)
+end
+
+"""
+Linear warmup from `start_value` → `peak_value` over `warmup_steps`, then cosine
+decay from `peak_value` → `end_value` over the remaining steps until
+`total_steps`.  Steps are clamped to `[0, total_steps]`.
+"""
+function warmup_cosine_schedule(
+    step::Real,
+    warmup_steps::Real,
+    total_steps::Real,
+    start_value::Real,
+    peak_value::Real,
+    end_value::Real = peak_value,
+)
+    total_steps > 0 || throw(ArgumentError("total_steps must be positive"))
+    warmup_steps >= 0 || throw(ArgumentError("warmup_steps must be nonnegative"))
+    warmup_steps <= total_steps || throw(ArgumentError("warmup_steps cannot exceed total_steps"))
+    all(isfinite, (step, warmup_steps, total_steps, start_value, peak_value, end_value)) ||
+        throw(ArgumentError("schedule inputs must be finite"))
+    t = clamp(float(step), 0, float(total_steps))
+    if warmup_steps > 0 && t <= warmup_steps
+        return linear_schedule(t, 0, warmup_steps, start_value, peak_value)
+    end
+    decay_steps = total_steps - warmup_steps
+    decay_steps == 0 && return float(peak_value)
+    return cosine_schedule(t - warmup_steps, decay_steps, peak_value, end_value)
 end
 
 # -----------------------------------------------------------------------------
@@ -418,9 +544,11 @@ end
 
 function integrate_flow(velocity, initial_state; steps::Integer = 50, method::Symbol = :heun)
     steps = _positive_integer("steps", steps)
-    method in (:euler, :heun) || throw(ArgumentError("method must be :euler or :heun"))
+    method in (:euler, :heun, :midpoint, :rk4) ||
+        throw(ArgumentError("method must be :euler, :heun, :midpoint, or :rk4"))
     state = copy(initial_state)
-    step_size = one(eltype(initial_state)) / steps
+    T = eltype(initial_state)
+    step_size = one(T) / steps
     for index in 0:(steps-1)
         time = index * step_size
         first_slope = velocity(state, time)
@@ -429,13 +557,37 @@ function integrate_flow(velocity, initial_state; steps::Integer = 50, method::Sy
         ))
         if method === :euler
             state = state .+ step_size .* first_slope
-        else
+        elseif method === :midpoint
+            half = step_size / 2
+            mid = state .+ half .* first_slope
+            mid_slope = velocity(mid, time + half)
+            size(mid_slope) == size(state) || throw(DimensionMismatch(
+                "velocity must match state shape",
+            ))
+            state = state .+ step_size .* mid_slope
+        elseif method === :heun
             predictor = state .+ step_size .* first_slope
             second_slope = velocity(predictor, time + step_size)
             size(second_slope) == size(state) || throw(DimensionMismatch(
                 "velocity must match state shape",
             ))
             state = state .+ (step_size / 2) .* (first_slope .+ second_slope)
+        else  # :rk4
+            half = step_size / 2
+            k2 = velocity(state .+ half .* first_slope, time + half)
+            size(k2) == size(state) || throw(DimensionMismatch(
+                "velocity must match state shape",
+            ))
+            k3 = velocity(state .+ half .* k2, time + half)
+            size(k3) == size(state) || throw(DimensionMismatch(
+                "velocity must match state shape",
+            ))
+            k4 = velocity(state .+ step_size .* k3, time + step_size)
+            size(k4) == size(state) || throw(DimensionMismatch(
+                "velocity must match state shape",
+            ))
+            state = state .+ (step_size / T(6)) .*
+                (first_slope .+ T(2) .* k2 .+ T(2) .* k3 .+ k4)
         end
     end
     return state
@@ -1096,6 +1248,7 @@ Base.@kwdef struct SamplingConfig
     temperature::Float32 = 1.0f0
     top_k::Int = 0
     top_p::Float32 = 1.0f0
+    min_p::Float32 = 0.0f0
 end
 
 function _validate(config::SamplingConfig, vocabulary_size::Integer)
@@ -1105,6 +1258,9 @@ function _validate(config::SamplingConfig, vocabulary_size::Integer)
     config.top_k >= 0 || throw(ArgumentError("top_k must be nonnegative"))
     config.top_k <= vocabulary_size || throw(ArgumentError("top_k exceeds vocabulary size"))
     0 < config.top_p <= 1 || throw(ArgumentError("top_p must be in (0, 1]"))
+    0 <= config.min_p <= 1 && isfinite(config.min_p) || throw(ArgumentError(
+        "min_p must be in [0, 1]",
+    ))
     return config
 end
 
@@ -1126,6 +1282,16 @@ function sample_token(rng::AbstractRNG, logits::AbstractVector, config::Sampling
         cumulative = cumsum(probabilities[order])
         keep_count = max(1, something(findfirst(>=(config.top_p), cumulative), length(order)))
         keep = order[1:keep_count]
+        candidates = candidates[keep]
+        probabilities = probabilities[keep]
+        probabilities ./= sum(probabilities)
+    end
+    if config.min_p > 0
+        thresh = config.min_p * maximum(probabilities)
+        keep = findall(p -> p >= thresh, probabilities)
+        # Always retain the mode so the support cannot collapse.
+        mode = argmax(probabilities)
+        mode in keep || push!(keep, mode)
         candidates = candidates[keep]
         probabilities = probabilities[keep]
         probabilities ./= sum(probabilities)

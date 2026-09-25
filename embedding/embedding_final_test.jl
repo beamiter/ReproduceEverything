@@ -32,8 +32,36 @@ end
 @testset "activations" begin
     @test swish(0.0) == 0.0
     @test swish(2.0) ≈ 2.0 / (1 + exp(-2.0))
+    @test silu(2.0) == swish(2.0)
+    @test silu === swish
     @test relu(-1.0) == 0.0
     @test relu(1.5) == 1.5
+    @test gelu(0.0) == 0.0
+    @test gelu(1.0) ≈ 0.5 * (1 + tanh(sqrt(2 / π) * (1 + 0.044715))) atol = 1e-6
+    @test gelu(-1.0) < 0  # soft negative lobe
+    @test abs(gelu(-10.0)) < 1e-3
+    @test mish(0.0) == 0.0
+    @test mish(1.0) ≈ 1.0 * tanh(log1p(exp(1.0))) atol = 1e-6
+    @test mish(-1.0) < 0
+    @test mish(30.0) ≈ 30.0 atol = 1e-6  # softplus ≈ x for large x
+    @test softplus(0.0) ≈ log(2) atol = 1e-6
+    @test softplus(30.0) == 30.0
+    @test softplus(-30.0) ≈ exp(-30.0) atol = 1e-20
+    @test leaky_relu(2.0) == 2.0
+    @test leaky_relu(-2.0) ≈ -0.02
+    @test leaky_relu(-2.0; α = 0.1) ≈ -0.2
+    @test elu(2.0) == 2.0
+    @test elu(0.0) == 0.0
+    @test elu(-1.0) ≈ exp(-1.0) - 1
+    @test elu(-1.0; α = 0.5) ≈ 0.5 * (exp(-1.0) - 1)
+    @test softsign(0.0) == 0.0
+    @test softsign(1.0) ≈ 0.5
+    @test softsign(-2.0) ≈ -2.0 / 3.0
+    @test softsign(1.0e6) ≈ 1.0 atol = 1e-6
+    @test hardtanh(0.5) == 0.5
+    @test hardtanh(2.0) == 1.0
+    @test hardtanh(-2.0) == -1.0
+    @test hardtanh(3.0; lo = -0.5, hi = 0.5) == 0.5
 end
 
 # Notebook numeric regression: dim-32 embedding at t=1 uses lowest freq sin/cos.
@@ -50,6 +78,20 @@ end
     @test size(pe) == (16, 8)
     @test pe[:, 1] ≈ sinusoidal_time_embedding(Float32[0.0], 16)[:, 1]
     @test_throws ArgumentError positional_embedding(0, 16)
+end
+
+@testset "relative positional embedding" begin
+    rel = relative_positional_embedding(4, 8)
+    @test size(rel) == (8, 7)  # offsets -3…+3
+    # Zero offset is the middle column and matches absolute t=0.
+    @test rel[:, 4] ≈ sinusoidal_time_embedding(Float32[0.0], 8)[:, 1]
+    @test rel[:, 5] ≈ sinusoidal_time_embedding(Float32[1.0], 8)[:, 1]
+    @test rel[:, 3] ≈ sinusoidal_time_embedding(Float32[-1.0], 8)[:, 1]
+    # Odd symmetry of sin channels, even symmetry of cos channels about zero.
+    half = 4
+    @test rel[1:half, 5] ≈ -rel[1:half, 3] atol=1e-6
+    @test rel[(half + 1):end, 5] ≈ rel[(half + 1):end, 3] atol=1e-6
+    @test_throws ArgumentError relative_positional_embedding(0, 8)
 end
 
 println("embedding_final_test: all passed")

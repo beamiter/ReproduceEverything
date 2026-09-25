@@ -64,6 +64,73 @@ end
     @test length(series.t) == length(result.path)
     @test series.t == ts
     @test isempty(path_timeseries(Node{Float64}[]).t)
+    m = path_metrics(result.path)
+    @test m.n == length(result.path)
+    @test m.duration ≈ result.path[end].t - result.path[1].t
+    @test m.distance ≈ result.path[end].s - result.path[1].s
+    @test m.peak_abs_v >= maximum(abs(n.v) for n in result.path) - 1e-12
+    @test m.mean_speed ≈ m.distance / m.duration
+    @test m.mean_abs_j ≈ sum(abs(n.j) for n in result.path) / length(result.path)
+    @test m.mean_abs_j <= m.peak_abs_j + 1e-12
+    @test m.mean_abs_v ≈ sum(abs(n.v) for n in result.path) / length(result.path)
+    @test m.mean_abs_a ≈ sum(abs(n.a) for n in result.path) / length(result.path)
+    @test m.mean_abs_v <= m.peak_abs_v + 1e-12
+    @test m.mean_abs_a <= m.peak_abs_a + 1e-12
+    empty_m = path_metrics(Node{Float64}[])
+    @test empty_m.n == 0 && empty_m.duration == 0 && empty_m.mean_speed == 0
+    @test empty_m.mean_abs_j == 0 && empty_m.mean_abs_v == 0 && empty_m.mean_abs_a == 0
+    @test path_within_limits(result.path, lim)
+    @test path_time_consistent(result.path, lim)
+    @test path_kinematics_consistent(result.path, lim)
+    @test path_edge_cost_sum(result.path, lim) ≈ result.g_cost atol = 1e-9
+    @test path_edge_cost_sum(Node{Float64}[], lim) == 0
+    @test path_edge_cost_sum(result.path[1:1], lim) == 0
+    @test path_jerk_sign_changes(result.path) >= 0
+    @test path_jerk_sign_changes(Node{Float64}[]) == 0
+    flip = [
+        Node(0.0, 0.0, 1.0, 0.0, 1.0),
+        Node(0.1, 0.1, 1.0, 0.0, 1.0),
+        Node(0.2, 0.2, 1.0, 0.0, -1.0),
+        Node(0.3, 0.3, 1.0, 0.0, 0.0),
+        Node(0.4, 0.4, 1.0, 0.0, -1.0),
+        Node(0.5, 0.5, 1.0, 0.0, 1.0),
+    ]
+    @test path_jerk_sign_changes(flip) == 2  # + → −, then − → +
+    @test path_accel_sign_changes(result.path) >= 0
+    @test path_accel_sign_changes(Node{Float64}[]) == 0
+    aflip = [
+        Node(0.0, 0.0, 1.0, 1.0, 0.0),
+        Node(0.1, 0.1, 1.0, 1.0, 0.0),
+        Node(0.2, 0.2, 1.0, -1.0, 0.0),
+        Node(0.3, 0.3, 1.0, 0.0, 0.0),
+        Node(0.4, 0.4, 1.0, -1.0, 0.0),
+        Node(0.5, 0.5, 1.0, 1.0, 0.0),
+    ]
+    @test path_accel_sign_changes(aflip) == 2  # + → −, then − → +
+    @test path_within_limits(Node{Float64}[], lim)
+    @test path_time_consistent(Node{Float64}[], lim)
+    @test path_kinematics_consistent(Node{Float64}[], lim)
+    bad = [Node(0.0, 0.0, lim.v_max + 10, 0.0, 0.0)]
+    @test !path_within_limits(bad, lim)
+    jagged = [Node(0.0, 0.0, 1.0, 0.0, 0.0), Node(lim.t_step * 3, 1.0, 1.0, 0.0, 0.0)]
+    @test !path_time_consistent(jagged, lim)
+    # Break constant-acceleration kinematics while keeping Δt = t_step
+    broken = [
+        Node(0.0, 0.0, 1.0, 0.0, 0.0),
+        Node(lim.t_step, 10.0, 1.0, 0.0, 0.0),  # s should be ≈ 1*dt, not 10
+    ]
+    @test path_time_consistent(broken, lim)
+    @test !path_kinematics_consistent(broken, lim)
+    # Hand-built legal step matches neighbor_nodes formula
+    a0 = 0.5
+    dt = lim.t_step
+    v0 = 2.0
+    s0 = 1.0
+    legal = [
+        Node(0.0, s0, v0, 0.0, 0.0),
+        Node(dt, s0 + v0 * dt + 0.5 * a0 * dt^2, v0 + a0 * dt, a0, (a0 - 0.0) / dt),
+    ]
+    @test path_kinematics_consistent(legal, lim)
 end
 
 @testset "GoalMode variants" begin

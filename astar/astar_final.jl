@@ -26,7 +26,14 @@ export
     reach_goal,
     reconstruct_path,
     search_path,
-    path_timeseries
+    path_timeseries,
+    path_metrics,
+    path_within_limits,
+    path_time_consistent,
+    path_kinematics_consistent,
+    path_edge_cost_sum,
+    path_jerk_sign_changes,
+    path_accel_sign_changes
 
 """
 Box limits and discretization for the longitudinal search lattice.
@@ -371,6 +378,191 @@ function path_timeseries(path::AbstractVector{<:Node})
         t[i] = p.t; s[i] = p.s; v[i] = p.v; a[i] = p.a; j[i] = p.j
     end
     return (; t, s, v, a, j)
+end
+
+"""
+    path_metrics(path) -> NamedTuple
+
+Summary statistics for a reconstructed A* path: duration `Δt`, distance `Δs`,
+peak `|v|` / `|a|` / `|j|`, mean `|v|` / `|a|` / `|j|`, and mean speed
+`Δs / Δt` (zero when `Δt == 0`).
+"""
+function path_metrics(path::AbstractVector{<:Node})
+    n = length(path)
+    if n == 0
+        return (;
+            n = 0,
+            duration = 0.0,
+            distance = 0.0,
+            peak_abs_v = 0.0,
+            peak_abs_a = 0.0,
+            peak_abs_j = 0.0,
+            mean_abs_v = 0.0,
+            mean_abs_a = 0.0,
+            mean_abs_j = 0.0,
+            mean_speed = 0.0,
+        )
+    end
+    T = typeof(path[1].t)
+    t0, s0 = path[1].t, path[1].s
+    tN, sN = path[n].t, path[n].s
+    duration = tN - t0
+    distance = sN - s0
+    peak_v = peak_a = peak_j = zero(T)
+    sum_abs_v = sum_abs_a = sum_abs_j = zero(T)
+    @inbounds for i in 1:n
+        p = path[i]
+        av, aa, aj = abs(p.v), abs(p.a), abs(p.j)
+        peak_v = max(peak_v, av)
+        peak_a = max(peak_a, aa)
+        peak_j = max(peak_j, aj)
+        sum_abs_v += av
+        sum_abs_a += aa
+        sum_abs_j += aj
+    end
+    mean_speed = duration == zero(T) ? zero(T) : distance / duration
+    return (;
+        n,
+        duration,
+        distance,
+        peak_abs_v = peak_v,
+        peak_abs_a = peak_a,
+        peak_abs_j = peak_j,
+        mean_abs_v = sum_abs_v / n,
+        mean_abs_a = sum_abs_a / n,
+        mean_abs_j = sum_abs_j / n,
+        mean_speed,
+    )
+end
+
+"""
+Return `true` when every node’s `(v, a, j)` lies inside `lim` (expanded by
+`atol`).  Empty paths are vacuously feasible.
+"""
+function path_within_limits(
+    path::AbstractVector{<:Node},
+    lim::SearchLimits;
+    atol::Real = 1e-9,
+)
+    atol >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    @inbounds for n in path
+        (lim.v_min - atol <= n.v <= lim.v_max + atol) || return false
+        (lim.a_min - atol <= n.a <= lim.a_max + atol) || return false
+        (lim.j_min - atol <= n.j <= lim.j_max + atol) || return false
+    end
+    return true
+end
+
+"""
+Return `true` when consecutive timestamps advance by `lim.t_step` (within
+`atol`).  Paths of length ≤ 1 always pass.
+"""
+function path_time_consistent(
+    path::AbstractVector{<:Node},
+    lim::SearchLimits;
+    atol::Real = 1e-9,
+)
+    atol >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    length(path) <= 1 && return true
+    @inbounds for i in 1:(length(path) - 1)
+        abs(path[i + 1].t - path[i].t - lim.t_step) <= atol || return false
+    end
+    return true
+end
+
+"""
+    path_kinematics_consistent(path, lim; atol=1e-6)
+
+Return `true` when every consecutive pair obeys the constant-acceleration
+lattice used by [`neighbor_nodes`](@ref):
+
+```
+v′ = v + a′·Δt
+s′ = s + v·Δt + ½ a′·Δt²
+j′ = (a′ − a) / Δt
+```
+
+with `Δt = lim.t_step`.  Paths of length ≤ 1 always pass.
+"""
+function path_kinematics_consistent(
+    path::AbstractVector{<:Node},
+    lim::SearchLimits;
+    atol::Real = 1e-6,
+)
+    atol >= 0 || throw(ArgumentError("atol must be nonnegative"))
+    length(path) <= 1 && return true
+    dt = lim.t_step
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        v_pred = a.v + b.a * dt
+        s_pred = a.s + a.v * dt + (dt * dt / 2) * b.a
+        j_pred = (b.a - a.a) / dt
+        abs(b.v - v_pred) <= atol || return false
+        abs(b.s - s_pred) <= atol || return false
+        abs(b.j - j_pred) <= atol || return false
+    end
+    return true
+end
+
+"""
+    path_edge_cost_sum(path, lim) -> Real
+
+Sum of [`edge_cost`](@ref) along consecutive nodes.  Empty / singleton paths
+cost `0`.  On a successful search this should match `SearchResult.g_cost`
+(within floating tolerance).
+"""
+function path_edge_cost_sum(path::AbstractVector{<:Node}, lim::SearchLimits)
+    length(path) <= 1 && return zero(typeof(lim.t_step))
+    total = zero(typeof(lim.t_step))
+    @inbounds for i in 1:(length(path) - 1)
+        total += edge_cost(path[i], path[i + 1], lim)
+    end
+    return total
+end
+
+"""
+    path_jerk_sign_changes(path) -> Int
+
+Count of consecutive nonzero jerk sign flips along `path` (comfort proxy).
+Zero-jerk samples do not flip the remembered sign; empty / singleton → `0`.
+"""
+function path_jerk_sign_changes(path::AbstractVector{<:Node})
+    length(path) <= 1 && return 0
+    changes = 0
+    prev_sign = 0
+    @inbounds for n in path
+        s = n.j > 0 ? 1 : (n.j < 0 ? -1 : 0)
+        if s != 0
+            if prev_sign != 0 && s != prev_sign
+                changes += 1
+            end
+            prev_sign = s
+        end
+    end
+    return changes
+end
+
+"""
+    path_accel_sign_changes(path) -> Int
+
+Count of consecutive nonzero acceleration sign flips along `path` (braking /
+throttle comfort proxy; same skip-zero rule as [`path_jerk_sign_changes`](@ref)).
+Empty / singleton → `0`.
+"""
+function path_accel_sign_changes(path::AbstractVector{<:Node})
+    length(path) <= 1 && return 0
+    changes = 0
+    prev_sign = 0
+    @inbounds for n in path
+        s = n.a > 0 ? 1 : (n.a < 0 ? -1 : 0)
+        if s != 0
+            if prev_sign != 0 && s != prev_sign
+                changes += 1
+            end
+            prev_sign = s
+        end
+    end
+    return changes
 end
 
 end # module

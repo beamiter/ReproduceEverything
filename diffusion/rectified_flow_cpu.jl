@@ -367,14 +367,16 @@ function main(; data_dir=joinpath(@__DIR__, "trajectory_data"),
 end
 
 # ╔═╡ af70015b-b3be-41ab-9f1c-e5a60de2c8e2
-# 1. 运行主函数并将结果赋值给变量
-results = main(; epochs=200, sample_K=10, vis_index=1);
+# Training cell — flip RUN_RF_MAIN to true to train.  Default off so Pluto /
+# `include` does not start a multi-hour run.
+const RUN_RF_MAIN = false
+results = RUN_RF_MAIN ? main(; epochs=200, sample_K=10, vis_index=1) : nothing
 
 # ╔═╡ 31e7a31a-a321-4a34-b2fc-a3e7de666a05
-plot(results.p_loss)
+results === nothing ? nothing : plot(results.p_loss)
 
 # ╔═╡ b5ff9ca4-600d-43ac-b2f8-c2bbb7a92d04
-plot(results.p_cmp)
+results === nothing ? nothing : plot(results.p_cmp)
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """
