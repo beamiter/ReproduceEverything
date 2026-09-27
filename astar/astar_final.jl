@@ -42,6 +42,7 @@ export
     path_signed_jerk_impulse,
     path_abs_jerk_impulse,
     path_rms_accel,
+    path_rms_velocity,
     path_rms_jerk,
     path_time_span,
     path_min_gap_to,
@@ -674,6 +675,29 @@ function path_abs_jerk_impulse(path::AbstractVector{<:Node})
         s += abs(b.j) * dt
     end
     return s
+end
+
+"""
+    path_rms_velocity(path) -> Real
+
+Root-mean-square velocity `sqrt(Σ v′²·Δt / Σ Δt)` over consecutive samples using
+the head-node velocity on each segment.  Empty / singleton → `0`.
+"""
+function path_rms_velocity(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    T = typeof(path[1].t)
+    sum_v2_dt = zero(T)
+    sum_dt = zero(T)
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        sum_dt += dt
+        sum_v2_dt += b.v * b.v * dt
+    end
+    sum_dt <= zero(T) && return zero(T)
+    return sqrt(sum_v2_dt / sum_dt)
 end
 
 """
