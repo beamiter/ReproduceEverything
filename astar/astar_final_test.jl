@@ -365,6 +365,12 @@ end
     ]
     @test path_signed_jerk_impulse(jerk_hand) ≈ 0.0
     @test path_abs_jerk_impulse(jerk_hand) ≈ 1.0
+    @test path_rms_jerk(jerk_hand) ≈ 1.0
+    @test path_rms_jerk(Node{Float64}[]) == 0
+    @test path_rms_jerk(result.path[1:1]) == 0
+    @test path_time_span(result.path) ≈ result.path[end].t - result.path[1].t
+    @test path_time_span(Node{Float64}[]) == 0
+    @test path_time_span(result.path[1:1]) == 0
     @test path_within_limits(Node{Float64}[], lim)
     @test path_time_consistent(Node{Float64}[], lim)
     @test path_kinematics_consistent(Node{Float64}[], lim)

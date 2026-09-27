@@ -41,6 +41,8 @@ export
     path_accel_sign_changes,
     path_signed_jerk_impulse,
     path_abs_jerk_impulse,
+    path_rms_jerk,
+    path_time_span,
     path_min_gap_to,
     path_yields_to,
     path_overtakes
@@ -671,6 +673,42 @@ function path_abs_jerk_impulse(path::AbstractVector{<:Node})
         s += abs(b.j) * dt
     end
     return s
+end
+
+"""
+    path_rms_jerk(path) -> Real
+
+Root-mean-square jerk `sqrt(Σ j′²·Δt / Σ Δt)` over consecutive samples using
+the head-node jerk on each segment.  Empty / singleton → `0`.
+"""
+function path_rms_jerk(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    T = typeof(path[1].t)
+    sum_j2_dt = zero(T)
+    sum_dt = zero(T)
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        sum_dt += dt
+        sum_j2_dt += b.j * b.j * dt
+    end
+    sum_dt <= zero(T) && return zero(T)
+    return sqrt(sum_j2_dt / sum_dt)
+end
+
+"""
+    path_time_span(path) -> Real
+
+Elapsed time `t_final − t_initial` along a reconstructed path.  Empty /
+singleton → `0`.
+"""
+function path_time_span(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    return path[end].t - path[1].t
 end
 
 """

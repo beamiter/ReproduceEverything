@@ -261,6 +261,12 @@ or underflow an intermediate calculation.
 110. **A* jerk impulse audit.** `path_signed_jerk_impulse` /
      `path_abs_jerk_impulse` on reconstructed paths (`Σ j′·Δt` / `Σ|j′|·Δt`;
      consistent paths match net `Δa`, aligned with traj round 67).
+111. **A* path time span.** `path_time_span` reports `t_final − t_initial`
+     on reconstructed paths (empty / singleton → `0`; complements
+     `path_time_consistent`).
+112. **A* RMS jerk metric.** `path_rms_jerk` reports
+     `sqrt(Σ j′²·Δt / Σ Δt)` as a duration-weighted comfort scalar alongside
+     peak and impulse audits.
 
 `bicycle/bicycle_final_test.jl` (bicycle) on Julia 1.12:
 
