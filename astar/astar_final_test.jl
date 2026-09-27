@@ -365,6 +365,9 @@ end
     ]
     @test path_signed_jerk_impulse(jerk_hand) ≈ 0.0
     @test path_abs_jerk_impulse(jerk_hand) ≈ 1.0
+    @test path_rms_accel(result.path) >= 0
+    @test path_rms_accel(Node{Float64}[]) == 0
+    @test path_rms_accel(result.path[1:1]) == 0
     @test path_rms_jerk(jerk_hand) ≈ 1.0
     @test path_rms_jerk(Node{Float64}[]) == 0
     @test path_rms_jerk(result.path[1:1]) == 0

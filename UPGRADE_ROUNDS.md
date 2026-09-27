@@ -267,6 +267,9 @@ or underflow an intermediate calculation.
 112. **A* RMS jerk metric.** `path_rms_jerk` reports
      `sqrt(Σ j′²·Δt / Σ Δt)` as a duration-weighted comfort scalar alongside
      peak and impulse audits.
+113. **A* RMS acceleration metric.** `path_rms_accel` reports
+     `sqrt(Σ a′²·Δt / Σ Δt)` alongside peak and RMS jerk comfort audits on
+     reconstructed paths.
 
 `bicycle/bicycle_final_test.jl` (bicycle) on Julia 1.12:
 
