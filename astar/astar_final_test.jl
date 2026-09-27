@@ -368,6 +368,9 @@ end
     @test path_rms_accel(result.path) >= 0
     @test path_rms_accel(Node{Float64}[]) == 0
     @test path_rms_accel(result.path[1:1]) == 0
+    @test isfinite(path_mean_accel(result.path))
+    @test path_mean_accel(Node{Float64}[]) == 0
+    @test path_mean_accel(result.path[1:1]) == 0
     @test path_rms_velocity(result.path) >= 0
     @test path_rms_velocity(Node{Float64}[]) == 0
     @test path_rms_velocity(result.path[1:1]) == 0

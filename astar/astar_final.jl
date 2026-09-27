@@ -42,6 +42,7 @@ export
     path_signed_jerk_impulse,
     path_abs_jerk_impulse,
     path_rms_accel,
+    path_mean_accel,
     path_rms_velocity,
     path_mean_velocity,
     path_rms_jerk,
@@ -745,6 +746,29 @@ function path_rms_accel(path::AbstractVector{<:Node})
     end
     sum_dt <= zero(T) && return zero(T)
     return sqrt(sum_a2_dt / sum_dt)
+end
+
+"""
+    path_mean_accel(path) -> Real
+
+Duration-weighted mean acceleration `Σ a′·Δt / Σ Δt` over consecutive samples
+using the head-node acceleration on each segment.  Empty / singleton → `0`.
+"""
+function path_mean_accel(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    T = typeof(path[1].t)
+    sum_a_dt = zero(T)
+    sum_dt = zero(T)
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        sum_dt += dt
+        sum_a_dt += b.a * dt
+    end
+    sum_dt <= zero(T) && return zero(T)
+    return sum_a_dt / sum_dt
 end
 
 """

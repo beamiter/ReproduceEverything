@@ -276,6 +276,9 @@ or underflow an intermediate calculation.
 115. **A* mean velocity metric.** `path_mean_velocity` reports
      `Σ v′·Δt / Σ Δt` as a duration-weighted mean speed scalar alongside RMS
      and peak speed audits on reconstructed paths.
+116. **A* mean acceleration metric.** `path_mean_accel` reports
+     `Σ a′·Δt / Σ Δt` as a duration-weighted mean acceleration scalar alongside
+     RMS and peak acceleration audits on reconstructed paths.
 
 `bicycle/bicycle_final_test.jl` (bicycle) on Julia 1.12:
 
