@@ -351,6 +351,20 @@ end
         Node(0.5, 0.5, 1.0, 1.0, 0.0),
     ]
     @test path_accel_sign_changes(aflip) == 2  # + → −, then − → +
+    @test path_signed_jerk_impulse(result.path) ≈
+          result.path[end].a - result.path[1].a atol = 1e-9
+    @test path_abs_jerk_impulse(result.path) >=
+          abs(path_signed_jerk_impulse(result.path)) - 1e-12
+    @test path_signed_jerk_impulse(Node{Float64}[]) == 0
+    @test path_abs_jerk_impulse(Node{Float64}[]) == 0
+    @test path_signed_jerk_impulse(result.path[1:1]) == 0
+    jerk_hand = [
+        Node(0.0, 0.0, 1.0, 0.0, 0.0),
+        Node(0.5, 0.0, 1.0, 0.5, 1.0),   # j=1, dt=0.5 → impulse 0.5
+        Node(1.0, 0.0, 1.0, 0.0, -1.0),  # j=-1, dt=0.5 → -0.5
+    ]
+    @test path_signed_jerk_impulse(jerk_hand) ≈ 0.0
+    @test path_abs_jerk_impulse(jerk_hand) ≈ 1.0
     @test path_within_limits(Node{Float64}[], lim)
     @test path_time_consistent(Node{Float64}[], lim)
     @test path_kinematics_consistent(Node{Float64}[], lim)

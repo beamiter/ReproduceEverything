@@ -39,6 +39,8 @@ export
     path_edge_cost_sum,
     path_jerk_sign_changes,
     path_accel_sign_changes,
+    path_signed_jerk_impulse,
+    path_abs_jerk_impulse,
     path_min_gap_to,
     path_yields_to,
     path_overtakes
@@ -627,6 +629,48 @@ function path_accel_sign_changes(path::AbstractVector{<:Node})
         end
     end
     return changes
+end
+
+"""
+    path_signed_jerk_impulse(path) -> Real
+
+Net jerk×time impulse `Σ j′·Δt` over consecutive samples, using the jerk at
+each segment’s head node and `Δt = t′ − t`.  On a kinematics-consistent path
+this equals the net acceleration change `a_final − a_initial`.  Empty /
+singleton → `0`.
+"""
+function path_signed_jerk_impulse(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    T = typeof(path[1].t)
+    s = zero(T)
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        s += b.j * dt
+    end
+    return s
+end
+
+"""
+    path_abs_jerk_impulse(path) -> Real
+
+Total absolute jerk effort `Σ |j′|·Δt` (always nonnegative).  Empty /
+singleton → `0`.
+"""
+function path_abs_jerk_impulse(path::AbstractVector{<:Node})
+    n = length(path)
+    n == 0 && return 0.0
+    n == 1 && return zero(typeof(path[1].t))
+    T = typeof(path[1].t)
+    s = zero(T)
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        s += abs(b.j) * dt
+    end
+    return s
 end
 
 """

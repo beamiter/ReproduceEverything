@@ -258,6 +258,9 @@ or underflow an intermediate calculation.
      direction-reversal audit (alongside accel / jerk).
 109. **Embedding hardtanh.** Exported `hardtanh(; lo, hi)` clipped linear
      activation (default `[-1, 1]`).
+110. **A* jerk impulse audit.** `path_signed_jerk_impulse` /
+     `path_abs_jerk_impulse` on reconstructed paths (`Σ j′·Δt` / `Σ|j′|·Δt`;
+     consistent paths match net `Δa`, aligned with traj round 67).
 
 `bicycle/bicycle_final_test.jl` (bicycle) on Julia 1.12:
 
