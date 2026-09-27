@@ -371,6 +371,9 @@ end
     @test path_rms_velocity(result.path) >= 0
     @test path_rms_velocity(Node{Float64}[]) == 0
     @test path_rms_velocity(result.path[1:1]) == 0
+    @test path_mean_velocity(result.path) >= 0
+    @test path_mean_velocity(Node{Float64}[]) == 0
+    @test path_mean_velocity(result.path[1:1]) == 0
     @test path_rms_jerk(jerk_hand) ≈ 1.0
     @test path_rms_jerk(Node{Float64}[]) == 0
     @test path_rms_jerk(result.path[1:1]) == 0
