@@ -222,15 +222,16 @@ function neighbor_nodes(current::Node{T}, lim::SearchLimits{T}) where {T}
     neighbors = Node{T}[]
     t, s, v, a = current.t, current.s, current.v, current.a
     dt = lim.t_step
+    t_next = t + dt
+    t_next > lim.t_max + eps(T) && return neighbors
+    sizehint!(neighbors, min(lim.a_num, 256))
     for a_next in range(lim.a_min, lim.a_max; length=lim.a_num)
-        t_next = t + dt
         v_next = v + a_next * dt
         s_next = s + v * dt + T(0.5) * a_next * dt * dt
         j_next = (a_next - a) / dt
         if !(lim.v_min <= v_next <= lim.v_max) ||
            !(lim.a_min <= a_next <= lim.a_max) ||
            !(lim.j_min <= j_next <= lim.j_max) ||
-           t_next > lim.t_max + eps(T) ||
            s_next < lim.s_min
             continue
         end
