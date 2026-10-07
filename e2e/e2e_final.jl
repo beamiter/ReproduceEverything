@@ -11,21 +11,13 @@ struct 最多被复制 5 份（`BEVQueryGenerator` 出现在 5 个文件里）�
 ## 数据流
 
 ```
-相机 8 路特征 [W,H,512,N_cam,B]
-  │ Stage 1  KVGenerator (512→256)
-  ▼ Camera KV [256, W·H·N_cam, B]
-  │ Stage 2  BEV Query 生成 (内容驱动 / 可学习)
-  ▼ RefPath | LD | OD Query  各 [256, bev_h·bev_w, B]
-  │ Stage 3  SpatialTransformer (1-3-3, cross-attn 查询 Camera KV)
-  ▼ 三路 BEV 特征
-  │ Stage 4  TemporalKVGenerator (角点几何 PE + 多尺度时间 PE)
-  ▼ Temporal KV [256, 3·grid·T, B]
-  │ Stage 5  TemporalTransformer (0-3-3, 两阶段时序融合)
-  ▼ Plan BEV | LD BEV | OD BEV
-  │ Stage 6  BEVHeatmapFusionModule (BEV × SD Map)
-  │ Stage 7  MultimodalTrajectoryModel (RefPath × DLP 笛卡尔积)
-  │ Stage 8  FlowTrajModel (Flow Matching 规划头)
-  ▼ 轨迹 [2, traj_len+path_len, B]
+相机特征或视频 token [C, N_patch, T, B]
+  │ 共享 SpatialTransformer + 时序融合
+  ▼ 一份 BEV
+  ├─ 辅助查询：占用 / 车道 / 物体 / 灯
+  └─ 快路径：运动学 + 路线 + 音频 + 轨迹 query → 动作 [δ, a]
+       └─ 后轴自行车滚成 xy
+  慢路径 Flow Matching 与动作条件世界模型仍走共用 ODE 积分器
 ```
 
 ## 约定
@@ -50,6 +42,7 @@ module JuliaFunE2E
 
 using Flux
 using Flux: glorot_uniform, Dense, Chain, Conv, Dropout, LayerNorm, BatchNorm, Embedding
+using Flux.Losses: logitcrossentropy
 using NNlib
 using NNlib: softmax, batched_mul, batched_transpose, batched_adjoint
 using LinearAlgebra: I
@@ -129,6 +122,33 @@ export
     flow_matching_loss,
     grpo_advantages,
     fpo_loss,
+    integrate_velocity,
+    # v14 合同：动作、查询、感官 token、世界模型
+    BicycleKinematics,
+    rollout_actions,
+    AUDIO_CUES,
+    ROUTE_MANEUVERS,
+    REASON_LABELS,
+    AudioEncoder,
+    RouteEncoder,
+    VideoPatchEncoder,
+    AuxQueryHead,
+    ActionDecoder,
+    teacher_forced_actions,
+    action_chunk_loss,
+    ReasonHead,
+    class_ids,
+    assemble_policy_context,
+    occupancy_overlap,
+    comfort_cost,
+    progress_reward,
+    arrival_match,
+    driving_reward,
+    advantages_from_rewards,
+    ActionWorldModel,
+    world_velocity,
+    world_matching_loss,
+    sample_next_latent,
     # 顶层
     E2EPipeline,
     plan_features,
@@ -1881,9 +1901,25 @@ horizon(m::FlowTrajModel) = m.traj_len + m.path_len
 速度场 `v_θ(x, t, context)`，也就是 ODE 的右端项。短期段与长期段分别送进各自的
 解码器再拼接。
 
+条件里始终带上 `ego`、`social`、`map`（场景编码已经算了它们，先前速度场没用）。
+短期段额外保留交通灯。有 `kinematics` 键时两段都拼上运动学 token。
+
 **修复**：原实现把切分写死成 `x[:, 1:10, :]` 和 `x[:, 11:40, :]`，与
 `traj_len`/`path_len` 的配置脱钩。
 """
+function _cat_keys(encoding::AbstractDict, keys)
+    acc = nothing
+    for k in keys
+        haskey(encoding, k) || continue
+        acc = acc === nothing ? encoding[k] : cat(acc, encoding[k], dims = 2)
+    end
+    acc === nothing && throw(ArgumentError("encoding 缺少条件键 $(keys)"))
+    return acc
+end
+
+const _TRAJ_CONTEXT_KEYS = ("kinematics", "ego", "social", "map", "tfl", "bev", "sdmap")
+const _PATH_CONTEXT_KEYS = ("kinematics", "ego", "social", "map", "bev", "sdmap")
+
 function flow_velocity(
     m::FlowTrajModel,
     x::AbstractArray,
@@ -1892,8 +1928,11 @@ function flow_velocity(
 )
     size(x, 2) == horizon(m) ||
         throw(DimensionMismatch("轨迹长度 $(size(x, 2)) ≠ traj_len + path_len = $(horizon(m))"))
-    context_traj = cat(encoding["tfl"], encoding["bev"], encoding["sdmap"], dims = 2)
-    context_path = cat(encoding["bev"], encoding["sdmap"], dims = 2)
+    for k in ("ego", "social", "map", "bev", "sdmap")
+        haskey(encoding, k) || throw(ArgumentError("encoding 缺少键 \"$k\""))
+    end
+    context_traj = _cat_keys(encoding, _TRAJ_CONTEXT_KEYS)
+    context_path = _cat_keys(encoding, _PATH_CONTEXT_KEYS)
     v_traj = m.short_term_decoder(x[:, 1:m.traj_len, :], t, context_traj)
     v_path = m.long_term_decoder(x[:, (m.traj_len+1):end, :], t, context_path)
     return cat(v_traj, v_path, dims = 2)
@@ -1917,6 +1956,55 @@ function sample_optimal_transport(x1::AbstractArray; rng::AbstractRNG = Random.d
 end
 
 """
+    integrate_velocity(velocity, x, encoding; n_steps=10, method=:euler)
+
+把 `dx/dt = velocity(x, t, encoding)` 从 `t=0` 积到 `t=1`。步法与 diffusion
+`integrate_field` 相同：`:euler`、`:heun`、`:midpoint`、`:rk4`。世界模型和
+轨迹后验共用这一套，不再各写一个 ODE。
+"""
+function integrate_velocity(
+    velocity,
+    x::AbstractArray,
+    encoding;
+    n_steps::Int = 10,
+    method::Symbol = :euler,
+)
+    n_steps > 0 || throw(ArgumentError("n_steps 必须为正，收到 $n_steps"))
+    method in (:euler, :heun, :midpoint, :rk4) ||
+        throw(ArgumentError("method 必须是 :euler / :heun / :midpoint / :rk4，收到 $method"))
+    B = size(x, ndims(x))
+    dt = 1.0f0 / n_steps
+    for i = 0:(n_steps-1)
+        t0 = Float32(i) * dt
+        t = fill(t0, B)
+        k1 = velocity(x, t, encoding)
+        if method === :euler
+            x = x .+ k1 .* dt
+        elseif method === :midpoint
+            half = dt / 2.0f0
+            mid = x .+ k1 .* half
+            t_mid = fill(t0 + half, B)
+            k2 = velocity(mid, t_mid, encoding)
+            x = x .+ k2 .* dt
+        elseif method === :heun
+            predictor = x .+ k1 .* dt
+            t1 = fill(t0 + dt, B)
+            k2 = velocity(predictor, t1, encoding)
+            x = x .+ (dt / 2.0f0) .* (k1 .+ k2)
+        else  # :rk4
+            half = dt / 2.0f0
+            t_half = fill(t0 + half, B)
+            t_end = fill(t0 + dt, B)
+            k2 = velocity(x .+ k1 .* half, t_half, encoding)
+            k3 = velocity(x .+ k2 .* half, t_half, encoding)
+            k4 = velocity(x .+ k3 .* dt, t_end, encoding)
+            x = x .+ (dt / 6.0f0) .* (k1 .+ 2.0f0 .* k2 .+ 2.0f0 .* k3 .+ k4)
+        end
+    end
+    return x
+end
+
+"""
     sample_posterior(model, encoding, B; n_steps=10, method=:euler, rng=..., x0=nothing)
 
 Integrate `dx/dt = v_θ(x, t)` from noise at `t=0` to data at `t=1`.
@@ -1935,40 +2023,15 @@ function sample_posterior(
     rng::AbstractRNG = Random.default_rng(),
     x0::Union{Nothing,AbstractArray} = nothing,
 )
-    n_steps > 0 || throw(ArgumentError("n_steps 必须为正，收到 $n_steps"))
-    method in (:euler, :heun, :midpoint, :rk4) ||
-        throw(ArgumentError("method 必须是 :euler / :heun / :midpoint / :rk4，收到 $method"))
     ref = encoding["bev"]
     x = x0 === nothing ? _like(ref, randn(rng, Float32, 2, horizon(m), B)) : x0
-    dt = 1.0f0 / n_steps
-    for i = 0:(n_steps-1)
-        t0 = Float32(i) * dt
-        t = fill(t0, B)
-        k1 = flow_velocity(m, x, t, encoding)
-        if method === :euler
-            x = x .+ k1 .* dt
-        elseif method === :midpoint
-            half = dt / 2.0f0
-            mid = x .+ k1 .* half
-            t_mid = fill(t0 + half, B)
-            k2 = flow_velocity(m, mid, t_mid, encoding)
-            x = x .+ k2 .* dt
-        elseif method === :heun
-            predictor = x .+ k1 .* dt
-            t1 = fill(t0 + dt, B)
-            k2 = flow_velocity(m, predictor, t1, encoding)
-            x = x .+ (dt / 2.0f0) .* (k1 .+ k2)
-        else  # :rk4
-            half = dt / 2.0f0
-            t_half = fill(t0 + half, B)
-            t_end = fill(t0 + dt, B)
-            k2 = flow_velocity(m, x .+ k1 .* half, t_half, encoding)
-            k3 = flow_velocity(m, x .+ k2 .* half, t_half, encoding)
-            k4 = flow_velocity(m, x .+ k3 .* dt, t_end, encoding)
-            x = x .+ (dt / 6.0f0) .* (k1 .+ 2.0f0 .* k2 .+ 2.0f0 .* k3 .+ k4)
-        end
-    end
-    return x
+    return integrate_velocity(
+        (z, t, enc) -> flow_velocity(m, z, t, enc),
+        x,
+        encoding;
+        n_steps = n_steps,
+        method = method,
+    )
 end
 
 sample_posterior_euler(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...) =
@@ -2036,60 +2099,716 @@ function grpo_advantages(rewards::AbstractArray; mode::Symbol = :positive, eps::
 end
 
 """
-    fpo_loss(v_pred, v_target, advantages) -> Float32
+    fpo_loss(v_pred, v_target, advantages; hard_weights=nothing) -> Float32
 
 Flow Policy Optimization：`E[A(τ)·‖v_θ - u_t‖²]`。高奖励轨迹的 advantage 大，
 网络更努力地去匹配它们的速度场；低奖励轨迹权重小，可以被偏离。
 
 `advantages` 需能广播到 `v_pred` 的形状（通常是 `[1, 1, B]`）。
+`hard_weights` 同样可广播，用来放大车队难例（小动物、异物、复杂灯）的权重。
 注意 rollout 阶段应当用 `Zygote.ignore` 包住 —— 它只提供奖励信号，梯度由这里的
 重新采样路径给出，否则要存下 `n_steps × n_rollout` 次前向的中间状态。
 """
-function fpo_loss(v_pred::AbstractArray, v_target::AbstractArray, advantages)
+function fpo_loss(
+    v_pred::AbstractArray,
+    v_target::AbstractArray,
+    advantages;
+    hard_weights = nothing,
+)
     size(v_pred) == size(v_target) ||
         throw(DimensionMismatch("v_pred $(size(v_pred)) 与 v_target $(size(v_target)) 形状不一致"))
-    return mean(advantages .* mean((v_pred .- v_target) .^ 2, dims = (1, 2)))
+    adv = hard_weights === nothing ? advantages : advantages .* hard_weights
+    return mean(adv .* mean((v_pred .- v_target) .^ 2, dims = (1, 2)))
+end
+
+"""
+    advantages_from_rewards(rewards; hard_weights=nothing, mode=:positive, eps=1f-6)
+
+先乘难例权重，再走 [`grpo_advantages`](@ref)。`rewards` 为 `[n_mc, n_rollout, B]`。
+"""
+function advantages_from_rewards(
+    rewards::AbstractArray;
+    hard_weights = nothing,
+    mode::Symbol = :positive,
+    eps::Real = 1.0f-6,
+)
+    scaled = hard_weights === nothing ? rewards : rewards .* hard_weights
+    return grpo_advantages(scaled; mode = mode, eps = eps)
+end
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 12b. v14 合同：动作、辅助查询、感官 token、世界模型
+# ═══════════════════════════════════════════════════════════════════════════
+
+"""
+    BicycleKinematics(; wheelbase=2.7, dt=0.2)
+
+后轴自行车的步长和轴距。FSD 的动作是这一步保持的转角 `δ` 和纵向加速度 `a`。
+轨迹优化里的自行车控制量是它们的变化率 `(da, ϕ)`，这里不把动作当成那个控制向量。
+
+后轴运动学与 `MyBicycleModel(; ref=:rear)` 一致：
+
+```
+ẋ = v cos θ
+ẏ = v sin θ
+θ̇ = v tan(δ) / L
+v̇ = a
+```
+"""
+struct BicycleKinematics
+    wheelbase::Float32
+    dt::Float32
+end
+
+function BicycleKinematics(; wheelbase::Real = 2.7f0, dt::Real = 0.2f0)
+    L = Float32(wheelbase)
+    h = Float32(dt)
+    L > 0 && isfinite(L) || throw(ArgumentError("wheelbase 必须为有限正数，收到 $wheelbase"))
+    h > 0 && isfinite(h) || throw(ArgumentError("dt 必须为有限正数，收到 $dt"))
+    return BicycleKinematics(L, h)
+end
+
+"""
+    rollout_actions(actions; kinematics=BicycleKinematics(), state0=nothing)
+
+把动作块 `[2, H, B]`（通道 1 转角、通道 2 纵向加速度）积成平面轨迹。
+`state0` 为 `[4, B]` 的 `(x, y, θ, v)`，缺省停在原点。返回 `(xy, heading, speed)`，
+其中 `xy` 为 `[2, H, B]`。这一步是奖励和快路径的几何内核，不放进 Zygote 计算图。
+"""
+function rollout_actions(
+    actions::AbstractArray;
+    kinematics::BicycleKinematics = BicycleKinematics(),
+    state0::Union{Nothing,AbstractArray} = nothing,
+)
+    (ndims(actions) == 3 && size(actions, 1) == 2) ||
+        throw(ArgumentError("actions 需为 [2, H, B]，收到 size=$(size(actions))"))
+    _, H, B = size(actions)
+    if state0 === nothing
+        x0 = y0 = θ0 = v0 = zeros(Float32, B)
+    else
+        size(state0) == (4, B) ||
+            throw(DimensionMismatch("state0 需为 [4, B] = (x, y, θ, v)，收到 $(size(state0))"))
+        x0, y0, θ0, v0 = state0[1, :], state0[2, :], state0[3, :], state0[4, :]
+    end
+    dt, L = kinematics.dt, kinematics.wheelbase
+    xy = zeros(Float32, 2, H, B)
+    heading = zeros(Float32, 1, H, B)
+    speed = zeros(Float32, 1, H, B)
+    @inbounds for b = 1:B
+        x, y, θ, v = x0[b], y0[b], θ0[b], v0[b]
+        for t = 1:H
+            δ = actions[1, t, b]
+            a = actions[2, t, b]
+            x = x + dt * v * cos(θ)
+            y = y + dt * v * sin(θ)
+            θ = θ + dt * v * tan(δ) / L
+            v = v + dt * a
+            xy[1, t, b] = x
+            xy[2, t, b] = y
+            heading[1, t, b] = θ
+            speed[1, t, b] = v
+        end
+    end
+    return (xy = xy, heading = heading, speed = speed)
+end
+
+"音频线索：无 / 警笛 / 施工。下标从 1 起，与 `AudioEncoder` 的表一致。"
+const AUDIO_CUES = (:none, :siren, :construction)
+
+"路线机动：直行、左右转、岔路，以及五种到达方式。"
+const ROUTE_MANEUVERS = (
+    :straight,
+    :left,
+    :right,
+    :fork,
+    :arrive_lot,
+    :arrive_street,
+    :arrive_driveway,
+    :arrive_garage,
+    :arrive_curb,
+)
+
+"反思 token：让行、绕行、停车、靠边。快路径默认不发射。"
+const REASON_LABELS = (:yield, :detour, :park, :pull_over)
+
+function _check_class_ids(ids, n::Int, name::AbstractString)
+    all(i -> i isa Integer && !(i isa Bool) && 1 <= Int(i) <= n, ids) ||
+        throw(ArgumentError("$name 类别必须是 1:$n 的整数"))
+    return Int.(collect(vec(ids)))
+end
+
+"""
+    AudioEncoder(embed_dim)
+
+把长度为 batch 的音频类别编成 `[embed_dim, 1, B]`。
+"""
+struct AudioEncoder{E}
+    embed::E
+end
+Flux.@layer AudioEncoder
+
+AudioEncoder(embed_dim::Int) = AudioEncoder(Embedding(length(AUDIO_CUES) => embed_dim))
+
+function (m::AudioEncoder)(ids::AbstractVector{<:Integer})
+    idx = _check_class_ids(ids, length(AUDIO_CUES), "音频")
+    return reshape(m.embed(idx), :, 1, length(idx))
+end
+
+"""
+    RouteEncoder(embed_dim)
+
+路线机动 id。向量 `[B]` 变成一个 token；矩阵 `[N, B]` 保留机动序列。
+"""
+struct RouteEncoder{E}
+    embed::E
+    n_maneuver::Int
+end
+Flux.@layer RouteEncoder
+
+RouteEncoder(embed_dim::Int) =
+    RouteEncoder(Embedding(length(ROUTE_MANEUVERS) => embed_dim), length(ROUTE_MANEUVERS))
+
+function (m::RouteEncoder)(ids::AbstractVector{<:Integer})
+    idx = _check_class_ids(ids, m.n_maneuver, "路线")
+    return reshape(m.embed(idx), :, 1, length(idx))
+end
+
+function (m::RouteEncoder)(ids::AbstractMatrix{<:Integer})
+    idx = _check_class_ids(ids, m.n_maneuver, "路线")
+    N, B = size(ids)
+    return reshape(m.embed(idx), :, N, B)
+end
+
+"""
+    VideoPatchEncoder(in_channels, embed_dim, max_frames)
+
+视频 patch token `[C, N_patch, T, B]` → `[embed_dim, N_patch, T, B]`，加上帧序号。
+`T` 不能超过构造时的 `max_frames`。这是入口，不是 36 Hz 视觉骨干。
+"""
+struct VideoPatchEncoder{P,E,I}
+    proj::P
+    frame_emb::E
+    frame_idx::I
+    in_channels::Int
+    embed_dim::Int
+end
+Flux.@layer VideoPatchEncoder
+Flux.trainable(m::VideoPatchEncoder) = (; proj = m.proj, frame_emb = m.frame_emb)
+
+function VideoPatchEncoder(in_channels::Int, embed_dim::Int, max_frames::Int)
+    max_frames > 0 || throw(ArgumentError("max_frames 必须为正，收到 $max_frames"))
+    return VideoPatchEncoder(
+        Dense(in_channels => embed_dim),
+        Embedding(max_frames => embed_dim),
+        collect(1:max_frames),
+        in_channels,
+        embed_dim,
+    )
+end
+
+function (m::VideoPatchEncoder)(tokens::AbstractArray{<:Any,4})
+    C, N, T, B = size(tokens)
+    C == m.in_channels ||
+        throw(DimensionMismatch("视频通道 $C ≠ in_channels = $(m.in_channels)"))
+    T <= length(m.frame_idx) ||
+        throw(DimensionMismatch("视频帧数 $T 超过 max_frames = $(length(m.frame_idx))"))
+    h = reshape(m.proj(reshape(tokens, C, N * T * B)), m.embed_dim, N, T, B)
+    pe = reshape(m.frame_emb(m.frame_idx[1:T]), m.embed_dim, 1, T, 1)
+    return h .+ pe
+end
+
+"""
+    AuxQueryHead(dim, nquery, nhead; out_dim=dim, rng=...)
+
+共享 BEV 上的辅助查询。占用头 `out_dim=3`（占用 logit、vx、vy），
+车道 / 物体 / 灯保持 `embed_dim`。
+"""
+struct AuxQueryHead{Q,A,P}
+    query::Q
+    attn::A
+    proj::P
+end
+Flux.@layer AuxQueryHead
+
+function AuxQueryHead(
+    dim::Int,
+    nquery::Int,
+    nhead::Int;
+    out_dim::Int = dim,
+    rng::AbstractRNG = Random.default_rng(),
+)
+    nquery > 0 || throw(ArgumentError("nquery 必须为正，收到 $nquery"))
+    return AuxQueryHead(
+        LearnableQuery(dim, nquery; rng = rng),
+        FlowMHA(dim, nhead),
+        Dense(dim => out_dim),
+    )
+end
+
+function (h::AuxQueryHead)(memory::AbstractArray)
+    B = size(memory, 3)
+    return h.proj(h.attn(h.query(B), memory, memory))
+end
+
+"因果注意力掩码 `[H, H, 1]`，key 在第 1 轴。未来 key 加 `-1e9`。"
+function causal_attn_mask(H::Int, ref::AbstractArray)
+    key_i = reshape(Float32.(1:H), H, 1, 1)
+    query_i = reshape(Float32.(1:H), 1, H, 1)
+    return _like(ref, ifelse.(key_i .<= query_i, 0.0f0, -1.0f9))
+end
+
+"""
+    ActionDecoder(dim, action_len, nhead; rng=...)
+
+快路径动作头。`(dec)(context; reason_ids=nothing)` 用可学习查询对场景做一次
+交叉注意力，输出 `[2, action_len, B]`。不跑 ODE。
+
+教师强制走 [`teacher_forced_actions`](@ref)：右移真值动作，因果自注意力后再看场景。
+"""
+struct ActionDecoder{Q,S,I,C,X,O,R}
+    query::Q
+    start::S
+    in_proj::I
+    cross::C
+    self_attn::X
+    out_proj::O
+    reason_embed::R
+    action_len::Int
+end
+Flux.@layer ActionDecoder
+
+function ActionDecoder(
+    dim::Int,
+    action_len::Int,
+    nhead::Int;
+    rng::AbstractRNG = Random.default_rng(),
+)
+    action_len > 0 || throw(ArgumentError("action_len 必须为正，收到 $action_len"))
+    return ActionDecoder(
+        LearnableQuery(dim, action_len; rng = rng),
+        LearnableQuery(dim, 1; rng = rng),
+        Dense(2 => dim),
+        FlowMHA(dim, nhead),
+        FlowMHA(dim, nhead),
+        Dense(dim => 2),
+        Embedding(length(REASON_LABELS) => dim),
+        action_len,
+    )
+end
+
+function _reason_bias(dec::ActionDecoder, reason_ids, B::Int, ref)
+    reason_ids === nothing && return nothing
+    idx = _check_class_ids(reason_ids, length(REASON_LABELS), "推理")
+    length(idx) == B || throw(DimensionMismatch("reason_ids 长度 $(length(idx)) ≠ batch $B"))
+    return reshape(dec.reason_embed(idx), size(dec.query.weight, 1), 1, B)
+end
+
+function (dec::ActionDecoder)(context::AbstractArray; reason_ids = nothing)
+    B = size(context, 3)
+    q = dec.query(B)
+    bias = _reason_bias(dec, reason_ids, B, q)
+    bias === nothing || (q = q .+ bias)
+    return dec.out_proj(dec.cross(q, context, context))
+end
+
+"""
+    teacher_forced_actions(decoder, context, gt_actions; reason_ids=nothing)
+
+并行教师强制。前缀是起始 token 加上真值的前 `H-1` 步，预测整段动作。
+"""
+function teacher_forced_actions(
+    dec::ActionDecoder,
+    context::AbstractArray,
+    gt_actions::AbstractArray;
+    reason_ids = nothing,
+)
+    (ndims(gt_actions) == 3 && size(gt_actions, 1) == 2) ||
+        throw(ArgumentError("gt_actions 需为 [2, H, B]，收到 size=$(size(gt_actions))"))
+    size(gt_actions, 2) == dec.action_len || throw(
+        DimensionMismatch("动作长度 $(size(gt_actions, 2)) ≠ action_len = $(dec.action_len)"),
+    )
+    B = size(context, 3)
+    size(gt_actions, 3) == B ||
+        throw(DimensionMismatch("gt_actions batch $(size(gt_actions, 3)) ≠ context batch $B"))
+    emb = dec.in_proj(gt_actions)
+    prefix = cat(dec.start(B), emb[:, 1:(end-1), :], dims = 2)
+    bias = _reason_bias(dec, reason_ids, B, prefix)
+    bias === nothing || (prefix = prefix .+ bias)
+    hidden = dec.self_attn(prefix, prefix, prefix; mask = causal_attn_mask(dec.action_len, prefix))
+    return dec.out_proj(dec.cross(hidden, context, context))
+end
+
+"类别 id → one-hot `[K, B]`。"
+function class_one_hot(ids::AbstractVector{<:Integer}, K::Int, ref::AbstractArray)
+    idx = Int.(collect(ids))
+    length(idx) == size(ref, ndims(ref)) ||
+        throw(DimensionMismatch("类别数 $(length(idx)) 与 batch 不符"))
+    oh = Float32.(reshape(idx, 1, :) .== reshape(1:K, K, 1))
+    return _like(ref, oh)
+end
+
+"""
+    action_chunk_loss(decoder, context, gt_actions; reason_ids=nothing,
+                      reason_logits=nothing, reason_target=nothing)
+
+教师强制的动作均方误差。给了 `reason_logits` 时再加上推理类别的交叉熵。
+"""
+function action_chunk_loss(
+    dec::ActionDecoder,
+    context::AbstractArray,
+    gt_actions::AbstractArray;
+    reason_ids = nothing,
+    reason_logits = nothing,
+    reason_target = nothing,
+)
+    pred = teacher_forced_actions(dec, context, gt_actions; reason_ids = reason_ids)
+    loss = mean((pred .- gt_actions) .^ 2)
+    if reason_logits !== nothing
+        reason_target === nothing &&
+            throw(ArgumentError("有 reason_logits 时必须提供 reason_target"))
+        oh = class_one_hot(reason_target, size(reason_logits, 1), reason_logits)
+        loss = loss + logitcrossentropy(reason_logits, oh; dims = 1)
+    end
+    return loss
+end
+
+"""
+    ReasonHead(dim, nhead; n_reason=4, rng=...)
+
+从场景上下文里读一个反思 token，输出 `[n_reason, B]` 的 logits。
+"""
+struct ReasonHead{Q,A,L}
+    query::Q
+    attn::A
+    logits::L
+    n_reason::Int
+end
+Flux.@layer ReasonHead
+
+function ReasonHead(
+    dim::Int,
+    nhead::Int;
+    n_reason::Int = length(REASON_LABELS),
+    rng::AbstractRNG = Random.default_rng(),
+)
+    return ReasonHead(
+        LearnableQuery(dim, 1; rng = rng),
+        FlowMHA(dim, nhead),
+        Dense(dim => n_reason),
+        n_reason,
+    )
+end
+
+function (h::ReasonHead)(context::AbstractArray)
+    hid = h.attn(h.query(size(context, 3)), context, context)
+    return h.logits(reshape(hid, size(hid, 1), size(hid, 3)))
+end
+
+"每列取最大 logit 的类别（并列时取最小下标）。只用于快路径推理。"
+function class_ids(logits::AbstractMatrix)
+    K, B = size(logits)
+    hits = logits .== maximum(logits; dims = 1)
+    ids = Vector{Int}(undef, B)
+    @inbounds for b = 1:B
+        id = 1
+        for k = 1:K
+            if hits[k, b]
+                id = k
+                break
+            end
+        end
+        ids[b] = id
+    end
+    return ids
+end
+
+"""
+    assemble_policy_context(encoding, traj_queries, route_feat, audio_feat)
+
+快路径的条件序列：运动学（若有）、ego / social / map / 灯 / BEV / SD Map，
+再拼上轨迹 query、路线和音频。
+"""
+function assemble_policy_context(encoding, traj_queries, route_feat, audio_feat)
+    base = _cat_keys(encoding, _TRAJ_CONTEXT_KEYS)
+    traj_queries === nothing || (base = cat(base, traj_queries, dims = 2))
+    route_feat === nothing || (base = cat(base, route_feat, dims = 2))
+    audio_feat === nothing || (base = cat(base, audio_feat, dims = 2))
+    return base
+end
+
+"把米制 `(x, y)` 映到 BEV 序列下标（w-fastest，越界夹到边缘格）。"
+function _bev_index(x::Real, y::Real, g::BEVGeometry, mpp)
+    i_h = clamp(round(Int, (g.xbound[2] - x) / mpp[1] + 0.5), 1, g.bev_h)
+    i_w = clamp(round(Int, (g.ybound[2] - y) / mpp[2] + 0.5), 1, g.bev_w)
+    return i_w + (i_h - 1) * g.bev_w
+end
+
+"""
+    occupancy_overlap(xy, occupancy, geom) -> Vector
+
+路径点落在的格子上，占用概率（第 1 通道 logit 过 sigmoid）的时间平均。
+`occupancy` 为 `[C, grid, B]`，`xy` 为 `[2, H, B]`。
+"""
+function occupancy_overlap(xy::AbstractArray, occupancy::AbstractArray, geom::BEVGeometry)
+    (ndims(xy) == 3 && size(xy, 1) == 2) ||
+        throw(ArgumentError("xy 需为 [2, H, B]，收到 size=$(size(xy))"))
+    ndims(occupancy) == 3 ||
+        throw(ArgumentError("occupancy 需为 [C, grid, B]，收到 $(ndims(occupancy)) 维"))
+    G, B = size(occupancy, 2), size(occupancy, 3)
+    G == ngrid(geom) || throw(DimensionMismatch("占用栅格 $G ≠ $(ngrid(geom))"))
+    size(xy, 3) == B || throw(DimensionMismatch("xy batch $(size(xy, 3)) ≠ occupancy batch $B"))
+    prob = NNlib.sigmoid.(occupancy[1, :, :])
+    H = size(xy, 2)
+    out = zeros(Float32, B)
+    mpp = meter_per_pixel(geom)
+    @inbounds for b = 1:B
+        s = 0.0f0
+        for t = 1:H
+            s += prob[_bev_index(xy[1, t, b], xy[2, t, b], geom, mpp), b]
+        end
+        out[b] = s / Float32(H)
+    end
+    return out
+end
+
+"""
+    comfort_cost(actions, speed; dt, wheelbase) -> Vector
+
+后轴侧向加速度 `|v² tan(δ) / L|` 与纵向加加速度的时间平均之和。
+`speed` 为 `[1, H, B]`，与 [`rollout_actions`](@ref) 的 `speed` 同形。
+"""
+function comfort_cost(
+    actions::AbstractArray,
+    speed::AbstractArray;
+    dt::Real = 0.2f0,
+    wheelbase::Real = 2.7f0,
+)
+    (ndims(actions) == 3 && size(actions, 1) == 2) ||
+        throw(ArgumentError("actions 需为 [2, H, B]，收到 size=$(size(actions))"))
+    dt32 = Float32(dt)
+    L = Float32(wheelbase)
+    dt32 > 0 && L > 0 || throw(ArgumentError("dt 与 wheelbase 必须为正"))
+    δ = actions[1:1, :, :]
+    a = actions[2:2, :, :]
+    ay = abs.(speed .^ 2 .* tan.(δ) ./ L)
+    H = size(a, 2)
+    jerk = H == 1 ? zero(a) : abs.((a[:, 2:end, :] .- a[:, 1:(end-1), :]) ./ dt32)
+    ay_m = dropdims(mean(ay; dims = 2); dims = 2)
+    jerk_m = dropdims(mean(jerk; dims = 2); dims = 2)
+    return vec(ay_m .+ jerk_m)
+end
+
+"沿纵向的位移：末点 `x` 减首点 `x`，返回 `[B]`。"
+function progress_reward(xy::AbstractArray)
+    (ndims(xy) == 3 && size(xy, 1) == 2 && size(xy, 2) >= 1) ||
+        throw(ArgumentError("xy 需为 [2, H, B]，收到 size=$(size(xy))"))
+    return vec(xy[1, end, :] .- xy[1, 1, :])
+end
+
+"到达类别是否命中，返回 `[B]` 的 0/1。"
+function arrival_match(pred, target)
+    length(pred) == length(target) ||
+        throw(DimensionMismatch("到达预测长度 $(length(pred)) ≠ 目标 $(length(target))"))
+    return Float32.(pred .== target)
+end
+
+"""
+    driving_reward(xy, actions, occupancy, geom; arrival, speed, dt, wheelbase,
+                   progress_weight=1, collision_weight=1, comfort_weight=0.1,
+                   arrival_weight=1, hard_weights=nothing) -> Vector
+
+`进度 - 占用重叠 - 舒适代价 + 到达命中`，再乘难例权重。`speed` 缺省时由加速度
+从 0 积出来；快路径应传入 [`rollout_actions`](@ref) 的速度。
+"""
+function driving_reward(
+    xy::AbstractArray,
+    actions::AbstractArray,
+    occupancy::AbstractArray,
+    geom::BEVGeometry;
+    arrival = nothing,
+    speed = nothing,
+    dt::Real = 0.2f0,
+    wheelbase::Real = 2.7f0,
+    progress_weight::Real = 1.0f0,
+    collision_weight::Real = 1.0f0,
+    comfort_weight::Real = 0.1f0,
+    arrival_weight::Real = 1.0f0,
+    hard_weights = nothing,
+)
+    B = size(xy, 3)
+    prog = progress_reward(xy)
+    coll = occupancy_overlap(xy, occupancy, geom)
+    spd = speed === nothing ?
+          reshape(Float32(dt) .* cumsum(actions[2, :, :]; dims = 1), 1, size(actions, 2), B) : speed
+    comf = comfort_cost(actions, spd; dt = dt, wheelbase = wheelbase)
+    arr = arrival === nothing ? zeros(Float32, B) : Float32.(arrival)
+    r =
+        Float32(progress_weight) .* prog .- Float32(collision_weight) .* coll .-
+        Float32(comfort_weight) .* comf .+ Float32(arrival_weight) .* arr
+    return hard_weights === nothing ? r : r .* Float32.(vec(hard_weights))
+end
+
+"""
+    ActionWorldModel(; dim=256, num_heads=4)
+
+动作条件下一潜变量的速度场。`(wm)` 不直接调用，用 [`world_velocity`](@ref)。
+采样走 [`integrate_velocity`](@ref)，与轨迹后验同一套步法。
+"""
+struct ActionWorldModel{A,T,B,O}
+    action_proj::A
+    time_proj::T
+    block::B
+    out_proj::O
+    dim::Int
+end
+Flux.@layer ActionWorldModel
+
+function ActionWorldModel(; dim::Int = 256, num_heads::Int = 4)
+    return ActionWorldModel(
+        Dense(2 => dim),
+        Dense(dim => dim),
+        FlowTransformerBlock(dim, num_heads),
+        Dense(dim => dim),
+        dim,
+    )
+end
+
+function _action_matrix(action::AbstractArray)
+    if ndims(action) == 2
+        size(action, 1) == 2 ||
+            throw(ArgumentError("action 需为 [2, B]，收到 size=$(size(action))"))
+        return action
+    elseif ndims(action) == 3
+        size(action, 1) == 2 && size(action, 2) == 1 ||
+            throw(ArgumentError("action 需为 [2, B] 或 [2, 1, B]，收到 size=$(size(action))"))
+        return reshape(action, 2, size(action, 3))
+    end
+    throw(ArgumentError("action 需为 2 维或 3 维，收到 $(ndims(action)) 维"))
+end
+
+"""
+    world_velocity(model, x_t, latent_now, action, time_steps)
+
+噪声潜变量 `x_t`、当前潜变量和这一步动作共同决定指向下一潜变量的速度。
+`x_t` 与 `latent_now` 同为 `[D, N, B]`，`action` 为 `[2, B]`。
+"""
+function world_velocity(
+    wm::ActionWorldModel,
+    x_t::AbstractArray,
+    latent_now::AbstractArray,
+    action::AbstractArray,
+    time_steps::AbstractVector,
+)
+    size(x_t) == size(latent_now) ||
+        throw(DimensionMismatch("x_t $(size(x_t)) 与 latent_now $(size(latent_now)) 形状不一致"))
+    D, N, B = size(x_t)
+    D == wm.dim || throw(DimensionMismatch("潜变量通道 $D ≠ dim = $(wm.dim)"))
+    length(time_steps) == B || throw(DimensionMismatch("时间步数 $(length(time_steps)) ≠ batch $B"))
+    act = _action_matrix(action)
+    size(act, 2) == B || throw(DimensionMismatch("action batch $(size(act, 2)) ≠ $B"))
+    a = repeat(reshape(wm.action_proj(act), D, 1, B), 1, N, 1)
+    t_emb = reshape(
+        wm.time_proj(_like(x_t, sinusoidal_embedding(time_steps, D))),
+        D,
+        1,
+        B,
+    )
+    hidden = wm.block(x_t .+ latent_now .+ a .+ t_emb)
+    return wm.out_proj(hidden)
+end
+
+"""
+    world_matching_loss(model, latent_now, latent_next, action; rng=...)
+
+对下一潜变量做 OT 流匹配，条件是当前潜变量和动作。
+"""
+function world_matching_loss(
+    wm::ActionWorldModel,
+    latent_now::AbstractArray,
+    latent_next::AbstractArray,
+    action::AbstractArray;
+    rng::AbstractRNG = Random.default_rng(),
+)
+    x_t, v_t, t, _ = sample_optimal_transport(latent_next; rng = rng)
+    v = world_velocity(wm, x_t, latent_now, action, t)
+    return mean((v .- v_t) .^ 2)
+end
+
+"""
+    sample_next_latent(model, latent_now, action; n_steps=4, method=:euler, rng=..., x0=nothing)
+
+用共用积分器从噪声积到动作条件下的下一潜变量。
+"""
+function sample_next_latent(
+    wm::ActionWorldModel,
+    latent_now::AbstractArray,
+    action::AbstractArray;
+    n_steps::Int = 4,
+    method::Symbol = :euler,
+    rng::AbstractRNG = Random.default_rng(),
+    x0::Union{Nothing,AbstractArray} = nothing,
+)
+    x = x0 === nothing ? _like(latent_now, randn(rng, Float32, size(latent_now))) : x0
+    enc = Dict{String,Any}("now" => latent_now, "action" => action)
+    return integrate_velocity(
+        (z, t, e) -> world_velocity(wm, z, e["now"], e["action"], t),
+        x,
+        enc;
+        n_steps = n_steps,
+        method = method,
+    )
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 13. 顶层流水线
 # ═══════════════════════════════════════════════════════════════════════════
 
+"占用、车道、物体、交通灯四路辅助查询。它们不替代控制头。"
+struct AuxHeads{O,L,J,F}
+    occupancy::O
+    lane::L
+    object::J
+    light::F
+end
+Flux.@layer AuxHeads
+
+"视频、路线、音频、运动学、动作、反思和世界模型。"
+struct DrivingInputs{V,R,A,K,D,H,W}
+    video::V
+    route::R
+    audio::A
+    kinematics::K
+    actions::D
+    reason::H
+    world::W
+end
+Flux.@layer DrivingInputs
+
 """
     E2EPipeline(; geom=BEVGeometry(), in_channels=512, embed_dim=256, num_cameras=8,
                   heatmap_geom=BEVGeometry(bev_h=20, bev_w=8), num_ref=10, num_dlp=6,
                   traj_len=10, path_len=30, flow_layers=6, nhead=4, feat_size=nothing)
 
-Stage 1-8 的完整装配。三路分支（refpath / ld / od）各自拥有独立的
-`SpatialTransformer` 与 `TemporalKVGenerator`，共享同一个 `TemporalTransformer`。
-
-**修复**：
-* 原 forward 里把特征维写死成 `256`，与构造参数 `out_channels` 脱钩，
-  一改通道数就会 reshape 失败；这里统一用 `m.embed_dim`；
-* Stage 4 → Stage 5 的交接：原实现 `cat(tkv_ref, tkv_ld, tkv_od, dims=2)` 让
-  branch 成为最慢轴，而 `TemporalTransformer` 按「grid 最快、branch 次之、
-  T 最慢」解释，于是 `T == 3` 时每个「时间步」恰好整好是一整路分支，切出来的
-  plan/ld/od 实际上是 OD 分支的第 1/2/3 帧。这里显式在每个时间步内部交错；
-* Stage 6 的 BEV 序列 → 图像排布走 [`bev_seq_to_spatial`]，与全局约定一致。
+一条共享 BEV 主干，加上辅助查询和动作快路径。Flow Matching 留在 `mode=:flow`，
+默认 `mode=:inference` 只做一次动作解码，再用后轴自行车滚成 xy。
 """
-struct E2EPipeline{K,RQ,LQ,OQ,S1,S2,S3,T1,T2,T3,TT,HM,HS,MT,FM}
+struct E2EPipeline{K,Q,VQ,S,TK,TT,HM,HS,MT,FM,AUX,FAST}
     kv_generator::K
-    refpath_query_gen::RQ
-    ld_query_gen::LQ
-    od_query_gen::OQ
-    spatial_refpath::S1
-    spatial_ld::S2
-    spatial_od::S3
-    temporal_kv_refpath::T1
-    temporal_kv_ld::T2
-    temporal_kv_od::T3
+    shared_query::Q
+    video_query::VQ
+    spatial::S
+    temporal_kv::TK
     temporal_transformer::TT
     heatmap_module::HM
     heatmap_spatial::HS
     multimodal_traj::MT
     flow_model::FM
+    aux::AUX
+    fast::FAST
     geom::BEVGeometry
     embed_dim::Int
+    dt::Float32
+    wheelbase::Float32
 end
 Flux.@layer E2EPipeline
 
@@ -2108,12 +2827,21 @@ function E2EPipeline(;
     ffn_dim::Int = 1024,
     num_sdmap::Int = 19,
     num_temporal_frames::Int = 16,
+    n_lane::Int = 8,
+    n_object::Int = 8,
+    n_light::Int = 4,
+    video_channels::Union{Nothing,Int} = nothing,
+    max_video_frames::Union{Nothing,Int} = nothing,
+    dt::Real = 0.2f0,
+    wheelbase::Real = 2.7f0,
     feat_size::Union{Nothing,Tuple{Int,Int}} = nothing,
     rng::AbstractRNG = Random.default_rng(),
 )
     grid = ngrid(geom)
+    kin = BicycleKinematics(; dt = dt, wheelbase = wheelbase)
     spatial() = SpatialTransformer(; embed_dim = embed_dim, nhead = nhead, ffn_dim = ffn_dim)
-    temporal_kv() = TemporalKVGenerator(geom; embed_dim = embed_dim)
+    vch = video_channels === nothing ? embed_dim : video_channels
+    vmax = max_video_frames === nothing ? max(num_temporal_frames, 16) : max_video_frames
     return E2EPipeline(
         KVGenerator(;
             in_channels = in_channels,
@@ -2123,25 +2851,20 @@ function E2EPipeline(;
         ),
         ContentDrivenQueryGenerator(embed_dim, geom; query_dim = embed_dim),
         BEVQueryGenerator(geom, embed_dim; rng = rng),
-        BEVQueryGenerator(geom, embed_dim; rng = rng),
         spatial(),
-        spatial(),
-        spatial(),
-        temporal_kv(),
-        temporal_kv(),
-        temporal_kv(),
-        TemporalTransformer(embed_dim, nhead, 3; grid_size = grid, num_branches = 3),
-        BEVHeatmapFusionModule(heatmap_geom; dim = embed_dim, rng = rng),
+        TemporalKVGenerator(geom; embed_dim = embed_dim),
+        TemporalTransformer(embed_dim, nhead, 3; grid_size = grid, num_branches = 1),
+        BEVHeatmapFusionModule(heatmap_geom; dim = embed_dim, heads = nhead, rng = rng),
         spatial(),
         MultimodalTrajectoryModel(;
             hidden_dim = embed_dim,
             num_ref = num_ref,
             num_dlp = num_dlp,
-            num_heads = 8,
+            num_heads = nhead,
         ),
         FlowTrajModel(;
             hidden_dim = embed_dim,
-            bev_queries = grid * 3,
+            bev_queries = grid,
             traj_len = traj_len,
             path_len = path_len,
             num_layers = flow_layers,
@@ -2150,42 +2873,68 @@ function E2EPipeline(;
             num_temporal_frames = num_temporal_frames,
             rng = rng,
         ),
+        AuxHeads(
+            AuxQueryHead(embed_dim, grid, nhead; out_dim = 3, rng = rng),
+            AuxQueryHead(embed_dim, n_lane, nhead; rng = rng),
+            AuxQueryHead(embed_dim, n_object, nhead; rng = rng),
+            AuxQueryHead(embed_dim, n_light, nhead; rng = rng),
+        ),
+        DrivingInputs(
+            VideoPatchEncoder(vch, embed_dim, vmax),
+            RouteEncoder(embed_dim),
+            AudioEncoder(embed_dim),
+            TrajectoryEncoder(; out_dim = embed_dim),
+            ActionDecoder(embed_dim, traj_len + path_len, nhead; rng = rng),
+            ReasonHead(embed_dim, nhead; rng = rng),
+            ActionWorldModel(; dim = embed_dim, num_heads = nhead),
+        ),
         geom,
         embed_dim,
+        kin.dt,
+        kin.wheelbase,
     )
 end
 
 """
-    plan_features(m, cam_feat, cam_content_weights, egopose, timestamp, sdmap_feat)
+    plan_features(m, cam_feat, cam_content_weights, egopose, timestamp, sdmap_feat;
+                  video_tokens=nothing, with_queries=true)
 
-Stage 1-7：从相机特征一路算到轨迹 query。返回一个 NamedTuple，字段为
-`plan_bev` / `ld_bev` / `od_bev`（各 `[embed_dim, grid, B]`）、
-`traj_queries` `[embed_dim, num_ref + num_ref*num_dlp, B]`、
-`bev_all` `[embed_dim, 3*grid, B]`。
+共享主干：相机或视频 token → 一份 BEV → 占用 / 车道 / 物体 / 灯。
+`with_queries=true` 时才算轨迹 query（动作快路径的条件）。Flow 训练用不到它。
 
-输入：
-* `cam_feat` `[W, H, in_channels, N_cam, B]`，或带时间的
-  `[W, H, in_channels, N_cam, T, B]`
-* `cam_content_weights` 与之对应：`[W*H*N_cam, grid, B]` 或
-  `[W*H*N_cam, grid, T, B]`
-* `egopose` `[4, 4, T, B]`，`timestamp` `[T, B]`，`T ≥ 2`
-* `sdmap_feat` `[embed_dim, N_sdmap, B]`
+* `cam_feat` `[W, H, in_channels, N_cam, B]` 或 `[..., T, B]`
+* `video_tokens` `[C, N_patch, T, B]` 给出时，按帧做 BEV，不再把单帧复制到时间轴
+* 返回 `plan_bev`、`occupancy` `[3, grid, B]`、`lane_tokens`、`object_tokens`、
+  `light_tokens`、`bev_all`（就是 `plan_bev`）、以及可选的 `traj_queries`
 
-5 维相机特征没有时间轴，Stage 1-3 只算当前帧，再沿时间复制，供 Stage 4 使用位姿
-和时间差。6 维输入则每一帧各自走 Stage 1-3，时序融合看到的是不同帧的 BEV。
+5 维相机特征没有时间轴时只算当前帧再沿时间复制。6 维输入每一帧各自走主干。
 """
-function _per_frame_bevs(m::E2EPipeline, cam_feat, cam_content_weights, B::Int)
+function _shared_frame_bev(m::E2EPipeline, cam_feat, cam_content_weights, B::Int)
     cam_kv = m.kv_generator(cam_feat)
-    return (
-        m.spatial_refpath(m.refpath_query_gen(cam_kv, cam_content_weights), cam_kv),
-        m.spatial_ld(m.ld_query_gen(B), cam_kv),
-        m.spatial_od(m.od_query_gen(B), cam_kv),
-    )
+    return m.spatial(m.shared_query(cam_kv, cam_content_weights), cam_kv)
 end
 
 function _stack_time(frames, B::Int)
     C, grid, _ = size(frames[1])
     return cat((reshape(frame, C, grid, 1, B) for frame in frames)...; dims = 3)
+end
+
+function _aux_from_bev(m::E2EPipeline, plan_bev, sdmap_feat, with_queries::Bool)
+    traj_queries = if with_queries
+        heatmap_feat = m.heatmap_module(plan_bev, sdmap_feat)
+        m.multimodal_traj(m.heatmap_spatial(heatmap_feat, plan_bev))
+    else
+        nothing
+    end
+    return (
+        plan_bev = plan_bev,
+        occupancy = m.aux.occupancy(plan_bev),
+        lane_tokens = m.aux.lane(plan_bev),
+        object_tokens = m.aux.object(plan_bev),
+        light_tokens = m.aux.light(plan_bev),
+        traj_queries = traj_queries,
+        bev_all = plan_bev,
+    )
 end
 
 function plan_features(
@@ -2194,86 +2943,79 @@ function plan_features(
     cam_content_weights::AbstractArray,
     egopose::AbstractArray,
     timestamp::AbstractArray,
-    sdmap_feat::AbstractArray,
+    sdmap_feat::AbstractArray;
+    video_tokens::Union{Nothing,AbstractArray} = nothing,
+    with_queries::Bool = true,
 )
-    g = m.geom
-    grid = ngrid(g)
-    C = m.embed_dim
-    ndims(cam_feat) in (5, 6) || throw(
-        DimensionMismatch("cam_feat 必须是 [W,H,C,N,B] 或 [W,H,C,N,T,B]，收到 $(ndims(cam_feat)) 维"),
-    )
-    B = size(cam_feat, ndims(cam_feat))
     T = size(egopose, 3)
     T >= 2 || throw(DimensionMismatch("时序融合需要至少 2 帧，收到 T = $T"))
-
-    # Stage 1-3。没有时间轴时复制当前帧；有时间轴时逐帧计算后再交给 Stage 4。
-    bev_ref, bev_ld, bev_od = if ndims(cam_feat) == 5
-        refpath_bev, ld_bev, od_bev = _per_frame_bevs(m, cam_feat, cam_content_weights, B)
-        expand(x) = repeat(reshape(x, C, grid, 1, B), 1, 1, T, 1)
-        (expand(refpath_bev), expand(ld_bev), expand(od_bev))
-    else
-        size(cam_feat, 5) == T || throw(
-            DimensionMismatch("相机时间长度 $(size(cam_feat, 5)) 与 egopose 的 T = $T 不符"),
-        )
-        size(cam_content_weights)[3:4] == (T, B) || throw(
+    bev_stack = if video_tokens === nothing
+        ndims(cam_feat) in (5, 6) || throw(
             DimensionMismatch(
-                "cam_content_weights 后两轴应为 (T, B) = ($T, $B)，收到 $(size(cam_content_weights)[3:4])",
+                "cam_feat 必须是 [W,H,C,N,B] 或 [W,H,C,N,T,B]，收到 $(ndims(cam_feat)) 维",
             ),
         )
-        frames = [
-            _per_frame_bevs(m, cam_feat[:, :, :, :, t, :], cam_content_weights[:, :, t, :], B)
-            for t = 1:T
-        ]
-        (
-            _stack_time([frame[1] for frame in frames], B),
-            _stack_time([frame[2] for frame in frames], B),
-            _stack_time([frame[3] for frame in frames], B),
+        B = size(cam_feat, ndims(cam_feat))
+        C = m.embed_dim
+        grid = ngrid(m.geom)
+        if ndims(cam_feat) == 5
+            bev = _shared_frame_bev(m, cam_feat, cam_content_weights, B)
+            repeat(reshape(bev, C, grid, 1, B), 1, 1, T, 1)
+        else
+            size(cam_feat, 5) == T || throw(
+                DimensionMismatch("相机时间长度 $(size(cam_feat, 5)) 与 egopose 的 T = $T 不符"),
+            )
+            size(cam_content_weights)[3:4] == (T, B) || throw(
+                DimensionMismatch(
+                    "cam_content_weights 后两轴应为 (T, B) = ($T, $B)，收到 $(size(cam_content_weights)[3:4])",
+                ),
+            )
+            frames = [
+                _shared_frame_bev(
+                    m,
+                    cam_feat[:, :, :, :, t, :],
+                    cam_content_weights[:, :, t, :],
+                    B,
+                ) for t = 1:T
+            ]
+            _stack_time(frames, B)
+        end
+    else
+        ndims(video_tokens) == 4 || throw(
+            DimensionMismatch("video_tokens 必须是 [C, N_patch, T, B]，收到 $(ndims(video_tokens)) 维"),
         )
+        B = size(video_tokens, 4)
+        size(video_tokens, 3) == T || throw(
+            DimensionMismatch("视频帧数 $(size(video_tokens, 3)) 与 egopose 的 T = $T 不符"),
+        )
+        size(egopose, 4) == B ||
+            throw(DimensionMismatch("egopose batch $(size(egopose, 4)) ≠ 视频 batch $B"))
+        encoded = m.fast.video(video_tokens)
+        frames = [m.spatial(m.video_query(B), encoded[:, :, t, :]) for t = 1:T]
+        _stack_time(frames, B)
     end
 
-    # Stage 4
-    tkv_ref = m.temporal_kv_refpath(bev_ref, egopose, timestamp)
-    tkv_ld = m.temporal_kv_ld(bev_ld, egopose, timestamp)
-    tkv_od = m.temporal_kv_od(bev_od, egopose, timestamp)
-
-    # 三路在「每个时间步内部」交错，得到 (grid 最快, branch 次之, T 最慢)
-    per_branch(x) = reshape(x, C, grid, T, B)
-    temporal_kv = reshape(
-        cat(per_branch(tkv_ref), per_branch(tkv_ld), per_branch(tkv_od), dims = 2),
-        C,
-        3 * grid * T,
-        B,
-    )
-
-    # Stage 5
-    temporal_out = m.temporal_transformer(temporal_kv)
-    plan_bev = temporal_out[:, 1:grid, :]
-    ld_temporal = temporal_out[:, (grid+1):(2*grid), :]
-    od_temporal = temporal_out[:, (2*grid+1):(3*grid), :]
-
-    # Stage 6-7
-    # plan_bev 已经是 [C, grid, B] 的 token 序列，正是 heatmap 的 memory 格式。
-    # 原实现先 reshape+permutedims 成 [bev_w, bev_h, C, B] 再在模块内部摊平回去，
-    # 正确实现下这一来一回恰好是恒等变换，纯属多余的两次搬运。
-    heatmap_feat = m.heatmap_module(plan_bev, sdmap_feat)
-    traj_queries = m.multimodal_traj(m.heatmap_spatial(heatmap_feat, plan_bev))
-
-    return (
-        plan_bev = plan_bev,
-        ld_bev = ld_temporal,
-        od_bev = od_temporal,
-        traj_queries = traj_queries,
-        bev_all = cat(plan_bev, ld_temporal, od_temporal, dims = 2),
-    )
+    plan_bev = m.temporal_transformer(m.temporal_kv(bev_stack, egopose, timestamp))
+    return _aux_from_bev(m, plan_bev, sdmap_feat, with_queries)
 end
 
 """
-    scene_encoding(m, feats, agent_feats, static_feats, tfl_feats, sdmap_feat)
+    scene_encoding(m, feats, agent_feats, static_feats, tfl_feats, sdmap_feat;
+                   kinematics=nothing)
 
-用 Stage 1-7 的输出与各路历史特征组装 Flow Matching 的场景条件编码。
+场景条件。`kinematics` 为 `[embed_dim, 1, B]` 时写入 `encoding["kinematics"]`，
+速度场和动作头都会读到它。
 """
-scene_encoding(m::E2EPipeline, feats, agent_feats, static_feats, tfl_feats, sdmap_feat) =
-    m.flow_model.encoder(
+function scene_encoding(
+    m::E2EPipeline,
+    feats,
+    agent_feats,
+    static_feats,
+    tfl_feats,
+    sdmap_feat;
+    kinematics = nothing,
+)
+    enc = m.flow_model.encoder(
         Dict(
             "agents" => agent_feats,
             "statics" => static_feats,
@@ -2282,20 +3024,32 @@ scene_encoding(m::E2EPipeline, feats, agent_feats, static_feats, tfl_feats, sdma
             "sdmap" => sdmap_feat,
         ),
     )
+    kinematics === nothing || (enc["kinematics"] = kinematics)
+    return enc
+end
+
+function _kinematics_token(m::E2EPipeline, history, velocity, theta, mask, B, ref)
+    if history === nothing
+        return _like(ref, zeros(Float32, m.embed_dim, 1, B))
+    end
+    (velocity === nothing || theta === nothing || mask === nothing) && throw(
+        ArgumentError("给出 history 时必须同时给出 velocity、theta、hist_mask"),
+    )
+    return m.fast.kinematics(history, velocity, theta, mask)
+end
 
 """
     (m::E2EPipeline)(cam_feat, cam_content_weights, egopose, timestamp, sdmap_feat,
                      agent_feats, static_feats, tfl_feats;
-                     gt_traj=nothing, mode=:inference, n_steps=10, rng=...)
+                     mode=:inference, ...)
 
-完整前向。
+* `:inference` / `:control` —— 一次动作解码，自行车滚成 `trajectory`。不调用 ODE。
+  `reason=true` 时先出 `reason_logits`，再用该类的嵌入条件化动作。
+* `:flow` —— 原来的 Flow Matching 采样，`method` 走共用积分器。
+* `:train` —— 流匹配损失，需要 `gt_traj`。不算轨迹 query。
+* `:imitate` —— 教师强制动作损失，需要 `gt_actions`。
 
-* `mode = :inference` —— Euler ODE 采样出轨迹并反归一化，返回含
-  `trajectory` `[2, traj_len+path_len, B]`、`traj_short`、`traj_long` 及三路 BEV 的 Dict；
-* `mode = :train` —— 需要 `gt_traj`（未归一化 `[2, traj_len+path_len, B]`），
-  返回含 `flow_loss`、`v_pred`、`v_target` 及三路 BEV 的 Dict。
-
-这是一次**前向**，不含优化器与训练循环 —— 训练策略由调用方决定。
+`audio_ids`、`route_ids` 缺省是「无警笛」和「直行」。`video_tokens` 给出时替换相机时间维。
 """
 function (m::E2EPipeline)(
     cam_feat::AbstractArray,
@@ -2307,21 +3061,54 @@ function (m::E2EPipeline)(
     static_feats::AbstractArray,
     tfl_feats::AbstractArray;
     gt_traj::Union{Nothing,AbstractArray} = nothing,
+    gt_actions::Union{Nothing,AbstractArray} = nothing,
     mode::Symbol = :inference,
     n_steps::Int = 10,
     method::Symbol = :euler,
     rng::AbstractRNG = Random.default_rng(),
+    video_tokens::Union{Nothing,AbstractArray} = nothing,
+    history::Union{Nothing,AbstractArray} = nothing,
+    velocity::Union{Nothing,AbstractArray} = nothing,
+    theta::Union{Nothing,AbstractArray} = nothing,
+    hist_mask::Union{Nothing,AbstractArray} = nothing,
+    audio_ids::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+    route_ids::Union{Nothing,AbstractVector{<:Integer},AbstractMatrix{<:Integer}} = nothing,
+    reason::Bool = false,
+    reason_target::Union{Nothing,AbstractVector{<:Integer}} = nothing,
 )
-    mode in (:train, :inference) ||
-        throw(ArgumentError("mode 只能是 :train 或 :inference，收到 $mode"))
-    feats = plan_features(m, cam_feat, cam_content_weights, egopose, timestamp, sdmap_feat)
-    encoding = scene_encoding(m, feats, agent_feats, static_feats, tfl_feats, sdmap_feat)
+    mode in (:train, :inference, :control, :flow, :imitate) || throw(
+        ArgumentError("mode 只能是 :inference / :control / :flow / :train / :imitate，收到 $mode"),
+    )
+    fast = mode === :inference || mode === :control || mode === :imitate
+    feats = plan_features(
+        m,
+        cam_feat,
+        cam_content_weights,
+        egopose,
+        timestamp,
+        sdmap_feat;
+        video_tokens = video_tokens,
+        with_queries = fast,
+    )
+    B = size(agent_feats, 3)
+    kinematics = _kinematics_token(m, history, velocity, theta, hist_mask, B, agent_feats)
+    encoding = scene_encoding(
+        m,
+        feats,
+        agent_feats,
+        static_feats,
+        tfl_feats,
+        sdmap_feat;
+        kinematics = kinematics,
+    )
     base = Dict{String,Any}(
         "plan_bev" => feats.plan_bev,
-        "ld_bev" => feats.ld_bev,
-        "od_bev" => feats.od_bev,
-        "traj_queries" => feats.traj_queries,
+        "occupancy" => feats.occupancy,
+        "lane_tokens" => feats.lane_tokens,
+        "object_tokens" => feats.object_tokens,
+        "light_tokens" => feats.light_tokens,
     )
+    feats.traj_queries === nothing || (base["traj_queries"] = feats.traj_queries)
 
     if mode === :train
         gt_traj === nothing && throw(ArgumentError("mode = :train 时必须提供 gt_traj"))
@@ -2330,22 +3117,65 @@ function (m::E2EPipeline)(
         base["v_pred"] = v_pred
         base["v_target"] = v_target
         return base
+    elseif mode === :flow
+        traj = unnormalize_xy(
+            sample_posterior(
+                m.flow_model,
+                encoding,
+                B;
+                n_steps = n_steps,
+                method = method,
+                rng = rng,
+            ),
+        )
+        base["trajectory"] = traj
+        base["traj_short"] = traj[:, 1:m.flow_model.traj_len, :]
+        base["traj_long"] = traj[:, (m.flow_model.traj_len+1):end, :]
+        return base
     end
 
-    B = size(cam_feat, ndims(cam_feat))
-    traj = unnormalize_xy(
-        sample_posterior(
-            m.flow_model,
-            encoding,
-            B;
-            n_steps = n_steps,
-            method = method,
-            rng = rng,
-        ),
+    aids = audio_ids === nothing ? fill(1, B) : audio_ids
+    rids = route_ids === nothing ? fill(1, B) : route_ids
+    ctx = assemble_policy_context(
+        encoding,
+        feats.traj_queries,
+        m.fast.route(rids),
+        m.fast.audio(aids),
     )
-    base["trajectory"] = traj
-    base["traj_short"] = traj[:, 1:m.flow_model.traj_len, :]
-    base["traj_long"] = traj[:, (m.flow_model.traj_len+1):end, :]
+    reason_logits = nothing
+    reason_ids = nothing
+    if reason
+        reason_logits = m.fast.reason(ctx)
+        reason_ids = mode === :imitate ? reason_target : class_ids(reason_logits)
+        reason_ids === nothing &&
+            throw(ArgumentError("reason=true 的 :imitate 必须提供 reason_target"))
+    end
+    if mode === :imitate
+        gt_actions === nothing && throw(ArgumentError("mode = :imitate 时必须提供 gt_actions"))
+        base["action_loss"] = action_chunk_loss(
+            m.fast.actions,
+            ctx,
+            gt_actions;
+            reason_ids = reason_ids,
+            reason_logits = reason_logits,
+            reason_target = reason_target,
+        )
+        reason || return base
+        base["reason_logits"] = reason_logits
+        return base
+    end
+
+    actions = m.fast.actions(ctx; reason_ids = reason_ids)
+    rolled = rollout_actions(
+        actions;
+        kinematics = BicycleKinematics(; dt = m.dt, wheelbase = m.wheelbase),
+    )
+    base["actions"] = actions
+    base["speed"] = rolled.speed
+    base["trajectory"] = rolled.xy
+    base["traj_short"] = rolled.xy[:, 1:m.flow_model.traj_len, :]
+    base["traj_long"] = rolled.xy[:, (m.flow_model.traj_len+1):end, :]
+    reason && (base["reason_logits"] = reason_logits)
     return base
 end
 

@@ -513,6 +513,12 @@ end
             x = randn(rng(), Float32, 2, 5, B)
             v = flow_velocity(fm, x, fill(0.3f0, B), enc)
             @test size(v) == (2, 5, B)
+            # ego / kinematics 进了速度场：换掉它们，输出不能逐元素相同。
+            # 一层随机网络里这个差可能小于 `≈` 的相对容差，所以比的是精确相等。
+            enc_ego = merge(enc, Dict("ego" => enc["ego"] .+ 1.0f0))
+            @test !isequal(flow_velocity(fm, x, fill(0.3f0, B), enc_ego), v)
+            enc_kin = merge(enc, Dict("kinematics" => randn(rng(), Float32, d, 1, B)))
+            @test !isequal(flow_velocity(fm, x, fill(0.3f0, B), enc_kin), v)
             @test_throws DimensionMismatch flow_velocity(
                 fm,
                 randn(Float32, 2, 4, B),
@@ -616,14 +622,16 @@ end
 
         feats = plan_features(pipe, cam, weights, egopose, ts, sd)
         @test size(feats.plan_bev) == (C, grid, B)
-        @test size(feats.ld_bev) == (C, grid, B)
-        @test size(feats.od_bev) == (C, grid, B)
-        @test size(feats.bev_all) == (C, 3 * grid, B)
+        @test size(feats.occupancy) == (3, grid, B)
+        @test size(feats.lane_tokens) == (C, 8, B)
+        @test size(feats.object_tokens) == (C, 8, B)
+        @test size(feats.light_tokens) == (C, 4, B)
+        @test size(feats.bev_all) == (C, grid, B)
+        @test feats.bev_all === feats.plan_bev || feats.bev_all ≈ feats.plan_bev
         @test size(feats.traj_queries) == (C, 2 + 2 * 2, B)
         @test all(isfinite, feats.plan_bev)
-        # 三路分支输出必须互不相同 —— 原实现的 cat 布局会让它们退化成同一路的不同帧
-        @test !(feats.plan_bev ≈ feats.ld_bev)
-        @test !(feats.ld_bev ≈ feats.od_bev)
+        # 辅助查询不是同一套权重的副本
+        @test !(feats.lane_tokens ≈ feats.object_tokens)
         @test_throws DimensionMismatch plan_features(
             pipe,
             cam,
@@ -638,8 +646,8 @@ end
         weights_same = repeat(reshape(weights, size(weights, 1), size(weights, 2), 1, B), 1, 1, T, 1)
         feats_same = plan_features(pipe, cam_same, weights_same, egopose, ts, sd)
         @test feats_same.plan_bev ≈ feats.plan_bev
-        @test feats_same.ld_bev ≈ feats.ld_bev
-        @test feats_same.od_bev ≈ feats.od_bev
+        @test feats_same.occupancy ≈ feats.occupancy
+        @test feats_same.lane_tokens ≈ feats.lane_tokens
         cam_vary = copy(cam_same)
         cam_vary[:, :, :, :, 1, :] .+= 1.0f0
         feats_vary = plan_features(pipe, cam_vary, weights_same, egopose, ts, sd)
@@ -654,12 +662,28 @@ end
         )
 
         infer = pipe(cam, weights, egopose, ts, sd, agents, statics, tfl; rng = rng())
+        @test size(infer["actions"]) == (2, 5, B)
         @test size(infer["trajectory"]) == (2, 5, B)
         @test size(infer["traj_short"]) == (2, 2, B)
         @test size(infer["traj_long"]) == (2, 3, B)
         @test all(isfinite, infer["trajectory"])
+        @test !haskey(infer, "reason_logits")
         tm = trajectory_metrics(infer["trajectory"])
         @test tm.n == 5 && length(tm.path_length) == B && all(isfinite, tm.path_length)
+        # 快路径是一次解码，不吃采样噪声
+        again_rng = pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            rng = MersenneTwister(SEED + 1),
+        )
+        @test again_rng["actions"] ≈ infer["actions"]
+        @test again_rng["trajectory"] ≈ infer["trajectory"]
 
         heun_out = pipe(
             cam,
@@ -670,6 +694,7 @@ end
             agents,
             statics,
             tfl;
+            mode = :flow,
             n_steps = 2,
             method = :heun,
             rng = MersenneTwister(7),
@@ -684,6 +709,7 @@ end
             agents,
             statics,
             tfl;
+            mode = :flow,
             n_steps = 2,
             method = :rk4,
             rng = MersenneTwister(7),
@@ -698,6 +724,7 @@ end
             agents,
             statics,
             tfl;
+            mode = :flow,
             method = :dopri5,
             rng = rng(),
         )
@@ -729,10 +756,8 @@ end
             mode = :nope,
         )
 
-        # 同种子可复现；不给种子则采样确实是随机的
-        again = pipe(cam, weights, egopose, ts, sd, agents, statics, tfl; rng = rng())
-        @test again["trajectory"] ≈ infer["trajectory"]
-        other = pipe(
+        # 慢路径仍是随机 ODE：同种子可复现，换种子轨迹变
+        flow_a = pipe(
             cam,
             weights,
             egopose,
@@ -741,9 +766,109 @@ end
             agents,
             statics,
             tfl;
+            mode = :flow,
+            n_steps = 2,
+            rng = rng(),
+        )
+        flow_b = pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            mode = :flow,
+            n_steps = 2,
+            rng = rng(),
+        )
+        flow_c = pipe(
+            cam,
+            weights,
+            egopose,
+            ts,
+            sd,
+            agents,
+            statics,
+            tfl;
+            mode = :flow,
+            n_steps = 2,
             rng = MersenneTwister(SEED + 1),
         )
-        @test !(other["trajectory"] ≈ infer["trajectory"])
+        @test flow_a["trajectory"] ≈ flow_b["trajectory"]
+        @test !(flow_c["trajectory"] ≈ flow_a["trajectory"])
+
+        # 警笛、路线、历史运动学都必须能改变动作，否则这些 token 是摆设
+        siren = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            audio_ids = fill(2, B), mode = :control,
+        )
+        @test !(siren["actions"] ≈ infer["actions"])
+        route = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            route_ids = fill(2, B), mode = :control,
+        )
+        @test !(route["actions"] ≈ infer["actions"])
+        hist = zeros(Float32, 2, 3, B)
+        hist2 = ones(Float32, 2, 3, B)
+        vel = zeros(Float32, 2, 3, B)
+        th = zeros(Float32, 1, 3, B)
+        hmask = ones(Float32, 1, 3, B)
+        kin_a = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            history = hist, velocity = vel, theta = th, hist_mask = hmask, mode = :control,
+        )
+        kin_b = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            history = hist2, velocity = vel, theta = th, hist_mask = hmask, mode = :control,
+        )
+        @test !(kin_a["actions"] ≈ kin_b["actions"])
+
+        # 视频 token 按帧进主干，不再复制单帧
+        n_patch = 3
+        vid = randn(rng(), Float32, C, n_patch, T, B)
+        vid_feats = plan_features(pipe, cam, weights, egopose, ts, sd; video_tokens = vid)
+        vid2 = copy(vid)
+        vid2[:, :, 1, :] .+= 1.0f0
+        vid_feats2 = plan_features(pipe, cam, weights, egopose, ts, sd; video_tokens = vid2)
+        @test size(vid_feats.plan_bev) == (C, grid, B)
+        @test !(vid_feats.plan_bev ≈ vid_feats2.plan_bev)
+
+        reasoned = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            reason = true, mode = :control,
+        )
+        @test size(reasoned["reason_logits"]) == (length(REASON_LABELS), B)
+        @test !(reasoned["actions"] ≈ infer["actions"])
+
+        gt_actions = randn(rng(), Float32, 2, 5, B) .* 0.1f0
+        im = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            mode = :imitate, gt_actions = gt_actions,
+        )
+        @test isfinite(im["action_loss"]) && im["action_loss"] >= 0
+        @test grad_is_finite(
+            model -> model(
+                cam, weights, egopose, ts, sd, agents, statics, tfl;
+                mode = :imitate, gt_actions = gt_actions,
+            )["action_loss"],
+            pipe,
+        )
+        gt_shift = copy(gt_actions)
+        gt_shift[:, 1, :] .+= 0.5f0
+        ctx = randn(rng(), Float32, C, 4, B)
+        pred1 = teacher_forced_actions(pipe.fast.actions, ctx, gt_actions)
+        pred2 = teacher_forced_actions(pipe.fast.actions, ctx, gt_shift)
+        @test !(pred1[:, 2:end, :] ≈ pred2[:, 2:end, :])
+
+        reason_tgt = fill(1, B)
+        im_r = pipe(
+            cam, weights, egopose, ts, sd, agents, statics, tfl;
+            mode = :imitate, gt_actions = gt_actions, reason = true, reason_target = reason_tgt,
+        )
+        @test isfinite(im_r["action_loss"])
+        @test size(im_r["reason_logits"]) == (length(REASON_LABELS), B)
     end
 
     # ═══════════════════════════════════════════════════════════════════════
@@ -756,5 +881,71 @@ end
         @test planning_l2(a, a .+ 1) ≈ 1.0f0
         @test bev_l2_regularizer(zeros(Float32, 3, 3)) == 0.0f0
         @test_throws DimensionMismatch planning_l2(a, a[:, 1:3, :])
+    end
+
+    # ═══════════════════════════════════════════════════════════════════════
+    @testset "v14 动作、奖励、世界模型" begin
+        kin = BicycleKinematics(; wheelbase = 2.7f0, dt = 1.0f0)
+        straight = zeros(Float32, 2, 2, 1)
+        state0 = reshape(Float32[0, 0, 0, 1], 4, 1)
+        rolled = rollout_actions(straight; kinematics = kin, state0 = state0)
+        @test rolled.xy[1, :, 1] ≈ Float32[1, 2]
+        @test rolled.xy[2, :, 1] ≈ zeros(Float32, 2)
+
+        kin_step = BicycleKinematics(; wheelbase = 2.7f0, dt = 0.1f0)
+        turn = zeros(Float32, 2, 1, 1)
+        turn[1, 1, 1] = Float32(π / 4)
+        one = rollout_actions(turn; kinematics = kin_step, state0 = reshape(Float32[0, 0, 0, 4], 4, 1))
+        @test one.xy[1, 1, 1] ≈ 0.4f0
+        @test one.xy[2, 1, 1] ≈ 0.0f0 atol = 1.0f-6
+        @test one.heading[1, 1, 1] ≈ 0.1f0 * 4.0f0 / 2.7f0
+        @test one.speed[1, 1, 1] ≈ 4.0f0
+        @test_throws ArgumentError rollout_actions(zeros(Float32, 3, 2, 1))
+
+        g = BEVGeometry(bev_h = 2, bev_w = 2, xbound = (-2.0f0, 2.0f0), ybound = (-2.0f0, 2.0f0))
+        xy = ones(Float32, 2, 2, 1)
+        xy[1, 2, 1] = 2.0f0
+        hot_occ = fill(-30.0f0, 3, 4, 1)
+        hot_occ[1, 1, 1] = 30.0f0
+        cold_occ = fill(-30.0f0, 3, 4, 1)
+        @test occupancy_overlap(xy, hot_occ, g)[1] > 0.9f0
+        @test occupancy_overlap(xy, cold_occ, g)[1] < 0.1f0
+        @test progress_reward(xy)[1] ≈ 1.0f0
+        @test arrival_match([2, 1], [2, 3]) == Float32[1, 0]
+
+        speed = ones(Float32, 1, 2, 1)
+        sharp = zeros(Float32, 2, 2, 1)
+        sharp[1, :, 1] .= 0.4f0
+        mild = zeros(Float32, 2, 2, 1)
+        @test comfort_cost(sharp, speed; dt = 0.2f0, wheelbase = 2.7f0)[1] >
+              comfort_cost(mild, speed; dt = 0.2f0, wheelbase = 2.7f0)[1]
+        actions = zeros(Float32, 2, 2, 1)
+        r_hot = driving_reward(xy, actions, hot_occ, g; speed = speed)
+        r_cold = driving_reward(xy, actions, cold_occ, g; speed = speed)
+        @test r_cold[1] > r_hot[1]
+        r_arrive = driving_reward(xy, actions, cold_occ, g; speed = speed, arrival = [1.0f0])
+        r_miss = driving_reward(xy, actions, cold_occ, g; speed = speed, arrival = [0.0f0])
+        @test r_arrive[1] > r_miss[1]
+
+        rewards = reshape(Float32[1, 3, 2, 8], 1, 2, 2)
+        hw = reshape(Float32[1, 0], 1, 1, 2)
+        adv = advantages_from_rewards(rewards; hard_weights = hw, mode = :positive)
+        @test all(adv[:, :, 2] .== 0)
+        vp = randn(rng(), Float32, 2, 3, 2)
+        vt = randn(rng(), Float32, 2, 3, 2)
+        adv_b = reshape(Float32[1, 2], 1, 1, 2)
+        hw_b = reshape(Float32[1, 0], 1, 1, 2)
+        @test fpo_loss(vp, vt, adv_b; hard_weights = hw_b) ≈ fpo_loss(vp, vt, adv_b .* hw_b)
+
+        wm = ActionWorldModel(; dim = 8, num_heads = 2)
+        z0 = randn(rng(), Float32, 8, 3, 2)
+        z1 = randn(rng(), Float32, 8, 3, 2)
+        act = randn(rng(), Float32, 2, 2) .* 0.1f0
+        wloss = world_matching_loss(wm, z0, z1, act; rng = rng())
+        @test isfinite(wloss) && wloss >= 0
+        @test grad_is_finite(m -> world_matching_loss(m, z0, z1, act; rng = rng()), wm)
+        nxt = sample_next_latent(wm, z0, act; n_steps = 2, method = :heun, rng = rng())
+        @test size(nxt) == size(z0) && all(isfinite, nxt)
+        @test_throws ArgumentError sample_next_latent(wm, z0, act; method = :dopri5)
     end
 end
