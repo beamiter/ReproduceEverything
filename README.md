@@ -80,3 +80,19 @@ julia --startup-file=no run_module_tests.jl
 Runs `astar`, `embedding`, `diffusion`, `traj`, `rl`, `dl`, and `exp`. Bicycle still
 needs `--compiled-modules=existing` (see above). E2E stays separate (heavier Flux
 graph).
+
+## E2E 跟车 / 变道
+
+共享 BEV 主干和动作快路径在 [`e2e/e2e_final.jl`](e2e/e2e_final.jl)。本地入口只过拟合
+四条合成场景（两条跟车、左变道、右变道），再把推理轨迹画出来：
+
+```bash
+julia --project=e2e -e 'using Pkg; Pkg.instantiate()'
+julia --project=e2e e2e/run_drive.jl
+```
+
+图写到 `e2e/plots/follow_lanechange.png`。测试：
+
+```bash
+julia --project=e2e e2e/e2e_final_test.jl
+```

@@ -948,4 +948,39 @@ end
         @test size(nxt) == size(z0) && all(isfinite, nxt)
         @test_throws ArgumentError sample_next_latent(wm, z0, act; method = :dopri5)
     end
+
+    # ═══════════════════════════════════════════════════════════════════════
+    @testset "跟车与变道过拟合" begin
+        pipe = local_driving_pipeline(; rng = rng())
+        batch = synthetic_driving_batch(pipe; rng = rng())
+        H = size(batch.gt_actions, 2)
+        half = H ÷ 2
+        @test batch.kinds == [:follow, :follow, :lane_left, :lane_right]
+        @test batch.route_ids == [1, 1, 2, 3]
+        @test size(batch.gt_actions) == (2, H, 4)
+        @test size(batch.gt_xy) == (2, H, 4)
+        @test all(batch.gt_actions[1, :, 1:2] .== 0)
+        @test all(batch.gt_actions[1, 1:half, 3] .≈ 0.15f0)
+        @test all(batch.gt_actions[1, (half+1):end, 3] .== 0)
+        @test all(batch.gt_actions[1, 1:half, 4] .≈ -0.15f0)
+        @test all(isfinite, batch.gt_xy)
+        @test_throws ArgumentError fit_scenarios!(pipe, batch; steps = 0)
+
+        before = planning_l2(infer_driving(pipe, batch)["actions"], batch.gt_actions)
+        trained = train_driving!(pipe, batch; steps = 8, lr = 5.0f-4)
+        losses = trained.losses
+        @test trained.model === pipe
+        @test length(losses) == 8
+        @test all(isfinite, losses)
+        @test losses[end] < losses[1]
+
+        pred = infer_driving(pipe, batch)
+        actions = pred["actions"]
+        @test size(pred["trajectory"]) == size(batch.gt_xy)
+        after = planning_l2(actions, batch.gt_actions)
+        @test after < before
+        follow_steer = mean(abs.(actions[1, :, 1:2]))
+        lane_steer = mean(abs.(actions[1, :, 3:4]))
+        @test follow_steer < lane_steer
+    end
 end

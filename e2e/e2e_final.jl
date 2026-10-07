@@ -36,7 +36,15 @@ struct 最多被复制 5 份（`BEVQueryGenerator` 出现在 5 个文件里）�
 ```julia
 include("e2e_final.jl")
 using .JuliaFunE2E
+
+rng = Random.MersenneTwister(20260913)
+pipe = local_driving_pipeline(; rng)
+batch = synthetic_driving_batch(pipe; rng)
+train_driving!(pipe, batch)
+infer_driving(pipe, batch)
 ```
+
+命令行入口是 `run_drive.jl`，图由 `viz.jl` 写成 `plots/follow_lanechange.png`。
 """
 module JuliaFunE2E
 
@@ -149,6 +157,14 @@ export
     world_velocity,
     world_matching_loss,
     sample_next_latent,
+    DrivingBatch,
+    synthetic_driving_batch,
+    imitate_step!,
+    fit_scenarios!,
+    predict_controls,
+    local_driving_pipeline,
+    train_driving!,
+    infer_driving,
     # 顶层
     E2EPipeline,
     plan_features,
@@ -1566,10 +1582,15 @@ function (m::TrajectoryEncoder)(
     theta::AbstractArray,
     mask::AbstractArray,
 )
-    feats = [m.spatial_encoder(history)]
-    m.use_v && push!(feats, m.velocity_encoder(velocity))
-    m.use_theta && push!(feats, m.theta_encoder(theta))
-    spatial_features = cat(feats..., dims = 1)
+    spatial_features = if m.use_v && m.use_theta
+        cat(m.spatial_encoder(history), m.velocity_encoder(velocity), m.theta_encoder(theta); dims = 1)
+    elseif m.use_v
+        cat(m.spatial_encoder(history), m.velocity_encoder(velocity); dims = 1)
+    elseif m.use_theta
+        cat(m.spatial_encoder(history), m.theta_encoder(theta); dims = 1)
+    else
+        m.spatial_encoder(history)
+    end
 
     t_emb = m.temporal_position_encoder(compute_temporal_positions(mask, m.dt))
     attn_out = m.transformer(spatial_features .+ t_emb; mask = mask)
@@ -2832,6 +2853,9 @@ function E2EPipeline(;
     n_light::Int = 4,
     video_channels::Union{Nothing,Int} = nothing,
     max_video_frames::Union{Nothing,Int} = nothing,
+    spatial_layers::NTuple{3,Int} = (1, 3, 3),
+    temporal_layers::Int = 3,
+    kin_feat_dim::Int = 64,
     dt::Real = 0.2f0,
     wheelbase::Real = 2.7f0,
     feat_size::Union{Nothing,Tuple{Int,Int}} = nothing,
@@ -2839,7 +2863,24 @@ function E2EPipeline(;
 )
     grid = ngrid(geom)
     kin = BicycleKinematics(; dt = dt, wheelbase = wheelbase)
-    spatial() = SpatialTransformer(; embed_dim = embed_dim, nhead = nhead, ffn_dim = ffn_dim)
+    all(l -> l >= 0, spatial_layers) ||
+        throw(ArgumentError("spatial_layers 必须是三个非负整数，收到 $spatial_layers"))
+    temporal_layers >= 0 ||
+        throw(ArgumentError("temporal_layers 必须非负，收到 $temporal_layers"))
+    kin_feat_dim > 0 || throw(ArgumentError("kin_feat_dim 必须为正，收到 $kin_feat_dim"))
+    d_kin = kin_feat_dim * 3
+    d_kin % nhead == 0 || throw(
+        ArgumentError("kin_feat_dim*3 = $d_kin 必须能被 nhead = $nhead 整除"),
+    )
+    l0, l1, l2 = spatial_layers
+    spatial() = SpatialTransformer(;
+        embed_dim = embed_dim,
+        nhead = nhead,
+        ffn_dim = ffn_dim,
+        num_layers_0 = l0,
+        num_layers_1 = l1,
+        num_layers_2 = l2,
+    )
     vch = video_channels === nothing ? embed_dim : video_channels
     vmax = max_video_frames === nothing ? max(num_temporal_frames, 16) : max_video_frames
     return E2EPipeline(
@@ -2853,7 +2894,7 @@ function E2EPipeline(;
         BEVQueryGenerator(geom, embed_dim; rng = rng),
         spatial(),
         TemporalKVGenerator(geom; embed_dim = embed_dim),
-        TemporalTransformer(embed_dim, nhead, 3; grid_size = grid, num_branches = 1),
+        TemporalTransformer(embed_dim, nhead, temporal_layers; grid_size = grid, num_branches = 1),
         BEVHeatmapFusionModule(heatmap_geom; dim = embed_dim, heads = nhead, rng = rng),
         spatial(),
         MultimodalTrajectoryModel(;
@@ -2883,7 +2924,11 @@ function E2EPipeline(;
             VideoPatchEncoder(vch, embed_dim, vmax),
             RouteEncoder(embed_dim),
             AudioEncoder(embed_dim),
-            TrajectoryEncoder(; out_dim = embed_dim),
+            TrajectoryEncoder(;
+                feat_dim = kin_feat_dim,
+                out_dim = embed_dim,
+                nheads = nhead,
+            ),
             ActionDecoder(embed_dim, traj_len + path_len, nhead; rng = rng),
             ReasonHead(embed_dim, nhead; rng = rng),
             ActionWorldModel(; dim = embed_dim, num_heads = nhead),
@@ -3047,7 +3092,8 @@ end
   `reason=true` 时先出 `reason_logits`，再用该类的嵌入条件化动作。
 * `:flow` —— 原来的 Flow Matching 采样，`method` 走共用积分器。
 * `:train` —— 流匹配损失，需要 `gt_traj`。不算轨迹 query。
-* `:imitate` —— 教师强制动作损失，需要 `gt_actions`。
+* `:imitate` —— 需要 `gt_actions`。默认是教师强制；`closed_loop=true` 时损失打在
+  与 `:control` 相同的动作头上，不滚动轨迹。
 
 `audio_ids`、`route_ids` 缺省是「无警笛」和「直行」。`video_tokens` 给出时替换相机时间维。
 """
@@ -3075,6 +3121,7 @@ function (m::E2EPipeline)(
     route_ids::Union{Nothing,AbstractVector{<:Integer},AbstractMatrix{<:Integer}} = nothing,
     reason::Bool = false,
     reason_target::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+    closed_loop::Bool = false,
 )
     mode in (:train, :inference, :control, :flow, :imitate) || throw(
         ArgumentError("mode 只能是 :inference / :control / :flow / :train / :imitate，收到 $mode"),
@@ -3152,16 +3199,26 @@ function (m::E2EPipeline)(
     end
     if mode === :imitate
         gt_actions === nothing && throw(ArgumentError("mode = :imitate 时必须提供 gt_actions"))
-        base["action_loss"] = action_chunk_loss(
-            m.fast.actions,
-            ctx,
-            gt_actions;
-            reason_ids = reason_ids,
-            reason_logits = reason_logits,
-            reason_target = reason_target,
-        )
-        reason || return base
-        base["reason_logits"] = reason_logits
+        if closed_loop
+            pred = m.fast.actions(ctx; reason_ids = reason_ids)
+            size(pred) == size(gt_actions) || throw(
+                DimensionMismatch(
+                    "gt_actions $(size(gt_actions)) ≠ 动作头 $(size(pred))",
+                ),
+            )
+            base["actions"] = pred
+            base["action_loss"] = mean((pred .- gt_actions) .^ 2)
+        else
+            base["action_loss"] = action_chunk_loss(
+                m.fast.actions,
+                ctx,
+                gt_actions;
+                reason_ids = reason_ids,
+                reason_logits = reason_logits,
+                reason_target = reason_target,
+            )
+        end
+        reason && (base["reason_logits"] = reason_logits)
         return base
     end
 
@@ -3177,6 +3234,291 @@ function (m::E2EPipeline)(
     base["traj_long"] = rolled.xy[:, (m.flow_model.traj_len+1):end, :]
     reason && (base["reason_logits"] = reason_logits)
     return base
+end
+
+"""
+    DrivingBatch
+
+四条合成驾驶样本叠成的一次前向输入：两条跟车、一次左变道、一次右变道。
+`gt_actions` 是 `[2, H, B]`，`gt_xy` 由同一套后轴运动学生成。
+"""
+struct DrivingBatch
+    cam_feat
+    cam_content_weights
+    egopose
+    timestamp
+    sdmap_feat
+    agent_feats
+    static_feats
+    tfl_feats
+    history
+    velocity
+    theta
+    hist_mask
+    route_ids::Vector{Int}
+    gt_actions
+    gt_xy
+    kinds::Vector{Symbol}
+end
+
+"跟车：转角为 0，加速度把间隙拉向 15 m 并对齐前车速度。"
+function _follow_accel(gap::Real, v_ego::Real, v_lead::Real)
+    a = 0.15f0 * (Float32(gap) - 15.0f0) + 0.2f0 * (Float32(v_lead) - Float32(v_ego))
+    return clamp(a, -1.5f0, 1.5f0)
+end
+
+"变道：前半程保持 `δ`，后半程回正，纵向加速度为 0。左正右负。"
+function _lane_change_actions(δ::Real, horizon::Int)
+    half = horizon ÷ 2
+    half >= 1 || throw(ArgumentError("动作地平线至少为 2，收到 $horizon"))
+    steer = vcat(fill(Float32(δ), half), zeros(Float32, horizon - half))
+    return vcat(reshape(steer, 1, horizon), zeros(Float32, 1, horizon))
+end
+
+function _follow_actions(accel::Real, horizon::Int)
+    return vcat(zeros(Float32, 1, horizon), fill(Float32(accel), 1, horizon))
+end
+
+"""
+    synthetic_driving_batch(pipe; rng=Random.default_rng()) -> DrivingBatch
+
+按 `pipe` 的相机数、栅格、嵌入维和动作长度造 4 条确定性场景。
+`rng` 不参与采样，相机和交通参与者是场景常数，避免模型去记噪声。
+"""
+function synthetic_driving_batch(pipe::E2EPipeline; rng::AbstractRNG = Random.default_rng())
+    rng isa AbstractRNG || throw(ArgumentError("rng 必须是 AbstractRNG"))
+    C = pipe.embed_dim
+    C >= 3 || throw(ArgumentError("合成场景需要 embed_dim ≥ 3，收到 $C"))
+    N_cam = pipe.kv_generator.num_cameras
+    Cin = pipe.kv_generator.in_channels
+    W, H = pipe.kv_generator.pos_cache === nothing ? (2, 2) : size(pipe.kv_generator.pos_cache)[1:2]
+    grid = ngrid(pipe.geom)
+    T_hist = pipe.flow_model.encoder.num_temporal_frames
+    N_sd = size(pipe.flow_model.encoder.sdmap_query.weight, 2)
+    horizon = pipe.fast.actions.action_len
+    T = 2
+    B = 4
+    # 间隙、自车速度、前车速度、横向偏移、路线、种类
+    gaps = Float32[25, 8, 20, 20]
+    v_egos = Float32[10, 12, 10, 10]
+    v_leads = Float32[10, 10, 10, 10]
+    lats = Float32[0, 0, 3.5, -3.5]
+    routes = [1, 1, 2, 3]
+    kinds = [:follow, :follow, :lane_left, :lane_right]
+    accels = ntuple(b -> _follow_accel(gaps[b], v_egos[b], v_leads[b]), B)
+    actions = map(1:B) do b
+        kinds[b] === :follow ? _follow_actions(accels[b], horizon) :
+        _lane_change_actions(lats[b] > 0 ? 0.15f0 : -0.15f0, horizon)
+    end
+    gt_actions = cat((reshape(a, 2, horizon, 1) for a in actions)...; dims = 3)
+    state0 = vcat(
+        zeros(Float32, 1, B),
+        zeros(Float32, 1, B),
+        zeros(Float32, 1, B),
+        reshape(v_egos, 1, B),
+    )
+    gt_xy = rollout_actions(
+        gt_actions;
+        kinematics = BicycleKinematics(; dt = pipe.dt, wheelbase = pipe.wheelbase),
+        state0 = state0,
+    ).xy
+
+    cam = zeros(Float32, W, H, Cin, N_cam, B)
+    codes = (gaps[1] / 50.0f0, gaps[2] / 50.0f0, 0.5f0, -0.5f0)
+    for b = 1:B
+        cam[:, :, 1, :, b] .= codes[b]
+    end
+    nkv = W * H * N_cam
+    weights = fill(1.0f0 / Float32(nkv), nkv, grid, B)
+    eye = reshape(Matrix{Float32}(I, 4, 4), 4, 4, 1, 1)
+    egopose = repeat(eye, 1, 1, T, B)
+    timestamp = repeat(reshape(Float32.(1:T) .* 1.0f5, T, 1), 1, B)
+    sdmap = zeros(Float32, C, N_sd, B)
+    sdmap[1, 1, :] .= Float32.(routes)
+    agents = zeros(Float32, C, T_hist, B)
+    for b = 1:B
+        agents[1, :, b] .= gaps[b] / 50.0f0
+        agents[2, :, b] .= lats[b] / 10.0f0
+        agents[3, :, b] .= v_leads[b] / 20.0f0
+    end
+    statics = zeros(Float32, C, T_hist, B)
+    tfl = zeros(Float32, C, T_hist, B)
+    N_h = 4
+    steps = reshape(Float32.(0:(N_h-1)), 1, N_h, 1)
+    hist_x = .-reshape(v_egos, 1, 1, B) .* (Float32(N_h - 1) .- steps) .* pipe.dt
+    history = vcat(hist_x, zeros(Float32, 1, N_h, B))
+    velocity = vcat(repeat(reshape(v_egos, 1, 1, B), 1, N_h, 1), zeros(Float32, 1, N_h, B))
+    theta = zeros(Float32, 1, N_h, B)
+    hist_mask = ones(Float32, 1, N_h, B)
+    return DrivingBatch(
+        cam,
+        weights,
+        egopose,
+        timestamp,
+        sdmap,
+        agents,
+        statics,
+        tfl,
+        history,
+        velocity,
+        theta,
+        hist_mask,
+        routes,
+        gt_actions,
+        gt_xy,
+        kinds,
+    )
+end
+
+function _call_batch(model::E2EPipeline, batch::DrivingBatch; kwargs...)
+    return model(
+        batch.cam_feat,
+        batch.cam_content_weights,
+        batch.egopose,
+        batch.timestamp,
+        batch.sdmap_feat,
+        batch.agent_feats,
+        batch.static_feats,
+        batch.tfl_feats;
+        history = batch.history,
+        velocity = batch.velocity,
+        theta = batch.theta,
+        hist_mask = batch.hist_mask,
+        route_ids = batch.route_ids,
+        gt_actions = batch.gt_actions,
+        kwargs...,
+    )
+end
+
+"""
+    predict_controls(model, batch) -> Dict
+
+`mode=:control` 的开环推理。调用方在比较前应 `Flux.testmode!`。
+"""
+predict_controls(model::E2EPipeline, batch::DrivingBatch) =
+    _call_batch(model, batch; mode = :control)
+
+"""
+    imitate_step!(model, batch, opt_state) -> loss
+
+闭环模仿一步：梯度走与推理相同的动作头，再用 `opt_state` 更新。
+"""
+function imitate_step!(model::E2EPipeline, batch::DrivingBatch, opt_state)
+    Flux.trainmode!(model)
+    loss, grads = Flux.withgradient(model) do current
+        _call_batch(current, batch; mode = :imitate, closed_loop = true)["action_loss"]
+    end
+    value = loss isa Number ? loss : only(loss)
+    isfinite(value) || throw(ErrorException("training produced a non-finite loss"))
+    Flux.update!(opt_state, model, grads[1])
+    return Float32(value)
+end
+
+"""
+    fit_scenarios!(model, batch; steps=8, lr=1e-2) -> Vector
+
+用 Adam 在这一个 batch 上过拟合。返回每步损失。`include` 本身不会调用它。
+"""
+function fit_scenarios!(model::E2EPipeline, batch::DrivingBatch; steps::Int = 8, lr::Real = 1.0f-2)
+    steps > 0 || throw(ArgumentError("steps 必须为正，收到 $steps"))
+    isfinite(lr) && lr > 0 || throw(ArgumentError("lr 必须为有限正数，收到 $lr"))
+    opt_state = Flux.setup(Flux.Adam(Float32(lr)), model)
+    losses = Vector{Float32}(undef, steps)
+    for step = 1:steps
+        losses[step] = imitate_step!(model, batch, opt_state)
+    end
+    return losses
+end
+
+"固定场景过拟合时关掉 Dropout，否则同一条样本每次前向都不一样。"
+function _silence_dropout(model)
+    # `fmap` 只碰到叶子。Dropout 本身要当成叶子换掉，否则 p 还是 0.1。
+    return Flux.fmap(model; exclude = layer -> layer isa Dropout) do layer
+        layer isa Dropout ? Dropout(0.0f0) : layer
+    end
+end
+
+"""
+    local_driving_pipeline(; rng=Random.default_rng()) -> E2EPipeline
+
+跟车和变道过拟合用的浅层网络：`embed_dim=16`，栅格 `4×2`，1 路相机，
+空间层 `(1,1,1)`，时序自注意力 1 层，动作地平线 8。Dropout 已关掉。
+"""
+function local_driving_pipeline(; rng::AbstractRNG = Random.default_rng())
+    geom = BEVGeometry(
+        bev_h = 4,
+        bev_w = 2,
+        xbound = (-4.0f0, 4.0f0),
+        ybound = (-2.0f0, 2.0f0),
+    )
+    pipe = E2EPipeline(;
+        geom = geom,
+        heatmap_geom = BEVGeometry(bev_h = 2, bev_w = 2),
+        in_channels = 4,
+        embed_dim = 16,
+        num_cameras = 1,
+        num_ref = 2,
+        num_dlp = 2,
+        traj_len = 4,
+        path_len = 4,
+        flow_layers = 1,
+        nhead = 2,
+        ffn_dim = 32,
+        num_sdmap = 2,
+        num_temporal_frames = 4,
+        n_lane = 2,
+        n_object = 2,
+        n_light = 1,
+        spatial_layers = (1, 1, 1),
+        temporal_layers = 1,
+        kin_feat_dim = 8,
+        feat_size = (2, 2),
+        dt = 0.2f0,
+        wheelbase = 2.7f0,
+        rng = rng,
+    )
+    return _silence_dropout(pipe)
+end
+
+"""
+    train_driving!(model, batch; steps=8, lr=5e-4) -> NamedTuple
+    train_driving!(; steps=8, lr=5e-4, rng) -> NamedTuple
+
+本地训练入口。给定模型和 batch 时只跑 [`fit_scenarios!`](@ref)；
+缺省时建 [`local_driving_pipeline`](@ref) 和 [`synthetic_driving_batch`](@ref)。
+返回 `(; model, batch, losses)`。`include` 不会调用它。
+
+浅层网上 `1e-2` 会把动作打飞，这里默认 `5e-4`。
+"""
+function train_driving!(
+    model::E2EPipeline,
+    batch::DrivingBatch;
+    steps::Int = 8,
+    lr::Real = 5.0f-4,
+)
+    losses = fit_scenarios!(model, batch; steps = steps, lr = lr)
+    return (; model, batch, losses)
+end
+
+function train_driving!(;
+    steps::Int = 8,
+    lr::Real = 5.0f-4,
+    rng::AbstractRNG = Random.default_rng(),
+)
+    model = local_driving_pipeline(; rng = rng)
+    batch = synthetic_driving_batch(model; rng = rng)
+    return train_driving!(model, batch; steps = steps, lr = lr)
+end
+
+"""
+    infer_driving(model, batch) -> Dict
+
+推理入口。先切到 `testmode`，再走 `mode=:control`。
+结果里有 `actions` 和自行车滚出的 `trajectory`。
+"""
+function infer_driving(model::E2EPipeline, batch::DrivingBatch)
+    Flux.testmode!(model)
+    return predict_controls(model, batch)
 end
 
 """
