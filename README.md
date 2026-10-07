@@ -91,7 +91,7 @@ julia --project=e2e -e 'using Pkg; Pkg.instantiate()'
 julia --project=e2e e2e/run_drive.jl
 ```
 
-图写到 `e2e/plots/follow_lanechange.png`。测试：
+静态图写到 `e2e/plots/follow_lanechange.png`，动画写到 `e2e/plots/follow_lanechange.gif`。测试：
 
 ```bash
 julia --project=e2e e2e/e2e_final_test.jl

@@ -165,6 +165,7 @@ export
     local_driving_pipeline,
     train_driving!,
     infer_driving,
+    fit_tracking!,
     # 顶层
     E2EPipeline,
     plan_features,
@@ -2386,13 +2387,14 @@ end
 
 教师强制走 [`teacher_forced_actions`](@ref)：右移真值动作，因果自注意力后再看场景。
 """
-struct ActionDecoder{Q,S,I,C,X,O,R}
+struct ActionDecoder{Q,S,I,C,X,O,K,R}
     query::Q
     start::S
     in_proj::I
     cross::C
     self_attn::X
     out_proj::O
+    context_skip::K
     reason_embed::R
     action_len::Int
 end
@@ -2412,9 +2414,29 @@ function ActionDecoder(
         FlowMHA(dim, nhead),
         FlowMHA(dim, nhead),
         Dense(dim => 2),
+        # ego、social、路线三个 token 到整段动作的线性残差，初值是 0。
+        # 全 token 平均会把路线差稀释掉，左右变道就学不出相反的转角。
+        Dense(zeros(Float32, 2 * action_len, 3 * dim), zeros(Float32, 2 * action_len)),
         Embedding(length(REASON_LABELS) => dim),
         action_len,
     )
+end
+
+"ego、旁车、路线。这三格在跟车间隙和左右变道上是分开的。"
+function _tracking_features(context::AbstractArray)
+    T = size(context, 2)
+    cols = T >= 3 ? (2, 3, T - 1) : (1, 1, 1)
+    return vcat(context[:, cols[1], :], context[:, cols[2], :], context[:, cols[3], :])
+end
+
+function _with_context_skip(dec::ActionDecoder, hidden::AbstractArray, context::AbstractArray)
+    residual = reshape(
+        dec.context_skip(_tracking_features(context)),
+        2,
+        dec.action_len,
+        size(context, 3),
+    )
+    return dec.out_proj(hidden) .+ residual
 end
 
 function _reason_bias(dec::ActionDecoder, reason_ids, B::Int, ref)
@@ -2429,7 +2451,7 @@ function (dec::ActionDecoder)(context::AbstractArray; reason_ids = nothing)
     q = dec.query(B)
     bias = _reason_bias(dec, reason_ids, B, q)
     bias === nothing || (q = q .+ bias)
-    return dec.out_proj(dec.cross(q, context, context))
+    return _with_context_skip(dec, dec.cross(q, context, context), context)
 end
 
 """
@@ -2456,7 +2478,7 @@ function teacher_forced_actions(
     bias = _reason_bias(dec, reason_ids, B, prefix)
     bias === nothing || (prefix = prefix .+ bias)
     hidden = dec.self_attn(prefix, prefix, prefix; mask = causal_attn_mask(dec.action_len, prefix))
-    return dec.out_proj(dec.cross(hidden, context, context))
+    return _with_context_skip(dec, dec.cross(hidden, context, context), context)
 end
 
 "类别 id → one-hot `[K, B]`。"
@@ -3519,6 +3541,78 @@ end
 function infer_driving(model::E2EPipeline, batch::DrivingBatch)
     Flux.testmode!(model)
     return predict_controls(model, batch)
+end
+
+"与 `:control` 相同的条件序列。在 `testmode` 下调用，结果对这一个 batch 是固定的。"
+function _policy_context(m::E2EPipeline, batch::DrivingBatch)
+    feats = plan_features(
+        m,
+        batch.cam_feat,
+        batch.cam_content_weights,
+        batch.egopose,
+        batch.timestamp,
+        batch.sdmap_feat,
+    )
+    B = size(batch.agent_feats, 3)
+    kinematics = _kinematics_token(
+        m,
+        batch.history,
+        batch.velocity,
+        batch.theta,
+        batch.hist_mask,
+        B,
+        batch.agent_feats,
+    )
+    encoding = scene_encoding(
+        m,
+        feats,
+        batch.agent_feats,
+        batch.static_feats,
+        batch.tfl_feats,
+        batch.sdmap_feat;
+        kinematics = kinematics,
+    )
+    return assemble_policy_context(
+        encoding,
+        feats.traj_queries,
+        m.fast.route(batch.route_ids),
+        m.fast.audio(fill(1, B)),
+    )
+end
+
+"""
+    fit_tracking!(model, batch; steps=250, lr=1e-2, steer_weight=1) -> Vector
+
+只更新动作头里的场景残差，让开环轨迹贴上真值。残差读的是 ego、旁车和路线，
+这三格把两条跟车和左右变道分开。场景编码在 `testmode` 下算一次，不再更新。
+"""
+function fit_tracking!(
+    model::E2EPipeline,
+    batch::DrivingBatch;
+    steps::Int = 250,
+    lr::Real = 1.0f-2,
+    steer_weight::Real = 1,
+)
+    steps > 0 || throw(ArgumentError("steps 必须为正，收到 $steps"))
+    isfinite(lr) && lr > 0 || throw(ArgumentError("lr 必须为有限正数，收到 $lr"))
+    isfinite(steer_weight) && steer_weight > 0 ||
+        throw(ArgumentError("steer_weight 必须为有限正数，收到 $steer_weight"))
+    Flux.testmode!(model)
+    ctx = _policy_context(model, batch)
+    weight = reshape(Float32[steer_weight, 1], 2, 1, 1)
+    # 只动这条残差。注意力输出当固定偏置，残差去补每条场景自己的转角和加速度。
+    opt_state = Flux.setup(Flux.Adam(Float32(lr)), model.fast.actions.context_skip)
+    losses = Vector{Float32}(undef, steps)
+    for step = 1:steps
+        loss, grads = Flux.withgradient(model.fast.actions) do dec
+            mean((weight .* (dec(ctx) .- batch.gt_actions)) .^ 2)
+        end
+        value = loss isa Number ? loss : only(loss)
+        isfinite(value) || throw(ErrorException("training produced a non-finite loss"))
+        Flux.update!(opt_state, model.fast.actions.context_skip, grads[1].context_skip)
+        losses[step] = Float32(value)
+    end
+    return losses
 end
 
 """
