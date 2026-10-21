@@ -38,5 +38,8 @@ Base.include(JuliaFunE2E,joinpath(@__DIR__,"carla","testsupport","road_fixture.j
     @test render_road(scene,a.state)!=render_road(scene,b.state)
     @test_throws ArgumentError fit_visual_policy!(model,(;split=:train,images=zeros(Float32,64,40,3,0),speeds=Float32[],labels=zeros(Float32,2,0)))
     @test_throws ArgumentError fit_visual_policy!(model,(;split=:test,images=x,speeds=v,labels))
+    trained=fit_visual_policy!(model,(;split=:train,images=x,speeds=v,labels);epochs=1)
+    @test isfinite(trained.first_cnn_gradient_norm) && trained.first_cnn_gradient_norm>0
+    @test isfinite(trained.cnn_weight_change) && trained.cnn_weight_change>0
 end
 end

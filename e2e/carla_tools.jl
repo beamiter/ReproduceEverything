@@ -6,15 +6,15 @@ end
 
 """Real CARLA teacher collection, aligned as image[t] -> applied control[t+1]."""
 function collect_carla!(session::CarlaSession,output;split::Symbol=:train,spawns=[0,1,2,3],
-                        seed::Int=19001,steps::Int=200)
+                        seed::Int=19001,steps::Int=200,rounds::Int=1)
     split in (:train,:validation,:test) || throw(ArgumentError("unknown split"))
-    steps>0 && !isempty(spawns) && length(unique(spawns))==length(spawns) || throw(ArgumentError("invalid collection cases"))
+    steps>0 && rounds>0 && !isempty(spawns) && length(unique(spawns))==length(spawns) || throw(ArgumentError("invalid collection cases"))
     isdir(output) && !isempty(readdir(output)) && throw(ArgumentError("collection output must be empty"))
     mkpath(output)
     samples=0; failures=0; shape=nothing
     open(joinpath(output,"frames.csv"),"w") do io
         println(io,"file,speed,steer,throttle,brake,source_frame,target_frame,episode")
-        for (episode,spawn) in enumerate(spawns)
+        for (episode,spawn) in enumerate(repeat(collect(spawns),rounds))
             previous=reset_carla!(session;seed=seed+episode,spawn_index=spawn,mode=:collect)
             shape=size(previous.image)
             for step in 1:steps
@@ -33,8 +33,9 @@ function collect_carla!(session::CarlaSession,output;split::Symbol=:train,spawns
     end
     metadata=Dict("format"=>1,"backend"=>"carla","version"=>"0.9.16","split"=>string(split),
         "width"=>shape[1],"height"=>shape[2],"samples"=>samples,"seed"=>seed,"spawns"=>collect(spawns),
+        "rounds"=>rounds,"episodes"=>rounds*length(spawns),
         "episode_failures"=>failures,"label_alignment"=>"source_frame image/speed -> control applied during target_frame transition",
-        "teacher"=>"CARLA Traffic Manager; disabled in inference")
+        "teacher"=>"training-only waypoint pure-pursuit and speed controller; no Traffic Manager listener")
     open(joinpath(output,"dataset.toml"),"w") do io;TOML.print(io,metadata;sorted=true);end
     metadata
 end

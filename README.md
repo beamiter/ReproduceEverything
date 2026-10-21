@@ -123,7 +123,7 @@ julia --startup-file=no --project=e2e benchmarks/e2e_training.jl
 
 它复用现有 `ActionDecoder` 和路线编码器，仅训练动作残差，输入是明确标注的二维几何合成观测，没有伪造相机数据。每步重新观测、推理并执行首动作；训练/测试场景分离，逐例 CSV 和汇总 TOML 保留路线、简化停车、障碍前停止的独立分母及全部失败。默认输出在 `e2e/artifacts/`，Julia checkpoint 仅加载自己生成且版本兼容的文件。
 
-[阶段报告](docs/E2E_STAGE2.md)记录时序/NaN/初始速度修复、复现结果和官方行为对标依据；[模拟合同](docs/E2E_OFFLINE.md)定义动力学、约束和计分。这是面向 FSD 14 公开行为能力的独立研究实现，未复刻 Tesla 模型，也没有真实视觉闭环、动态交通、找空位或倒车泊车能力。
+[阶段报告](docs/E2E_STAGE2.md)记录时序/NaN/初始速度修复、复现结果和官方行为对标依据；[模拟合同](docs/E2E_OFFLINE.md)定义动力学、约束和计分。上述几何模块使用二维合成状态；CARLA视觉闭环入口见下节。这是面向FSD14公开行为能力的独立研究实现，未复刻Tesla模型，尚无动态交通、找空位或倒车泊车能力。
 
 ## CARLA 图像策略接入
 
@@ -135,4 +135,4 @@ python3 -m unittest discover -s e2e/carla -p 'test_*.py'
 julia --project=e2e e2e/carla_bridge_test.jl
 ```
 
-当前官方客户端可加载，宿主 GPU/Vulkan 已确认可用；官方服务器包获取返回403，尚无运行的 CARLA 服务。**尚未收到真实 CARLA 图像、训练或运行 CARLA 闭环/录像**；接口mock和测试fixture不算接通。文档给出解除阻塞后可执行的采集、CNN训练、推理与消融命令。
+已在官方固定digest的CARLA0.9.16镜像上实际跑通图像→Julia CNN→控制→新图像，完成真实渲染数据训练。恢复训练后验证2/2；保留起点测试正常图像3/4、黑屏0/4、冻结0/4、打乱3/4，全部失败保留。判定仅为60m车道生存，不是路线导航或FSD能力；打乱结果也不支持可靠空间感知结论。实测视频、checkpoint、限制与单命令演示/实验见[实际运行报告](docs/CARLA_RUNTIME_PROOF.md)。

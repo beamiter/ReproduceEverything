@@ -37,7 +37,7 @@ function _visual_loss(m,images,speeds,labels)
 end
 
 function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batchsize::Int=64,
-                            lr::Real=0.001f0,seed::Integer=1234)
+                            lr::Real=0.001f0,seed::Integer=1234,flip_augmentation::Bool=false)
     data.split===:train || throw(ArgumentError("fit accepts only train split"))
     epochs>0 && batchsize>0 && isfinite(lr) && lr>0 || throw(ArgumentError("invalid training settings"))
     ndims(data.images)==4 && size(data.images)[1:3]==(model.image_size...,3) ||
@@ -48,6 +48,7 @@ function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batch
     all(x->isfinite(x)&&0<=x<=1,data.images) && all(x->isfinite(x)&&0<=x<=15,data.speeds) &&
         all(x->isfinite(x)&&abs(x)<=1,data.labels) || throw(ArgumentError("invalid training measurements"))
     rng=MersenneTwister(seed)
+    initial_cnn_weight=copy(model.encoder[1].weight)
     opt=Flux.setup(Flux.Adam(Float32(lr)),model)
     losses=Float32[]
     first_gradient_norm=nothing
@@ -57,6 +58,13 @@ function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batch
         for at in 1:batchsize:n
             indices=order[at:min(at+batchsize-1,n)]
             x,v,y=data.images[:,:,:,indices],data.speeds[indices],data.labels[:,indices]
+            if flip_augmentation
+                # Training-only reflection of actual camera samples. Keep RGB
+                # channels/speed/drive unchanged and reverse the steer label.
+                flipped=findall(rand(rng,Bool,length(indices)))
+                x[:,:,:,flipped]=reverse(x[:,:,:,flipped];dims=1)
+                y[1,flipped].*=-1f0
+            end
             loss,grad=Flux.withgradient(m->_visual_loss(m,x,v,y),model)
             isfinite(loss) || error("nonfinite visual loss")
             # Check the actual CNN convolution gradient, not just a residual head.
@@ -68,5 +76,6 @@ function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batch
         end
         push!(losses,total/n)
     end
-    return (;losses,first_cnn_gradient_norm=first_gradient_norm)
+    cnn_weight_change=sqrt(sum(abs2,model.encoder[1].weight.-initial_cnn_weight))
+    return (;losses,first_cnn_gradient_norm=first_gradient_norm,cnn_weight_change)
 end

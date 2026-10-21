@@ -2,11 +2,12 @@
 """CARLA 0.9.16 stdio bridge. No simulator truth is included in policy inputs.
 
 Dedicated, caller-owned CARLA server required. Never launches/reloads maps,
-changes Traffic Manager outside collection, or destroys unrelated actors.
+opens a Traffic Manager listener, or destroys unrelated actors.
 """
 import argparse
 import math
 import queue
+import random
 import signal
 import sys
 import time
@@ -54,6 +55,8 @@ class CarlaEnvironment:
             raise RuntimeError(f"version mismatch: required={args.version}, client={self.client_version}, server={self.server_version}")
         self.world = self.client.get_world()
         self.original = self.world.get_settings()
+        self.original_weather = self.world.get_weather()
+        self.weather_changed = False
         self.actors, self.vehicle, self.tm = [], None, None
         self.settings_changed = False
         self.mode, self.previous_steer = 'infer', 0.
@@ -79,6 +82,7 @@ class CarlaEnvironment:
         self.world.apply_settings(settings)
 
     def clear_episode(self):
+        remaining=[]
         for actor in reversed(self.actors):
             try:
                 if actor.type_id.startswith('sensor.'):
@@ -86,24 +90,51 @@ class CarlaEnvironment:
             except Exception as exc:
                 print(f"stop sensor {actor.id}: {exc}", file=sys.stderr)
             try:
-                actor.destroy()
+                if actor.destroy() is not True:
+                    raise RuntimeError('destroy did not confirm success')
             except Exception as exc:
+                remaining.append(actor)
                 print(f"cleanup actor {actor.id}: {exc}", file=sys.stderr)
-        self.actors, self.vehicle = [], None
+        self.actors=list(reversed(remaining))
+        if not any(actor is self.vehicle for actor in self.actors):
+            self.vehicle=None
         self.inbox = queue.Queue(maxsize=8)
         self.collisions, self.invasions = [], []
+        if self.actors:
+            raise RuntimeError('owned actor cleanup unconfirmed: '+','.join(str(actor.id) for actor in self.actors))
 
     def reset(self, seed, spawn_index, mode):
         if mode not in ('infer', 'collect'):
             raise ValueError("mode must be infer or collect")
         self.clear_episode()
         self.mode, self.previous_steer = mode, 0.
+        # Scene seed affects only rendered environment, never the policy input.
+        rng = random.Random(seed)
+        weather = self.world.get_weather()
+        weather.cloudiness = rng.uniform(0.,35.)
+        weather.precipitation = 0.
+        weather.wetness = 0.
+        weather.fog_density = 0.
+        weather.sun_altitude_angle = rng.uniform(45.,80.)
+        weather.sun_azimuth_angle = rng.uniform(0.,360.)
+        self.weather_changed = True
+        self.world.set_weather(weather)
         points = self.world.get_map().get_spawn_points()
         if not 0 <= spawn_index < len(points):
             raise ValueError(f"spawn index outside 0..{len(points)-1}")
         library = self.world.get_blueprint_library()
         vehicle_bp = library.find('vehicle.tesla.model3')
-        self.vehicle = self.world.try_spawn_actor(vehicle_bp, points[spawn_index])
+        spawn = points[spawn_index]
+        # Optional, seeded recovery curriculum; simulator truth stays here.
+        right = spawn.get_right_vector()
+        lateral = rng.uniform(-self.args.lateral_jitter,self.args.lateral_jitter)
+        yaw = rng.uniform(-self.args.yaw_jitter,self.args.yaw_jitter)
+        pose = self.carla.Transform(
+            self.carla.Location(x=spawn.location.x+lateral*right.x,
+                                y=spawn.location.y+lateral*right.y,z=spawn.location.z),
+            self.carla.Rotation(pitch=spawn.rotation.pitch,yaw=spawn.rotation.yaw+yaw,
+                                roll=spawn.rotation.roll))
+        self.vehicle = self.world.try_spawn_actor(vehicle_bp, pose)
         if self.vehicle is None:
             raise RuntimeError("spawn point is occupied")
         self.actors.append(self.vehicle)
@@ -131,15 +162,43 @@ class CarlaEnvironment:
             self.actors.append(actor)
             actor.listen(lambda event, target=events: target.append(event.frame))
         if mode == 'collect':
-            if self.tm is None:
-                self.tm = self.client.get_trafficmanager(self.args.tm_port)
-                self.tm.set_synchronous_mode(True)
-            self.tm.set_random_device_seed(seed)
-            self.vehicle.set_autopilot(True,self.args.tm_port)
-        else:
-            self.vehicle.set_autopilot(False)
-            self.vehicle.apply_control(self.carla.VehicleControl(brake=1.))
+            wheels = self.vehicle.get_physics_control().wheels
+            self.teacher_steer_angle = max(w.max_steer_angle for w in wheels) * math.pi / 180.
+        # Freshly spawned vehicles are manually controlled and never registered
+        # with TM. Even set_autopilot(False) constructs TM in CARLA 0.9.16 and
+        # may open a host listener; do not invoke it for an unregistered actor.
+        self.vehicle.apply_control(self.carla.VehicleControl(brake=1.))
+        # Fixed brake-held warmup lets the vehicle settle and the camera expose;
+        # identical for all policies/ablations, never counted as driving success.
+        for _ in range(4):
+            self.capture()
         return self.capture()
+
+    def teacher_control(self):
+        """Training-only waypoint teacher. Inference must never call this."""
+        location = self.vehicle.get_location()
+        transform = self.vehicle.get_transform()
+        velocity = self.vehicle.get_velocity()
+        speed = math.sqrt(velocity.x**2+velocity.y**2+velocity.z**2)
+        waypoint = self.world.get_map().get_waypoint(location, project_to_road=True,
+                                                    lane_type=self.carla.LaneType.Driving)
+        if waypoint is None:
+            raise RuntimeError('teacher has no driving waypoint')
+        lookahead = max(4.,speed)
+        candidates = waypoint.next(lookahead)
+        if not candidates:
+            raise RuntimeError('teacher road ends')
+        yaw = math.radians(transform.rotation.yaw)
+        # Follow the least-turning continuation; this is not destination navigation.
+        def error(wp):
+            target = wp.transform.location
+            angle = math.atan2(target.y-location.y,target.x-location.x)-yaw
+            return math.atan2(math.sin(angle),math.cos(angle))
+        target = min(candidates,key=lambda wp:abs(error(wp)))
+        heading_error = error(target)
+        steering = math.atan2(2*2.875*math.sin(heading_error),lookahead)/max(self.teacher_steer_angle,.1)
+        drive = .5*(self.args.teacher_speed-speed)
+        return bounded_control((steering,max(0.,drive),max(0.,-drive)),self.previous_steer,self.args.dt)
 
     def capture(self):
         frame = self.world.tick(self.args.timeout)
@@ -168,19 +227,28 @@ class CarlaEnvironment:
                 raise
             self.previous_steer = steer
             self.vehicle.apply_control(self.carla.VehicleControl(steer=steer,throttle=throttle,brake=brake))
-        elif control:
-            raise ValueError("collection ticks do not accept policy actions")
+        else:
+            if control:
+                raise ValueError("collection ticks do not accept policy actions")
+            steer,throttle,brake = self.teacher_control()
+            self.previous_steer = steer
+            self.vehicle.apply_control(self.carla.VehicleControl(steer=steer,throttle=throttle,brake=brake))
         return self.capture()
 
     def close(self):
-        self.clear_episode()
         try:
+            self.clear_episode()
             if self.tm is not None:
                 self.tm.set_synchronous_mode(False)
         finally:
-            if self.settings_changed:
-                self.world.apply_settings(self.original)
-                self.settings_changed = False
+            try:
+                if getattr(self,'weather_changed',False):
+                    self.world.set_weather(self.original_weather)
+                    self.weather_changed = False
+            finally:
+                if self.settings_changed:
+                    self.world.apply_settings(self.original)
+                    self.settings_changed = False
 
 
 def emit_frame(result, stream):
@@ -201,11 +269,14 @@ def parse_args(argv=None):
     p.add_argument('--width',type=int,default=64)
     p.add_argument('--height',type=int,default=40)
     p.add_argument('--tm-port',type=int,default=8100)
+    p.add_argument('--teacher-speed',type=float,default=4.5)
+    p.add_argument('--lateral-jitter',type=float,default=0.)
+    p.add_argument('--yaw-jitter',type=float,default=0.)
     p.add_argument('--expected-map',default='')
     p.add_argument('--exclusive',action='store_true')
     p.add_argument('--preflight',action='store_true')
     args = p.parse_args(argv)
-    if not 0 < args.dt <= .1 or not 0 < args.timeout <= 30 or not 1 <= args.width <= 1920 or not 1 <= args.height <= 1080:
+    if not 0 < args.dt <= .1 or not 0 < args.timeout <= 30 or not 1 <= args.width <= 1920 or not 1 <= args.height <= 1080 or not 0 < args.teacher_speed <= 12 or not 0 <= args.lateral_jitter <= .5 or not 0 <= args.yaw_jitter <= 6:
         p.error('invalid time step, timeout or camera size')
     return args
 
