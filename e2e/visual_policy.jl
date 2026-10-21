@@ -39,7 +39,7 @@ function _visual_loss(m,images,speeds,labels,commands=nothing)
 end
 
 function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batchsize::Int=64,
-                            lr::Real=0.001f0,seed::Integer=1234,flip_augmentation::Bool=false)
+                            lr::Real=0.001f0,seed::Integer=1234,flip_augmentation::Bool=false,photometric_augmentation::Bool=false)
     data.split===:train || throw(ArgumentError("fit accepts only train split"))
     epochs>0 && batchsize>0 && isfinite(lr) && lr>0 || throw(ArgumentError("invalid training settings"))
     ndims(data.images)==4 && size(data.images)[1:3]==(model.image_size...,3) ||
@@ -67,6 +67,12 @@ function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batch
             indices=order[at:min(at+batchsize-1,n)]
             x,v,y=data.images[:,:,:,indices],data.speeds[indices],data.labels[:,indices]
             c=commands===nothing ? nothing : commands[:,indices]
+            if photometric_augmentation
+                # Train-only camera exposure jitter: geometry/labels unchanged.
+                gains=reshape(.8f0.+.4f0.*rand(rng,Float32,length(indices)),1,1,1,:)
+                offsets=reshape(-.08f0.+.16f0.*rand(rng,Float32,length(indices)),1,1,1,:)
+                x=clamp.(x.*gains.+offsets,0f0,1f0)
+            end
             if flip_augmentation
                 # Training-only reflection of actual camera samples. Keep RGB
                 # channels/speed/drive unchanged and reverse the steer label.

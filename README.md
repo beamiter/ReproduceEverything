@@ -152,3 +152,8 @@ python3 e2e/carla/recovery_experiment.py --client-path ../carla-client --road-ca
 ```
 
 输出目录必须为空；全部录像只本地保存。按冻结合同，验证未达7/7时最多再做一轮训练场景DAgger/训练，仍失败则不运行新保留集。
+
+
+## 未见道路与弯道研究
+
+[道路迁移合同与失败分析](docs/CARLA_ROAD_STAGE.md)保留单道路成功baseline，增加实际地图道路/出口隔离、曲线teacher几何修正、非路口lane-invasion失败、有限多道路训练和DAgger。当前两轮验证1/6、0/6，未运行新保留集，不能宣称泛化提升；候选模型不替代已通过的单道路版本。全部新录像/权重只在本地保存。

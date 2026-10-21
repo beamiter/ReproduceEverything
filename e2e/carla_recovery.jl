@@ -121,10 +121,10 @@ function collect_recovery!(session,root;case_ids,seedbase,dagger_model=nothing,m
 end
 
 "Balance the signed correction labels using only train data; never truth inputs."
-function balanced_recovery_data(paths;seed=4801,max_samples=6000)
+function balanced_recovery_data(paths;seed=4801,max_samples=6000,unique_budget=6000)
     ds=load_route_dataset.(paths);images=cat((d.images for d in ds)...;dims=4);speeds=vcat((d.speeds for d in ds)...)
     labels=hcat((d.labels for d in ds)...);commands=hcat((d.commands for d in ds)...)
-    n=size(images,4);n<=6000 || error("unique training frame budget exceeded")
+    n=size(images,4);n<=unique_budget || error("unique training frame budget exceeded")
     bins=[findall(<(-.02f0),labels[1,:]),findall(x->abs(x)<=.02f0,labels[1,:]),findall(>(.02f0),labels[1,:])]
     all(!isempty,bins) || error("both correction signs and center samples are required")
     rng=MersenneTwister(seed);perbin=min(div(max_samples,3),max(256,div(n,3)))

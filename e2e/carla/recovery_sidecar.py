@@ -5,10 +5,23 @@ from sidecar import parse_args,emit_frame,bounded_control
 from route_sidecar import RouteEnvironment
 from route_scenarios import project,angle
 
+def rear_reference_offset(curvature,rear_offset=1.4):
+    """Inward rear-path offset for a body-center circular reference (geometry only)."""
+    value=rear_offset*curvature
+    if not math.isfinite(value) or abs(value)>=1:raise ValueError('unsupported curvature for rear reference')
+    return rear_offset*rear_offset*curvature/(1+math.sqrt(1-value*value))
+
 class RecoveryEnvironment(RouteEnvironment):
     def __init__(self,args,carla,manifest):
         super().__init__(args,carla,manifest)
         self.recovery_hold=0;self.recovered_at=-1.;self.episode_ticks=0
+        self.evaluation=manifest.get('evaluation',{})
+        allowed={'recovery_cte_m','recovery_heading_deg','goal_cte_m','goal_heading_deg','goal_margin_m','goal_radius_m','fail_on_lane_invasion'}
+        if set(self.evaluation)-allowed or any((not isinstance(v,bool)) if k=='fail_on_lane_invasion' else (not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0) for k,v in self.evaluation.items()):raise ValueError('invalid evaluation limits')
+        self.teacher_mode=manifest.get('teacher','base')
+        self.teacher_gain=float(manifest.get('teacher_gain',1.))
+        if not math.isfinite(self.teacher_gain) or not .5<=self.teacher_gain<=2:raise ValueError('invalid teacher calibration gain')
+        if self.teacher_mode not in ('base','rear_axle_pursuit'):raise ValueError('invalid teacher mode')
         self.transport=manifest.get('control_transport','direct')
         if self.transport not in ('direct','batch'):raise ValueError('unknown control transport')
     def reset_route(self,seed,case_id,mode):
@@ -24,20 +37,37 @@ class RecoveryEnvironment(RouteEnvironment):
         signed=-(p.x-a['x'])*math.sin(heading)+(p.y-a['y'])*math.cos(heading)
         yaw_error=angle(math.radians(t.rotation.yaw)-heading)
         self.episode_ticks+=1
-        if abs(signed)<=.15 and abs(yaw_error)<=math.radians(2):self.recovery_hold+=1
+        if abs(signed)<=self.evaluation.get('recovery_cte_m',.15) and abs(yaw_error)<=math.radians(self.evaluation.get('recovery_heading_deg',2)):self.recovery_hold+=1
         else:self.recovery_hold=0
         if self.recovery_hold>=10 and self.recovered_at<0 and self.episode_ticks>=10:self.recovered_at=(self.episode_ticks-9)*self.args.dt
         goal=min(points,key=lambda q:abs(q['s']-self.case['goal_s']))
         dist=math.hypot(p.x-goal['x'],p.y-goal['y'])
         terminal=0
         if len(self.collisions):terminal=2
-        elif abs(signed)>1.1 or abs(yaw_error)>math.radians(20):terminal=3
+        elif abs(signed)>1.1 or abs(yaw_error)>math.radians(20) or (self.evaluation.get('fail_on_lane_invasion',False) and self.invasions):terminal=3
         elif s<self.previous_s-1.5 or s>self.previous_s+3:terminal=4
-        elif s>=self.case['goal_s']-2 and dist<=2.5 and abs(signed)<=.3 and abs(yaw_error)<=math.radians(3) and self.recovered_at>=0:terminal=1
+        elif s>=self.case['goal_s']-self.evaluation.get('goal_margin_m',2) and dist<=self.evaluation.get('goal_radius_m',2.5) and abs(signed)<=self.evaluation.get('goal_cte_m',.3) and abs(yaw_error)<=math.radians(self.evaluation.get('goal_heading_deg',3)) and self.recovered_at>=0:terminal=1
         self.previous_s=max(self.previous_s,s)
         r=dict(s=s,total=self.case['goal_s'],goal_distance=dist,heading_error=abs(yaw_error),cte=abs(signed),clearance=999.,terminal=terminal,
                signed_cte=signed,signed_heading=yaw_error,recovery_time=self.recovered_at)
         self.latest_metrics=r;return r
+    def teacher_control(self):
+        if self.teacher_mode=='base':return super().teacher_control()
+        actor=self.last_snapshot.find(self.vehicle.id);t=actor.get_transform();yaw=math.radians(t.rotation.yaw)
+        rear_x=t.location.x-1.4*math.cos(yaw);rear_y=t.location.y-1.4*math.sin(yaw)
+        _,rear_s,_=project(self.case['points'],rear_x,rear_y,self.previous_s)
+        v=actor.get_velocity();speed=math.hypot(v.x,v.y);lookahead=max(3.5,1.2*speed)
+        points=self.case['points'];index=min(range(len(points)),key=lambda i:abs(points[i]['s']-min(rear_s+lookahead,points[-1]['s'])))
+        target=points[index];a=points[max(0,index-2)];b=points[min(len(points)-1,index+2)]
+        curvature=angle(math.radians(b['yaw']-a['yaw']))/max(b['s']-a['s'],.1)
+        offset=rear_reference_offset(curvature);target_yaw=math.radians(target['yaw'])
+        dx=target['x']-offset*math.sin(target_yaw)-rear_x
+        dy=target['y']+offset*math.cos(target_yaw)-rear_y
+        error=angle(math.atan2(dy,dx)-yaw);actual_distance=max(math.hypot(dx,dy),.5)
+        steer=math.atan2(2*2.875*math.sin(error),actual_distance)/max(self.teacher_steer_angle,.1)
+        drive=.7*(3.-speed)
+        return bounded_control((self.teacher_gain*steer,max(drive,0.),max(-drive,0.)),self.previous_steer,self.args.dt)
+
     def advance(self,values):
         if self.transport=='direct':return super().step(values)
         if self.mode=='collect':
