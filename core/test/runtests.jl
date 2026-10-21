@@ -1,0 +1,12 @@
+using Test
+using Random
+using TOML
+using JuliaFun
+
+@testset "JuliaFun" begin
+    include("test_geometry.jl")
+    include("test_trajectory.jl")
+    include("test_vehicle.jl")
+    include("test_learning.jl")
+    include("test_repository.jl")
+end

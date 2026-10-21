@@ -1,5 +1,21 @@
 # juliafun
 
+## 轻量数值核心与持续验证
+
+直接发布 master 时已整合现有模块迁移历史。原 master 的根 `Project.toml` / `Manifest.toml` 和下方模块入口均保留；新增的无第三方运行依赖 API 独立放在 [`core/`](core/)，不会改变原求解器环境。
+
+```sh
+julia --startup-file=no --project=core examples/core_demo.jl
+julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
+julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
+```
+
+`using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
+
+CI 在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding 和 diffusion CPU 测试。真实求解器、GPU、绘图和完整训练仍需要各自环境验证。
+
+保留的 Pluto 文件及环境见 [现存 notebook 索引](docs/NOTEBOOKS.md)。[原始审计](docs/AUDIT.md) 记录 `39e798b` 在旧main基线上的结果；[master整合说明](docs/MASTER_INTEGRATION.md) 记录目录迁移、兼容处理和本次发布验证。历史基准可用 `julia --project=core benchmarks/sampler.jl` / `benchmarks/regressions.jl` 运行，需完整Git历史；它们不代表现役master规划器的性能。
+
 Experimental bicycle trajectory optimization and geometric constraints built on
 Altro.jl and TrajectoryOptimization.jl. The checked-in manifest and project
 compatibility target Julia 1.12.

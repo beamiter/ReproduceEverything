@@ -1,0 +1,23 @@
+Test Summary:         | Pass  Total  Time
+normalize / unflatten |    4      4  0.9s
+Test Summary:              | Pass  Total  Time
+RF interpolate & objective |    6      6  0.8s
+Test Summary:                           | Pass  Total  Time
+Euler / Heun / Midpoint / RK4 integrate |   18     18  1.7s
+Test Summary:       | Pass  Total  Time
+batch sample shapes |   10     10  0.6s
+Test Summary:            | Pass  Total  Time
+time embedding available |    1      1  0.3s
+Test Summary:             | Pass  Total  Time
+Flux-free FlowVectorField |    5      5  0.6s
+Test Summary:                            | Pass  Total  Time
+rf_train_step! decreases loss on average |    2      2  0.8s
+Test Summary:        | Pass  Total  Time
+rf_train! early stop |    5      5  0.3s
+Test Summary:       | Pass  Total  Time
+Adam rf_train_step! |    8      8  0.5s
+Test Summary:      | Pass  Total  Time
+polyak_update! EMA |    5      5  0.1s
+Test Summary:                 | Pass  Total  Time
+rf_eval_loss no weight change |    3      3  0.0s
+diffusion_final_test: all passed

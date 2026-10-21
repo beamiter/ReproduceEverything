@@ -330,7 +330,7 @@ function main(;
 end
 
 # ╔═╡ bfb331b5-4f65-4f57-a724-7fa01f9da42f
-img = abspath(PROGRAM_FILE) == @__FILE__ ? main() : nothing
+img = abspath(PROGRAM_FILE) == (@__FILE__) ? main() : nothing
 
 # ╔═╡ 00000000-0000-0000-0000-000000000001
 PLUTO_PROJECT_TOML_CONTENTS = """

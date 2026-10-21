@@ -1,0 +1,6 @@
+Rear boundary segments: [[0.0, 0.0, 10.0, 0.0, 10.0], [10.0, 0.0, 10.0, 10.0, 10.0]]
+Front boundary segments: [[0.0, 0.0, 10.0, 0.0, 10.0], [10.0, 0.0, 10.0, 10.0, 10.0]]
+Clockwise rotation: [2.0, -0.9999999999999999]
+CG velocity: (4.968592139182294, 0.5595463827565299, 0.3730309218376866)
+Simplified duration/jerk: ([3.0, 1.0], [1.0, -1.0])
+Time embedding size: (32, 3)

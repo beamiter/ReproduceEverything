@@ -256,7 +256,7 @@ end
 
 # ╔═╡ 65553f54-04d5-4ead-9ad6-ede1acc130cb
 # 执行训练
-final_state = abspath(PROGRAM_FILE) == @__FILE__ ? train_cartpole_grpo() : nothing
+final_state = abspath(PROGRAM_FILE) == (@__FILE__) ? train_cartpole_grpo() : nothing
 
 # ╔═╡ Cell order:
 # ╠═1f754414-ac40-49d0-878b-8360fe2eb372

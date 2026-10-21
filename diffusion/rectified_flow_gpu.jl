@@ -55,15 +55,13 @@ to_cpu(x) = has_cuda() ? cpu(x) : x
 # Time embedding (sin/cos)
 # t: [1,B]
 # --------------------------
-function get_time_embedding(t::AbstractMatrix, emb_dim::Int=32)
-    @assert emb_dim % 2 == 0
-    half_dim = emb_dim ÷ 2
-    scale = log(10000.0f0) / (half_dim - 1)
+begin
+    include(joinpath(@__DIR__, "..", "core", "src", "learning.jl"))
+    using .LearningHelpers: sinusoidal_time_embedding
 
-    freqs_cpu = exp.(Float32.(0:(half_dim-1)) .* -scale)
-    freqs = t isa CuArray ? cu(freqs_cpu) : freqs_cpu
-    args = freqs .* t   # [half_dim, B]
-    return vcat(sin.(args), cos.(args))  # [emb_dim, B]
+    function get_time_embedding(t::AbstractMatrix, emb_dim::Int=32)
+        return sinusoidal_time_embedding(t, emb_dim)
+    end
 end
 
 # ╔═╡ 438bbd06-8d4b-4b83-9ab9-fd5d61b7b410
@@ -208,7 +206,7 @@ function rectified_flow_loss(model, x1, x0_cond, xf_cond; sigma=1.0f0, D=5, T=41
     t = rand(Float32, 1, B)
 
     z0 = sigma .* randn(Float32, size(x1))
-    if x1 isa CuArray
+    if has_cuda() && x1 isa CUDA.CuArray
         z0 = cu(z0)
         t = cu(t)
     end

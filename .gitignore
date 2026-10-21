@@ -1,4 +1,7 @@
 Manifest.toml
+*.cov
+*.mem
+coverage/
 
 
 # local upgrade-loop runtime

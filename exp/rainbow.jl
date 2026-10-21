@@ -791,7 +791,7 @@ begin
 end
 
 # ╔═╡ 03256e80-d7e8-4941-8d55-1d6b95d1ebdd
-final_state, train_history = abspath(PROGRAM_FILE) == @__FILE__ ?
+final_state, train_history = abspath(PROGRAM_FILE) == (@__FILE__) ?
     train_cartpole_rljl(steps=2000) : (nothing, nothing)
 
 # ╔═╡ a1b2c3d4-e5f6-7890-abcd-ef1234567890

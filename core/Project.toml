@@ -1,0 +1,14 @@
+name = "JuliaFun"
+uuid = "6b510b12-c66a-4c30-832a-0d2c7734ed62"
+version = "0.1.0"
+
+[compat]
+julia = "1.10"
+
+[extras]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+
+[targets]
+test = ["Random", "Test", "TOML"]

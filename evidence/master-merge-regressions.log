@@ -1,0 +1,66 @@
+Precompiling packages...
+    265.4 ms  ✓ JuliaFun
+  1 dependency successfully precompiled in 0 seconds
+baseline_sha=16404ed96283379f67693bb27411867f05fcdb49 julia_version=1.12.6
+baseline rotation => [2.0, -1.9999999999999998]
+repaired rotation => [2.0, -0.9999999999999999]
+baseline compensation mutates input => true
+repaired compensation mutates input => false
+baseline 3D waypoints => BoundsError: BoundsError: attempt to access 2×5×2 Array{Float64, 3} at index [1:2, 1]
+repaired 3D waypoint shape => (2, 5, 2)
+baseline simplify_setp => MethodError: MethodError: no method matching isless(::Float64, ::Vector{Float64})
+The function `isless` exists, but no method is defined for this combination of argument types.
+
+Closest candidates are:
+  isless(!Matched::Missing, ::Any)
+   @ Base missing.jl:87
+  isless(::T, !Matched::T) where T<:Union{Float16, Float32, Float64}
+   @ Base float.jl:636
+  isless(::AbstractFloat, !Matched::AbstractFloat)
+   @ Base operators.jl:222
+  ...
+
+repaired simplify_setp => ([3.0], [1.0])
+baseline A* forced hash collision => (nodes_equal = true, distinct_set_entries = 1)
+original-upgrade A* forced hash collision => (nodes_equal = false, distinct_set_entries = 2)
+baseline embedding without CUDA => UndefVarError: UndefVarError: `CuArray` not defined in `Main.LegacyEmbedding`
+Suggestion: check for spelling errors or missing imports.
+baseline embedding dim=2 all finite => false
+repaired embedding dim=2 all finite => true
+baseline loss without CUDA => UndefVarError: UndefVarError: `CuArray` not defined in `Main.LegacyLoss`
+Suggestion: check for spelling errors or missing imports.
+baseline Qwen padding Nothing => MethodError: MethodError: no method matching +(::Int64, ::Nothing)
+The function `+` exists, but no method is defined for this combination of argument types.
+
+Closest candidates are:
+  +(::Any, ::Any, !Matched::Any, !Matched::Any...)
+   @ Base operators.jl:642
+  +(::Real, !Matched::Complex{Bool})
+   @ Base complex.jl:322
+  +(::Real, !Matched::Complex)
+   @ Base complex.jl:334
+  ...
+
+baseline Qwen padding Matrix{Int64} => MethodError: MethodError: no method matching +(::Int64, ::Matrix{Int64})
+For element-wise addition, use broadcasting with dot syntax: scalar .+ array
+The function `+` exists, but no method is defined for this combination of argument types.
+
+Closest candidates are:
+  +(::Any, ::Any, !Matched::Any, !Matched::Any...)
+   @ Base operators.jl:642
+  +(!Matched::Array, ::Array...)
+   @ Base arraymath.jl:12
+  +(::Real, !Matched::Complex{Bool})
+   @ Base complex.jl:322
+  ...
+
+Test Summary:                                               | Pass  Total  Time
+Production constraint method bodies (mathematical adapters) |   45     45  1.1s
+baseline ellipse maximum_abs_jacobian_error=3.2724739614692293
+baseline offset_ellipse maximum_abs_jacobian_error=15.039194678449554
+baseline custom_inds_line maximum_abs_jacobian_error=0.8
+baseline offset_linear_buffer=[NaN, NaN]
+original-upgrade ellipse maximum_abs_jacobian_error=7.614930908061979e-10
+original-upgrade offset_ellipse maximum_abs_jacobian_error=2.3447803698672942e-9
+original-upgrade custom_inds_line maximum_abs_jacobian_error=1.990401177209833e-10
+original-upgrade offset_linear_buffer=[3.3092411233994983, -3.6348739022977874]

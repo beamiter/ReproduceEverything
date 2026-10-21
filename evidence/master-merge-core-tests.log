@@ -1,0 +1,26 @@
+     Testing JuliaFun
+      Status `/tmp/jl_Z6KhQd/Project.toml`
+  [6b510b12] JuliaFun v0.1.0 `~/Documents/Codex/2026-10-21/task-3/juliafun/core`
+  [9a3f8284] Random v1.11.0
+  [fa267f1f] TOML v1.0.3
+  [8dfed614] Test v1.11.0
+      Status `/tmp/jl_Z6KhQd/Manifest.toml`
+  [6b510b12] JuliaFun v0.1.0 `~/Documents/Codex/2026-10-21/task-3/juliafun/core`
+  [2a0f44e3] Base64 v1.11.0
+  [ade2ca70] Dates v1.11.0
+  [b77e0a4c] InteractiveUtils v1.11.0
+  [ac6e5ff7] JuliaSyntaxHighlighting v1.12.0
+  [56ddb016] Logging v1.11.0
+  [d6f4376e] Markdown v1.11.0
+  [de0858da] Printf v1.11.0
+  [9a3f8284] Random v1.11.0
+  [ea8e919c] SHA v0.7.0
+  [9e88b42a] Serialization v1.11.0
+  [f489334b] StyledStrings v1.11.0
+  [fa267f1f] TOML v1.0.3
+  [8dfed614] Test v1.11.0
+  [4ec0a83e] Unicode v1.11.0
+     Testing Running tests...
+Test Summary: | Pass  Total   Time
+JuliaFun      |  456    456  11.2s
+     Testing JuliaFun tests passed

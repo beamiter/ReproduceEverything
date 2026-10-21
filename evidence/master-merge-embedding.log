@@ -1,0 +1,13 @@
+Test Summary:      | Pass  Total  Time
+frequency schedule |    8      8  0.1s
+Test Summary:                         | Pass  Total  Time
+sinusoidal embedding shape and values |    6      6  0.7s
+Test Summary: | Pass  Total  Time
+activations   |   32     32  0.1s
+Test Summary:              | Pass  Total  Time
+notebook regression at t=1 |    4      4  0.0s
+Test Summary:        | Pass  Total  Time
+positional embedding |    3      3  0.2s
+Test Summary:                 | Pass  Total  Time
+relative positional embedding |    7      7  0.1s
+embedding_final_test: all passed

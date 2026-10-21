@@ -1,0 +1,44 @@
+name: Julia core and notebook checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        julia-version: ['1.10', '1.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia-version }}
+      - name: Test numerical kernels, adapters, and notebook syntax
+        run: julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
+      - name: Run the CPU quickstart
+        run: julia --startup-file=no --project=core examples/core_demo.jl
+      - name: Check the notebook environment map
+        run: julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
+
+  active-modules:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [embedding, diffusion]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - name: Instantiate the selected module environment
+        run: julia --startup-file=no --project=${{ matrix.module }} -e 'using Pkg; Pkg.instantiate()'
+      - name: Test the current module on CPU
+        run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.module }}_final_test.jl

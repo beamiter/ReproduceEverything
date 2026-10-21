@@ -1,0 +1,11 @@
+baseline_sha=16404ed96283379f67693bb27411867f05fcdb49
+julia_version=1.12.6 threads=1 cpu=alderlake
+vertices=1001 states=256 repetitions=15 statistic=median warmup=3
+outputs_identical=true
+baseline_seconds=0.022374367 baseline_bytes=53742616
+upgraded_seconds=0.001141503 upgraded_bytes=61136
+time_ratio_baseline_over_upgraded=19.601 allocation_reduction_percent=99.886
+Scope: one CPU boundary-sampling fixture; no solver, training, or GPU performance claim.
+unequal_segments_baseline=[100.0, 0.0, 50.0, 10.0, 50.99019513592785]
+unequal_segments_upgraded=[0.0, 0.0, 100.0, 0.0, 100.0]
+expected_closest_segment=[0, 0, 100, 0, 100]
