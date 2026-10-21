@@ -12,7 +12,7 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 `using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
 
-CI 在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding 和 diffusion CPU 测试。真实求解器、GPU、绘图和完整训练仍需要各自环境验证。
+CI 配置在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding、diffusion 和 E2E CPU 测试。当前 GitHub 账号账单阻止 Actions 启动，本轮结果来自本地运行。真实求解器、GPU、绘图和完整视觉训练仍需要各自环境验证。
 
 保留的 Pluto 文件及环境见 [现存 notebook 索引](docs/NOTEBOOKS.md)。[原始审计](docs/AUDIT.md) 记录 `39e798b` 在旧main基线上的结果；[master整合说明](docs/MASTER_INTEGRATION.md) 记录目录迁移、兼容处理和本次发布验证。历史基准可用 `julia --project=core benchmarks/sampler.jl` / `benchmarks/regressions.jl` 运行，需完整Git历史；它们不代表现役master规划器的性能。
 
@@ -99,7 +99,7 @@ graph).
 
 ## E2E 跟车 / 变道
 
-共享 BEV 主干和动作快路径在 [`e2e/e2e_final.jl`](e2e/e2e_final.jl)。本地入口只过拟合
+共享 BEV 主干和动作快路径在 [`e2e/e2e_final.jl`](e2e/e2e_final.jl)。原有绘图入口只过拟合
 四条合成场景（两条跟车、左变道、右变道），再把推理轨迹画出来：
 
 ```bash
@@ -110,5 +110,17 @@ julia --project=e2e e2e/run_drive.jl
 静态图写到 `e2e/plots/follow_lanechange.png`，动画写到 `e2e/plots/follow_lanechange.gif`。测试：
 
 ```bash
-julia --project=e2e e2e/e2e_final_test.jl
+julia --project=e2e e2e/all_tests.jl
 ```
+
+新增无绘图库的训练、保存和推理示例：
+
+```sh
+julia --startup-file=no --project=e2e e2e/run_offline.jl --steps 1200
+julia --startup-file=no --project=e2e e2e/run_offline.jl --checkpoint e2e/artifacts/offline/policy.jls --output e2e/artifacts/inference
+julia --startup-file=no --project=e2e benchmarks/e2e_training.jl
+```
+
+它复用现有 `ActionDecoder` 和路线编码器，仅训练动作残差，输入是明确标注的二维几何合成观测，没有伪造相机数据。每步重新观测、推理并执行首动作；训练/测试场景分离，逐例 CSV 和汇总 TOML 保留路线、简化停车、障碍前停止的独立分母及全部失败。默认输出在 `e2e/artifacts/`，Julia checkpoint 仅加载自己生成且版本兼容的文件。
+
+[阶段报告](docs/E2E_STAGE2.md)记录时序/NaN/初始速度修复、复现结果和官方行为对标依据；[模拟合同](docs/E2E_OFFLINE.md)定义动力学、约束和计分。这是面向 FSD 14 公开行为能力的独立研究实现，未复刻 Tesla 模型，也没有真实视觉闭环、动态交通、找空位或倒车泊车能力。

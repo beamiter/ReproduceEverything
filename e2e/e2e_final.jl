@@ -28,8 +28,9 @@ struct 最多被复制 5 份（`BEVQueryGenerator` 出现在 5 个文件里）�
   全部位置编码、时序 KV、heatmap reshape 共用这一套约定，由 [`BEVGeometry`]
   统一派生，调用方不能再各自传入互相矛盾的 `meter_per_pixel`。
 * 本模块**只定义**模型与损失内核，`include` 不产生任何副作用：没有训练循环、
-  没有打印、没有未设种子的随机张量。需要随机性的函数一律接受 `rng` 参数。
-* 所有构造 tensor 的路径均无 `setindex!`，可以安全出现在 Zygote 计算图中。
+  没有打印、没有模型实例化。采样接口接受 `rng`；Flux 内层初始化还使用任务
+  RNG，因此命令行示例显式设置种子。
+* 神经网络前向路径支持 Zygote；CPU 动力学滚动、场景生成和评估不属于可微路径。
 
 ## 用法
 
@@ -131,7 +132,7 @@ export
     grpo_advantages,
     fpo_loss,
     integrate_velocity,
-    # v14 合同：动作、查询、感官 token、世界模型
+    # 独立研究接口：动作、查询、感官 token、世界模型
     BicycleKinematics,
     rollout_actions,
     AUDIO_CUES,
@@ -166,6 +167,21 @@ export
     train_driving!,
     infer_driving,
     fit_tracking!,
+    latest_driving_state,
+    SafetyLimits,
+    OfflineScenario,
+    synthetic_offline_scenarios,
+    offline_observation,
+    reference_offline_policy,
+    baseline_policy,
+    safe_action,
+    run_closed_loop,
+    summarize_closed_loop,
+    evaluate_paired,
+    OfflineDrivingPolicy,
+    offline_context,
+    offline_training_data,
+    fit_offline_policy!,
     # 顶层
     E2EPipeline,
     plan_features,
@@ -668,29 +684,74 @@ function MultiHeadCrossAttention(embed_dim::Int, nhead::Int; dropout_rate::Real 
     )
 end
 
+"Binary token validity; false values are removed before any learned projection."
+function _validated_token_mask(mask::AbstractArray, N::Int, B::Int)
+    size(mask) == (1, N, B) ||
+        throw(DimensionMismatch("token mask must have shape (1, $N, $B)"))
+    N > 0 && B > 0 || throw(ArgumentError("token sequence and batch must be nonempty"))
+    all(x -> x == 0 || x == 1, mask) ||
+        throw(ArgumentError("validity masks must contain only 0/1 or Bool"))
+    return mask .> 0
+end
+
+_masked_tokens(x, valid) = ifelse.(valid, x, zero(eltype(x)))
+
+function _finite_valid_values(x, valid, name)
+    clean = _masked_tokens(x, valid)
+    all(isfinite, clean) || throw(ArgumentError("$name has non-finite valid values"))
+    return clean
+end
+
+"Add one finite sentinel key only for batches with no real keys."
+function _safe_key_visibility(valid)
+    N = size(valid, 2)
+    present = any(valid; dims = 2)
+    first_key = Flux.ChainRulesCore.ignore_derivatives() do
+        _like(valid, reshape(collect(1:N), 1, N, 1)) .== 1
+    end
+    return valid .| (first_key .& .!present), present
+end
+
 function (mha::MultiHeadCrossAttention)(
     tgt::AbstractArray,
     src::AbstractArray,
     tgt_pos = nothing,
     src_pos = nothing;
     return_attn::Bool = false,
+    key_valid = nothing,
 )
     D, N_q, B = size(tgt)
     N_k = size(src, 2)
+    N_k > 0 || throw(ArgumentError("attention requires at least one source token"))
+    valid = key_valid === nothing ? nothing : _validated_token_mask(key_valid, N_k, B)
+    safe_src = valid === nothing ? src : _finite_valid_values(src, valid, "attention source")
 
     query_in = tgt_pos === nothing ? tgt : tgt .+ tgt_pos
-    key_in = src_pos === nothing ? src : src .+ src_pos
+    key_in = src_pos === nothing ? safe_src : safe_src .+ src_pos
+    key_in = valid === nothing ? key_in : _finite_valid_values(key_in, valid, "attention key")
 
     Q = split_heads(mha.q_proj(query_in), mha.head_dim, mha.nhead)
     K = split_heads(mha.k_proj(key_in), mha.head_dim, mha.nhead)
-    V = split_heads(mha.v_proj(src), mha.head_dim, mha.nhead)
+    V = split_heads(mha.v_proj(safe_src), mha.head_dim, mha.nhead)
 
     # [N_k, N_q, nhead*B]，在 N_k 轴归一化 —— 每个 query 对所有 key 的权重和为 1
     scores = batched_mul(batched_adjoint(K), Q) .* mha.scale
+    present = nothing
+    if valid !== nothing
+        visible, present = _safe_key_visibility(valid)
+        scores = reshape(ifelse.(key_padding_mask(visible),
+            reshape(scores, N_k, N_q, mha.nhead, B), typemin(eltype(scores))),
+            N_k, N_q, mha.nhead * B)
+    end
     attn = softmax(scores, dims = 1)
 
     out = merge_heads(batched_mul(V, mha.attn_drop(attn)), mha.head_dim, mha.nhead, N_q, B)
     final_out = mha.out_drop(mha.out_proj(out))
+    if present !== nothing
+        final_out = _masked_tokens(final_out, present)
+        attn = reshape(_masked_tokens(reshape(attn, N_k, N_q, mha.nhead, B),
+            reshape(present, 1, 1, 1, B)), N_k, N_q, mha.nhead * B)
+    end
 
     return return_attn ? (final_out, reshape(attn, N_k, N_q, mha.nhead, B)) : final_out
 end
@@ -725,9 +786,10 @@ function (l::CrossAttentionLayer)(
     tgt::AbstractArray,
     src::AbstractArray,
     tgt_pos = nothing,
-    src_pos = nothing,
+    src_pos = nothing;
+    key_valid = nothing,
 )
-    x = l.norm1(tgt .+ l.attn(tgt, src, tgt_pos, src_pos))
+    x = l.norm1(tgt .+ l.attn(tgt, src, tgt_pos, src_pos; key_valid = key_valid))
     ffn_out = l.ffn_drop(l.ffn_linear2(l.ffn_drop(l.ffn_linear1(x))))
     return l.norm2(x .+ ffn_out)
 end
@@ -1093,10 +1155,44 @@ function _corner_grid(g::BEVGeometry)
     return vcat(gx, gy, zeros(Float32, 1, n), ones(Float32, 1, n))
 end
 
+"Validate frame availability; the final/current observation must be available."
+function _validated_frame_mask(ref, frame_valid, T::Int, B::Int)
+    T > 0 && B > 0 || throw(ArgumentError("frames and batch must be nonempty"))
+    valid = if frame_valid === nothing
+        Flux.ChainRulesCore.ignore_derivatives() do
+            _like(ref, fill(true, T, B))
+        end
+    else
+        frame_valid isa AbstractArray || throw(ArgumentError("frame_valid must be an array"))
+        size(frame_valid) == (T, B) ||
+            throw(DimensionMismatch("frame_valid must have shape ($T, $B)"))
+        all(v -> v == 0 || v == 1, frame_valid) ||
+            throw(ArgumentError("frame_valid must contain only 0/1 or Bool"))
+        frame_valid .> 0
+    end
+    all(valid[T:T, :]) || throw(ArgumentError("the current/final frame must be valid"))
+    return valid
+end
+
+function _validate_frame_times(timestamp, valid)
+    size(timestamp) == size(valid) || throw(DimensionMismatch("timestamp and frame_valid shapes differ"))
+    all(isfinite, ifelse.(valid, timestamp, zero(eltype(timestamp)))) ||
+        throw(ArgumentError("valid frame timestamps must be finite"))
+    T = size(valid, 1)
+    # Only compare real observations. Missing padded timestamps may be NaN.
+    for earlier in 1:(T-1), later in (earlier+1):T
+        pair = valid[earlier:earlier, :] .& valid[later:later, :]
+        any(pair .& (timestamp[earlier:earlier, :] .>= timestamp[later:later, :])) &&
+            throw(ArgumentError("valid timestamps must increase strictly toward the current frame"))
+    end
+    return nothing
+end
+
 function (m::TemporalKVGenerator)(
     bev_feat::AbstractArray,
     egopose::AbstractArray,
-    timestamp::AbstractArray,
+    timestamp::AbstractArray;
+    frame_valid = nothing,
 )
     C, N, T, B = size(bev_feat)
     g = m.geom
@@ -1109,10 +1205,14 @@ function (m::TemporalKVGenerator)(
         throw(DimensionMismatch("egopose 的 (T, B) = $(size(egopose)[3:4]) 与 BEV 特征不符"))
     size(timestamp) == (T, B) ||
         throw(DimensionMismatch("timestamp 尺寸 $(size(timestamp)) ≠ ($T, $B)"))
+    valid = _validated_frame_mask(bev_feat, frame_valid, T, B)
+    _validate_frame_times(timestamp, valid)
+    safe_bev = _finite_valid_values(bev_feat, reshape(valid, 1, 1, T, B), "BEV history")
+    safe_pose = _finite_valid_values(egopose, reshape(valid, 1, 1, T, B), "ego pose")
 
     # ── 空间编码：角点经各帧位姿变换 ──
     grid = _like(bev_feat, _corner_grid(g))                       # [4, (W+1)(H+1)]
-    pose = reshape(egopose, 4, 4, T * B)
+    pose = reshape(safe_pose, 4, 4, T * B)
     xyzw = batched_mul(pose, repeat(reshape(grid, 4, :, 1), 1, 1, T * B))
     xy = reshape(xyzw[1:2, :, :], 2, W + 1, H + 1, T, B)
 
@@ -1123,20 +1223,22 @@ function (m::TemporalKVGenerator)(
         xy[:, 2:(W+1), 2:(H+1), :, :],  # bottom-right
         dims = 1,
     )                                                              # [8, W, H, T, B]
-    ego_xy = repeat(reshape(egopose[1:2, 4, :, :], 2, 1, 1, T, B), 1, W, H, 1, 1)
+    ego_xy = repeat(reshape(safe_pose[1:2, 4, :, :], 2, 1, 1, T, B), 1, W, H, 1, 1)
     spatial_enc = cat(corners, ego_xy, dims = 1)                   # [10, W, H, T, B]
 
     # ── 时间编码：相对当前帧的时间差 ──
-    time_sec = timestamp .* m.timestamp_scale
+    safe_time = ifelse.(valid, timestamp, timestamp[T:T, :])
+    time_sec = safe_time .* m.timestamp_scale
     delta_t = time_sec .- time_sec[T:T, :]
     time_enc = temporal_position_encoding(delta_t, m.kernels)      # [6, T, B]
     time_enc = repeat(reshape(time_enc, 6, 1, 1, T, B), 1, W, H, 1, 1)
 
     # ── 融合并做残差 ──
     pe = m.mlp_3blocks(reshape(cat(spatial_enc, time_enc, dims = 1), 16, :))
-    feat = reshape(bev_feat, m.embed_dim, W, H, T, B) .+ reshape(pe, m.embed_dim, W, H, T, B)
+    feat = reshape(safe_bev, m.embed_dim, W, H, T, B) .+ reshape(pe, m.embed_dim, W, H, T, B)
     out = m.mlp_2blocks(reshape(feat, m.embed_dim, :))
-    return reshape(out, m.embed_dim, W * H * T, B)
+    out = reshape(out, m.embed_dim, W * H, T, B)
+    return reshape(_masked_tokens(out, reshape(valid, 1, 1, T, B)), m.embed_dim, W * H * T, B)
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1208,8 +1310,8 @@ end
 "每帧的 token 数（全部分支合计）。"
 frame_tokens(m::TemporalTransformer) = m.grid_size * m.num_branches
 
-function _temporal_stage(query, memory, cross, selfs, ffns, norms)
-    x = norms[1](query .+ first(cross(query, memory, memory)))
+function _temporal_stage(query, memory, cross, selfs, ffns, norms; memory_mask = nothing)
+    x = norms[1](query .+ first(cross(query, memory, memory; mask = memory_mask)))
     x = norms[2](x .+ ffns[1](x))
     idx = 3
     for i in eachindex(selfs)
@@ -1221,7 +1323,7 @@ function _temporal_stage(query, memory, cross, selfs, ffns, norms)
     return x
 end
 
-function (m::TemporalTransformer)(key_value::AbstractArray)
+function (m::TemporalTransformer)(key_value::AbstractArray; frame_valid = nothing)
     C, total_len, B = size(key_value)
     C == m.dim || throw(DimensionMismatch("输入通道数 $C ≠ dim = $(m.dim)"))
     N = frame_tokens(m)
@@ -1234,12 +1336,26 @@ function (m::TemporalTransformer)(key_value::AbstractArray)
     T = total_len ÷ N
     T >= 2 || throw(DimensionMismatch("需要至少 2 帧才能构造历史 Memory，实际 T = $T"))
 
-    kv = reshape(key_value, C, N, T, B)
+    valid = _validated_frame_mask(key_value, frame_valid, T, B)
+    kv = _finite_valid_values(reshape(key_value, C, N, T, B),
+        reshape(valid, 1, 1, T, B), "temporal tokens")
     query = kv[:, :, end, :]
     memory = reshape(kv[:, :, 1:(end-1), :], C, N * (T - 1), B)
+    history_valid = repeat(reshape(valid[1:(T-1), :], 1, T - 1, B), N, 1, 1)
+    history_valid = reshape(history_valid, 1, N * (T - 1), B)
+    # Missing all history is an explicit current-only fallback, not softmax(-Inf).
+    have_history = any(history_valid; dims = 2)
+    if !all(have_history)
+        memory = cat(memory, query; dims = 2)
+        fallback_valid = repeat(.!have_history, 1, N, 1)
+        history_valid = cat(history_valid, fallback_valid; dims = 2)
+    end
+    memory_mask = key_padding_mask(history_valid)
 
-    out_1 = _temporal_stage(query, memory, m.cross_attn_1, m.self_attn_1, m.ffn_1, m.norm_1)
-    return _temporal_stage(out_1, memory, m.cross_attn_2, m.self_attn_2, m.ffn_2, m.norm_2)
+    out_1 = _temporal_stage(query, memory, m.cross_attn_1, m.self_attn_1, m.ffn_1, m.norm_1;
+        memory_mask = memory_mask)
+    return _temporal_stage(out_1, memory, m.cross_attn_2, m.self_attn_2, m.ffn_2, m.norm_2;
+        memory_mask = memory_mask)
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1495,13 +1611,24 @@ TransformerEncoderLayer(d_model::Int; nheads::Int = 8, dim_feedforward::Int = 4 
 
 `[1, N, B]` 的有效位掩码转成 NNlib 注意力掩码 `[N_k, 1, 1, B]`（true 表示可见）。
 """
-key_padding_mask(mask::AbstractArray) =
-    reshape(permutedims(mask, (2, 1, 3)), size(mask, 2), 1, 1, size(mask, 3)) .> 0
+function key_padding_mask(mask::AbstractArray)
+    ndims(mask) == 3 || throw(DimensionMismatch("token mask must have three dimensions"))
+    valid = _validated_token_mask(mask, size(mask, 2), size(mask, 3))
+    return reshape(permutedims(valid, (2, 1, 3)), size(mask, 2), 1, 1, size(mask, 3))
+end
 
 function (m::TransformerEncoderLayer)(x::AbstractArray; mask = nothing)
-    attn_mask = mask === nothing ? nothing : key_padding_mask(mask)
-    x = m.norm1(x .+ first(m.mha(x, x, x; mask = attn_mask)))
-    return m.norm2(x .+ m.ffn(x))
+    if mask === nothing
+        x = m.norm1(x .+ first(m.mha(x, x, x)))
+        return m.norm2(x .+ m.ffn(x))
+    end
+    valid = _validated_token_mask(mask, size(x, 2), size(x, 3))
+    clean = _finite_valid_values(x, valid, "trajectory tokens")
+    visible, _ = _safe_key_visibility(valid)
+    attn_mask = key_padding_mask(visible)
+    hidden = m.norm1(clean .+ first(m.mha(clean, clean, clean; mask = attn_mask)))
+    output = m.norm2(hidden .+ m.ffn(hidden))
+    return _masked_tokens(output, valid)
 end
 
 """
@@ -1510,8 +1637,7 @@ end
 
 历史轨迹编码，五个阶段：
 1. 分别用 MLP 编码位置 `[2]`、速度 `[2]`、航向角 `[1]`，拼成 `d_model` 维；
-2. 按 mask 算出各样本的有效长度，生成连续时间步 `t_i = -dt*(n-1) + i*dt`
-   并投影相加；
+2. 按最后一个有效下标对齐时间步（缺帧空洞保留真实时间格），并投影相加；
 3. Transformer 自注意力捕捉时序依赖（mask 会一路传下去）；
 4. Masked mean pooling —— 不同样本 padding 长度不同，直接 `mean` 会算错；
 5. MLP 投到 `out_dim`。
@@ -1572,9 +1698,13 @@ end
 """
 function compute_temporal_positions(mask::AbstractArray, dt::Float32)
     _, N, _ = size(mask)
-    indices = reshape(Float32.(1:N), 1, N, 1)
-    last_valid = max.(maximum(indices .* (mask .> 0); dims = 2), 1.0f0)
-    return (-dt .* (last_valid .- indices)) .* mask
+    valid = _validated_token_mask(mask, N, size(mask, 3))
+    isfinite(dt) && dt > 0 || throw(ArgumentError("dt must be finite and positive"))
+    indices = Flux.ChainRulesCore.ignore_derivatives() do
+        _like(mask, reshape(Float32.(1:N), 1, N, 1))
+    end
+    last_valid = max.(maximum(indices .* valid; dims = 2), 1.0f0)
+    return ifelse.(valid, -dt .* (last_valid .- indices), 0.0f0)
 end
 
 function (m::TrajectoryEncoder)(
@@ -1583,23 +1713,37 @@ function (m::TrajectoryEncoder)(
     theta::AbstractArray,
     mask::AbstractArray,
 )
+    ndims(history) == 3 && size(history, 1) == 2 ||
+        throw(DimensionMismatch("history must have shape [2, N, B]"))
+    N, B = size(history, 2), size(history, 3)
+    valid = _validated_token_mask(mask, N, B)
+    safe_history = _finite_valid_values(history, valid, "history")
+    if m.use_v
+        size(velocity) == (2, N, B) || throw(DimensionMismatch("velocity must have shape [2, N, B]"))
+    end
+    if m.use_theta
+        size(theta) == (1, N, B) || throw(DimensionMismatch("theta must have shape [1, N, B]"))
+    end
+    safe_velocity = m.use_v ? _finite_valid_values(velocity, valid, "velocity") : nothing
+    safe_theta = m.use_theta ? _finite_valid_values(theta, valid, "theta") : nothing
     spatial_features = if m.use_v && m.use_theta
-        cat(m.spatial_encoder(history), m.velocity_encoder(velocity), m.theta_encoder(theta); dims = 1)
+        cat(m.spatial_encoder(safe_history), m.velocity_encoder(safe_velocity), m.theta_encoder(safe_theta); dims = 1)
     elseif m.use_v
-        cat(m.spatial_encoder(history), m.velocity_encoder(velocity); dims = 1)
+        cat(m.spatial_encoder(safe_history), m.velocity_encoder(safe_velocity); dims = 1)
     elseif m.use_theta
-        cat(m.spatial_encoder(history), m.theta_encoder(theta); dims = 1)
+        cat(m.spatial_encoder(safe_history), m.theta_encoder(safe_theta); dims = 1)
     else
-        m.spatial_encoder(history)
+        m.spatial_encoder(safe_history)
     end
 
-    t_emb = m.temporal_position_encoder(compute_temporal_positions(mask, m.dt))
-    attn_out = m.transformer(spatial_features .+ t_emb; mask = mask)
+    t_emb = m.temporal_position_encoder(compute_temporal_positions(valid, m.dt))
+    attn_out = m.transformer(spatial_features .+ t_emb; mask = valid)
 
-    # Masked mean pooling：先按 mask 置零求和，再除以有效点数（下限 1 防除零）
-    sum_features = sum(attn_out .* mask, dims = 2)
-    valid_count = max.(sum(mask, dims = 2), 1.0f0)
-    return m.final_encoder(sum_features ./ valid_count)
+    sum_features = sum(_masked_tokens(attn_out, valid); dims = 2)
+    valid_count = max.(sum(valid; dims = 2), 1)
+    output = m.final_encoder(sum_features ./ valid_count)
+    # Explicit no-history representation: zero, including final MLP biases.
+    return _masked_tokens(output, any(valid; dims = 2))
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2205,11 +2349,14 @@ function rollout_actions(
     (ndims(actions) == 3 && size(actions, 1) == 2) ||
         throw(ArgumentError("actions 需为 [2, H, B]，收到 size=$(size(actions))"))
     _, H, B = size(actions)
+    H > 0 && B > 0 || throw(ArgumentError("actions must contain at least one step and sample"))
+    all(isfinite, actions) || throw(ArgumentError("actions must be finite"))
     if state0 === nothing
         x0 = y0 = θ0 = v0 = zeros(Float32, B)
     else
         size(state0) == (4, B) ||
             throw(DimensionMismatch("state0 需为 [4, B] = (x, y, θ, v)，收到 $(size(state0))"))
+        all(isfinite, state0) || throw(ArgumentError("state0 must be finite"))
         x0, y0, θ0, v0 = state0[1, :], state0[2, :], state0[3, :], state0[4, :]
     end
     dt, L = kinematics.dt, kinematics.wheelbase
@@ -2964,13 +3111,15 @@ end
 
 """
     plan_features(m, cam_feat, cam_content_weights, egopose, timestamp, sdmap_feat;
-                  video_tokens=nothing, with_queries=true)
+                  video_tokens=nothing, with_queries=true, frame_valid=nothing)
 
 共享主干：相机或视频 token → 一份 BEV → 占用 / 车道 / 物体 / 灯。
 `with_queries=true` 时才算轨迹 query（动作快路径的条件）。Flow 训练用不到它。
 
 * `cam_feat` `[W, H, in_channels, N_cam, B]` 或 `[..., T, B]`
 * `video_tokens` `[C, N_patch, T, B]` 给出时，按帧做 BEV，不再把单帧复制到时间轴
+* `frame_valid` 为 `[T,B]` Bool/0-1，默认全有效；当前帧必须有效，有效时间戳须
+  严格递增。缺失历史内容在投影前清除，历史全缺时只用当前帧进行融合。
 * 返回 `plan_bev`、`occupancy` `[3, grid, B]`、`lane_tokens`、`object_tokens`、
   `light_tokens`、`bev_all`（就是 `plan_bev`）、以及可选的 `traj_queries`
 
@@ -2983,7 +3132,8 @@ end
 
 function _stack_time(frames, B::Int)
     C, grid, _ = size(frames[1])
-    return cat((reshape(frame, C, grid, 1, B) for frame in frames)...; dims = 3)
+    shaped = map(frame -> reshape(frame, C, grid, 1, B), frames)
+    return cat(shaped...; dims = 3)
 end
 
 function _aux_from_bev(m::E2EPipeline, plan_bev, sdmap_feat, with_queries::Bool)
@@ -3013,25 +3163,36 @@ function plan_features(
     sdmap_feat::AbstractArray;
     video_tokens::Union{Nothing,AbstractArray} = nothing,
     with_queries::Bool = true,
+    frame_valid = nothing,
 )
+    ndims(egopose) == 4 && size(egopose)[1:2] == (4, 4) ||
+        throw(DimensionMismatch("egopose must have shape 4×4×T×B"))
     T = size(egopose, 3)
+    B = size(egopose, 4)
     T >= 2 || throw(DimensionMismatch("时序融合需要至少 2 帧，收到 T = $T"))
+    valid = _validated_frame_mask(egopose, frame_valid, T, B)
+    _validate_frame_times(timestamp, valid)
     bev_stack = if video_tokens === nothing
         ndims(cam_feat) in (5, 6) || throw(
             DimensionMismatch(
                 "cam_feat 必须是 [W,H,C,N,B] 或 [W,H,C,N,T,B]，收到 $(ndims(cam_feat)) 维",
             ),
         )
-        B = size(cam_feat, ndims(cam_feat))
+        size(cam_feat, ndims(cam_feat)) == B ||
+            throw(DimensionMismatch("camera and ego pose batch sizes differ"))
         C = m.embed_dim
         grid = ngrid(m.geom)
         if ndims(cam_feat) == 5
+            all(isfinite, cam_feat) && all(isfinite, cam_content_weights) ||
+                throw(ArgumentError("current camera features and weights must be finite"))
             bev = _shared_frame_bev(m, cam_feat, cam_content_weights, B)
             repeat(reshape(bev, C, grid, 1, B), 1, 1, T, 1)
         else
             size(cam_feat, 5) == T || throw(
                 DimensionMismatch("相机时间长度 $(size(cam_feat, 5)) 与 egopose 的 T = $T 不符"),
             )
+            ndims(cam_content_weights) == 4 ||
+                throw(DimensionMismatch("temporal camera weights must have shape [N_kv, grid, T, B]"))
             size(cam_content_weights)[3:4] == (T, B) || throw(
                 DimensionMismatch(
                     "cam_content_weights 后两轴应为 (T, B) = ($T, $B)，收到 $(size(cam_content_weights)[3:4])",
@@ -3040,8 +3201,10 @@ function plan_features(
             frames = [
                 _shared_frame_bev(
                     m,
-                    cam_feat[:, :, :, :, t, :],
-                    cam_content_weights[:, :, t, :],
+                    _finite_valid_values(cam_feat[:, :, :, :, t, :],
+                        reshape(valid[t:t, :], 1, 1, 1, 1, B), "camera frame"),
+                    _finite_valid_values(cam_content_weights[:, :, t, :],
+                        reshape(valid[t:t, :], 1, 1, B), "camera content weights"),
                     B,
                 ) for t = 1:T
             ]
@@ -3051,18 +3214,23 @@ function plan_features(
         ndims(video_tokens) == 4 || throw(
             DimensionMismatch("video_tokens 必须是 [C, N_patch, T, B]，收到 $(ndims(video_tokens)) 维"),
         )
-        B = size(video_tokens, 4)
+        size(video_tokens, 4) == B ||
+            throw(DimensionMismatch("video and ego pose batch sizes differ"))
         size(video_tokens, 3) == T || throw(
             DimensionMismatch("视频帧数 $(size(video_tokens, 3)) 与 egopose 的 T = $T 不符"),
         )
         size(egopose, 4) == B ||
             throw(DimensionMismatch("egopose batch $(size(egopose, 4)) ≠ 视频 batch $B"))
-        encoded = m.fast.video(video_tokens)
+        safe_video = _finite_valid_values(video_tokens, reshape(valid, 1, 1, T, B), "video tokens")
+        encoded = m.fast.video(safe_video)
         frames = [m.spatial(m.video_query(B), encoded[:, :, t, :]) for t = 1:T]
         _stack_time(frames, B)
     end
 
-    plan_bev = m.temporal_transformer(m.temporal_kv(bev_stack, egopose, timestamp))
+    plan_bev = m.temporal_transformer(
+        m.temporal_kv(bev_stack, egopose, timestamp; frame_valid = valid);
+        frame_valid = valid,
+    )
     return _aux_from_bev(m, plan_bev, sdmap_feat, with_queries)
 end
 
@@ -3095,6 +3263,35 @@ function scene_encoding(
     return enc
 end
 
+"""
+    latest_driving_state(history, velocity, theta, mask)
+
+Extract CPU inference initial states `[x,y,heading,speed]` from the latest valid
+history entry in each sample. Padded entries, including NaNs, are never read.
+Velocity is a world-frame XY vector; its magnitude is the forward-only speed.
+An unknown (entirely masked) state is rejected rather than invented as zero.
+"""
+function latest_driving_state(history, velocity, theta, mask)
+    ndims(history) == 3 && size(history, 1) == 2 ||
+        throw(DimensionMismatch("history must have shape 2×N×B"))
+    _, N, B = size(history)
+    N > 0 && B > 0 || throw(ArgumentError("history must be nonempty"))
+    size(velocity) == size(history) || throw(DimensionMismatch("velocity must match history"))
+    size(theta) == (1, N, B) || throw(DimensionMismatch("theta must have shape 1×N×B"))
+    size(mask) == (1, N, B) || throw(DimensionMismatch("mask must have shape 1×N×B"))
+    all(v -> v == 0 || v == 1, mask) || throw(ArgumentError("mask must be binary"))
+    states = map(1:B) do b
+        valid = findall(>(0), vec(mask[1, :, b]))
+        isempty(valid) && throw(ArgumentError("sample $b has no observed initial state; supply state0 explicitly"))
+        i = last(valid)
+        x, y, heading = history[1, i, b], history[2, i, b], theta[1, i, b]
+        vx, vy = velocity[1, i, b], velocity[2, i, b]
+        all(isfinite, (x, y, heading, vx, vy)) || throw(ArgumentError("latest valid state must be finite"))
+        Float32[x, y, heading, hypot(vx, vy)]
+    end
+    return reduce(hcat, states)
+end
+
 function _kinematics_token(m::E2EPipeline, history, velocity, theta, mask, B, ref)
     if history === nothing
         return _like(ref, zeros(Float32, m.embed_dim, 1, B))
@@ -3115,9 +3312,12 @@ end
 * `:flow` —— 原来的 Flow Matching 采样，`method` 走共用积分器。
 * `:train` —— 流匹配损失，需要 `gt_traj`。不算轨迹 query。
 * `:imitate` —— 需要 `gt_actions`。默认是教师强制；`closed_loop=true` 时损失打在
-  与 `:control` 相同的动作头上，不滚动轨迹。
+  与 `:control` 相同的动作头上，不滚动轨迹。此兼容参数表示自由运行模仿，
+  没有环境反馈；真正的模拟闭环见 `run_closed_loop`。
 
 `audio_ids`、`route_ids` 缺省是「无警笛」和「直行」。`video_tokens` 给出时替换相机时间维。
+`frame_valid[T,B]` 标记有效观测帧，最后一帧必须有效。控制轨迹优先采用显式
+`state0[4,B]`，否则取运动历史最后有效位置/航向/速度；无历史时保留零状态默认值。
 """
 function (m::E2EPipeline)(
     cam_feat::AbstractArray,
@@ -3139,6 +3339,8 @@ function (m::E2EPipeline)(
     velocity::Union{Nothing,AbstractArray} = nothing,
     theta::Union{Nothing,AbstractArray} = nothing,
     hist_mask::Union{Nothing,AbstractArray} = nothing,
+    frame_valid::Union{Nothing,AbstractArray} = nothing,
+    state0::Union{Nothing,AbstractArray} = nothing,
     audio_ids::Union{Nothing,AbstractVector{<:Integer}} = nothing,
     route_ids::Union{Nothing,AbstractVector{<:Integer},AbstractMatrix{<:Integer}} = nothing,
     reason::Bool = false,
@@ -3157,6 +3359,7 @@ function (m::E2EPipeline)(
         timestamp,
         sdmap_feat;
         video_tokens = video_tokens,
+        frame_valid = frame_valid,
         with_queries = fast,
     )
     B = size(agent_feats, 3)
@@ -3245,11 +3448,16 @@ function (m::E2EPipeline)(
     end
 
     actions = m.fast.actions(ctx; reason_ids = reason_ids)
+    initial = state0 === nothing && history !== nothing ?
+              latest_driving_state(history, velocity, theta, hist_mask) : state0
     rolled = rollout_actions(
         actions;
         kinematics = BicycleKinematics(; dt = m.dt, wheelbase = m.wheelbase),
+        state0 = initial,
     )
     base["actions"] = actions
+    base["initial_state"] = initial === nothing ? zeros(Float32, 4, B) : initial
+    base["heading"] = rolled.heading
     base["speed"] = rolled.speed
     base["trajectory"] = rolled.xy
     base["traj_short"] = rolled.xy[:, 1:m.flow_model.traj_len, :]
@@ -3392,7 +3600,7 @@ function synthetic_driving_batch(pipe::E2EPipeline; rng::AbstractRNG = Random.de
     )
 end
 
-function _call_batch(model::E2EPipeline, batch::DrivingBatch; kwargs...)
+function _call_batch(model::E2EPipeline, batch::DrivingBatch; mode::Symbol = :control, kwargs...)
     return model(
         batch.cam_feat,
         batch.cam_content_weights,
@@ -3407,7 +3615,9 @@ function _call_batch(model::E2EPipeline, batch::DrivingBatch; kwargs...)
         theta = batch.theta,
         hist_mask = batch.hist_mask,
         route_ids = batch.route_ids,
-        gt_actions = batch.gt_actions,
+        # Supervision never crosses the inference boundary.
+        gt_actions = mode === :imitate ? batch.gt_actions : nothing,
+        mode = mode,
         kwargs...,
     )
 end
@@ -3423,7 +3633,8 @@ predict_controls(model::E2EPipeline, batch::DrivingBatch) =
 """
     imitate_step!(model, batch, opt_state) -> loss
 
-闭环模仿一步：梯度走与推理相同的动作头，再用 `opt_state` 更新。
+自由运行模仿一步：梯度走与推理相同的动作头，再用 `opt_state` 更新。
+这里没有环境反馈；真正的模拟闭环由 `run_closed_loop` 每步重新观测。
 """
 function imitate_step!(model::E2EPipeline, batch::DrivingBatch, opt_state)
     Flux.trainmode!(model)
@@ -3649,5 +3860,8 @@ end
 
 "BEV 特征的 L2 正则项，抑制特征爆炸。"
 bev_l2_regularizer(bev::AbstractArray) = mean(bev .^ 2)
+
+include("offline_driving.jl")
+include("offline_policy.jl")
 
 end # module JuliaFunE2E

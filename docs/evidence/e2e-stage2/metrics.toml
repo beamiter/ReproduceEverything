@@ -1,0 +1,134 @@
+dt = 0.20000000298023224
+flux = "0.16.10"
+input = "exact 2D geometry, route and goal; no images"
+julia = "1.12.6"
+latency_scope = "all policy calls retained after direct-forward warmup; can include remaining JIT/dispatch; excludes simulator validation, dynamics and envelope"
+seed = 20261021
+synthetic = true
+task = "independent research; no FSD equivalence"
+test_ids = ["test-straight-20261021", "test-left-20261021", "test-right-20261021", "test-park-1-20261021", "test-park-2-20261021", "test-obstacle-stop-20261021"]
+wheelbase = 2.700000047683716
+
+[baseline]
+cases = 6
+collisions = 0
+input_failures = 0
+interventions = 38
+max_jerk = 1.7505664825439453
+max_steer_rate = 0.7000000476837158
+mean_progress = 0.3320785462856293
+mean_steps = 12.666666666666666
+obstacle_stop_cases = 1
+obstacle_stop_successes = 0
+parking_cases = 2
+parking_successes = 0
+policy_failures = 0
+rms_lateral_accel = 2.9008142964254993
+road_departures = 6
+route_cases = 3
+route_successes = 0
+success_rate = 0.0
+successes = 0
+timed_policy_calls = 76
+timeouts = 0
+
+    [baseline.latency]
+    max_ms = 66.966871
+    median_ms = 0.006055
+    p95_ms = 0.043726
+    timed_calls = 76
+
+[candidate]
+cases = 6
+collisions = 0
+input_failures = 0
+interventions = 4
+max_jerk = 8.0
+max_steer_rate = 0.699999988079071
+mean_progress = 0.980731725692749
+mean_steps = 24.666666666666668
+obstacle_stop_cases = 1
+obstacle_stop_successes = 1
+parking_cases = 2
+parking_successes = 2
+policy_failures = 0
+rms_lateral_accel = 0.6171727709757848
+road_departures = 0
+route_cases = 3
+route_successes = 3
+success_rate = 1.0
+successes = 6
+timed_policy_calls = 148
+timeouts = 0
+
+    [candidate.latency]
+    max_ms = 0.043253
+    median_ms = 0.0056784999999999995
+    p95_ms = 0.007912
+    timed_calls = 148
+
+[geometric_reference]
+cases = 6
+collisions = 0
+input_failures = 0
+interventions = 5
+max_jerk = 8.0
+max_steer_rate = 0.699999988079071
+mean_progress = 0.9831571578979492
+mean_steps = 24.666666666666668
+obstacle_stop_cases = 1
+obstacle_stop_successes = 1
+parking_cases = 2
+parking_successes = 2
+policy_failures = 0
+rms_lateral_accel = 0.6378169289023387
+road_departures = 0
+route_cases = 3
+route_successes = 3
+success_rate = 1.0
+successes = 6
+timed_policy_calls = 148
+timeouts = 0
+
+    [geometric_reference.latency]
+    max_ms = 0.00222
+    median_ms = 0.0003165
+    p95_ms = 0.00068
+    timed_calls = 148
+
+[training]
+case_ids = ["train-straight-20261021", "train-left-20261021", "train-right-20261021", "train-park-1-20261021", "train-park-2-20261021", "train-obstacle-stop-20261021", "train-straight-20261022", "train-left-20261022", "train-right-20261022", "train-park-1-20261022", "train-park-2-20261022", "train-obstacle-stop-20261022", "train-straight-20261023", "train-left-20261023", "train-right-20261023", "train-park-1-20261023", "train-park-2-20261023", "train-obstacle-stop-20261023", "train-straight-20261024", "train-left-20261024", "train-right-20261024", "train-park-1-20261024", "train-park-2-20261024", "train-obstacle-stop-20261024", "train-straight-20261025", "train-left-20261025", "train-right-20261025", "train-park-1-20261025", "train-park-2-20261025", "train-obstacle-stop-20261025", "train-straight-20261026", "train-left-20261026", "train-right-20261026", "train-park-1-20261026", "train-park-2-20261026", "train-obstacle-stop-20261026"]
+loss_first = 8.490632057189941
+loss_last = 0.0831880271434784
+samples = 882
+steps = 1200
+trained_parameters = "existing context_skip weight/bias only; all other heads frozen"
+
+    [training.reference]
+    cases = 36
+    collisions = 0
+    input_failures = 0
+    interventions = 20
+    max_jerk = 8.0
+    max_steer_rate = 0.699999988079071
+    mean_progress = 0.9827821254730225
+    mean_steps = 24.5
+    obstacle_stop_cases = 6
+    obstacle_stop_successes = 6
+    parking_cases = 12
+    parking_successes = 12
+    policy_failures = 0
+    rms_lateral_accel = 0.6254668732207822
+    road_departures = 0
+    route_cases = 18
+    route_successes = 18
+    success_rate = 1.0
+    successes = 36
+    timed_policy_calls = 882
+    timeouts = 0
+
+        [training.reference.latency]
+        max_ms = 12.014146
+        median_ms = 0.000272
+        p95_ms = 0.000509
+        timed_calls = 882

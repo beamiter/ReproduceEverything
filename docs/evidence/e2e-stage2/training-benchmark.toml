@@ -1,0 +1,19 @@
+blas_threads = 1
+cpu = "alderlake"
+equivalent_residual_gradient = true
+flux = "0.16.10"
+julia = "1.12.6"
+julia_threads = 1
+loss = 8.481821060180664
+samples = 147
+scope = "CPU training step only; excludes one-time context/attention cache; no driving inference speed claim"
+trials = 7
+warmup = true
+
+[cached_residual_gradient]
+median_bytes = 88440.0
+median_seconds = 3.3813e-5
+
+[full_attention_gradient]
+median_bytes = 2.444384e6
+median_seconds = 0.001025939

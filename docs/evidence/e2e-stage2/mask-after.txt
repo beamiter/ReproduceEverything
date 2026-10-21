@@ -1,0 +1,4 @@
+masked_nan_finite=true
+masked_nan_invariant=true
+all_masked_output=Float32[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+temporal_frame_valid_supported=true

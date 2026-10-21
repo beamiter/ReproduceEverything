@@ -1,0 +1,4 @@
+masked_nan_finite=false
+masked_nan_invariant=false
+all_masked_output=Float32[NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN]
+temporal_frame_valid=MethodError

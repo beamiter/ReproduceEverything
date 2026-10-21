@@ -42,3 +42,19 @@ jobs:
         run: julia --startup-file=no --project=${{ matrix.module }} -e 'using Pkg; Pkg.instantiate()'
       - name: Test the current module on CPU
         run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.module }}_final_test.jl
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - name: Instantiate the E2E environment
+        run: julia --startup-file=no --project=e2e -e 'using Pkg; Pkg.instantiate()'
+      - name: Test neural contracts and offline simulation on CPU
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: julia --startup-file=no --project=e2e e2e/all_tests.jl

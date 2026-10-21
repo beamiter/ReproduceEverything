@@ -1,0 +1,7 @@
+id,task,seed,success,terminal,collision,road_departure,timeout,input_failure,policy_failure,steps,progress,final_distance,final_speed,rms_lateral_accel,max_jerk,max_steer_rate,latency_median_ms,latency_p95_ms
+test-straight-20261021,route,20261022,true,success,false,false,false,false,false,23,1.0,1.3336246,6.9999843,0.2974551400943174,8.0,0.35567641258239746,0.000347,0.000757
+test-left-20261021,route,20261023,true,success,false,false,false,false,false,23,1.0,0.9890381,6.9999914,1.6202468842488678,8.0,0.699999988079071,0.000298,0.000788
+test-right-20261021,route,20261024,true,success,false,false,false,false,false,23,1.0,0.27193725,6.999973,1.5881599652626421,8.0,0.699999988079071,0.000324,0.000546
+test-park-1-20261021,park,20261025,true,success,false,false,false,false,false,28,0.96711576,0.5591436,0.18870907,0.14937472058705567,8.0,0.699999988079071,0.000283,0.000488
+test-park-2-20261021,park,20261026,true,success,false,false,false,false,false,29,0.96938074,0.55117077,0.19197418,0.03417838743088581,7.642490863800049,0.10308816283941269,0.000282,0.00068
+test-obstacle-stop-20261021,obstacle_stop,20261027,true,success,false,false,false,false,false,22,0.9624464,0.5633425,0.24797317,0.13748647579026332,4.592095375061035,0.23735985159873962,0.0003355,0.000583
