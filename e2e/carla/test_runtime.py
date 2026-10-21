@@ -8,6 +8,10 @@ from runtime import container_command,OwnedCarlaServer,IMAGE,run_owned_command,c
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_quality_is_explicit_and_bounded(self):
+        self.assertIn("-quality-level=Epic",container_command("juliafun-carla-unit",25200,"token","Epic"))
+        with self.assertRaises(ValueError):container_command("juliafun-carla-unit",25200,"token","arbitrary")
+
     def test_active_listener_is_not_taken_over(self):
         with socket.socket() as listener:
             listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)

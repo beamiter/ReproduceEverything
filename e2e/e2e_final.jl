@@ -3885,5 +3885,10 @@ include("visual_interface.jl")
 include("visual_policy.jl")
 include("carla_bridge.jl")
 include("carla_tools.jl")
+include("carla_route.jl")
+include("carla_recovery.jl")
+export RecoveryFrame,start_recovery,reset_recovery!,step_recovery!,recovery_teacher,rollout_recovery!,run_recovery!,collect_recovery!,balanced_recovery_data
+export RouteObservation, route_observation, start_route_carla, reset_route!, step_route!,
+       run_route_episode!, collect_route!, load_route_dataset, intervene_image, route_policy_control
 
 end # module JuliaFunE2E

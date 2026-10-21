@@ -58,5 +58,10 @@ jobs:
           JULIA_NUM_THREADS: '1'
           OPENBLAS_NUM_THREADS: '1'
         run: julia --startup-file=no --project=e2e e2e/all_tests.jl
+      - name: Test single-road recovery isolation contracts
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: julia --startup-file=no --project=e2e e2e/test_carla_recovery.jl
       - name: Test CARLA transport helpers without a simulator
         run: python3 -m unittest discover -s e2e/carla -p 'test_*.py'

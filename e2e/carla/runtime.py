@@ -26,7 +26,8 @@ def checked(argv):
     return result.stdout.strip()
 
 
-def container_command(name, port, token):
+def container_command(name, port, token, quality="Low"):
+    if quality not in ("Low","Epic"):raise ValueError("unsupported rendering quality")
     return ['docker','run','-d','--init','--name',name,'--pull=never',
             '--label','org.juliafun.task=carla-runtime-20261021',
             '--label',f'org.juliafun.run={token}',
@@ -34,7 +35,7 @@ def container_command(name, port, token):
             '--log-opt','max-size=10m','--log-opt','max-file=2',
             '-e','NVIDIA_DRIVER_CAPABILITIES=graphics,compute,utility','-e','OMP_NUM_THREADS=8',
             '-p',f'127.0.0.1:{port}:{port}','-p',f'127.0.0.1:{port+1}:{port+1}',
-            IMAGE,'bash','CarlaUE4.sh','-RenderOffScreen','-nosound','-quality-level=Low',
+            IMAGE,'bash','CarlaUE4.sh','-RenderOffScreen','-nosound',f'-quality-level={quality}',
             f'-carla-rpc-port={port}','-ResX=320','-ResY=200','-stdout','-FullStdOutLogOutput','-unattended']
 
 
@@ -45,23 +46,25 @@ def check_loopback_port(port):
         probe.bind(('127.0.0.1',port))
 
 
-def run_owned_command(command):
+def run_owned_command(command, termination_timeout=15, **popen_kwargs):
     """Do not leave a client child running when the launcher is interrupted."""
-    child = subprocess.Popen(command)
+    child = subprocess.Popen(command, **popen_kwargs)
     try:
         return child.wait()
     finally:
         if child.poll() is None:
             child.terminate()
             try:
-                child.wait(timeout=15)
+                child.wait(timeout=termination_timeout)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait(timeout=5)
 
 
 class OwnedCarlaServer:
-    def __init__(self, name, port, output):
+    def __init__(self, name, port, output, quality="Low"):
+        if quality not in ("Low","Epic"):raise ValueError("unsupported rendering quality")
+        self.quality=quality
         if not name.startswith('juliafun-carla-'):
             raise ValueError('container name must be task-scoped')
         if not 1024 <= port <= 65534:
@@ -90,7 +93,7 @@ class OwnedCarlaServer:
         checked(['docker','image','inspect',IMAGE,'--format','{{.Id}}'])
         (self.output/'ownership.json').write_text(json.dumps({'name':self.name,'run_label':self.token,'image':IMAGE},indent=2)+'\n')
         try:
-            started=subprocess.run(container_command(self.name,self.port,self.token),text=True,capture_output=True,timeout=60)
+            started=subprocess.run(container_command(self.name,self.port,self.token,self.quality),text=True,capture_output=True,timeout=60)
         except subprocess.TimeoutExpired:
             self.recover_owned_id()
             raise RuntimeError('docker run timed out; owned-container state queried, no launch retry')
@@ -123,7 +126,7 @@ class OwnedCarlaServer:
         else:
             raise TimeoutError('CARLA startup timeout: '+last)
         # Only this newly created dedicated server can be reached on these ports.
-        client.set_timeout(45.)
+        client.set_timeout(120.)
         if not client.get_world().get_map().name.endswith(map_name):
             client.load_world(map_name)
         # This newly owned lane-survival world has no other traffic. Freeze
@@ -141,7 +144,7 @@ class OwnedCarlaServer:
                 world.wait_for_tick(2.)
         result={'state':'ready','server_version':version,'map':client.get_world().get_map().name,
                 'container_id':self.cid,'port':self.port,'image':IMAGE,
-                'traffic_lights_fixed_green':len(lights),'traffic_compliance_evaluated':False}
+                'quality':self.quality,'traffic_lights_fixed_green':len(lights),'traffic_compliance_evaluated':False}
         (self.output/'startup.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result),flush=True)
         return result
@@ -192,11 +195,12 @@ def main():
     parser.add_argument('--name',default='juliafun-carla-0916-runtime')
     parser.add_argument('--port',type=int,default=25200)
     parser.add_argument('--map',default='Town01')
+    parser.add_argument('--quality',choices=['Low','Epic'],default='Low')
     parser.add_argument('command',nargs=argparse.REMAINDER)
     args=parser.parse_args()
     sys.path.insert(0,str(pathlib.Path(args.client_path).resolve()))
     import carla
-    server=OwnedCarlaServer(args.name,args.port,args.output)
+    server=OwnedCarlaServer(args.name,args.port,args.output,args.quality)
     previous_handler=signal.getsignal(signal.SIGTERM)
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt('task launcher received SIGTERM')

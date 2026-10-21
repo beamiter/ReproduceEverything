@@ -60,6 +60,7 @@ class CarlaEnvironment:
         self.actors, self.vehicle, self.tm = [], None, None
         self.settings_changed = False
         self.mode, self.previous_steer = 'infer', 0.
+        self.applied_control = (0.,0.,1.)
         self.inbox = queue.Queue(maxsize=8)
         self.collisions, self.invasions = [], []
         if self.original.synchronous_mode:
@@ -103,7 +104,7 @@ class CarlaEnvironment:
         if self.actors:
             raise RuntimeError('owned actor cleanup unconfirmed: '+','.join(str(actor.id) for actor in self.actors))
 
-    def reset(self, seed, spawn_index, mode):
+    def reset(self, seed, spawn_index, mode, spawn_transform=None):
         if mode not in ('infer', 'collect'):
             raise ValueError("mode must be infer or collect")
         self.clear_episode()
@@ -120,11 +121,11 @@ class CarlaEnvironment:
         self.weather_changed = True
         self.world.set_weather(weather)
         points = self.world.get_map().get_spawn_points()
-        if not 0 <= spawn_index < len(points):
+        if spawn_transform is None and not 0 <= spawn_index < len(points):
             raise ValueError(f"spawn index outside 0..{len(points)-1}")
         library = self.world.get_blueprint_library()
         vehicle_bp = library.find('vehicle.tesla.model3')
-        spawn = points[spawn_index]
+        spawn = points[spawn_index] if spawn_transform is None else spawn_transform
         # Optional, seeded recovery curriculum; simulator truth stays here.
         right = spawn.get_right_vector()
         lateral = rng.uniform(-self.args.lateral_jitter,self.args.lateral_jitter)
@@ -168,6 +169,7 @@ class CarlaEnvironment:
         # with TM. Even set_autopilot(False) constructs TM in CARLA 0.9.16 and
         # may open a host listener; do not invoke it for an unregistered actor.
         self.vehicle.apply_control(self.carla.VehicleControl(brake=1.))
+        self.applied_control = (0.,0.,1.)
         # Fixed brake-held warmup lets the vehicle settle and the camera expose;
         # identical for all policies/ablations, never counted as driving success.
         for _ in range(4):
@@ -206,13 +208,17 @@ class CarlaEnvironment:
         snapshot = self.world.get_snapshot()
         if snapshot.frame != frame:
             raise RuntimeError("another client advanced the world")
-        velocity = self.vehicle.get_velocity()
+        self.last_snapshot = snapshot
+        actor = snapshot.find(self.vehicle.id)
+        if actor is None:raise RuntimeError("vehicle missing from aligned world snapshot")
+        velocity = actor.get_velocity()
         speed = math.sqrt(velocity.x**2+velocity.y**2+velocity.z**2)
         import numpy as np
         bgra = np.frombuffer(image.raw_data,dtype=np.uint8).reshape(image.height,image.width,4)
         rgb = bgra[:,:,:3][:,:,::-1].copy().tobytes()
-        control = self.vehicle.get_control() if self.mode == 'collect' else None
-        label = (control.steer,control.throttle,control.brake) if control else (0.,0.,0.)
+        # get_control() is a cached client value and was observed one frame late.
+        # Supervise the bounded command submitted before THIS world tick.
+        label = self.applied_control if self.mode == 'collect' else (0.,0.,0.)
         return (frame, image.timestamp, image.width, image.height, speed,
                 sum(f <= frame for f in self.collisions),sum(f <= frame for f in self.invasions),label,rgb)
 
@@ -233,6 +239,7 @@ class CarlaEnvironment:
             steer,throttle,brake = self.teacher_control()
             self.previous_steer = steer
             self.vehicle.apply_control(self.carla.VehicleControl(steer=steer,throttle=throttle,brake=brake))
+        self.applied_control = (steer,throttle,brake)
         return self.capture()
 
     def close(self):

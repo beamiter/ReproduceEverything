@@ -118,6 +118,18 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(env.step((.1,.2,0.)),'actual capture boundary')
         self.assertEqual(calls[0]['throttle'],.2)
 
+    def test_submitted_control_labels_are_available_before_tick_capture(self):
+        env=object.__new__(CarlaEnvironment)
+        env.mode='collect';env.previous_steer=0.
+        env.carla=SimpleNamespace(VehicleControl=lambda **kw:kw)
+        sent=[]
+        env.vehicle=SimpleNamespace(apply_control=sent.append)
+        env.teacher_control=lambda:(.05,.4,0.)
+        env.applied_control=(0.,0.,1.) # stale warmup control must not become label
+        env.capture=lambda:env.applied_control
+        self.assertEqual(env.step(()),(.05,.4,0.))
+        self.assertEqual(sent,[dict(steer=.05,throttle=.4,brake=0.)])
+
     def test_collection_applies_teacher_before_capture(self):
         calls=[]
         env=object.__new__(CarlaEnvironment)

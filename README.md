@@ -136,3 +136,19 @@ julia --project=e2e e2e/carla_bridge_test.jl
 ```
 
 已在官方固定digest的CARLA0.9.16镜像上实际跑通图像→Julia CNN→控制→新图像，完成真实渲染数据训练。恢复训练后验证2/2；保留起点测试正常图像3/4、黑屏0/4、冻结0/4、打乱3/4，全部失败保留。判定仅为60m车道生存，不是路线导航或FSD能力；打乱结果也不支持可靠空间感知结论。实测视频、checkpoint、限制与单命令演示/实验见[实际运行报告](docs/CARLA_RUNTIME_PROOF.md)。
+
+
+## CARLA 严格视觉路线研究
+
+真实RGB→Julia CNN→车辆控制→新RGB的路线实验见[运行与验收合同](docs/CARLA_ROUTE_STAGE.md)。新增按地图/道路隔离、导航条件、静态障碍停车、严格路线终点判定及固定控制/速度-only/图像消融；旧[车道生存结果](docs/CARLA_RUNTIME_PROOF.md)采用里程判据，不能当作导航能力证据。新实验只本地保存录像，不涉及实车。
+
+
+## 单道路图像纠偏
+
+[单道路恢复合同与结果](docs/CARLA_RECOVERY_STAGE.md)在固定Town01路段实际验证RGB→Julia策略→执行器→新RGB反馈，并比较黑屏/冻结/空间打乱和简单控制；它不代表跨道路或FSD能力。已安装官方CARLA镜像、wheel和Julia环境后：
+
+```sh
+python3 e2e/carla/recovery_experiment.py --client-path ../carla-client --road-catalog e2e/carla/scenarios/recovery-road.json --output ../carla-recovery-evidence/reproduce
+```
+
+输出目录必须为空；全部录像只本地保存。按冻结合同，验证未达7/7时最多再做一轮训练场景DAgger/训练，仍失败则不运行新保留集。

@@ -66,7 +66,7 @@ function load_carla_dataset(path)
             0<=throttle<=1 && 0<=brake<=1 || throw(ArgumentError("invalid dataset measurements"))
         speeds[i]=speed;labels[:,i]=Float32[steer,throttle-brake]
     end
-    (;images,speeds,labels,split,scenario_ids=["$(meta["split"])-spawn-$s" for s in meta["spawns"]],metadata=meta)
+    (;images,speeds,labels,split,scenario_ids=haskey(meta,"scenario_ids") ? meta["scenario_ids"] : ["$(meta["split"])-spawn-$s" for s in meta["spawns"]],metadata=meta)
 end
 
 """CARLA evaluation; distance is speed-integrated odometry, not route completion."""

@@ -56,21 +56,22 @@ function read_carla_frame(io::IO;previous_frame=-1,previous_time=-Inf)
 end
 
 function start_carla(;python="python3",client_path=nothing,host="127.0.0.1",port=2000,
-                     timeout=5.0,dt=0.05,exclusive=false,expected_map="",lateral_jitter=0.,yaw_jitter=0.)
+                     timeout=5.0,dt=0.05,exclusive=false,expected_map="",lateral_jitter=0.,yaw_jitter=0.,
+                     sidecar_path=joinpath(@__DIR__,"carla","sidecar.py"),sidecar_args=String[],protocol="JFCARLA1")
     exclusive || throw(ArgumentError("a dedicated caller-owned server requires exclusive=true"))
     isfinite(timeout) && 0<timeout<=30 || throw(ArgumentError("invalid timeout"))
     isfinite(dt) && 0<dt<=0.1 || throw(ArgumentError("invalid fixed time step"))
     isfinite(lateral_jitter) && 0<=lateral_jitter<=.5 && isfinite(yaw_jitter) && 0<=yaw_jitter<=6 ||
         throw(ArgumentError("invalid spawn perturbation envelope"))
-    sidecar=joinpath(@__DIR__,"carla","sidecar.py")
-    cmd=`$python -u $sidecar --host $host --port $port --timeout $timeout --dt $dt --exclusive --expected-map $expected_map --lateral-jitter $lateral_jitter --yaw-jitter $yaw_jitter`
+    sidecar=sidecar_path
+    cmd=`$python -u $sidecar --host $host --port $port --timeout $timeout --dt $dt --exclusive --expected-map $expected_map --lateral-jitter $lateral_jitter --yaw-jitter $yaw_jitter $sidecar_args`
     if client_path!==nothing
         cmd=addenv(cmd,"PYTHONPATH"=>abspath(client_path))
     end
     io=open(cmd,"r+")
     try
         greeting=_carla_bounded_read(()->readline(io),io,timeout+5)
-        greeting=="READY JFCARLA1 0.9.16" || throw(ErrorException("CARLA startup failed: $greeting"))
+        greeting=="READY $protocol 0.9.16" || throw(ErrorException("CARLA startup failed: $greeting"))
     catch
         close(io)
         rethrow()
