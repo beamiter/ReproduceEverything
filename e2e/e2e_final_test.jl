@@ -951,6 +951,10 @@ end
 
     # ═══════════════════════════════════════════════════════════════════════
     @testset "跟车与变道过拟合" begin
+        # Flux Dense/Embedding initialization also uses the task RNG. The rng
+        # keyword alone does not seed those layers. A fixed 40-step budget tests
+        # actual overfitting rather than relying on chance after eight updates.
+        Random.seed!(SEED)
         pipe = local_driving_pipeline(; rng = rng())
         batch = synthetic_driving_batch(pipe; rng = rng())
         H = size(batch.gt_actions, 2)
@@ -967,10 +971,10 @@ end
         @test_throws ArgumentError fit_scenarios!(pipe, batch; steps = 0)
 
         before = planning_l2(infer_driving(pipe, batch)["actions"], batch.gt_actions)
-        trained = train_driving!(pipe, batch; steps = 8, lr = 5.0f-4)
+        trained = train_driving!(pipe, batch; steps = 40, lr = 5.0f-4)
         losses = trained.losses
         @test trained.model === pipe
-        @test length(losses) == 8
+        @test length(losses) == 40
         @test all(isfinite, losses)
         @test losses[end] < losses[1]
 

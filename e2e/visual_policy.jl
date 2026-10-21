@@ -1,0 +1,72 @@
+"""Small raw-pixel CNN and action head; every layer is trained end to end."""
+struct VisualDrivingPolicy{E,H}
+    encoder::E
+    head::H
+    image_size::Tuple{Int,Int}
+end
+Flux.@layer VisualDrivingPolicy trainable=(encoder,head)
+
+function VisualDrivingPolicy(;image_size=(64,40))
+    image_size==(64,40) || throw(ArgumentError("current CNN expects 64×40 RGB"))
+    encoder=Chain(Conv((5,5),3=>8,relu;stride=2,pad=2),
+                  Conv((3,3),8=>16,relu;stride=2,pad=1),
+                  Conv((3,3),16=>16,relu;stride=2,pad=1),
+                  Flux.flatten,Dense(8*5*16=>48,relu))
+    head=Chain(Dense(49=>32,relu),Dense(32=>2))
+    VisualDrivingPolicy(encoder,head,image_size)
+end
+
+function visual_actions(m::VisualDrivingPolicy,images::AbstractArray,speeds::AbstractArray)
+    features=m.encoder(images)
+    raw=m.head(vcat(features,reshape(speeds,1,:)./8f0))
+    # Normalized steering and signed drive signal; actuator mapping is external.
+    tanh.(raw)
+end
+
+function (m::VisualDrivingPolicy)(obs::VisualObservation)
+    size(obs.image)==(m.image_size...,3) || throw(DimensionMismatch("camera/model shape mismatch"))
+    # Validate even direct struct construction; black frames are valid ablations.
+    visual_observation(obs.image,obs.speed)
+    action=visual_actions(m,reshape(obs.image,size(obs.image)...,1),Float32[obs.speed])
+    return Float32[action[1,1],action[2,1]]
+end
+
+function _visual_loss(m,images,speeds,labels)
+    weights=reshape(Float32[1,0.2],2,1)
+    mean(abs2,weights.*(visual_actions(m,images,speeds).-labels))
+end
+
+function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batchsize::Int=64,
+                            lr::Real=0.001f0,seed::Integer=1234)
+    data.split===:train || throw(ArgumentError("fit accepts only train split"))
+    epochs>0 && batchsize>0 && isfinite(lr) && lr>0 || throw(ArgumentError("invalid training settings"))
+    ndims(data.images)==4 && size(data.images)[1:3]==(model.image_size...,3) ||
+        throw(DimensionMismatch("training image/model mismatch"))
+    n=size(data.images,4)
+    n>0 || throw(ArgumentError("empty training data"))
+    length(data.speeds)==n && size(data.labels)==(2,n) || throw(DimensionMismatch("training batch mismatch"))
+    all(x->isfinite(x)&&0<=x<=1,data.images) && all(x->isfinite(x)&&0<=x<=15,data.speeds) &&
+        all(x->isfinite(x)&&abs(x)<=1,data.labels) || throw(ArgumentError("invalid training measurements"))
+    rng=MersenneTwister(seed)
+    opt=Flux.setup(Flux.Adam(Float32(lr)),model)
+    losses=Float32[]
+    first_gradient_norm=nothing
+    for epoch in 1:epochs
+        order=randperm(rng,n)
+        total=0f0
+        for at in 1:batchsize:n
+            indices=order[at:min(at+batchsize-1,n)]
+            x,v,y=data.images[:,:,:,indices],data.speeds[indices],data.labels[:,indices]
+            loss,grad=Flux.withgradient(m->_visual_loss(m,x,v,y),model)
+            isfinite(loss) || error("nonfinite visual loss")
+            # Check the actual CNN convolution gradient, not just a residual head.
+            g=grad[1].encoder.layers[1].weight
+            all(isfinite,g) || error("nonfinite CNN gradient")
+            first_gradient_norm===nothing && (first_gradient_norm=sqrt(sum(abs2,g)))
+            Flux.update!(opt,model,grad[1])
+            total+=Float32(loss)*length(indices)
+        end
+        push!(losses,total/n)
+    end
+    return (;losses,first_cnn_gradient_norm=first_gradient_norm)
+end

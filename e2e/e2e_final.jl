@@ -182,6 +182,24 @@ export
     offline_context,
     offline_training_data,
     fit_offline_policy!,
+    VisualObservation,
+    visual_observation,
+    write_rgb_ppm,
+    VisualDrivingPolicy,
+    visual_actions,
+    fit_visual_policy!,
+    CarlaFrame,
+    CarlaSession,
+    start_carla,
+    reset_carla!,
+    step_carla!,
+    close_carla!,
+    carla_observation,
+    carla_policy_control,
+    read_carla_frame,
+    collect_carla!,
+    load_carla_dataset,
+    run_carla_episode!,
     # 顶层
     E2EPipeline,
     plan_features,
@@ -3863,5 +3881,9 @@ bev_l2_regularizer(bev::AbstractArray) = mean(bev .^ 2)
 
 include("offline_driving.jl")
 include("offline_policy.jl")
+include("visual_interface.jl")
+include("visual_policy.jl")
+include("carla_bridge.jl")
+include("carla_tools.jl")
 
 end # module JuliaFunE2E

@@ -7,3 +7,4 @@ coverage/
 # local upgrade-loop runtime
 .upgrade_loop/
 e2e/artifacts/
+__pycache__/
