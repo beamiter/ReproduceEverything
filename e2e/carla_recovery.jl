@@ -50,7 +50,7 @@ function run_recovery!(session,model;case_id,seed,steps=600,mode=:normal,output=
     initial=current;frozen=copy(current.camera.image);rng=MersenneTwister(seed)
     output!==nothing && mkpath(output)
     trace=output===nothing ? devnull : open(joinpath(output,"trace.csv"),"w")
-    println(trace,"step,source_frame,target_frame,speed,requested_steer,requested_throttle,requested_brake,applied_steer,applied_throttle,applied_brake,route_s,cte,heading,recovery_time,terminal,source_sha256,policy_sha256")
+    println(trace,"step,source_frame,target_frame,speed,requested_steer,requested_throttle,requested_brake,applied_steer,applied_throttle,applied_brake,route_s,cte,heading,recovery_time,terminal,source_sha256,policy_sha256,network_sha256")
     latencies=Float64[];errors=Float64[current.signed_cte];headings=Float64[current.signed_heading];rates=Float64[];jerks=Float64[]
     previous_steer=0.;previous_rate=0.;countsteps=0
     try
@@ -63,12 +63,17 @@ function run_recovery!(session,model;case_id,seed,steps=600,mode=:normal,output=
             control=mode===:teacher ? nothing : mode===:fixed ? (0f0,.2f0,0f0) : mode===:speed_only ?
                 (0f0,clamp(.7f0*(3f0-obs.speed),0f0,.6f0),clamp(.7f0*(obs.speed-3f0),0f0,1f0)) : route_policy_control(model,obs)
             push!(latencies,(time_ns()-started)/1e6)
+            network_hash="unused"
+            if mode ∉ (:teacher,:fixed,:speed_only)
+                network_pixels=policy_network_image(model,obs.image);network_hash=_image_hash(network_pixels)
+                output!==nothing && model isa ContrastNormalizedPolicy && write(joinpath(output,"network"*lpad(step,5,'0')*".f32"),vec(network_pixels))
+            end
             next=step_recovery!(session,control);dt=next.camera.timestamp-current.camera.timestamp
             abs(dt-.05)<1e-5 || error("recovery timestep changed")
             rate=(next.applied[1]-previous_steer)/dt;push!(rates,rate);push!(jerks,(rate-previous_rate)/dt)
             previous_steer=next.applied[1];previous_rate=rate
             requested=control===nothing ? next.applied : control
-            println(trace,join((step,current.camera.id,next.camera.id,current.camera.speed,requested...,next.applied...,next.s,next.signed_cte,next.signed_heading,next.recovery_time,next.terminal,_image_hash(current.camera.image),_image_hash(obs.image)),","))
+            println(trace,join((step,current.camera.id,next.camera.id,current.camera.speed,requested...,next.applied...,next.s,next.signed_cte,next.signed_heading,next.recovery_time,next.terminal,_image_hash(current.camera.image),_image_hash(obs.image),network_hash),","))
             push!(errors,next.signed_cte);push!(headings,next.signed_heading);current=next;countsteps=step
             current.terminal!=0 && break
         end

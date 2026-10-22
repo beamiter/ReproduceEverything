@@ -3887,6 +3887,16 @@ include("carla_bridge.jl")
 include("carla_tools.jl")
 include("carla_route.jl")
 include("carla_recovery.jl")
+include("carla_control_contract.jl")
+include("spatial_policy.jl")
+include("carla_right_audit.jl")
+export audit_curve_episode!
+include("camera_normalization.jl")
+export normalize_camera_contrast,ContrastNormalizedPolicy,policy_network_image
+include("carla_feedback.jl")
+export feedback_driver,feedback_episode!
+export RoadFeatureGate,spatial_gate_policy,load_curve_data
+export static_contract_control,limited_contract_control,teacher_information,collect_control_contract!,load_control_dataset
 export RecoveryFrame,start_recovery,reset_recovery!,step_recovery!,recovery_teacher,rollout_recovery!,run_recovery!,collect_recovery!,balanced_recovery_data
 export RouteObservation, route_observation, start_route_carla, reset_route!, step_route!,
        run_route_episode!, collect_route!, load_route_dataset, intervene_image, route_policy_control

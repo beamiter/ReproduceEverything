@@ -13,7 +13,7 @@ import sys
 import time
 
 
-def matching_frame(inbox, expected, timeout):
+def matching_frame(inbox, expected, timeout, stats=None):
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
@@ -24,22 +24,31 @@ def matching_frame(inbox, expected, timeout):
         except queue.Empty as exc:
             raise TimeoutError(f"camera frame {expected} timed out") from exc
         if image.frame < expected:
+            if stats is not None:stats['stale_discarded']=stats.get('stale_discarded',0)+1
             continue
         if image.frame > expected:
             raise RuntimeError(f"camera/world frame mismatch: {image.frame} > {expected}")
         return image
 
 
-def bounded_control(values, previous, dt, steer_rate=1.5):
+def clipped_control(values):
+    """Static actuator envelope, independent of controller history."""
     if len(values) != 3 or not all(math.isfinite(v) for v in values):
         raise ValueError("control requires finite steer, throttle, brake")
     steer, throttle, brake = values
     steer = max(-0.7, min(0.7, steer))
-    steer = max(previous - steer_rate*dt, min(previous + steer_rate*dt, steer))
     throttle, brake = max(0., min(.6, throttle)), max(0., min(1., brake))
     if brake > 0.:
         throttle = 0.
     return steer, throttle, brake
+
+
+def bounded_control(values, previous, dt, steer_rate=1.5):
+    if not all(math.isfinite(v) for v in (previous,dt,steer_rate)) or dt<=0 or steer_rate<0 or abs(previous)>.7:
+        raise ValueError('invalid actuator history or rate limit')
+    steer,throttle,brake=clipped_control(values)
+    steer=max(previous-steer_rate*dt,min(previous+steer_rate*dt,steer))
+    return steer,throttle,brake
 
 
 class CarlaEnvironment:
@@ -62,6 +71,7 @@ class CarlaEnvironment:
         self.mode, self.previous_steer = 'infer', 0.
         self.applied_control = (0.,0.,1.)
         self.inbox = queue.Queue(maxsize=8)
+        self.camera_queue_drops = 0
         self.collisions, self.invasions = [], []
         if self.original.synchronous_mode:
             raise RuntimeError("server already synchronous; refuse to take over another ticking client")
@@ -100,9 +110,29 @@ class CarlaEnvironment:
         if not any(actor is self.vehicle for actor in self.actors):
             self.vehicle=None
         self.inbox = queue.Queue(maxsize=8)
+        self.camera_queue_drops = 0
         self.collisions, self.invasions = [], []
         if self.actors:
             raise RuntimeError('owned actor cleanup unconfirmed: '+','.join(str(actor.id) for actor in self.actors))
+
+    def seeded_weather(self, rng):
+        """Existing default weather recipe; hooks only specialize diagnostics."""
+        weather=self.world.get_weather()
+        weather.cloudiness=rng.uniform(0.,35.);weather.precipitation=0.;weather.wetness=0.;weather.fog_density=0.
+        weather.sun_altitude_angle=rng.uniform(45.,80.);weather.sun_azimuth_angle=rng.uniform(0.,360.)
+        return weather
+
+    def camera_blueprint(self, library):
+        camera_bp=library.find('sensor.camera.rgb')
+        for key,value in [('image_size_x',self.args.width),('image_size_y',self.args.height),('fov',90),('sensor_tick',0)]:
+            camera_bp.set_attribute(key,str(value))
+        return camera_bp
+
+    def on_camera_receive(self, image, sensor_id):
+        pass
+
+    def on_camera_capture(self, image, snapshot, stats):
+        pass
 
     def reset(self, seed, spawn_index, mode, spawn_transform=None):
         if mode not in ('infer', 'collect'):
@@ -111,13 +141,7 @@ class CarlaEnvironment:
         self.mode, self.previous_steer = mode, 0.
         # Scene seed affects only rendered environment, never the policy input.
         rng = random.Random(seed)
-        weather = self.world.get_weather()
-        weather.cloudiness = rng.uniform(0.,35.)
-        weather.precipitation = 0.
-        weather.wetness = 0.
-        weather.fog_density = 0.
-        weather.sun_altitude_angle = rng.uniform(45.,80.)
-        weather.sun_azimuth_angle = rng.uniform(0.,360.)
+        weather = self.seeded_weather(rng)
         self.weather_changed = True
         self.world.set_weather(weather)
         points = self.world.get_map().get_spawn_points()
@@ -139,16 +163,16 @@ class CarlaEnvironment:
         if self.vehicle is None:
             raise RuntimeError("spawn point is occupied")
         self.actors.append(self.vehicle)
-        camera_bp = library.find('sensor.camera.rgb')
-        for key, value in [('image_size_x', self.args.width), ('image_size_y', self.args.height), ('fov',90), ('sensor_tick',0)]:
-            camera_bp.set_attribute(key,str(value))
+        camera_bp = self.camera_blueprint(library)
         camera = self.world.spawn_actor(camera_bp, self.carla.Transform(self.carla.Location(x=1.5,z=1.6)), attach_to=self.vehicle)
         self.actors.append(camera)
         inbox = self.inbox
         def receive(image):
+            self.on_camera_receive(image,camera.id)
             try:
                 inbox.put_nowait(image)
             except queue.Full:
+                self.camera_queue_drops += 1
                 try:
                     inbox.get_nowait()
                 except queue.Empty:
@@ -203,14 +227,18 @@ class CarlaEnvironment:
         return bounded_control((steering,max(0.,drive),max(0.,-drive)),self.previous_steer,self.args.dt)
 
     def capture(self):
+        started=time.monotonic()
         frame = self.world.tick(self.args.timeout)
-        image = matching_frame(self.inbox, frame, self.args.timeout)
+        tick_returned=time.monotonic();stats={'stale_discarded':0}
+        image = matching_frame(self.inbox, frame, self.args.timeout,stats)
         snapshot = self.world.get_snapshot()
         if snapshot.frame != frame:
             raise RuntimeError("another client advanced the world")
         self.last_snapshot = snapshot
         actor = snapshot.find(self.vehicle.id)
         if actor is None:raise RuntimeError("vehicle missing from aligned world snapshot")
+        stats.update(tick_started=started,tick_returned=tick_returned,matched_at=time.monotonic(),queue_size=self.inbox.qsize(),queue_drops=self.camera_queue_drops)
+        self.on_camera_capture(image,snapshot,stats)
         velocity = actor.get_velocity()
         speed = math.sqrt(velocity.x**2+velocity.y**2+velocity.z**2)
         import numpy as np

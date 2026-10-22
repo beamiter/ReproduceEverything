@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single-road recovery transport. Truth is evaluator/teacher data, never model input."""
 import argparse,json,math,pathlib,signal,sys
-from sidecar import parse_args,emit_frame,bounded_control
+from sidecar import parse_args,emit_frame,bounded_control,clipped_control
 from route_sidecar import RouteEnvironment
 from route_scenarios import project,angle
 
@@ -51,8 +51,8 @@ class RecoveryEnvironment(RouteEnvironment):
         r=dict(s=s,total=self.case['goal_s'],goal_distance=dist,heading_error=abs(yaw_error),cte=abs(signed),clearance=999.,terminal=terminal,
                signed_cte=signed,signed_heading=yaw_error,recovery_time=self.recovered_at)
         self.latest_metrics=r;return r
-    def teacher_control(self):
-        if self.teacher_mode=='base':return super().teacher_control()
+    def teacher_desired_control(self):
+        if self.teacher_mode=='base':return super().teacher_desired_control()
         actor=self.last_snapshot.find(self.vehicle.id);t=actor.get_transform();yaw=math.radians(t.rotation.yaw)
         rear_x=t.location.x-1.4*math.cos(yaw);rear_y=t.location.y-1.4*math.sin(yaw)
         _,rear_s,_=project(self.case['points'],rear_x,rear_y,self.previous_s)
@@ -66,7 +66,17 @@ class RecoveryEnvironment(RouteEnvironment):
         error=angle(math.atan2(dy,dx)-yaw);actual_distance=max(math.hypot(dx,dy),.5)
         steer=math.atan2(2*2.875*math.sin(error),actual_distance)/max(self.teacher_steer_angle,.1)
         drive=.7*(3.-speed)
-        return bounded_control((self.teacher_gain*steer,max(drive,0.),max(-drive,0.)),self.previous_steer,self.args.dt)
+        return self.teacher_gain*steer,max(drive,0.),max(-drive,0.)
+
+    def teacher_info(self,previous_override=None):
+        if self.mode!='collect':raise ValueError('teacher information prohibited in inference')
+        used=self.previous_steer if previous_override is None else previous_override
+        if not math.isfinite(used) or abs(used)>.7:raise ValueError('invalid virtual control history')
+        frame=self.world.get_snapshot().frame
+        if frame!=self.last_snapshot.frame:raise RuntimeError('world advanced during teacher query')
+        raw=self.teacher_desired_control();desired=clipped_control(raw)
+        recommended=bounded_control(raw,used,self.args.dt)
+        return (*raw,*desired,*recommended,used,self.previous_steer,*self.applied_control,frame,self.previous_s)
 
     def advance(self,values):
         if self.transport=='direct':return super().step(values)
@@ -101,6 +111,9 @@ def main():
             elif parts==['LABEL']:
                 if env.mode!='collect':raise ValueError('teacher LABEL prohibited in inference')
                 print('LABEL '+' '.join(str(x) for x in env.teacher_control()),flush=True);continue
+            elif parts[0]=='LABEL_INFO' and len(parts) in (1,2):
+                info=env.teacher_info(None if len(parts)==1 else float(parts[1]))
+                print('LABELINFO '+' '.join(str(x) for x in info),flush=True);continue
             elif parts[0]=='ROLL' and len(parts)==4:frame=env.rollout(tuple(float(x) for x in parts[1:]))
             elif parts==['CLOSE']:env.close();env=None;print('CLOSED',flush=True);break
             else:raise ValueError('invalid recovery command')

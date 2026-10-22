@@ -58,7 +58,7 @@ class RouteEnvironment(CarlaEnvironment):
         if self.case is not None:self.metrics(frame[4])
         return frame
 
-    def teacher_control(self):
+    def teacher_desired_control(self):
         r=self.latest_metrics;actor=self.last_snapshot.find(self.vehicle.id);t=actor.get_transform()
         p=t.location;yaw=math.radians(t.rotation.yaw)
         velocity=actor.get_velocity();speed=math.hypot(velocity.x,velocity.y)
@@ -72,7 +72,10 @@ class RouteEnvironment(CarlaEnvironment):
             desired=min(desired,math.sqrt(max(0.,2*1.5*(remaining-.4))))
         drive=.7*(desired-speed)
         if self.case['kind']=='blocked' and self.case['goal_s']-r['s']<.5:drive=-1.
-        return bounded_control((steer,max(drive,0.),max(-drive,0.)),self.previous_steer,self.args.dt)
+        return steer,max(drive,0.),max(-drive,0.)
+
+    def teacher_control(self):
+        return bounded_control(self.teacher_desired_control(),self.previous_steer,self.args.dt)
 
 
 def main():
