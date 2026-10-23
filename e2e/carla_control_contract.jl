@@ -29,9 +29,15 @@ function teacher_information(session;previous=nothing)
     end
 end
 
-function collect_control_contract!(session,output;case_ids,seedbase,driver=:teacher,model=nothing,maxsteps=100,diagnostic=false)
+function contract_episode_seeds(case_ids,seedbase,explicit=nothing)
+    values=explicit===nothing ? seedbase .+ collect(eachindex(case_ids)) : explicit
+    values isa AbstractVector && length(values)==length(case_ids) && all(x->x isa Integer && x>=0,values) || error("one nonnegative integer seed per case required")
+    Int.(values)
+end
+function collect_control_contract!(session,output;case_ids,seedbase,driver=:teacher,model=nothing,maxsteps=100,diagnostic=false,sample_audit=nothing,episode_seeds=nothing)
     driver in (:teacher,:learner,:paired) || error("invalid collection driver")
     driver!==:teacher && model===nothing && error("frozen learner required")
+    seeds=contract_episode_seeds(case_ids,seedbase,episode_seeds)
     isdir(output) && !isempty(readdir(output)) && error("output must be empty")
     mkpath(output);results=Dict{String,Any}[];samples=0;episode=0
     drivers=driver===:paired ? (:teacher,:learner) : (driver,)
@@ -42,10 +48,11 @@ function collect_control_contract!(session,output;case_ids,seedbase,driver=:teac
         println(controls,"file,source_frame,target_frame,episode,driver,raw_steer,raw_throttle,raw_brake,desired_steer,desired_throttle,desired_brake,recommended_steer,recommended_throttle,recommended_brake,previous_actual,requested_steer,requested_throttle,requested_brake,executed_steer,executed_throttle,executed_brake,route_s,cte,heading,source_sha256")
         println(virtual,"episode,case,driver,step,source_frame,source_sha256,previous_used,previous_actual,raw_steer,desired_steer,recommended_steer,query_frame,ledger_steer")
         for (case_index,id) in enumerate(case_ids),who in drivers
-            episode+=1;seed=seedbase+case_index
-            current=reset_recovery!(session;case_id=id,seed,mode=:collect)
+            episode+=1;seed=seeds[case_index]
+            current=reset_recovery!(session;case_id=id,seed,mode=:collect);initial=current
             steps=0
             for step in 1:maxsteps
+                current.terminal!=0 && break
                 info=teacher_information(session);hash=_image_hash(current.camera.image)
                 abs(info.previous_actual-current.applied[1])<1e-6 || error("previous actual control is not current frame ledger")
                 if diagnostic && (step-1)%20==0
@@ -62,6 +69,7 @@ function collect_control_contract!(session,output;case_ids,seedbase,driver=:teac
                 abs(next.camera.timestamp-current.camera.timestamp-.05)<1e-5 || error("control contract timestep")
                 who===:teacher && maximum(abs.(collect(next.applied).-collect(info.recommended)))>=1e-5 && error("recommended teacher command was not submitted")
                 maximum(abs.(collect(next.applied).-collect(limited_contract_control(request,info.previous_actual))))<1e-5 || error("requested/actually submitted command mismatch")
+                sample_audit===nothing || sample_audit(current,next,info,request,episode,id,who,step)
                 file="episode$episode-frame$(current.camera.id).rgb";_carla_write_rgb(joinpath(output,file),current.camera.image)
                 println(frames,join((file,current.camera.speed,info.recommended...,current.camera.id,next.camera.id,episode),","))
                 println(controls,join((file,current.camera.id,next.camera.id,episode,who,info.raw...,info.desired...,info.recommended...,info.previous_actual,request...,next.applied...,current.s,current.signed_cte,current.signed_heading,hash),","))
@@ -69,7 +77,9 @@ function collect_control_contract!(session,output;case_ids,seedbase,driver=:teac
                 current.terminal!=0 && break
             end
             push!(results,Dict("case"=>id,"driver"=>string(who),"seed"=>seed,"steps"=>steps,"terminal"=>current.terminal,"horizon"=>current.terminal==0,
-                "route_completion"=>min(current.s/current.total,1.),"goal_distance"=>current.goal_distance,"collisions"=>current.camera.collisions,"lane_invasions"=>current.camera.lane_invasions))
+                "route_completion"=>min(current.s/current.total,1.),"goal_distance"=>current.goal_distance,"collisions"=>current.camera.collisions,"lane_invasions"=>current.camera.lane_invasions,
+                "initial_cte"=>initial.signed_cte,"initial_heading"=>initial.signed_heading,"initial_speed"=>initial.camera.speed,
+                "final_cte"=>current.signed_cte,"final_heading"=>current.signed_heading,"route_s"=>current.s,"recovery_time"=>current.recovery_time,"recovered"=>current.recovery_time>=0))
             open(joinpath(output,"collection-progress.toml"),"w") do io
                 TOML.print(io,Dict("completed_episodes"=>length(results),"samples"=>samples,"last_case"=>id,"last_terminal"=>current.terminal);sorted=true)
             end
@@ -94,6 +104,8 @@ function load_control_dataset(paths;target=:rate_limited)
         data=load_route_dataset(path);frame_rows=split.(readlines(joinpath(path,"frames.csv"))[2:end],",")
         lines=split.(readlines(joinpath(path,"control.csv")),",");names=lines[1];rows=[Dict(names.=>x) for x in lines[2:end]]
         length(rows)==size(data.images,4) || error("control record count mismatch")
+        initial=get(meta,"episode_initial_steering",zeros(length(meta["episode_commands"])))
+        initial isa AbstractVector && length(initial)==length(meta["episode_commands"]) && all(x->x isa Real && isfinite(x) && abs(x)<=.7,initial) || error("invalid declared episode initial control")
         labels=copy(data.labels);ledger=Dict{Int,Float64}();last_target=Dict{Int,Int}()
         for (i,row) in enumerate(rows)
             row["file"]==frame_rows[i][1] && row["source_frame"]==frame_rows[i][6] && row["target_frame"]==frame_rows[i][7] || error("dual-target frame linkage mismatch")
@@ -105,7 +117,7 @@ function load_control_dataset(paths;target=:rate_limited)
             desired=Tuple(parse.(Float64,[row["desired_"*x] for x in ("steer","throttle","brake")]))
             bounded=Tuple(parse.(Float64,[row["recommended_"*x] for x in ("steer","throttle","brake")]))
             previous=parse(Float64,row["previous_actual"])
-            abs(previous-get(ledger,episode,0.))<1e-6 || error("controller ledger chain mismatch or missing reset")
+            abs(previous-get(ledger,episode,initial[episode]))<1e-6 || error("controller ledger chain mismatch or missing reset")
             requested=Tuple(parse.(Float64,[row["requested_"*x] for x in ("steer","throttle","brake")]))
             executed=Tuple(parse.(Float64,[row["executed_"*x] for x in ("steer","throttle","brake")]))
             maximum(abs.(collect(desired).-collect(static_contract_control(raw))))<1e-6 || error("desired target corrupted")

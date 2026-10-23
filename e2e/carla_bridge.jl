@@ -79,10 +79,25 @@ function start_carla(;python="python3",client_path=nothing,host="127.0.0.1",port
     CarlaSession(io,timeout+5,-1,-Inf,:infer,false)
 end
 
+"Submit full brake and latch the session; acknowledgement is not physical stopping."
+function emergency_stop_carla!(session)
+    session.closed && return false
+    session.mode=:fault
+    try
+        println(session.io,"EMERGENCY_STOP");flush(session.io)
+        return _carla_bounded_read(()->readline(session.io),session.io,min(session.timeout,2.))=="STOPPED"
+    catch
+        return false
+    end
+end
 function _carla_response!(session)
     session.closed && throw(ArgumentError("CARLA session is closed"))
-    frame=_carla_bounded_read(session.io,session.timeout) do
-        read_carla_frame(session.io;previous_frame=session.previous_frame,previous_time=session.previous_time)
+    frame=try
+        _carla_bounded_read(session.io,session.timeout) do
+            read_carla_frame(session.io;previous_frame=session.previous_frame,previous_time=session.previous_time)
+        end
+    catch
+        emergency_stop_carla!(session);rethrow()
     end
     session.previous_frame,session.previous_time=frame.id,frame.timestamp
     frame
@@ -100,12 +115,15 @@ end
 
 function step_carla!(session::CarlaSession,control=nothing)
     session.closed && throw(ArgumentError("CARLA session is closed"))
+    session.mode===:fault && throw(ArgumentError("input fault latched;RESET required"))
     if session.mode===:collect
         control===nothing || throw(ArgumentError("teacher collection does not accept policy actions"))
         println(session.io,"STEP")
     else
-        control!==nothing && length(control)==3 && all(isfinite,control) ||
+        if !(control!==nothing && length(control)==3 && all(isfinite,control))
+            emergency_stop_carla!(session)
             throw(ArgumentError("finite normalized steer/throttle/brake required"))
+        end
         steer,throttle,brake=Float32.(control)
         println(session.io,"STEP $steer $throttle $brake")
     end

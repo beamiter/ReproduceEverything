@@ -1,9 +1,11 @@
-import unittest,random,queue,copy
+import unittest,random,queue,copy,tempfile,pathlib,io,json
+from unittest.mock import patch
 from types import SimpleNamespace
 import numpy as np
 from sidecar import CarlaEnvironment,matching_frame
 from camera_audit_sidecar import CameraAuditEnvironment,profile_overrides
 from camera_metrics import planned_runs,pixel_difference,near_repeatability
+from recovery_sidecar import RecoveryEnvironment
 class CameraAuditTests(unittest.TestCase):
     def test_default_weather_recipe_and_rng_are_unchanged(self):
         initial=SimpleNamespace(cloudiness=60,precipitation=40,wetness=80,fog_density=5,sun_altitude_angle=20,sun_azimuth_angle=275,wind_intensity=30,precipitation_deposits=40)
@@ -33,4 +35,12 @@ class CameraAuditTests(unittest.TestCase):
         image=np.zeros((40,64,3),np.uint8);other=image.copy();other[0,0]=1;diff=pixel_difference(image,other)
         self.assertGreater(diff['changed_pixel_fraction'],0);self.assertTrue(near_repeatability(diff,[0,0],[0,0]));self.assertFalse(near_repeatability(diff,[.006,0],[.006,0]))
         with self.assertRaises(ValueError):pixel_difference(image,other.astype(np.float32))
+    def test_safety_event_time_is_separate_from_observation_frame(self):
+        # Synthetic capture fixture only, not native simulation evidence.
+        with tempfile.TemporaryDirectory() as folder:
+            env=object.__new__(CameraAuditEnvironment);env.audit_root=pathlib.Path(folder);env.audit_log=io.StringIO();env.last_audit={};env.latest_metrics={'terminal':3};env.invasions=[9];env.collisions=[]
+            frame=(10,1.,64,40,3.,0,1,(0.,0.,0.),bytes(7680))
+            with patch.object(RecoveryEnvironment,'capture',return_value=frame):self.assertEqual(env.capture(),frame)
+            env.invasions.append(11);saved=json.loads(env.audit_log.getvalue())
+            self.assertEqual(saved['lane_invasion_event_frames'],[9]);self.assertEqual(saved['event_lists_observed_at_world_frame'],10);self.assertEqual(saved['collision_event_frames'],[])
 if __name__=='__main__':unittest.main()

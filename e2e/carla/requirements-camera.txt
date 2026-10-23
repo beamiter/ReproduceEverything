@@ -1,3 +1,3 @@
 # CPU image metrics and decoding; CARLA wheel remains task-local and separate.
-numpy>=1.24,<3
+numpy>=1.21.5,<3
 tomli>=2,<3; python_version < "3.11"

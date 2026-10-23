@@ -12,12 +12,18 @@ struct RecoveryFrame
     applied::NTuple{3,Float32}
 end
 function _recovery_response(session,camera)
+    try
     _carla_bounded_read(session.io,session.timeout) do
         fields=split(readline(session.io))
         length(fields)==12 && fields[1]=="RECOVERY" || error("invalid recovery metadata")
         command=parse(Int,fields[2]);values=parse.(Float64,fields[3:8]);terminal=parse(Int,fields[9]);applied=Tuple(parse.(Float32,fields[10:12]))
         command in 1:3 && terminal in 0:4 && all(isfinite,values) && all(isfinite,applied) || error("invalid recovery measurements")
         RecoveryFrame(camera,command,values...,terminal,applied)
+    end
+    catch
+        # Camera bytes alone are insufficient: malformed/late intent or route
+        # metadata must latch the same stop boundary before the caller retries.
+        emergency_stop_carla!(session);rethrow()
     end
 end
 start_recovery(catalog;kwargs...)=start_carla(;sidecar_path=joinpath(@__DIR__,"carla","recovery_sidecar.py"),sidecar_args=["--catalog",abspath(catalog)],protocol="JFRECOVERY1",kwargs...)

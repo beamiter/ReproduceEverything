@@ -60,7 +60,9 @@ class CameraAuditEnvironment(RecoveryEnvironment):
         if not self.episode_info_saved:
             physics=self.vehicle.get_physics_control()
             lights=[a for a in actors if a.type_id=='traffic.traffic_light']
-            info=dict(profile=self.profile,requested_camera=self.requested_camera,actor_camera_attributes=dict(camera.attributes),vehicle_attributes=dict(self.vehicle.attributes),
+            box=self.vehicle.bounding_box
+            info=dict(profile=self.profile,weather_contract=getattr(self,'weather_contract',None),requested_camera=self.requested_camera,actor_camera_attributes=dict(camera.attributes),vehicle_attributes=dict(self.vehicle.attributes),
+                vehicle_bounding_box=dict(location=vector(box.location),extent=vector(box.extent),rotation_deg=[box.rotation.pitch,box.rotation.yaw,box.rotation.roll]),
                 vehicle_physics=dict(mass=physics.mass,drag_coefficient=physics.drag_coefficient,center_of_mass=vector(physics.center_of_mass),
                     steering_curve=[[v.x,v.y] for v in physics.steering_curve],wheels=[dict(position=vector(w.position),tire_friction=w.tire_friction,max_steer_angle=w.max_steer_angle,radius=w.radius) for w in physics.wheels]),
                 initial_weather=weather_values(self.original_weather),effective_weather=d['weather'],world_settings=d['world_settings'],
@@ -69,7 +71,8 @@ class CameraAuditEnvironment(RecoveryEnvironment):
             (self.audit_root/'episode.json').write_text(json.dumps(info,indent=2,sort_keys=True)+'\n');self.episode_info_saved=True
     def capture(self):
         frame=super().capture();d=self.last_audit;name=f'frame{frame[0]:08d}'
-        (self.audit_root/(name+'.rgb')).write_bytes(frame[-1]);d.update(rgb_file=name+'.rgb',decoded_rgb_sha256=hashlib.sha256(frame[-1]).hexdigest(),ground_speed=frame[4],route=dict(self.latest_metrics))
+        (self.audit_root/(name+'.rgb')).write_bytes(frame[-1]);d.update(rgb_file=name+'.rgb',decoded_rgb_sha256=hashlib.sha256(frame[-1]).hexdigest(),ground_speed=frame[4],route=dict(self.latest_metrics),
+            collision_event_frames=list(self.collisions),lane_invasion_event_frames=list(self.invasions),event_lists_observed_at_world_frame=frame[0])
         self.audit_log.write(json.dumps(d,sort_keys=True)+'\n');self.audit_log.flush()
         return frame
     def close(self):

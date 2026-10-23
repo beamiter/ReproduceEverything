@@ -79,11 +79,15 @@ class RecoveryEnvironment(RouteEnvironment):
         return (*raw,*desired,*recommended,used,self.previous_steer,*self.applied_control,frame,self.previous_s)
 
     def advance(self,values):
+        if getattr(self,'input_fault',None):raise RuntimeError('input fault latched;RESET required')
         if self.transport=='direct':return super().step(values)
         if self.mode=='collect':
             if values:raise ValueError('teacher STEP has no controls')
             submitted=self.teacher_control()
-        else:submitted=bounded_control(values,self.previous_steer,self.args.dt)
+        else:
+            try:submitted=bounded_control(values,self.previous_steer,self.args.dt)
+            except ValueError:
+                self.emergency_stop('invalid_or_missing_control');raise
         control=self.carla.VehicleControl(steer=submitted[0],throttle=submitted[1],brake=submitted[2])
         replies=self.client.apply_batch_sync([self.carla.command.ApplyVehicleControl(self.vehicle.id,control)],False)
         if any(r.error for r in replies):raise RuntimeError('control batch failed')
@@ -115,6 +119,9 @@ def main():
                 info=env.teacher_info(None if len(parts)==1 else float(parts[1]))
                 print('LABELINFO '+' '.join(str(x) for x in info),flush=True);continue
             elif parts[0]=='ROLL' and len(parts)==4:frame=env.rollout(tuple(float(x) for x in parts[1:]))
+            elif parts==['EMERGENCY_STOP']:
+                if not env.emergency_stop('client_input_fault'):raise RuntimeError('brake submission unconfirmed')
+                print('STOPPED',flush=True);continue
             elif parts==['CLOSE']:env.close();env=None;print('CLOSED',flush=True);break
             else:raise ValueError('invalid recovery command')
             emit_frame(frame,sys.stdout.buffer);r=env.latest_metrics

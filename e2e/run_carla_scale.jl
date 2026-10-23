@@ -10,7 +10,7 @@ end
 function scale_scores(model,data)
     pred=visual_actions(model,data.images,data.speeds,data.commands);all(isfinite,pred) || error("nonfinite prediction")
     parts=Dict{String,Any}()
-    for side in ("left","right")
+    for side in ("left","right","straight")
         ids=findall(==(side),data.sides);parts[side]=scale_output_metrics(pred,data.labels,ids)
         for driver in ("teacher","learner")
             chosen=filter(i->data.drivers[i]==driver,ids);parts[side*"_"*driver]=scale_output_metrics(pred,data.labels,chosen)
@@ -19,7 +19,7 @@ function scale_scores(model,data)
             chosen=filter(i->data.high_error[i]==high,ids);parts[side*(high ? "_high_error" : "_low_error")]=scale_output_metrics(pred,data.labels,chosen)
         end
     end
-    Dict("overall"=>scale_output_metrics(pred,data.labels),"parts"=>parts,"strict_per_side_pass"=>all(fit_passed(parts[s]) for s in ("left","right"))),pred
+    Dict("overall"=>scale_output_metrics(pred,data.labels),"parts"=>parts,"strict_per_side_pass"=>all(fit_passed(parts[s]) for s in unique(data.sides))),pred
 end
 function scale_subset(data,rows;split=:train)
     ids=parse.(Int,[r["index"] for r in rows])
@@ -42,13 +42,13 @@ function write_scale_predictions(file,rows,pred,labels)
         for (i,r) in enumerate(rows);println(io,join((r["index"],r["side"],r["driver"],r["episode"],r["cte"],r["heading"],labels[:,i]...,pred[:,i]...),","));end
     end
 end
-function scale_fit(initial,train,development,trainrows,devrows,folder;maxupdates=800,maxseconds=180)
+function scale_fit(initial,train,development,trainrows,devrows,folder;maxupdates=800,maxseconds=180,epoch_order=nothing,stop_on_train_success=true)
     train.split===:train && development.split===:validation || error("role boundary")
     mkpath(folder);model=deepcopy(initial);initial_params=copy(fit_parameter_vector(model));batchsize=min(64,size(train.images,4));batches=cld(size(train.images,4),batchsize)
     initial_train,initial_trainpred=scale_scores(model,train);initial_dev,initial_devpred=scale_scores(model,development)
     write_scale_predictions(joinpath(folder,"initial-train.csv"),trainrows,initial_trainpred,train.labels)
     write_scale_predictions(joinpath(folder,"initial-development.csv"),devrows,initial_devpred,development.labels)
-    history=Dict{String,Any}[];exposure=zeros(Int,size(train.images,4));completed=0;callbacks=0;reason="update_budget";started=time();first_gradient=0.;previous=copy(initial_params)
+    history=Dict{String,Any}[];exposure=zeros(Int,size(train.images,4));completed=0;callbacks=0;reason="update_budget";training_result=nothing;started=time();first_gradient=0.;previous=copy(initial_params)
     batchlog=open(joinpath(folder,"batches.csv"),"w");println(batchlog,"update,epoch,local_indices,source_indices,ordered_image_hash")
     function audit(step,indices)
         scores,_=scale_scores(model,train);x=train.images[:,:,:,indices];v=train.speeds[indices];y=train.labels[:,indices];c=train.commands[:,indices]
@@ -65,14 +65,14 @@ function scale_fit(initial,train,development,trainrows,devrows,folder;maxupdates
         callbacks+=1;completed=callbacks-1
         if completed%20==0
             scores=audit(completed,indices)
-            scores["strict_per_side_pass"] && throw(MinimalFitStop("train_per_side_threshold"))
+            stop_on_train_success && scores["strict_per_side_pass"] && throw(MinimalFitStop("train_per_side_threshold"))
         end
         time()-started>=maxseconds && throw(MinimalFitStop("time_budget"))
-        exposure[indices].+=1
+        for index in indices;exposure[index]+=1;end
         println(batchlog,join((completed+1,epoch,join(indices,":"),join(train.ids[indices],":"),JuliaFunE2E._image_hash(x)),","))
     end
     try
-        fit_visual_policy!(model,train;epochs=div(maxupdates,batches),batchsize,lr=.0003,seed=77002,batch_audit=callback)
+        training_result=fit_visual_policy!(model,train;epochs=div(maxupdates,batches),batchsize,lr=.0003,seed=77002,batch_audit=callback,epoch_order=epoch_order)
         completed=maxupdates
     catch err
         err isa MinimalFitStop || rethrow();reason=err.reason
@@ -92,7 +92,7 @@ function scale_fit(initial,train,development,trainrows,devrows,folder;maxupdates
     completed==0 || norm(Float64.(fit_parameter_vector(model).-initial_params))>0 || error("no parameter update")
     file=joinpath(folder,"diagnostic-policy.jls");serialize(file,Dict("format"=>1,"backend"=>"carla-road","model"=>model,"diagnostic_only"=>true,"optimizer_saved"=>false))
     restored=deserialize(file)["model"];fit_parameter_hash(restored)==fit_parameter_hash(model) && visual_actions(restored,development.images,development.speeds,development.commands)==devpred || error("checkpoint roundtrip")
-    result=Dict("samples"=>size(train.images,4),"batchsize"=>batchsize,"updates"=>completed,"stop"=>reason,"images_exposed"=>sum(exposure),"min_exposure"=>minimum(exposure),"max_exposure"=>maximum(exposure),"equivalent_epochs"=>sum(exposure)/length(exposure),
+    result=Dict("samples"=>size(train.images,4),"sampled_epoch_losses"=>training_result===nothing ? Float32[] : training_result.losses,"batchsize"=>batchsize,"updates"=>completed,"stop"=>reason,"images_exposed"=>sum(exposure),"min_exposure"=>minimum(exposure),"max_exposure"=>maximum(exposure),"equivalent_epochs"=>sum(exposure)/length(exposure),
         "initial_parameter_sha256"=>bytes2hex(JuliaFunE2E.sha256(reinterpret(UInt8,initial_params))),"first_cnn_gradient"=>first_gradient,"elapsed_seconds"=>time()-started,"initial_train"=>initial_train,"initial_development"=>initial_dev,"final_train"=>final_train,"final_development"=>final_dev,"checkpoint_roundtrip"=>true,"development_used_for_stopping"=>false)
     open(joinpath(folder,"result.toml"),"w") do io;TOML.print(io,result;sorted=true);end
     println("N=",result["samples"]," updates=",completed," stop=",reason," train strict=",final_train["strict_per_side_pass"]," development strict=",final_dev["strict_per_side_pass"]);flush(stdout);result

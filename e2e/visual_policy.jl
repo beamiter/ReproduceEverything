@@ -40,7 +40,7 @@ end
 
 function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batchsize::Int=64,
                             lr::Real=0.001f0,seed::Integer=1234,flip_augmentation::Bool=false,photometric_augmentation::Bool=false,
-                            color_augmentation::Bool=false,batch_audit=nothing,input_transform=identity,network_audit=nothing)
+                            color_augmentation::Bool=false,batch_audit=nothing,input_transform=identity,network_audit=nothing,epoch_order=nothing)
     data.split===:train || throw(ArgumentError("fit accepts only train split"))
     epochs>0 && batchsize>0 && isfinite(lr) && lr>0 || throw(ArgumentError("invalid training settings"))
     ndims(data.images)==4 && size(data.images)[1:3]==(model.image_size...,3) ||
@@ -65,7 +65,9 @@ function fit_visual_policy!(model::VisualDrivingPolicy,data;epochs::Int=24,batch
     losses=Float32[]
     first_gradient_norm=nothing
     for epoch in 1:epochs
-        order=randperm(rng,n)
+        order=epoch_order===nothing ? randperm(rng,n) : epoch_order(epoch,rng,n)
+        order isa AbstractVector{<:Integer} && length(order)==n && all(i->1<=i<=n,order) ||
+            throw(ArgumentError("epoch order must supply n valid sample indices; repeats are explicit sampling weights"))
         total=0f0
         for at in 1:batchsize:n
             indices=order[at:min(at+batchsize-1,n)]

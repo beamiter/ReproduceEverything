@@ -33,7 +33,9 @@ def matching_frame(inbox, expected, timeout, stats=None):
 
 def clipped_control(values):
     """Static actuator envelope, independent of controller history."""
-    if len(values) != 3 or not all(math.isfinite(v) for v in values):
+    try:valid=len(values)==3 and all(math.isfinite(v) for v in values)
+    except (TypeError,ValueError):valid=False
+    if not valid:
         raise ValueError("control requires finite steer, throttle, brake")
     steer, throttle, brake = values
     steer = max(-0.7, min(0.7, steer))
@@ -135,6 +137,7 @@ class CarlaEnvironment:
         pass
 
     def reset(self, seed, spawn_index, mode, spawn_transform=None):
+        self.input_fault = None
         if mode not in ('infer', 'collect'):
             raise ValueError("mode must be infer or collect")
         self.clear_episode()
@@ -226,7 +229,28 @@ class CarlaEnvironment:
         drive = .5*(self.args.teacher_speed-speed)
         return bounded_control((steering,max(0.,drive),max(0.,-drive)),self.previous_steer,self.args.dt)
 
+    def emergency_stop(self, reason):
+        """Request full brake without advancing physics; not proof of stopping."""
+        self.input_fault=str(reason)
+        if getattr(self,'vehicle',None) is None:return False
+        try:
+            control=self.carla.VehicleControl(steer=0.,throttle=0.,brake=1.)
+            # Vehicle.ApplyControl's sticky client cache is NOT updated by
+            # apply_batch_sync. A warmup brake can otherwise suppress this
+            # identical direct command after later batch throttle commands.
+            replies=self.client.apply_batch_sync([self.carla.command.ApplyVehicleControl(self.vehicle.id,control)],False)
+            if len(replies)!=1 or any(r.error for r in replies):return False
+            self.previous_steer=0.;self.applied_control=(0.,0.,1.)
+            return True
+        except Exception:return False
+
     def capture(self):
+        try:return self._capture_frame()
+        except Exception:
+            self.emergency_stop('camera_or_aligned_world_input_failed')
+            raise
+
+    def _capture_frame(self):
         started=time.monotonic()
         frame = self.world.tick(self.args.timeout)
         tick_returned=time.monotonic();stats={'stale_discarded':0}
@@ -251,13 +275,14 @@ class CarlaEnvironment:
                 sum(f <= frame for f in self.collisions),sum(f <= frame for f in self.invasions),label,rgb)
 
     def step(self, control):
+        if getattr(self,'input_fault',None):raise RuntimeError('input fault latched;RESET required')
         if self.vehicle is None:
             raise RuntimeError("RESET is required")
         if self.mode == 'infer':
             try:
                 steer,throttle,brake = bounded_control(control,self.previous_steer,self.args.dt)
             except ValueError:
-                self.vehicle.apply_control(self.carla.VehicleControl(steer=0.,throttle=0.,brake=1.))
+                self.emergency_stop('invalid_or_missing_control')
                 raise
             self.previous_steer = steer
             self.vehicle.apply_control(self.carla.VehicleControl(steer=steer,throttle=throttle,brake=brake))
@@ -272,6 +297,7 @@ class CarlaEnvironment:
 
     def close(self):
         try:
+            self.emergency_stop('session_close')
             self.clear_episode()
             if self.tm is not None:
                 self.tm.set_synchronous_mode(False)
@@ -341,6 +367,9 @@ def main(argv=None):
                 result = env.reset(int(parts[1]),int(parts[2]),parts[3])
             elif parts[0] == 'STEP' and len(parts) in (1,4):
                 result = env.step(tuple(float(x) for x in parts[1:]))
+            elif parts == ['EMERGENCY_STOP']:
+                if not env.emergency_stop('client_input_fault'):raise RuntimeError('brake submission unconfirmed')
+                print('STOPPED',flush=True);continue
             elif parts[0] == 'CLOSE' and len(parts) == 1:
                 env.close()
                 env = None

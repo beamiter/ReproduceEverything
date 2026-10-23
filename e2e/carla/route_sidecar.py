@@ -12,10 +12,14 @@ class RouteEnvironment(CarlaEnvironment):
         self.cases={c['id']:c for c in manifest['cases']}
         self.case=None;self.previous_s=0.;self.obstacle=None;self.hold=0
 
+    def route_spawn_point(self,case):
+        """Default unchanged; diagnostics may explicitly initialize along the route."""
+        return case['points'][0]
+
     def reset_route(self,seed,case_id,mode):
         case=self.cases[case_id];self.clear_episode()
         self.case=case;self.previous_s=0.;self.obstacle=None;self.hold=0
-        p=case['points'][0]
+        p=self.route_spawn_point(case)
         offset=float(case.get('initial_offset_m',0.));yaw_offset=float(case.get('initial_yaw_deg',0.))
         if not math.isfinite(offset) or abs(offset)>.8 or not math.isfinite(yaw_offset) or abs(yaw_offset)>6:raise ValueError('invalid explicit initial perturbation')
         heading=math.radians(p['yaw'])

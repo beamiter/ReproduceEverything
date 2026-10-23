@@ -65,3 +65,28 @@ include("run_carla_control_contract.jl")
     @test_throws ErrorException control_contract_main(["--action","other"])
 end
 end
+
+module WarmedControlContractTests
+using Test,TOML
+include("e2e_final.jl")
+using .JuliaFunE2E
+@testset "declared warm controller history preserves label and action contracts" begin
+    mktempdir() do dir
+        raw=(.4,.2,0.);previous=.2;bounded=limited_contract_control(raw,previous)
+        image=fill(Float32(64)/255f0,64,40,3);hash=JuliaFunE2E._image_hash(image)
+        write(joinpath(dir,"one.rgb"),fill(UInt8(64),64*40*3))
+        write(joinpath(dir,"frames.csv"),"file,speed,steer,throttle,brake,source_frame,target_frame,episode\none.rgb,3.0,$(bounded[1]),.2,0,10,11,1\n")
+        names="file,source_frame,target_frame,episode,raw_steer,raw_throttle,raw_brake,desired_steer,desired_throttle,desired_brake,recommended_steer,recommended_throttle,recommended_brake,previous_actual,requested_steer,requested_throttle,requested_brake,executed_steer,executed_throttle,executed_brake,driver,source_sha256"
+        row=("one.rgb",10,11,1,raw...,raw...,bounded...,previous,raw...,bounded...,"teacher",hash)
+        write(joinpath(dir,"control.csv"),names*"\n"*join(row,",")*"\n")
+        meta=Dict{String,Any}("format"=>1,"backend"=>"carla","version"=>"0.9.16","split"=>"train","map"=>"Town01","width"=>64,"height"=>40,"samples"=>1,"scenario_ids"=>["fixture"],"episode_commands"=>[2],"control_contract"=>"dual-target-v1","episode_initial_steering"=>[previous])
+        save()=open(joinpath(dir,"dataset.toml"),"w") do io;TOML.print(io,meta);end
+        save();data=load_control_dataset([dir];target=:desired)
+        @test data.labels≈reshape(Float32[.4,.2],2,1)
+        @test data.speeds==Float32[3]
+        meta["episode_initial_steering"]=[0.];save();@test_throws ErrorException load_control_dataset([dir];target=:desired)
+        delete!(meta,"episode_initial_steering");save();@test_throws ErrorException load_control_dataset([dir];target=:desired)
+        meta["episode_initial_steering"]=Float64[];save();@test_throws ErrorException load_control_dataset([dir];target=:desired)
+    end
+end
+end

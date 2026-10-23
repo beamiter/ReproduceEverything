@@ -50,73 +50,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
-          version: '1.12'
+          version: '1.12.6'
       - name: Instantiate the E2E environment
         run: julia --startup-file=no --project=e2e -e 'using Pkg; Pkg.instantiate()'
-      - name: Test neural contracts and offline simulation on CPU
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/all_tests.jl
-      - name: Test single-road recovery isolation contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_recovery.jl
-      - name: Test road training augmentation contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_road.jl
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
       - name: Install CPU camera metric dependencies
         run: python3 -m pip install -r e2e/carla/requirements-camera.txt
-      - name: Test CARLA transport helpers without a simulator
+      - name: Test full neural, offline and all standalone CARLA contracts on CPU
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: julia --startup-file=no --project=e2e e2e/full_tests.jl
+      - name: Test all CARLA Python helpers without a simulator
         run: python3 -m unittest discover -s e2e/carla -p 'test_*.py'
-      - name: Test paired transfer-training contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_transfer.jl
-      - name: Test teacher and actuator supervision contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_control_contract.jl
-      - name: Test fixed spatial policy contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_spatial.jl
-      - name: Test camera normalization and diagnostic contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_normalization.jl
-      - name: Test feedback diagnostic and replay contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_feedback.jl
-      - name: Test camera repeatability CLI contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_camera.jl
-      - name: Test fixed-frame sensitivity contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_sensitivity.jl
-      - name: Test minimal learning diagnostic contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_minimal_fit.jl
-      - name: Test nested sample-scale diagnostic contracts
-        env:
-          JULIA_NUM_THREADS: '1'
-          OPENBLAS_NUM_THREADS: '1'
-        run: julia --startup-file=no --project=e2e e2e/test_carla_scale.jl
