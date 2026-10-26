@@ -770,15 +770,25 @@ function sample_categorical(rng::AbstractRNG, probabilities::AbstractVector{<:Re
     all(value -> isfinite(value) && value >= 0, probabilities) || throw(ArgumentError(
         "probabilities must be finite and nonnegative",
     ))
-    total = sum(probabilities)
-    total > 0 || throw(ArgumentError("at least one probability must be positive"))
+    largest_weight = maximum(probabilities)
+    largest_weight > 0 || throw(ArgumentError("at least one probability must be positive"))
+    # Same contract as the RL sampler: scale by the largest weight so finite
+    # weights cannot overflow the total, and use a strict comparison so a zero
+    # variate cannot select a leading zero-weight category.
+    T = promote_type(Float64, typeof(float(largest_weight)))
+    scale = T(largest_weight)
+    total = sum(value -> T(value) / scale, probabilities)
     threshold = rand(rng) * total
-    cumulative = zero(float(total))
+    cumulative = zero(T)
+    last_positive = firstindex(probabilities)
     for index in eachindex(probabilities)
-        cumulative += probabilities[index]
-        threshold <= cumulative && return index
+        weight = T(probabilities[index]) / scale
+        weight > 0 && (last_positive = index)
+        cumulative += weight
+        threshold < cumulative && return index
     end
-    return lastindex(probabilities)
+    # `sum` and the running total may round differently; never return zero mass.
+    return last_positive
 end
 
 # -----------------------------------------------------------------------------
@@ -841,7 +851,9 @@ function _sample_leaf(tree::SumTree, mass::Real)
         if mass < tree.values[left]
             index = left
         else
-            mass -= tree.values[left]
+            # Parent sums are rounded, so `mass - left` can reach the right sum and
+            # walk into its empty (zero-priority, uninitialized) leaves.
+            mass = min(mass - tree.values[left], prevfloat(tree.values[left + 1]))
             index = left + 1
         end
     end
@@ -1020,8 +1032,16 @@ function c51_projection(next_distribution, rewards, terminated, support; bootstr
         throw(DimensionMismatch("C51 batch inputs must have equal lengths"))
     length(support) == atoms || throw(DimensionMismatch("support must match atom count"))
     support_values = Float32.(support)
-    spacing = support_values[2] - support_values[1]
-    spacing > 0 && all(isapprox.(diff(support_values), spacing; atol = 1.0f-6)) ||
+    all(isfinite, support_values) || throw(ArgumentError("support must be finite in Float32"))
+    minimum_value, maximum_value = first(support_values), last(support_values)
+    # Use the end-to-end spacing: the first gap alone carries the Float32 rounding
+    # of two atoms, which then scales with the atom index in `location`.
+    spacing = (maximum_value - minimum_value) / (atoms - 1)
+    # Each stored atom is rounded by up to half an ulp of the largest magnitude, so
+    # gaps of a uniform support differ by a few such ulps; a fixed 1e-6 tolerance
+    # rejected common supports such as range(-20, 20; length = 51).
+    tolerance = max(1.0f-6, 4 * eps(maximum(abs, support_values)))
+    spacing > 0 && all(gap -> gap > 0 && abs(gap - spacing) <= tolerance, diff(support_values)) ||
         throw(ArgumentError("support must be strictly increasing and uniformly spaced"))
     all(value -> isfinite(value) && value >= 0, next_distribution) || throw(ArgumentError(
         "next distribution must be finite and nonnegative",
@@ -1033,7 +1053,6 @@ function c51_projection(next_distribution, rewards, terminated, support; bootstr
     all(isapprox.(vec(sum(next_distribution; dims = 1)), 1; atol = 1.0f-4)) ||
         throw(ArgumentError("each distribution must sum to one"))
     projected = zeros(promote_type(eltype(next_distribution), Float32), atoms, batch_size)
-    minimum_value, maximum_value = first(support_values), last(support_values)
     for batch in 1:batch_size, atom in 1:atoms
         discount = terminated[batch] ? 0.0f0 : Float32(bootstrap_discounts[batch])
         transformed = clamp(

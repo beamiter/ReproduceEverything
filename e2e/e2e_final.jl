@@ -532,10 +532,11 @@ end
 """
     miss_rate(pred, target; threshold=2, metric=:fde) -> Float32
 
-Fraction of batch samples whose displacement error exceeds `threshold`.
+Fraction of batch samples whose displacement error is not within `threshold`.
 `metric` is `:fde` (default — standard trajectory-prediction miss rate on
 [`final_displacement_error`](@ref)) or `:ade` (on
-[`average_displacement_error`](@ref)).
+[`average_displacement_error`](@ref)). A NaN error (diverged or missing
+coordinates) counts as a miss, like `Inf`; it can never count as a hit.
 """
 function miss_rate(
     pred::AbstractArray,
@@ -550,14 +551,18 @@ function miss_rate(
     err = metric === :fde ? final_displacement_error(pred, target) :
           average_displacement_error(pred, target)
     isempty(err) && return 0.0f0
-    return Float32(count(>(thr), err) / length(err))
+    # `!(e <= thr)` rather than `e > thr`: every comparison with NaN is false.
+    return Float32(count(e -> !(e <= thr), err) / length(err))
 end
 
 """
     along_track_error(pred, target) -> Vector{Float32}
 
 Mean absolute along-track error: projection of `pred − target` onto the GT
-path tangent (from previous GT point; `+x` if the segment is degenerate).
+path tangent (from the previous GT point). A zero-length GT segment (e.g. the
+vehicle has stopped) keeps the most recent nonzero tangent; leading stationary
+points use the first nonzero one. Only an entirely stationary GT falls back to
+`+x`.
 """
 function along_track_error(pred::AbstractArray, target::AbstractArray)
     return _track_errors(pred, target).along
@@ -582,20 +587,20 @@ function _track_errors(pred::AbstractArray, target::AbstractArray)
     @inbounds for b = 1:B
         s_a = 0.0f0
         s_c = 0.0f0
+        # A fixed world `+x` for a stopped segment would make the split depend on
+        # the scene's rotation, so carry the GT direction across stationary points.
+        ux, uy = 1.0f0, 0.0f0
+        for t = 2:Tlen
+            seg = _gt_unit_segment(target, t, b)
+            if seg !== nothing
+                ux, uy = seg
+                break
+            end
+        end
         for t = 1:Tlen
-            # GT tangent from previous sample (or next if t==1 singleton handled below)
-            if Tlen == 1
-                ux, uy = 1.0f0, 0.0f0
-            elseif t == 1
-                dx = target[1, 2, b] - target[1, 1, b]
-                dy = target[2, 2, b] - target[2, 1, b]
-                n = hypot(dx, dy)
-                ux, uy = n < 1.0f-8 ? (1.0f0, 0.0f0) : (dx / n, dy / n)
-            else
-                dx = target[1, t, b] - target[1, t - 1, b]
-                dy = target[2, t, b] - target[2, t - 1, b]
-                n = hypot(dx, dy)
-                ux, uy = n < 1.0f-8 ? (1.0f0, 0.0f0) : (dx / n, dy / n)
+            if t > 1
+                seg = _gt_unit_segment(target, t, b)
+                seg === nothing || ((ux, uy) = seg)
             end
             ex = pred[1, t, b] - target[1, t, b]
             ey = pred[2, t, b] - target[2, t, b]
@@ -606,6 +611,14 @@ function _track_errors(pred::AbstractArray, target::AbstractArray)
         cross[b] = s_c / Float32(Tlen)
     end
     return (; along, cross)
+end
+
+"Unit GT direction of segment `t-1 → t`, or `nothing` for a (near) zero-length segment."
+function _gt_unit_segment(target::AbstractArray, t::Int, b::Int)
+    dx = target[1, t, b] - target[1, t-1, b]
+    dy = target[2, t, b] - target[2, t-1, b]
+    n = hypot(dx, dy)
+    return n < 1.0f-8 ? nothing : (Float32(dx / n), Float32(dy / n))
 end
 
 function _traj_pair(pred::AbstractArray, target::AbstractArray)
@@ -2273,9 +2286,13 @@ function grpo_advantages(rewards::AbstractArray; mode::Symbol = :positive, eps::
         sd = sqrt.(mean((centered .- mean(centered, dims = 2)) .^ 2, dims = 2))
         return centered ./ max.(sd, e)
     elseif mode === :zscore
-        μ = mean(rewards, dims = 2)
-        sd = sqrt.(mean((rewards .- μ) .^ 2, dims = 2))
-        return (rewards .- μ) ./ max.(sd, e)
+        # 先减组内最小值再做 z-score（数学上等价）。直接减 `mean` 时，常数组的
+        # Float32 均值舍入误差会被 `sd` 同步放大成 ±1 量级的伪优势；平移后常数组
+        # 精确为 0，非常数组的抵消误差也更小。
+        centered = rewards .- r_min
+        μ = mean(centered, dims = 2)
+        sd = sqrt.(mean((centered .- μ) .^ 2, dims = 2))
+        return (centered .- μ) ./ max.(sd, e)
     end
     throw(ArgumentError(
         "未知的归一化方式 $(mode)，可选 :positive / :minmax / :positive_normal / :zscore",

@@ -9,8 +9,6 @@ constant-acceleration steps over `t_step` with jerk bounds.
 """
 module JuliaFunAStar
 
-using DataStructures: PriorityQueue, enqueue!, dequeue!
-
 export
     SearchLimits,
     Node,
@@ -219,23 +217,45 @@ end
 
 """Constant-acceleration successors over one `t_step`, filtered by box limits."""
 function neighbor_nodes(current::Node{T}, lim::SearchLimits{T}) where {T}
-    neighbors = Node{T}[]
+    return _neighbor_nodes!(Node{T}[], current, lim)
+end
+
+function _neighbor_nodes!(
+    neighbors::Vector{Node{T}},
+    current::Node{T},
+    lim::SearchLimits{T},
+) where {T}
+    empty!(neighbors)
     t, s, v, a = current.t, current.s, current.v, current.a
     dt = lim.t_step
     t_next = t + dt
-    t_next > lim.t_max + eps(T) && return neighbors
+    # Successors come from floating-point arithmetic, so a step that lands
+    # exactly on a bound (the t_max layer after repeated `t + dt`, braking to
+    # v_min = 0, a jerk of exactly j_max) can overshoot it by a few ulps.
+    # Admit rounding-level overshoot instead of pruning the boundary state,
+    # then snap v and j into the box.
+    rtol = sqrt(eps(T))
+    t_next > lim.t_max + rtol * dt && return neighbors
+    v_tol = rtol * max(abs(lim.v_min), abs(lim.v_max))
+    j_tol = rtol * max(abs(lim.j_min), abs(lim.j_max))
     sizehint!(neighbors, min(lim.a_num, 256))
     for a_next in range(lim.a_min, lim.a_max; length=lim.a_num)
         v_next = v + a_next * dt
         s_next = s + v * dt + T(0.5) * a_next * dt * dt
         j_next = (a_next - a) / dt
-        if !(lim.v_min <= v_next <= lim.v_max) ||
+        if !(lim.v_min - v_tol <= v_next <= lim.v_max + v_tol) ||
            !(lim.a_min <= a_next <= lim.a_max) ||
-           !(lim.j_min <= j_next <= lim.j_max) ||
+           !(lim.j_min - j_tol <= j_next <= lim.j_max + j_tol) ||
            s_next < lim.s_min
             continue
         end
-        push!(neighbors, Node{T}(t_next, s_next, v_next, T(a_next), j_next))
+        push!(neighbors, Node{T}(
+            t_next,
+            s_next,
+            clamp(v_next, lim.v_min, lim.v_max),
+            T(a_next),
+            clamp(j_next, lim.j_min, lim.j_max),
+        ))
     end
     return neighbors
 end
@@ -335,6 +355,92 @@ function ahead_gap_ok(node::Node, actor::LonActor; gap::Real, atol::Real=1e-9)
     return node.s + atol >= actor_s(actor, node.t) + gap
 end
 
+# Search-lattice bins.  Unlike `quantize`, time counts steps from the start:
+# with an off-lattice start time, absolute `round(t / t_step)` can tie-to-even
+# two consecutive layers into one bin (t_step = 0.25: t = 0.375 and 0.625 both
+# map to 2), and a successor then collides with its closed parent's bin.
+@inline function _search_bins(n::Node, t0, lim::SearchLimits)
+    return (
+        _bin(n.t - t0, lim.t_step),
+        _bin(n.s, lim.s_step),
+        _bin(n.v, lim.v_step),
+        _bin(n.a, lim.a_step),
+    )
+end
+
+# Binary min-heap of lattice ids keyed by priority, with an array position
+# index (`pos[id]`, 0 when not queued).  Push / pop / delete replay the
+# percolation of DataStructures.PriorityQueue (including delete = force to the
+# root, then pop), so equal priorities dequeue in the same order as before.
+struct _OpenHeap{T}
+    ids::Vector{Int}
+    pri::Vector{T}
+    pos::Vector{Int}
+end
+
+@inline function _heap_place!(h::_OpenHeap, i::Int, id::Int, p)
+    @inbounds h.ids[i] = id
+    @inbounds h.pri[i] = p
+    @inbounds h.pos[id] = i
+    return nothing
+end
+
+function _heap_up!(h::_OpenHeap, i::Int)
+    @inbounds id, p = h.ids[i], h.pri[i]
+    @inbounds while i > 1
+        j = i >> 1
+        isless(p, h.pri[j]) || break
+        _heap_place!(h, i, h.ids[j], h.pri[j])
+        i = j
+    end
+    _heap_place!(h, i, id, p)
+end
+
+function _heap_down!(h::_OpenHeap, i::Int)
+    n = length(h.ids)
+    @inbounds id, p = h.ids[i], h.pri[i]
+    @inbounds while (l = 2i) <= n
+        r = l + 1
+        j = r > n || isless(h.pri[l], h.pri[r]) ? l : r
+        isless(h.pri[j], p) || break
+        _heap_place!(h, i, h.ids[j], h.pri[j])
+        i = j
+    end
+    _heap_place!(h, i, id, p)
+end
+
+function _heap_push!(h::_OpenHeap, id::Int, p)
+    push!(h.ids, id)
+    push!(h.pri, p)
+    n = length(h.ids)
+    @inbounds h.pos[id] = n
+    _heap_up!(h, n)
+end
+
+function _heap_pop!(h::_OpenHeap)
+    @inbounds top = h.ids[1]
+    last_id, last_p = pop!(h.ids), pop!(h.pri)
+    if !isempty(h.ids)
+        _heap_place!(h, 1, last_id, last_p)
+        _heap_down!(h, 1)
+    end
+    @inbounds h.pos[top] = 0
+    return top
+end
+
+function _heap_delete!(h::_OpenHeap, id::Int)
+    @inbounds i = h.pos[id]
+    @inbounds p = h.pri[i]
+    @inbounds while i > 1
+        j = i >> 1
+        _heap_place!(h, i, h.ids[j], h.pri[j])
+        i = j
+    end
+    _heap_place!(h, 1, id, p)
+    _heap_pop!(h)
+    return nothing
+end
+
 """
     search_path(start, goal; lim=SearchLimits(), max_expansions=200_000,
                 feasible=nothing)
@@ -384,48 +490,72 @@ function search_path(
         return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
     end
 
-    open_set = PriorityQueue{SearchKey{T},T}()
-    start_key = SearchKey(start, limT)
-    enqueue!(open_set, start_key, heuristic(start, goal, limT))
+    # Heuristic target with the same fallbacks as the goal test: a non-finite
+    # goal coordinate would otherwise make every priority Inf/NaN, leaving the
+    # expansion order to heap accident.
+    h_goal = Node{T}(
+        isfinite(goal.t) ? goal.t : limT.t_max,
+        isfinite(goal.s) ? goal.s : limT.s_max,
+        goal.v, goal.a, goal.j,
+    )
 
-    g_costs = Dict{SearchKey{T},T}(start_key => zero(T))
-    came_from = Dict{SearchKey{T},SearchKey{T}}()
-    closed = Set{SearchKey{T}}()
+    # Each distinct (t,s,v,a) lattice bin gets a dense id on first sight, so a
+    # generated neighbor costs one hash probe; g / parent / closed and the heap
+    # positions live in arrays indexed by id.
+    t0 = start.t
+    ids = Dict{NTuple{4,Int},Int}(_search_bins(start, t0, limT) => 1)
+    nodes = Node{T}[start]
+    g_costs = T[zero(T)]
+    parent = Int[0]
+    closed = Bool[false]
+    open_set = _OpenHeap{T}(Int[], T[], Int[0])
+    _heap_push!(open_set, 1, heuristic(start, h_goal, limT))
+    buffer = Node{T}[]
 
     expanded = 0
     generated = 1
 
-    while !isempty(open_set)
-        current_key = dequeue!(open_set)
-        current = current_key.node
+    while !isempty(open_set.ids)
+        current_id = _heap_pop!(open_set)
+        current = nodes[current_id]
         if reach_goal(current, goal, limT; mode=goal_mode, t_tol=t_tol)
-            # Reconstruct via keys, then map to nodes.
-            key_path = reconstruct_path(came_from, current_key)
-            path = [k.node for k in key_path]
-            return SearchResult{T}(path, g_costs[current_key], expanded, generated, true)
+            path = Node{T}[]
+            id = current_id
+            while id != 0
+                push!(path, nodes[id])
+                id = parent[id]
+            end
+            return SearchResult{T}(
+                reverse!(path), g_costs[current_id], expanded, generated, true,
+            )
         end
         expanded >= max_expansions && break
-        push!(closed, current_key)
+        closed[current_id] = true
         expanded += 1
+        g_current = g_costs[current_id]
 
-        for neighbor in neighbor_nodes(current, limT)
+        for neighbor in _neighbor_nodes!(buffer, current, limT)
             feasible !== nothing && !feasible(neighbor) && continue
-            nkey = SearchKey(neighbor, limT)
-            nkey in closed && continue
-            tentative = g_costs[current_key] + edge_cost(current, neighbor, limT)
-            if haskey(open_set, nkey)
-                if tentative < g_costs[nkey]
-                    came_from[nkey] = current_key
-                    g_costs[nkey] = tentative
-                    # PriorityQueue has no decrease-key; reinsert via delete.
-                    delete!(open_set, nkey)
-                    enqueue!(open_set, nkey, tentative + heuristic(neighbor, goal, limT))
-                end
-            elseif !haskey(g_costs, nkey) || tentative < g_costs[nkey]
-                came_from[nkey] = current_key
-                g_costs[nkey] = tentative
-                enqueue!(open_set, nkey, tentative + heuristic(neighbor, goal, limT))
+            new_id = length(nodes) + 1
+            id = get!(ids, _search_bins(neighbor, t0, limT), new_id)
+            id != new_id && closed[id] && continue
+            tentative = g_current + edge_cost(current, neighbor, limT)
+            if id == new_id
+                push!(nodes, neighbor)
+                push!(g_costs, tentative)
+                push!(parent, current_id)
+                push!(closed, false)
+                push!(open_set.pos, 0)
+                _heap_push!(open_set, id, tentative + heuristic(neighbor, h_goal, limT))
                 generated += 1
+            elseif tentative < g_costs[id]
+                # Open bin reached more cheaply: adopt this node as its
+                # representative and requeue it.
+                nodes[id] = neighbor
+                g_costs[id] = tentative
+                parent[id] = current_id
+                _heap_delete!(open_set, id)
+                _heap_push!(open_set, id, tentative + heuristic(neighbor, h_goal, limT))
             end
         end
     end

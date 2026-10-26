@@ -484,6 +484,87 @@ end
     @test !bad_start.found && bad_start.expanded == 0
 end
 
+@testset "Boundary successors survive floating-point rounding" begin
+    # t_max layer: 15 × (t + 0.2) accumulates to 3.0000000000000004, which an
+    # absolute eps(1.0) slack pruned, so the horizon was never reached.
+    lim_t = SearchLimits(t_step=0.2, t_max=3.0, a_num=5, a_min=-2.0, a_max=2.0)
+    horizon = search_path(Node(0.0, 0.0, 10.0, 0.0, 0.0), Node(3.0, 30.0, 0.0, 0.0, 0.0);
+                          lim=lim_t, max_expansions=20_000)
+    @test horizon.found
+    @test length(horizon.path) == 16
+    @test horizon.path[end].t ≈ lim_t.t_max atol = 1e-9
+    @test path_time_consistent(horizon.path, lim_t)
+
+    # Braking onto v_min = 0: 0.19999999999999696 - 0.2 < 0 used to prune every
+    # stop, so the ego crept at ≈0.2 m/s and could not hold behind a wall.
+    lim_v = SearchLimits(t_max=6.0, s_max=200.0, a_num=11, v_min=0.0, v_max=28.0,
+                         v_cruise=10.0, a_min=-4.0, a_max=4.0, j_min=-8.0, j_max=8.0)
+    wall = LonActor(30.0, 0.0, 0.0)
+    stop = search_path(Node(0.0, 0.0, 14.0, 0.0, 0.0), Node(6.0, 100.0, 0.0, 0.0, 0.0);
+                       lim=lim_v, max_expansions=400_000,
+                       feasible = n -> yield_gap_ok(n, wall; gap=2.0))
+    @test stop.found
+    @test stop.found && stop.path[end].v == 0
+    @test stop.found && path_yields_to(stop.path, wall; gap=2.0)
+    @test path_within_limits(stop.path, lim_v; atol=0)
+    @test path_kinematics_consistent(stop.path, lim_v)
+    @test path_edge_cost_sum(stop.path, lim_v) ≈ stop.g_cost atol = 1e-8
+
+    # j_max equal to one grid step per t_step (0.55 / 0.25 = 2.2): rounding in
+    # a_next - a used to drop 4 of 20 single-step transitions in each direction.
+    lim_j = SearchLimits(j_min=-2.2, j_max=2.2)
+    grid = collect(range(lim_j.a_min, lim_j.a_max; length=lim_j.a_num))
+    for i in eachindex(grid)
+        ns = neighbor_nodes(Node(0.0, 0.0, 15.0, grid[i], 0.0), lim_j)
+        @test Set(n.a for n in ns) == Set(grid[max(i - 1, 1):min(i + 1, end)])
+        @test all(n -> lim_j.j_min <= n.j <= lim_j.j_max, ns)
+    end
+end
+
+@testset "Non-finite goal coordinates use the goal-test fallbacks" begin
+    lim = SearchLimits(t_max=6.0, s_max=40.0, a_num=9, v_cruise=15.0, v_max=25.0)
+    start = Node(0.0, 0.0, 10.0, 0.0, 0.0)
+    ref = search_path(start, Node(6.0, lim.s_max, 0.0, 0.0, 0.0); lim=lim,
+                      goal_mode=GoalDistance)
+    @test ref.found
+    # GoalDistance documents s_max as the fallback for a non-finite goal.s; the
+    # heuristic used to turn every priority into Inf / NaN instead.
+    for s_goal in (Inf, NaN)
+        r = search_path(start, Node(6.0, s_goal, 0.0, 0.0, 0.0); lim=lim,
+                        goal_mode=GoalDistance)
+        @test r.found
+        @test r.g_cost == ref.g_cost
+        @test r.path == ref.path
+    end
+end
+
+@testset "Search is invariant to a start-time shift" begin
+    # With t_step = 0.25, absolute round(t / t_step) maps t = 0.375 and 0.625
+    # to the same bin, so a successor collided with its closed parent.
+    wall = LonActor(5.0, 0.0, 0.0)
+    shifted(r, t0) = [(n.t - t0, n.s, n.v, n.a, n.j) for n in r.path]
+    runs = Dict{Float64,Any}()
+    for t0 in (0.0, 0.125, 0.375)
+        lim = SearchLimits(t_max=2.0 + t0, a_num=11, a_min=-4.0, a_max=4.0,
+                           j_min=-8.0, j_max=8.0)
+        wait = search_path(Node(t0, 0.0, 0.0, 0.0, 0.0), Node(2.0 + t0, 0.0, 0.0, 0.0, 0.0);
+                           lim=lim, feasible = n -> yield_gap_ok(n, wall; gap=4.0))
+        launch = search_path(Node(t0, 0.0, 0.0, 0.0, 0.0), Node(2.0 + t0, 3.0, 0.0, 0.0, 0.0);
+                             lim=lim, goal_mode=GoalDistance)
+        @test wait.found && launch.found
+        runs[t0] = (wait, launch)
+    end
+    for t0 in (0.125, 0.375), k in 1:2
+        a, b = runs[0.0][k], runs[t0][k]
+        @test b.g_cost ≈ a.g_cost atol = 1e-9
+        @test b.expanded == a.expanded
+        pa, pb = shifted(a, 0.0), shifted(b, t0)
+        @test length(pb) == length(pa)
+        @test all(all(isapprox.(x, y; atol=1e-9)) for (x, y) in zip(pa, pb))
+    end
+    @test runs[0.125][1].g_cost ≈ 4.0 atol = 1e-9  # hold at rest: 8 × t_weight·Δt
+end
+
 # ── Fancy scenario suite (search + plots) ─────────────────────────────────
 mkpath(PLOT_DIR)
 apply_astar_theme!()

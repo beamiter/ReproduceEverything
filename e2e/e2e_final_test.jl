@@ -163,6 +163,25 @@ end
             pred_x = Float32[1 1 1; 0 1 2]
             @test along_track_error(pred_x, gt_y) ≈ Float32[0] atol = 1.0f-6
             @test cross_track_error(pred_x, gt_y) ≈ Float32[1] atol = 1.0f-6
+            # 零长度 GT 段（停车）沿用最近的行驶方向，而不是世界系 +x：
+            # 否则同一场景旋转后 along/cross 会互换（原实现在 +y 行驶后停车时给出 0/0.25）
+            gt_stop = Float32[0 0 0 0; 0 1 2 2]
+            pred_over = Float32[0 0 0 0; 0 1 2 3]         # 末点沿行驶方向超出 1 m
+            rot(p, θ) = vcat(cos(θ) .* p[1:1, :] .- sin(θ) .* p[2:2, :],
+                sin(θ) .* p[1:1, :] .+ cos(θ) .* p[2:2, :])
+            for θ in (0.0f0, 0.3f0, -1.2f0, Float32(π))
+                @test along_track_error(rot(pred_over, θ), rot(gt_stop, θ)) ≈ Float32[0.25] atol = 1.0f-5
+                @test cross_track_error(rot(pred_over, θ), rot(gt_stop, θ)) ≈ Float32[0] atol = 1.0f-5
+            end
+            # 起步前的静止前导点用第一段非零方向
+            gt_start = Float32[0 0 0 0; 0 0 1 2]
+            pred_lead = Float32[0 0 0 0; 1 0 1 2]
+            @test along_track_error(pred_lead, gt_start) ≈ Float32[0.25]
+            @test cross_track_error(pred_lead, gt_start) ≈ Float32[0] atol = 1.0f-6
+            # NaN 误差（发散或缺失坐标）只能算 miss，不能被 `>` 比较悄悄算成命中
+            diverged = cat(Float32[0 1 2; 0 0 0], fill(NaN32, 2, 3); dims = 3)
+            @test miss_rate(diverged, zeros(Float32, 2, 3, 2); threshold = 5) == 0.5f0
+            @test miss_rate(diverged, zeros(Float32, 2, 3, 2); threshold = 5, metric = :ade) == 0.5f0
             @test_throws DimensionMismatch average_displacement_error(
                 randn(Float32, 2, 3, 1),
                 randn(Float32, 2, 4, 1),
@@ -567,6 +586,15 @@ end
             zs = grpo_advantages(r; mode = :zscore)
             @test all(abs.(mean(zs, dims = 2)) .< 1.0f-5)
             @test all(isfinite, grpo_advantages(ones(Float32, 1, 4, 2); mode = :zscore))
+            # 常数组没有相对优劣：Float32 均值的舍入误差不能被 sd 放大成伪优势
+            # （原实现 fill(123.456f0, 1, 5, 1) 得到全 -1，0.3f0×6 得到全 0.0298）
+            for v in (0.1f0, 0.3f0, -7.77f0, 123.456f0, 1000.1f0), n in (3, 5, 6, 7, 12)
+                @test all(iszero, grpo_advantages(fill(v, 2, n, 3); mode = :zscore))
+            end
+            mixed = cat(fill(123.456f0, 1, 5, 1), reshape(Float32[1, 2, 3, 4, 5], 1, 5, 1); dims = 3)
+            zm = grpo_advantages(mixed; mode = :zscore)
+            @test all(iszero, zm[:, :, 1])
+            @test zm[1, :, 2] ≈ (Float32[1, 2, 3, 4, 5] .- 3.0f0) ./ sqrt(2.0f0)
             @test_throws ArgumentError grpo_advantages(r; mode = :nope)
             @test_throws ArgumentError grpo_advantages(randn(Float32, 4, 2))
 

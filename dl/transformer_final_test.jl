@@ -262,3 +262,94 @@ end
     @test size(classifier([2 3; 4 1; 1 1])) == (3, 2)
     @test_throws ArgumentError classifier(fill(1, 3, 1))
 end
+
+# Scripted next-token distributions keyed by the generated prefix (BOS dropped),
+# so decoding can be checked against hand-computed hypothesis scores.
+struct ScriptedDecoder
+    embedding::NamedTuple
+    table::Dict{Vector{Int},Vector{Float64}}
+end
+
+function (decoder::ScriptedDecoder)(tokens, memory; self_mask = nothing, memory_mask = nothing)
+    probabilities = decoder.table[Int.(vec(tokens))[2:end]]
+    logits = zeros(Float32, length(probabilities), size(tokens, 1), 1)
+    logits[:, end, 1] .= Float32.(log.(max.(probabilities, 1e-30)))
+    return logits
+end
+
+function scripted_seq2seq(table; max_len = 16)
+    decoder = ScriptedDecoder((position = (table = zeros(Float32, 1, max_len),),), table)
+    encoder = (src; mask = nothing) -> zeros(Float32, 1, size(src, 1), size(src, 2))
+    vocab = length(first(values(table)))
+    # pad = 1, BOS = 2, EOS = 3, A = 4, B = 5, C = 6
+    return Seq2SeqTransformer(encoder, decoder, identity, 1, 1, 2, 3, 8, vocab)
+end
+
+@testset "beam search keeps an evicted better finished hypothesis" begin
+    # Step 1 keeps A (0.7) and [EOS] (0.25). Step 2: AB (0.35) and AC (0.315)
+    # evict [EOS]; step 3 decays every live beam to <= 0.175 < 0.25.
+    dist(; eos = 0.0, a = 0.0, b = 0.0, c = 0.0) = [0.0, 0.0, eos, a, b, c]
+    table = Dict(
+        Int[] => dist(a = 0.7, eos = 0.25, b = 0.05),
+        [4] => dist(b = 0.5, c = 0.45, eos = 0.05),
+        [4, 5] => dist(b = 0.5, c = 0.5),
+        [4, 6] => dist(b = 0.5, c = 0.5),
+    )
+    model = scripted_seq2seq(table)
+    tokens, score = beam_search_decode(
+        model, [4, 5]; beam_size = 2, max_new_tokens = 3, length_penalty = 0,
+    )
+    @test tokens == [2, 3]
+    @test score ≈ log(0.25f0)
+    # With room for the live beams to stay ahead, the longer hypothesis still wins.
+    tokens, score = beam_search_decode(
+        model, [4, 5]; beam_size = 2, max_new_tokens = 2, length_penalty = 0,
+    )
+    @test tokens == [2, 4, 5]
+    @test score ≈ log(0.35f0)
+end
+
+@testset "decoding may generate max_len tokens" begin
+    config = TransformerConfig(
+        d_model = 8, n_heads = 2, n_layers = 1, d_ff = 16, max_len = 4,
+        dropout = 0.0, attention_dropout = 0.0,
+    )
+    model = Seq2SeqTransformer(src_vocab_size = 10, tgt_vocab_size = 10, config = config)
+    src = [4, 5, 6]
+    # Teacher forcing feeds a max_len-token target as a max_len-token input, so
+    # generation needs only max_len decoder positions for max_len new tokens.
+    @test length(teacher_forcing_inputs(reshape(4:7, :, 1), model.bos_id)) == 4
+    @test 2 <= length(greedy_decode(model, src; max_new_tokens = 4)) <= 5
+    @test 2 <= length(first(beam_search_decode(model, src; beam_size = 2, max_new_tokens = 4))) <= 5
+    @test_throws ArgumentError greedy_decode(model, src; max_new_tokens = 5)
+    @test_throws ArgumentError beam_search_decode(model, src; max_new_tokens = 5)
+    # Projecting only the last decoder position matches the full projection.
+    Flux.testmode!(model)
+    srcm = reshape(src, :, 1)
+    mask = JuliaFunTransformers._source_mask(model, srcm)
+    memory = model.encoder(srcm; mask = mask)
+    generated = reshape([model.bos_id, 5, 6], :, 1)
+    full = model.output_projection(model.decoder(
+        generated, memory;
+        self_mask = JuliaFunTransformers._target_mask(model, generated),
+        memory_mask = mask,
+    ))[:, end, 1]
+    @test JuliaFunTransformers._next_token_logits(model, generated, memory, mask) ≈ full
+end
+
+@testset "token F1 ignores predictions under target padding" begin
+    # Two real tokens predicted correctly; padded positions argmax to token 5.
+    logits = zeros(Float32, 6, 4, 1)
+    logits[4, 1, 1] = 1
+    logits[3, 2, 1] = 1
+    logits[5, 3:4, 1] .= 1
+    short = token_f1(logits[:, 1:2, :], reshape([4, 3], :, 1); pad_id = 1)
+    padded = token_f1(logits, reshape([4, 3, 1, 1], :, 1); pad_id = 1)
+    @test short == padded
+    @test padded.precision == 1 && padded.recall == 1 && padded.f1 == 1
+    # Predicting padding at a real position is a miss, not a predicted token.
+    logits[:, 2, 1] .= 0
+    logits[1, 2, 1] = 1
+    missed = token_f1(logits, reshape([4, 3, 1, 1], :, 1); pad_id = 1)
+    @test missed.precision == 1 && missed.recall == 0.5
+end

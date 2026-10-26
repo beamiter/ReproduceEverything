@@ -618,7 +618,9 @@ end
 
 Padding-aware micro token precision / recall / F1.  True positives are
 non-pad positions where `argmax` matches the target; precision denominates
-non-pad predictions, recall denominates non-pad targets.
+non-pad predictions at non-pad target positions, recall denominates non-pad
+targets.  Positions under target padding are ignored, as in
+[`token_accuracy`](@ref), so the result does not depend on batch padding.
 """
 function token_f1(logits, targets; pad_id::Integer)
     targets = _token_matrix(targets, "f1 targets")
@@ -629,7 +631,9 @@ function token_f1(logits, targets; pad_id::Integer)
     predictions = dropdims(argmax(logits; dims = 1); dims = 1)
     predictions = getindex.(predictions, 1)
     target_valid = targets .!= pad_id
-    pred_valid = predictions .!= pad_id
+    # Predictions under target padding were never trained by the masked loss;
+    # counting them as false positives made precision depend on padding length.
+    pred_valid = (predictions .!= pad_id) .& target_valid
     tp = sum((predictions .== targets) .& target_valid)
     n_pred = count(pred_valid)
     n_tgt = count(target_valid)
@@ -717,7 +721,9 @@ function _next_token_logits(model::Seq2SeqTransformer, generated, memory, source
         self_mask = _target_mask(model, generated),
         memory_mask = source_mask,
     )
-    return model.output_projection(decoded)[:, end, 1]
+    # Only the last position predicts the next token; projecting every position
+    # costs vocab × d_model × length work per generated token.
+    return model.output_projection(decoded[:, end, 1])
 end
 
 function _append_token(tokens, token::Integer)
@@ -756,7 +762,9 @@ function greedy_decode(
     isfinite(presence_penalty) || throw(ArgumentError("presence_penalty must be finite"))
     src = _token_matrix(src, "greedy-decode source")
     size(src, 2) == 1 || throw(ArgumentError("greedy_decode supports batch size one"))
-    max_new_tokens + 1 <= size(model.decoder.embedding.position.table, 2) ||
+    # The decoder sees at most BOS plus max_new_tokens - 1 generated tokens, the
+    # same length as a teacher-forced target of max_new_tokens tokens.
+    max_new_tokens <= size(model.decoder.embedding.position.table, 2) ||
         throw(ArgumentError("requested generation exceeds the decoder max_len"))
 
     Flux.testmode!(model)
@@ -933,7 +941,7 @@ function beam_search_decode(
     length_penalty >= 0 || throw(ArgumentError("length_penalty must be nonnegative"))
     src = _token_matrix(src, "beam-search source")
     size(src, 2) == 1 || throw(ArgumentError("beam_search_decode supports batch size one"))
-    max_new_tokens + 1 <= size(model.decoder.embedding.position.table, 2) ||
+    max_new_tokens <= size(model.decoder.embedding.position.table, 2) ||
         throw(ArgumentError("requested generation exceeds the decoder max_len"))
 
     Flux.testmode!(model)
@@ -942,6 +950,10 @@ function beam_search_decode(
     initial = similar(src, eltype(src), 1, 1)
     initial .= model.bos_id
     beams = [(tokens = initial, log_probability = 0.0f0, finished = false)]
+    score(beam) = beam.log_probability / _length_penalty(size(beam.tokens, 1) - 1, length_penalty)
+    # Finished hypotheses compete for beam slots, so live candidates can evict one
+    # and then decay below it; keep the best finished hypothesis ever retained.
+    best_finished = nothing
 
     for _ = 1:max_new_tokens
         candidates = typeof(beams)()
@@ -969,21 +981,26 @@ function beam_search_decode(
             end
         end
 
-        ranking(candidate) =
-            candidate.log_probability /
-            _length_penalty(size(candidate.tokens, 1) - 1, length_penalty)
         keep = partialsortperm(
             eachindex(candidates),
             1:min(beam_size, length(candidates));
-            by = index -> ranking(candidates[index]),
+            by = index -> score(candidates[index]),
             rev = true,
         )
         beams = candidates[keep]
+        for beam in beams
+            beam.finished || continue
+            if best_finished === nothing || score(beam) > score(best_finished)
+                best_finished = beam
+            end
+        end
         all(beam -> beam.finished, beams) && break
     end
 
-    score(beam) = beam.log_probability / _length_penalty(size(beam.tokens, 1) - 1, length_penalty)
     best = beams[argmax(score.(beams))]
+    if best_finished !== nothing && score(best_finished) > score(best)
+        best = best_finished
+    end
     return vec(Array(best.tokens)), score(best)
 end
 

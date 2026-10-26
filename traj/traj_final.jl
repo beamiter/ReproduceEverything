@@ -856,28 +856,33 @@ end
     end
 end
 
-"""Case id 1..8 — same saturation pattern as `totg_test.jl`."""
+"""Case id 1..8 — same saturation pattern as `totg_test.jl`.
+
+Polarity `-1` mirrors the pinned faces along with the jerk program: the first
+ramp saturates `a_min`, the second `a_max`, and the cruise sits at `v_min`.
+"""
 function case_residuals(case::Int, knots::Vector{PVA{T}}, times::AbstractVector{T},
-                        lim::Limits{T}) where {T}
+                        lim::Limits{T}, polarity::Int = 1) where {T}
     case in 1:8 || throw(ArgumentError("case must be 1..8"))
-    a1 = knots[2].a
-    a5 = knots[6].a
-    v3 = knots[4].v
+    pos = polarity >= 0
+    a1 = knots[2].a - (pos ? lim.a_max : lim.a_min)
+    a5 = knots[6].a - (pos ? lim.a_min : lim.a_max)
+    v3 = knots[4].v - (pos ? lim.v_max : lim.v_min)
     t2, t4, t6 = times[2], times[4], times[6]
     if case == 1
-        return (a1 - lim.a_max, a5 - lim.a_min, v3 - lim.v_max)
+        return (a1, a5, v3)
     elseif case == 2
-        return (a1 - lim.a_max, a5 - lim.a_min, t4)
+        return (a1, a5, t4)
     elseif case == 3
-        return (t2, a5 - lim.a_min, v3 - lim.v_max)
+        return (t2, a5, v3)
     elseif case == 4
-        return (a1 - lim.a_max, t6, v3 - lim.v_max)
+        return (a1, t6, v3)
     elseif case == 5
-        return (t2, t6, v3 - lim.v_max)
+        return (t2, t6, v3)
     elseif case == 6
-        return (t2, a5 - lim.a_min, t4)
+        return (t2, a5, t4)
     elseif case == 7
-        return (a1 - lim.a_max, t6, t4)
+        return (a1, t6, t4)
     else
         return (t2, t6, t4)
     end
@@ -888,7 +893,8 @@ function profile_residuals(times::AbstractVector{T}, s0::PVA{T}, sf::PVA{T},
     pr = Profile(times, jerks)
     knots = integrate_profile(s0, pr)
     sN = knots[end]
-    c1, c2, c3 = case_residuals(case, knots, times, lim)
+    # `jerk_program` starts with j_max (> 0) for polarity +1, j_min (< 0) for -1.
+    c1, c2, c3 = case_residuals(case, knots, times, lim, jerks[1] < 0 ? -1 : 1)
     return (
         sN.p - sf.p,
         sN.v - sf.v,
@@ -1665,6 +1671,9 @@ function _timed_via_limits(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, T_target::T,
                 end
             end
             dur = profile_duration(tr_final.profile)
+            # A jump in duration over σ (blocked interval) leaves the bisection
+            # short of the horizon; without a rest dwell that is not a timed solve.
+            abs(dur - T_target) <= T(1e-6) * max(one(T), T_target) || continue
             score = abs(dur - T_target) + T(0.05) * (one(T) - σ_best)
             if score < best_score
                 best_score = score
@@ -1681,7 +1690,8 @@ optimum) while preserving the endpoint when possible.
 
 * `SyncWait` — zero-jerk dwell (TopiCo `b_sync_W`); requires near-rest endpoint.
 * `SyncLimits` — re-solve under scaled V/A/J (Ruckig / `b_sync_V/A/J`); exact endpoint.
-* `SyncPhase` — uniform phase-time scale (heuristic; may drift non-rest endpoints).
+* `SyncPhase` — uniform time scale with jerk scaled by `s⁻³`; exact from a rest
+  start, otherwise `feasible=false` when the scaled profile misses the goal.
 """
 function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
                           base::Union{Nothing,TrajectoryResult} = nothing,
@@ -1737,14 +1747,21 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
         # Fall through to phase scale if limit sync fails
     end
 
-    # SyncPhase (or fallback): uniform time scale
+    # SyncPhase (or fallback): uniform time scale t → s·t. Jerk must scale by
+    # s⁻³ so a rest start keeps its path (v, a shrink by s⁻¹, s⁻²); any other
+    # start drifts, and the result is only feasible if the goal is still met.
     scale = Tt / T0
     times = tr.profile.times .* scale
-    jerks = copy(tr.profile.jerks)
+    jerks = tr.profile.jerks ./ scale^3
     tt, jj = simplify_segments(times, jerks)
     pr = Profile(tt, jj)
     knots = integrate_profile(s0T, pr)
-    return TrajectoryResult(pr, knots, tr.case, tr.polarity, true)
+    tolerance = max(T(1e-8), T(32) * eps(T))
+    sM = knots[end]
+    kept = all(zip((sM.p, sM.v, sM.a), (sN.p, sN.v, sN.a), (sfT.p, sfT.v, sfT.a))) do (x, x0, g)
+        isnan(g) || abs(x - g) <= abs(x0 - g) + tolerance * max(one(T), abs(g))
+    end
+    return TrajectoryResult(pr, knots, tr.case, tr.polarity, kept)
 end
 
 # --------------------------- multi-axis TOPICO --------------------------

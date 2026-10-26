@@ -437,7 +437,20 @@ function _aggregate_first(accumulator::NStepAccumulator)
     )
 end
 
-function Base.push!(accumulator::NStepAccumulator{S}, transition::Transition{S}) where {S}
+"""
+    push!(accumulator::NStepAccumulator, transition; truncated=false) -> Vector{Transition}
+
+Queue a one-step transition and return the n-step transitions now complete.
+Pass `truncated=true` for the last step of an episode that ended by a time limit
+rather than termination: the remaining shorter windows are emitted as
+non-terminal transitions (they bootstrap from that step's `next_state`) and the
+queue is emptied, so they are never combined with the next episode's steps.
+"""
+function Base.push!(
+    accumulator::NStepAccumulator{S},
+    transition::Transition{S};
+    truncated::Bool = false,
+) where {S}
     transition.n_steps == 1 || throw(ArgumentError("n-step accumulator accepts one-step transitions"))
     push!(accumulator.queue, transition)
     emitted = Transition{S}[]
@@ -445,7 +458,7 @@ function Base.push!(accumulator::NStepAccumulator{S}, transition::Transition{S})
         push!(emitted, _aggregate_first(accumulator))
         popfirst!(accumulator.queue)
     end
-    if transition.terminated
+    if transition.terminated || truncated
         while !isempty(accumulator.queue)
             push!(emitted, _aggregate_first(accumulator))
             popfirst!(accumulator.queue)
@@ -1204,12 +1217,23 @@ function ppo_loss(
     )
 end
 
+"""
+    retrace_targets(rewards, selected_q_values, next_state_values, importance_ratios,
+                    terminated; truncated=nothing, discount=0.99, lambda=0.95,
+                    trace_clip=1.0) -> Vector{Float32}
+
+Retrace targets computed backwards over a rollout. A true termination uses no
+bootstrap; a time-limit truncation (`truncated`) still bootstraps from
+`next_state_values` but cuts the trace, so the next element (a new episode) is
+not chained into it. Values that the masks exclude are never read.
+"""
 function retrace_targets(
     rewards,
     selected_q_values,
     next_state_values,
     importance_ratios,
     terminated;
+    truncated = nothing,
     discount::Real = 0.99,
     lambda::Real = 0.95,
     trace_clip::Real = 1.0,
@@ -1223,17 +1247,33 @@ function retrace_targets(
     all(value -> isfinite(value) && value >= 0, importance_ratios) || throw(ArgumentError(
         "importance ratios must be finite and nonnegative",
     ))
+    terminal = _episode_flags("terminated", terminated)
+    cut = if truncated === nothing
+        falses(length(terminal))
+    else
+        length(truncated) == length(terminal) ||
+            throw(DimensionMismatch("truncated must match rewards"))
+        _episode_flags("truncated", truncated)
+    end
+    reward_values = map(value -> _finite_float32("rewards", value), rewards)
+    q_values = vec(selected_q_values)
+    next_values = vec(next_state_values)
+    ratios = vec(importance_ratios)
     targets = zeros(Float32, length(rewards))
-    for index in reverse(eachindex(rewards))
-        continuation = 1.0f0 - Float32(terminated[index])
-        correction = if index == lastindex(rewards)
-            0.0f0
-        else
-            coefficient = lambda * min(Float32(trace_clip), Float32(importance_ratios[index+1]))
-            coefficient * (targets[index+1] - Float32(selected_q_values[index+1]))
+    for index in reverse(eachindex(targets))
+        target = reward_values[index]
+        # Mask before arithmetic: zero times a NaN/Inf terminal value is NaN.
+        if !terminal[index] && !iszero(discount)
+            bootstrap = _finite_float32("nonterminal next_state_values", next_values[index])
+            if index != lastindex(targets) && !cut[index] && !iszero(lambda)
+                coefficient = lambda * min(Float32(trace_clip), Float32(ratios[index+1]))
+                next_q = _finite_float32("traced selected_q_values", q_values[index+1])
+                bootstrap += coefficient * (targets[index+1] - next_q)
+            end
+            target += discount * bootstrap
         end
-        targets[index] = Float32(rewards[index]) +
-            discount * continuation * (Float32(next_state_values[index]) + correction)
+        isfinite(target) || throw(ArgumentError("Retrace targets must remain finite in Float32"))
+        targets[index] = target
     end
     return targets
 end
@@ -1277,16 +1317,18 @@ function acer_loss(
     ratios = selected_probabilities ./ selected_behavior
     state_values = vec(sum(probabilities .* q_values; dims = 1))
     advantages = retrace_returns .- state_values
-    truncated = min.(Float32(truncation), ratios)
-    actor_main = -mean(truncated .* Flux.Zygote.dropgrad(advantages) .* selected_logprobs)
+    # The ACER policy gradient differentiates only log π. The truncated ratio,
+    # the bias-correction weights and the expectation's π(a) are coefficients;
+    # differentiating them too scales the main term by (1 + log π(a)), which
+    # reverses the update for actions with π(a) < 1/e.
+    main_weights = Flux.Zygote.dropgrad(min.(Float32(truncation), ratios) .* advantages)
+    actor_main = -mean(main_weights .* selected_logprobs)
 
     all_ratios = probabilities ./ behavior_probabilities
     correction_weights = max.(0.0f0, 1.0f0 .- truncation ./ all_ratios)
     action_advantages = q_values .- reshape(state_values, 1, :)
-    actor_correction = -mean(sum(
-        correction_weights .* probabilities .* Flux.Zygote.dropgrad(action_advantages) .* log_probabilities;
-        dims = 1,
-    ))
+    correction_coefficients = Flux.Zygote.dropgrad(correction_weights .* probabilities .* action_advantages)
+    actor_correction = -mean(sum(correction_coefficients .* log_probabilities; dims = 1))
     critic = 0.5f0 * mean(abs2, gather_actions(q_values, actions) .- retrace_returns)
     entropy = mean(categorical_entropy(logits))
     trust = if average_logits === nothing
@@ -1341,11 +1383,28 @@ function sample_noise!(noise::OUNoise)
     return copy(noise.state)
 end
 
+"""
+    ddpg_targets(rewards, terminated, target_q_values; discount=0.99) -> Vector{Float32}
+
+One target per transition. `target_q_values` may be a vector or a critic's
+`(1, batch)` output; values at terminal transitions are masked, not multiplied.
+"""
 function ddpg_targets(rewards, terminated, target_q_values; discount::Real = 0.99)
     length(rewards) == length(terminated) == length(target_q_values) ||
         throw(DimensionMismatch("DDPG target inputs must have equal lengths"))
     discount = _probability("discount", discount)
-    return Float32.(rewards) .+ discount .* (1.0f0 .- Float32.(terminated)) .* target_q_values
+    terminal = vec(_episode_flags("terminated", terminated))
+    reward_values = vec(map(value -> _finite_float32("rewards", value), rewards))
+    # Index elementwise: broadcasting a reward vector against a (1, batch)
+    # critic output would silently build a batch × batch matrix.
+    bootstrap = vec(target_q_values)
+    return map(eachindex(reward_values, terminal, bootstrap)) do index
+        (terminal[index] || iszero(discount)) && return reward_values[index]
+        value = reward_values[index] +
+                discount * _finite_float32("nonterminal target_q_values", bootstrap[index])
+        isfinite(value) || throw(ArgumentError("DDPG targets must remain finite in Float32"))
+        return value
+    end
 end
 
 function ddpg_actor_loss(actor, critic, states)
