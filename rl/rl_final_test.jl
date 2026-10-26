@@ -177,6 +177,87 @@ end
     @test_throws ArgumentError sample_batch(ordinary, 1)
 end
 
+@testset "ACER policy gradient treats truncated weights as constants" begin
+    # Wang et al. (2017), as implemented in OpenAI baselines: only log π is
+    # differentiated; ρ̄·(Q_ret − V) and [1 − c/ρ(a)]₊·π(a)·(Q(a) − V) are constants.
+    function reference_gradient(logits, q_values, actions, behavior, returns, c)
+        gradient = zeros(size(logits))
+        for batch in axes(logits, 2)
+            p = softmax(Float64.(logits[:, batch]))
+            value = sum(p .* q_values[:, batch])
+            score(a) = [Float64(i == a) for i in eachindex(p)] .- p  # ∇ log π(a)
+            a = actions[batch]
+            gradient[:, batch] .-= min(c, p[a] / behavior[a, batch]) *
+                                   (returns[batch] - value) .* score(a)
+            for j in eachindex(p)
+                weight = max(0, 1 - c / (p[j] / behavior[j, batch]))
+                gradient[:, batch] .-= weight * p[j] * (q_values[j, batch] - value) .* score(j)
+            end
+        end
+        return gradient ./ size(logits, 2)
+    end
+    rng = MersenneTwister(3)
+    logits = 2 .* randn(rng, 5, 4)
+    q_values = randn(rng, 5, 4)
+    behavior = softmax(randn(rng, 5, 4); dims = 1)
+    actions = [1, 3, 5, 2]
+    returns = randn(rng, 4) .+ 1
+    for c in (10.0, 0.5)
+        actor(candidate) = acer_loss(candidate, q_values, actions, behavior, returns;
+                                     truncation = c, entropy_coefficient = 0,
+                                     trust_coefficient = 0).actor_loss
+        @test Flux.gradient(actor, logits)[1] ≈
+              reference_gradient(logits, q_values, actions, behavior, returns, c) rtol = 1e-6
+    end
+    # Uniform four-action policy with a positive advantage for action 1: a
+    # descent step must raise that logit (the old gradient lowered it).
+    uniform_gradient = Flux.gradient(
+        candidate -> acer_loss(candidate, zeros(4, 1), [1], fill(0.25, 4, 1), [1.0];
+                               entropy_coefficient = 0).actor_loss,
+        zeros(4, 1),
+    )[1]
+    @test uniform_gradient ≈ [-0.75, 0.25, 0.25, 0.25]
+end
+
+@testset "DDPG and Retrace targets mask terminal values and cut truncated traces" begin
+    # A critic returns a (1, batch) matrix; targets stay one per transition.
+    @test ddpg_targets(Float32[1, 2], Bool[false, true], Float32[3 4]; discount = 0.5) ==
+          Float32[2.5, 2]
+    for unused in (NaN, Inf, -Inf)
+        @test ddpg_targets([1.0], [true], [unused]) == Float32[1]
+        @test retrace_targets([1.0], [0.0], [unused], [1.0], [true]) == Float32[1]
+    end
+    # The successor of a terminal step starts a new episode and is not traced.
+    @test retrace_targets([1.0, 2.0], [0.0, NaN], [NaN, 0.5], [1.0, 1.0], [true, false];
+                          discount = 0.5) == Float32[1, 2.25]
+    # Truncation still bootstraps from its next-state value but cuts the trace.
+    rollout = (Float32[1, 1], Float32[0, 5], Float32[2, 0], Float32[1, 1], Bool[false, true])
+    @test retrace_targets(rollout...; truncated = Bool[true, false], discount = 0.5,
+                          lambda = 1) == Float32[2, 1]
+    @test retrace_targets(rollout...; discount = 0.5, lambda = 1) == Float32[0, 1]
+    @test_throws ArgumentError ddpg_targets([1.0], [false], [NaN])
+    @test_throws ArgumentError ddpg_targets([1.0], [0.5], [1.0])
+    @test_throws ArgumentError retrace_targets([1.0], [0.0], [NaN], [1.0], [false])
+    @test_throws ArgumentError retrace_targets([1.0], [0.0], [0.0], [1.0], [0.5])
+    @test_throws DimensionMismatch retrace_targets([1.0], [0.0], [0.0], [1.0], [false];
+                                                   truncated = [true, false])
+end
+
+@testset "n-step accumulator flushes time-limit truncations" begin
+    one_step(state, reward) = Transition(state, 1, reward, state + 1, false)
+    accumulator = NStepAccumulator{Int}(3, 0.5)
+    @test isempty(push!(accumulator, one_step(1, 1)))
+    flushed = push!(accumulator, one_step(2, 2); truncated = true)
+    @test [(t.state, t.next_state, t.reward, t.n_steps, t.terminated) for t in flushed] ==
+          [(1, 3, 2.0f0, 2, false), (2, 3, 2.0f0, 1, false)]
+    @test isempty(accumulator.queue)
+    # The next episode starts a new window instead of extending the old one.
+    @test isempty(push!(accumulator, one_step(10, 1)))
+    @test isempty(push!(accumulator, one_step(11, 1)))
+    emitted = only(push!(accumulator, one_step(12, 1)))
+    @test (emitted.state, emitted.next_state, emitted.n_steps) == (10, 13, 3)
+end
+
 @testset "JuliaFunRL" begin
     @testset "environment and tabular control" begin
         environment = GridWorld(size = (2, 2), goal = (2, 2), trap = nothing)

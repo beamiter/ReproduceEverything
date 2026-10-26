@@ -9,6 +9,34 @@ using .JuliaFunExperiments
 
 const TEST_RNG = MersenneTwister(20260822)
 
+# Returns one fixed uniform variate, to hit sampling boundaries deterministically.
+struct FixedUniformRNG <: AbstractRNG
+    value::Float64
+end
+Random.rand(rng::FixedUniformRNG) = rng.value
+Random.rand(rng::FixedUniformRNG, ::Type{Float32}) = Float32(rng.value)
+
+# Float64 reference C51 projection on the exact support vmin + (j - 1)Δ.
+function reference_c51(next_distribution, rewards, terminated, minimum_value, maximum_value, discounts)
+    atoms = size(next_distribution, 1)
+    spacing = (maximum_value - minimum_value) / (atoms - 1)
+    projected = zeros(atoms, size(next_distribution, 2))
+    for batch in axes(next_distribution, 2), atom in 1:atoms
+        discount = terminated[batch] ? 0.0 : Float64(discounts[batch])
+        target = Float64(rewards[batch]) + discount * (minimum_value + (atom - 1) * spacing)
+        location = (clamp(target, minimum_value, maximum_value) - minimum_value) / spacing
+        lower, upper = floor(Int, location), ceil(Int, location)
+        mass = next_distribution[atom, batch]
+        if lower == upper
+            projected[lower+1, batch] += mass
+        else
+            projected[lower+1, batch] += mass * (upper - location)
+            projected[upper+1, batch] += mass * (location - lower)
+        end
+    end
+    return projected
+end
+
 @testset "JuliaFunExperiments" begin
     @testset "classification models and metrics" begin
         input = rand(TEST_RNG, Float32, 32, 32, 3, 2)
@@ -193,6 +221,18 @@ const TEST_RNG = MersenneTwister(20260822)
         grpo = grpo_objective(grouped, grouped, grouped, grouped, ones(Float32, 4))
         @test isfinite(grpo)
         @test sample_categorical(copy(TEST_RNG), Float32[0, 1, 0]) == 2
+        # A zero variate must not select a leading zero-weight category.
+        @test sample_categorical(FixedUniformRNG(0.0), [0.0, 1.0, 0.0]) == 2
+        @test sample_categorical(FixedUniformRNG(prevfloat(1.0)), [0.0, 1.0, 0.0]) == 2
+        @test sample_categorical(FixedUniformRNG(0.5), [1.0, 0.0, 1.0, 0.0]) == 3
+        # Finite weights whose total overflows keep their relative probabilities.
+        expected_rng = MersenneTwister(42)
+        expected = [rand(expected_rng) < 0.5 ? 1 : 2 for _ in 1:64]
+        @test 1 in expected && 2 in expected
+        for weight in (floatmax(Float32), floatmax(Float64), typemax(Int64))
+            rng = MersenneTwister(42)
+            @test [sample_categorical(rng, [weight, weight, zero(weight)]) for _ in 1:64] == expected
+        end
     end
 
     @testset "prioritized n-step replay and C51" begin
@@ -259,6 +299,70 @@ const TEST_RNG = MersenneTwister(20260822)
         rainbow = rainbow_objective(probabilities, [1, 2], projected; weights = Float32[1, 0.5])
         @test rainbow.loss ≈ log(3.0f0)
         @test length(rainbow.priority_errors) == 2
+
+        # Rounded parent sums must not route a sample into the empty leaf of a
+        # partly filled tree: the last segment's mass rounds to prevfloat(total).
+        rounding_replay = PrioritizedNStepReplay{Int}(
+            4;
+            steps = 1,
+            alpha = 1,
+            rng = FixedUniformRNG(prevfloat(1.0f0)),
+        )
+        for step in 1:3
+            push!(rounding_replay, step, 1, 0.0f0, step + 1, false)
+        end
+        update_priorities!(rounding_replay, [4, 5, 6], Float32[0.03, 0.1, 0.75])
+        _, rounding_leaves, rounding_weights = sample_replay(rounding_replay, 1)
+        @test rounding_leaves == [6]
+        @test rounding_weights == [1]
+        tree = SumTree(4)
+        for priority in Float32[3, 0.1, 10]
+            JuliaFunExperiments._add!(tree, priority)
+        end
+        @test JuliaFunExperiments._sample_leaf(tree, prevfloat(total_priority(tree)))[2] == 3
+        fuzz_rng = MersenneTwister(7)
+        sampled_zero_leaf = false
+        for _ in 1:200
+            fuzz_tree = SumTree(16)
+            for _ in 1:rand(fuzz_rng, 1:15)
+                JuliaFunExperiments._add!(fuzz_tree, exp(3 * randn(fuzz_rng, Float32)))
+            end
+            fuzz_total = total_priority(fuzz_tree)
+            for mass in (prevfloat(fuzz_total), min(rand(fuzz_rng, Float32) * fuzz_total, prevfloat(fuzz_total)))
+                _, data_index, priority = JuliaFunExperiments._sample_leaf(fuzz_tree, mass)
+                sampled_zero_leaf |= priority <= 0 || data_index > fuzz_tree.size
+            end
+        end
+        @test !sampled_zero_leaf
+
+        # A uniform support stored in Float32 is still uniform: the former fixed
+        # 1e-6 gap tolerance rejected supports such as range(-20, 20; length = 51).
+        wide_support = range(-20, 20; length = 51)
+        wide_next = fill(1.0f0 / 51, 51, 3)
+        wide_rewards = Float32[0.8, 0.3, -1.7]
+        wide_terminated = Bool[true, false, false]
+        wide_discounts = Float32[0.9, 1, 0.9]
+        wide = c51_projection(
+            wide_next,
+            wide_rewards,
+            wide_terminated,
+            wide_support;
+            bootstrap_discounts = wide_discounts,
+        )
+        @test vec(sum(wide; dims = 1)) ≈ ones(Float32, 3)
+        @test wide ≈ reference_c51(wide_next, wide_rewards, wide_terminated, -20.0, 20.0, wide_discounts) atol = 1.0e-5
+        @test c51_projection(
+            wide_next[:, 1:1], Float32[0], Bool[false], collect(Float32, range(-30, 30; length = 51));
+            bootstrap_discounts = Float32[1],
+        ) ≈ wide_next[:, 1:1]
+        @test_throws ArgumentError c51_projection(
+            next_distribution, Float32[0, 0], Bool[false, true], Float32[-1, 0, 2];
+            bootstrap_discounts = Float32[1, 0],
+        )
+        @test_throws ArgumentError c51_projection(
+            next_distribution, Float32[0, 0], Bool[false, true], [-Inf, 0, Inf];
+            bootstrap_discounts = Float32[1, 0],
+        )
     end
 
     @testset "Qwen inference primitives" begin

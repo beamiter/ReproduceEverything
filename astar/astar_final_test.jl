@@ -485,8 +485,8 @@ end
 end
 
 @testset "Boundary successors survive floating-point rounding" begin
-    # t_max layer: 15 × (t + 0.2) accumulates to 3.0000000000000004, which an
-    # absolute eps(1.0) slack pruned, so the horizon was never reached.
+    # t_max layer: fifteen `t += 0.2` steps give 3.0000000000000004, which the
+    # old absolute eps(1.0) slack pruned, so the horizon was never reached.
     lim_t = SearchLimits(t_step=0.2, t_max=3.0, a_num=5, a_min=-2.0, a_max=2.0)
     horizon = search_path(Node(0.0, 0.0, 10.0, 0.0, 0.0), Node(3.0, 30.0, 0.0, 0.0, 0.0);
                           lim=lim_t, max_expansions=20_000)
@@ -495,8 +495,8 @@ end
     @test horizon.path[end].t ≈ lim_t.t_max atol = 1e-9
     @test path_time_consistent(horizon.path, lim_t)
 
-    # Braking onto v_min = 0: 0.19999999999999696 - 0.2 < 0 used to prune every
-    # stop, so the ego crept at ≈0.2 m/s and could not hold behind a wall.
+    # Braking onto v_min = 0: e.g. 0.19999999999999696 - 0.2 < 0 was pruned, so
+    # here the ego never reached v = 0 and no path could hold behind the wall.
     lim_v = SearchLimits(t_max=6.0, s_max=200.0, a_num=11, v_min=0.0, v_max=28.0,
                          v_cruise=10.0, a_min=-4.0, a_max=4.0, j_min=-8.0, j_max=8.0)
     wall = LonActor(30.0, 0.0, 0.0)
@@ -535,6 +535,17 @@ end
         @test r.found
         @test r.g_cost == ref.g_cost
         @test r.path == ref.path
+    end
+    # GoalHorizon ends at lim.t_max, so that is the heuristic's time target
+    # when goal.t is non-finite (previously 73.48 vs 32.92 here).
+    lim_h = SearchLimits(t_max=3.0, s_max=80.0, a_num=11, v_cruise=12.2148)
+    start_h = Node(0.0, 0.0, 12.2148, 0.0, 0.0)
+    ref_h = search_path(start_h, Node(lim_h.t_max, 17.6424, 0.0, 0.0, 0.0); lim=lim_h)
+    @test ref_h.found
+    for t_goal in (Inf, NaN)
+        r = search_path(start_h, Node(t_goal, 17.6424, 0.0, 0.0, 0.0); lim=lim_h)
+        @test r.g_cost == ref_h.g_cost
+        @test r.path == ref_h.path
     end
 end
 

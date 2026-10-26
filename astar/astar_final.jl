@@ -153,14 +153,14 @@ function quantize(n::Node, lim::SearchLimits)
 end
 
 function Base.:(==)(a::Node, b::Node)
-    # Fall back to continuous equality when no limits are in play; A* uses
-    # Dict/Set with an explicit limits-aware hash via SearchKey below.
+    # Fall back to continuous equality when no limits are in play; the A*
+    # search keys its open/closed bookkeeping by lattice bins instead.
     return a.t == b.t && a.s == b.s && a.v == b.v && a.a == b.a && a.j == b.j
 end
 
 Base.hash(n::Node, h::UInt) = hash((n.t, n.s, n.v, n.a, n.j), h)
 
-"""Limits-aware discrete key so open/closed sets collapse lattice equivalents."""
+"""Limits-aware discrete key: equal (and hashed) by its `(t,s,v,a)` lattice bins."""
 struct SearchKey{T<:AbstractFloat}
     bins::NTuple{4,Int}
     node::Node{T}
@@ -429,8 +429,8 @@ function _heap_pop!(h::_OpenHeap)
 end
 
 function _heap_delete!(h::_OpenHeap, id::Int)
-    @inbounds i = h.pos[id]
-    @inbounds p = h.pri[i]
+    i = h.pos[id]
+    p = h.pri[i]  # bounds-checked: an id that is not queued throws here
     @inbounds while i > 1
         j = i >> 1
         _heap_place!(h, i, h.ids[j], h.pri[j])
