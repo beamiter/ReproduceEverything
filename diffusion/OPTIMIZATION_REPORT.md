@@ -84,3 +84,9 @@ Adam 一阶矩均与完整目标的数值梯度一致。
 ```bash
 julia --project=diffusion diffusion/diffusion_final_test.jl
 ```
+
+## Batch H：低精度权重中的 Adam 设置
+
+`_adam_update!` 在每层权重的元素类型中运算。Float16 中默认 `ε = 1f-8` 舍入为 0，零梯度元素（例如全零条件特征）得到 `m̂/(√v̂ + ε) = 0/0`；`β2 = 0.9999` 舍入为 1 时 `v̂ = 0/0`：一步训练即静默写入 NaN 权重。`init_adam`、`init_adam!` 与 `rf_train_step!` 现在在任何写入前检查 β/ε 转换到各层权重类型后的有效性；Float32 及更宽类型行为不变，Float16 模型需显式选择可表示的 ε（如 `1f-3`）。Float16 moment 仍可能下溢，纯 Float16 Adam 只适合短实验。
+
+同批核查未发现缺陷的部分：Euler/Heun/midpoint/RK4 在非线性时变场上的实测收敛阶为 0.97/2.01/1.95/3.96；同一 RNG 下 `rf_eval_loss` 与 `rf_train_step!` 返回的更新前损失逐位相等；Adam 三步更新与手写 bias-corrected 参考的权重差为 5e-10。

@@ -68,11 +68,22 @@ function sinusoidal_time_embedding(t::AbstractVector, emb_dim::Integer; base::Re
     return sinusoidal_time_embedding(reshape(t, 1, :), emb_dim; base=base)
 end
 
+# Integer positions are evaluated in at least Float64 and rounded to `T` once.
+# Converting them to Float16 first merges distinct positions above 2048 and
+# overflows above 65504; low-precision frequencies and products add phase error.
+function _integer_position_embedding(positions, emb_dim, base, ::Type{T}) where {T<:AbstractFloat}
+    time_frequencies(emb_dim; base=base, T=T)  # base must stay valid in the output type
+    W = promote_type(T, Float64)
+    embedding = sinusoidal_time_embedding(W.(positions), emb_dim; base=base)
+    return W === T ? embedding : T.(embedding)
+end
+
 """
     positional_embedding(seq_len, emb_dim; base=10_000, T=Float32)
 
 Classic Transformer absolute positions `0…seq_len-1` as an `(emb_dim, seq_len)`
-matrix (same frequency schedule as `sinusoidal_time_embedding`).
+matrix (same frequency schedule as `sinusoidal_time_embedding`). Phases are
+computed in at least Float64 precision and rounded to `T` once.
 """
 function positional_embedding(
     seq_len::Integer,
@@ -82,8 +93,7 @@ function positional_embedding(
 )
     seq_len = Int(seq_len)
     seq_len < 1 && throw(ArgumentError("seq_len must be positive"))
-    pos = T.(0:(seq_len - 1))
-    return sinusoidal_time_embedding(pos, emb_dim; base=base)
+    return _integer_position_embedding(0:(seq_len - 1), emb_dim, base, T)
 end
 
 """
@@ -91,7 +101,8 @@ end
 
 Sinusoidal encodings of integer offsets `-(seq_len-1)…+(seq_len-1)` as an
 `(emb_dim, 2·seq_len-1)` matrix.  Column `seq_len` is the zero-offset (identity)
-embedding — useful for relative-attention bias tables.
+embedding — useful for relative-attention bias tables. Like
+[`positional_embedding`](@ref), it rounds to `T` only once.
 """
 function relative_positional_embedding(
     seq_len::Integer,
@@ -101,27 +112,46 @@ function relative_positional_embedding(
 )
     seq_len = Int(seq_len)
     seq_len < 1 && throw(ArgumentError("seq_len must be positive"))
-    offsets = T.(-(seq_len - 1):(seq_len - 1))
-    return sinusoidal_time_embedding(offsets, emb_dim; base=base)
+    return _integer_position_embedding(-(seq_len - 1):(seq_len - 1), emb_dim, base, T)
 end
 
-@inline swish(x::Real) = x * (1 / (1 + exp(-x)))
+# Logistic σ(x) without a positive exponential: it cannot overflow, and the
+# negative tail keeps relative accuracy instead of rounding 1/(1 + Inf) to zero.
+@inline function _sigmoid(x::AbstractFloat)
+    e = exp(-abs(x))
+    return x >= 0 ? one(x) / (one(x) + e) : e / (one(x) + e)
+end
+
+"""
+Swish / SiLU `x · σ(x)`. Integer inputs produce floating-point outputs, and
+`swish(-Inf)` is the limit `-0.0` rather than `-Inf · 0 = NaN`.
+"""
+@inline function swish(x::Real)
+    xf = float(x)
+    xf == -Inf && return -zero(xf)
+    return xf * _sigmoid(xf)
+end
 """Alias for [`swish`](@ref) (SiLU = Sigmoid Linear Unit)."""
 const silu = swish
 """
 GELU with the tanh approximation (Hendrycks & Gimpel), matching common
-Transformer FFNs without pulling in NNlib.
+Transformer FFNs without pulling in NNlib. It is evaluated through the identity
+`(1 + tanh(u)) / 2 = σ(2u)`: for negative `x`, `1 + tanh(u)` cancels and loses
+all relative accuracy (Float32 `gelu(-6)` was `0`). `gelu(-Inf)` is `-0.0`.
 """
 @inline function gelu(x::Real)
     xf = float(x)
-    return oftype(xf, 0.5) * xf * (1 + tanh(sqrt(oftype(xf, 2 / π)) * (xf + oftype(xf, 0.044715) * xf^3)))
+    xf == -Inf && return -zero(xf)
+    twice_u = sqrt(oftype(xf, 8 / π)) * xf * (one(xf) + oftype(xf, 0.044715) * xf^2)
+    return xf * _sigmoid(twice_u)
 end
 """
 Mish activation `x · tanh(softplus(x))` (Misra 2019).  Softplus uses
-`log1p(exp(x))` with a large-|x| branch for stability.
+`log1p(exp(x))` with a large-|x| branch for stability; `mish(-Inf)` is `-0.0`.
 """
 @inline function mish(x::Real)
     xf = float(x)
+    xf == -Inf && return -zero(xf)
     return oftype(xf, xf * tanh(softplus(xf)))
 end
 """
@@ -160,6 +190,7 @@ end
     xf = float(x)
     return oftype(xf, clamp(xf, float(lo), float(hi)))
 end
-@inline relu(x::Real) = ifelse(x > 0, x, zero(x))
+"""ReLU `max(0, x)`; NaN propagates instead of being replaced by zero."""
+@inline relu(x::Real) = x > 0 || isnan(x) ? x : zero(x)
 
 end # module

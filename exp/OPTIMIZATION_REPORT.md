@@ -64,3 +64,11 @@ julia --project=. exp_final_test.jl
 - 非法配置与越界输入快速失败。
 
 硬件相关的 Reactant 编译、完整数据集训练和 Qwen 权重下载未在单元测试中触发；这些属于显式集成/性能测试，不应发生在模块导入阶段。
+
+## Batch H — 采样与 C51 数值正确性
+
+| 范围 | 原实现问题 | 修复 |
+| --- | --- | --- |
+| C51 support 检查 | Float32 存储的均匀 support 用固定 `atol=1e-6` 比较相邻间距，`range(-20, 20; length=51)`、`±30` 等常见 support 被误判为非均匀而抛错（vmax=1…300、11/21/51/101 atoms 中 977/1200 被拒）；`[-Inf, 0, Inf]` 通过检查后以 `InexactError` 崩溃 | 容差按最大幅值的 Float32 ulp 放宽，间距改用端到端 `(max-min)/(atoms-1)`（相对 BigFloat 参考的最大误差 9.9e-5 → 8.8e-6），非有限 support 明确报 `ArgumentError` |
+| SumTree 采样 | 父节点和经 Float32 舍入，`mass - left` 可能达到右子树和并走进未初始化的零优先级叶子，`sample_replay` 抛 `sampled an uninitialized replay leaf` | 右转时把剩余质量截断到 `prevfloat(right)`，保证落在正优先级叶子 |
+| `sample_categorical` | 零随机数可选中首个零权重类别；有限大权重求和溢出时总选同一类别，整数权重求和溢出时误报 "no positive probability" | 与 RL 采样器一致：按最大权重缩放、严格比较、回退到最后一个正权重 |

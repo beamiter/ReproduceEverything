@@ -117,4 +117,44 @@ end
     @test_throws ArgumentError relative_positional_embedding(0, 8)
 end
 
+# Float16 holds integers exactly only up to 2048 and overflows above 65504;
+# positions must not be converted to the output type before the phase is formed.
+@testset "low-precision positional embeddings round once" begin
+    reference(positions, emb_dim) = begin
+        freqs = 10_000.0 .^ (-(0:(emb_dim ÷ 2 - 1)) ./ (emb_dim ÷ 2 - 1))
+        vcat(sin.(freqs .* positions'), cos.(freqs .* positions'))
+    end
+    pe16 = positional_embedding(3000, 8; T=Float16)
+    @test eltype(pe16) == Float16
+    @test maximum(abs.(pe16 .- reference(0:2999, 8))) <= eps(Float16(1)) / 2
+    @test pe16[:, 2049] != pe16[:, 2050]  # positions 2048 and 2049
+    rel16 = relative_positional_embedding(3000, 4; T=Float16)
+    @test maximum(abs.(rel16 .- reference(-2999:2999, 4))) <= eps(Float16(1)) / 2
+    pe32 = positional_embedding(4096, 64; T=Float32)
+    @test maximum(abs.(pe32 .- reference(0:4095, 64))) <= eps(Float32(1))
+    @test all(isfinite, positional_embedding(70_000, 4; T=Float16))
+    @test eltype(positional_embedding(4, 4; T=BigFloat)) == BigFloat
+    # The base is still validated in the requested output type.
+    @test_throws ArgumentError positional_embedding(4, 4; base=1e5, T=Float16)
+end
+
+@testset "activation tails and non-finite inputs" begin
+    # Exact rewrite of the tanh-approximation GELU, evaluated in 256-bit BigFloat.
+    gelu_reference(x) = x / (1 + exp(-sqrt(8 / big(π)) * x * (1 + big"0.044715" * x^2)))
+    for x in (-6.0, -5.0, -3.0, -1.0, 2.0)
+        @test gelu(Float32(x)) ≈ Float32(gelu_reference(big(Float32(x)))) rtol=1e-4
+        @test gelu(x) ≈ Float64(gelu_reference(big(x))) rtol=1e-12
+    end
+    # exp(12) overflows Float16; the true value -7.37e-5 is representable.
+    @test swish(Float16(-12)) ≈ Float16(-12 / (1 + exp(big(12)))) rtol=1e-2
+    for activation in (swish, silu, gelu, mish), T in (Float16, Float32, Float64, BigFloat)
+        @test activation(T(-Inf)) == 0
+        @test activation(T(-Inf)) isa T
+        @test activation(T(Inf)) == Inf
+        @test isnan(activation(T(NaN)))
+    end
+    @test isnan(relu(NaN)) && isnan(relu(NaN32))
+    @test relu(-0.0) == 0 && relu(3) === 3
+end
+
 println("embedding_final_test: all passed")

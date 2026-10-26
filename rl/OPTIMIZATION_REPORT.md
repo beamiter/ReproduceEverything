@@ -54,3 +54,9 @@ using .JuliaFunRL
 ```
 
 `rl_final_test.jl` 对上述每类算法分别验证状态转移、target 数值、概率质量、损失有限性、网络维度、回放边界和数值优化工具。
+
+## Batch H：梯度与回合边界修正
+
+- **ACER 策略梯度**：`acer_loss` 曾对截断比率 `min(c, ρ)`、偏差修正权重 `[1 − c/ρ(a)]₊` 以及期望里的 `π(a)` 一并求导，主项梯度被乘上 `(1 + log π(a))`；`π(a) < 1/e` 时更新方向反转（4 动作均匀策略、优势为 +1 时所选 logit 的梯度为 +0.29，正确值为 −0.75）。现按 Wang et al. (2017) / OpenAI baselines 只对 `log π` 求导，损失数值不变；测试与解析参考梯度逐项比较。
+- **DDPG / Retrace 目标**：`ddpg_targets` 逐元素计算，critic 的 `(1, batch)` 输出不再被广播成 `batch × batch` 矩阵（此前与 `ddpg_critic_loss` 组合时抛 `DimensionMismatch`）。终止步的 bootstrap 在算术前屏蔽（与 Round 134 的 DQN/GAE 一致），NaN/Inf 终止状态值不再污染目标。`retrace_targets` 同样屏蔽终止值，并增加 `truncated`：时间截断仍从 `next_state_values` bootstrap，但切断 trace，不把下一回合串入。
+- **N-step 时间截断**：`push!(accumulator, transition; truncated=true)` 把剩余较短窗口作为非终止转移输出并清空队列。此前无法表达截断，残留转移会与下一回合拼接（例：state 1 → next_state 11，`n_steps = 3`）。

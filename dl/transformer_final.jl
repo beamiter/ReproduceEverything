@@ -927,7 +927,9 @@ end
 """
 Beam-search decoding for one source sample.
 
-Returns `(tokens, score)`, where `tokens` includes BOS and possibly EOS.
+Returns `(tokens, score)` for the best length-normalized hypothesis among the
+final beams and every finished hypothesis that was kept in the beam; `tokens`
+includes BOS and possibly EOS.
 """
 function beam_search_decode(
     model::Seq2SeqTransformer,

@@ -501,4 +501,32 @@ end
     @test ℓ2 >= ℓ  # smoothness adds nonnegative term
 end
 
+# Adam runs in the weight type: Float16(1f-8) == 0 and Float16(0.9999f0) == 1.
+# An all-zero condition block gives exactly zero gradients, so m̂/(√v̂ + ε) = 0/0.
+@testset "Adam settings must remain valid in Float16 weights" begin
+    model = FlowVectorField(4, 2; hidden_dim=8, time_emb_dim=4, n_hidden=1,
+                            rng=MersenneTwister(1), T=Float16)
+    x1 = Float16.(randn(MersenneTwister(2), 4, 3))
+    zero_condition = zeros(Float16, 2, 3)
+    goal = x1[1:2, :]
+    weights() = [copy(array) for layer in model.layers for array in (layer.W, layer.b)]
+    @test_throws ArgumentError init_adam(model)
+    @test_throws ArgumentError init_adam(model; ε=1f-3, β2=0.9999)
+    opt = init_adam(model; ε=1f-3)
+    @test_throws ArgumentError init_adam!(model, opt; ε=1f-8)
+    opt.ε = 1f-8  # Valid in the Float32 optimizer fields, zero in the weights.
+    before = weights()
+    @test_throws ArgumentError rf_train_step!(model, x1, zero_condition, goal; opt=opt,
+                                              rng=MersenneTwister(3))
+    @test weights() == before && opt.step == 0
+    opt.ε = 1f-3
+    loss = rf_train_step!(model, x1, zero_condition, goal; lr=1f-3, opt=opt,
+                          rng=MersenneTwister(3))
+    @test isfinite(loss) && opt.step == 1
+    @test all(all(isfinite, array) for array in weights())
+    @test weights() != before
+    # Float32 and wider weights keep the default settings.
+    @test init_adam(FlowVectorField(4, 2; hidden_dim=8, time_emb_dim=4, n_hidden=1)).ε == 1f-8
+end
+
 println("diffusion_final_test: all passed")

@@ -420,9 +420,25 @@ function _adam_parameters(;
     return b1, b2, epsilon
 end
 
+# `_adam_update!` runs in each layer's weight type. In Float16, ε = 1f-8 rounds
+# to zero, so a zero gradient entry makes m̂ / (√v̂ + ε) = 0/0, and β2 = 0.9999
+# rounds to one, so v̂ = 0/0: either way one step silently writes NaN weights.
+function _check_adam_precision(model::FlowVectorField, β1, β2, ε)
+    for (i, layer) in enumerate(model.layers)
+        T = eltype(layer.W)
+        T <: AbstractFloat || continue
+        0 <= T(β1) < 1 && 0 <= T(β2) < 1 || throw(ArgumentError(
+            "Adam decay rates must remain below one in the $T weights of layer $i"))
+        isfinite(T(ε)) && T(ε) > 0 || throw(ArgumentError(
+            "Adam ε must remain finite and positive in the $T weights of layer $i"))
+    end
+    return nothing
+end
+
 """Allocate zeroed Adam moments matching `model` weights."""
 function init_adam(model::FlowVectorField; kwargs...)
     b1, b2, epsilon = _adam_parameters(; kwargs...)
+    _check_adam_precision(model, b1, b2, epsilon)
     states = ntuple(length(model.layers)) do i
         layer = model.layers[i]
         AdamLayerState(zero(layer.W), zero(layer.W), zero(layer.b), zero(layer.b))
@@ -450,6 +466,7 @@ end
 function init_adam!(model::FlowVectorField, opt::Union{Nothing,RFAdam} = nothing; kwargs...)
     opt === nothing && return init_adam(model; kwargs...)
     b1, b2, epsilon = _adam_parameters(; kwargs...)
+    _check_adam_precision(model, b1, b2, epsilon)
     # Check every state array before resetting any moments. Do not allocate an
     # entire fresh optimizer merely to recover its scalar hyperparameters.
     _check_adam_shapes(model, opt)
@@ -523,6 +540,7 @@ function rf_train_step!(
     if opt !== nothing
         _check_adam_shapes(model, opt)
         _adam_parameters(; β1=opt.β1, β2=opt.β2, ε=opt.ε)
+        _check_adam_precision(model, opt.β1, opt.β2, opt.ε)
         0 <= opt.step < typemax(Int) ||
             throw(ArgumentError("Adam step must allow a nonnegative, nonoverflowing next step"))
     end

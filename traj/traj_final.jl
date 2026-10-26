@@ -20,7 +20,7 @@ depending on polarity. Intermediate acceleration at the cruise knot satisfies
 """
 module JuliaFunTraj
 
-using LinearAlgebra: norm, I, lu
+using LinearAlgebra: norm, istril, istriu, BlasFloat, BlasInt, LAPACK
 
 export
     Limits,
@@ -863,11 +863,16 @@ ramp saturates `a_min`, the second `a_max`, and the cruise sits at `v_min`.
 """
 function case_residuals(case::Int, knots::Vector{PVA{T}}, times::AbstractVector{T},
                         lim::Limits{T}, polarity::Int = 1) where {T}
+    return _case_residuals(case, knots[2].a, knots[4].v, knots[6].a, times, lim, polarity)
+end
+
+@inline function _case_residuals(case::Int, a1::T, v3::T, a5::T, times::AbstractVector{T},
+                                 lim::Limits{T}, polarity::Int) where {T}
     case in 1:8 || throw(ArgumentError("case must be 1..8"))
     pos = polarity >= 0
-    a1 = knots[2].a - (pos ? lim.a_max : lim.a_min)
-    a5 = knots[6].a - (pos ? lim.a_min : lim.a_max)
-    v3 = knots[4].v - (pos ? lim.v_max : lim.v_min)
+    a1 -= pos ? lim.a_max : lim.a_min
+    a5 -= pos ? lim.a_min : lim.a_max
+    v3 -= pos ? lim.v_max : lim.v_min
     t2, t4, t6 = times[2], times[4], times[6]
     if case == 1
         return (a1, a5, v3)
@@ -888,20 +893,30 @@ function case_residuals(case::Int, knots::Vector{PVA{T}}, times::AbstractVector{
     end
 end
 
+"""
+Endpoint, `a₃ ≈ 0` and case residuals of a 7-phase program. Steps the knots
+exactly like [`integrate_profile`](@ref) but keeps only the ones the residuals
+read, so Newton's inner loop does not allocate a `Profile` or knot vector.
+"""
 function profile_residuals(times::AbstractVector{T}, s0::PVA{T}, sf::PVA{T},
                            lim::Limits{T}, case::Int, jerks::AbstractVector{T}) where {T}
-    pr = Profile(times, jerks)
-    knots = integrate_profile(s0, pr)
-    sN = knots[end]
+    length(times) == length(jerks) == N_PHASES ||
+        throw(ArgumentError("expected $N_PHASES phase times and jerks"))
+    p, v, a = s0.p, s0.v, s0.a
+    a1 = v3 = a3 = a5 = zero(T)
+    @inbounds for i in 1:N_PHASES
+        p, v, a = step_pva(p, v, a, jerks[i], times[i])
+        if i == 1
+            a1 = a
+        elseif i == 3
+            v3, a3 = v, a
+        elseif i == 5
+            a5 = a
+        end
+    end
     # `jerk_program` starts with j_max (> 0) for polarity +1, j_min (< 0) for -1.
-    c1, c2, c3 = case_residuals(case, knots, times, lim, jerks[1] < 0 ? -1 : 1)
-    return (
-        sN.p - sf.p,
-        sN.v - sf.v,
-        sN.a - sf.a,
-        knots[4].a,          # a3 ≈ 0
-        c1, c2, c3,
-    )
+    c1, c2, c3 = _case_residuals(case, a1, v3, a5, times, lim, jerks[1] < 0 ? -1 : 1)
+    return (p - sf.p, v - sf.v, a - sf.a, a3, c1, c2, c3)
 end
 
 function fd_jacobian!(J::Matrix{T}, times::Vector{T}, s0, sf, lim, case, jerks;
@@ -926,81 +941,46 @@ through constant-jerk integration (faster / more stable than FD near coasts).
 """
 function analytic_jacobian!(J::Matrix{T}, times::Vector{T}, s0::PVA{T}, sf::PVA{T},
                             lim::Limits{T}, case::Int, jerks::AbstractVector{T}) where {T}
-    # Forward pass storing knots
-    knots = Vector{PVA{T}}(undef, N_PHASES + 1)
-    knots[1] = s0
-    p, v, a = s0.p, s0.v, s0.a
-    @inbounds for i in 1:N_PHASES
-        p, v, a = step_pva(p, v, a, jerks[i], times[i])
-        knots[i + 1] = PVA{T}(p, v, a)
-    end
     r0 = profile_residuals(times, s0, sf, lim, case, jerks)
-
-    # Sensitivity of final (p,v,a) and of intermediate knots to each t_k:
-    # For phase k, ∂(p,v,a)_after_k / ∂t_k = (v_after_local, a_after_local, j_k)
-    # then propagate through subsequent phases with the state-transition Jacobian.
+    # Column k: the end of phase k moves with ∂(p,v,a)/∂t_k = (v + t a + t² j/2,
+    # a + t j, j) taken at the knot starting phase k; later phases (fixed times)
+    # propagate it linearly. The pinned knots a₁, (v₃, a₃) and a₅ read the same
+    # propagation as it passes the end of phases 1, 3 and 5 (zero before k).
+    v, a = s0.v, s0.a   # knot starting phase k
     @inbounds for k in 1:N_PHASES
-        # Local end-of-phase derivatives just after integrating phase k
         tk = times[k]
         jk = jerks[k]
-        pk = knots[k]  # start of phase k
-        # state at end of phase k as function of tk
-        # dp/dtk = v_k + tk*a_k + tk^2*jk/2
-        # dv/dtk = a_k + tk*jk
-        # da/dtk = jk
-        dp = pk.v + tk * pk.a + (tk * tk) * jk / 2
-        dv = pk.a + tk * jk
+        dp = v + tk * a + (tk * tk) * jk / 2
+        dv = a + tk * jk
         da = jk
-
-        # Propagate (dp,dv,da) through phases k+1..N (linearised map for fixed later times)
+        da1 = dv3 = da3 = da5 = zero(T)
+        k == 1 && (da1 = da)
+        k == 3 && (dv3 = dv; da3 = da)
+        k == 5 && (da5 = da)
         for i in (k + 1):N_PHASES
             ti = times[i]
-            ji = jerks[i]
             # p' = p + t v + t²/2 a + t³/6 j  →  dp' = dp + t dv + t²/2 da
             # v' = v + t a + t²/2 j            →  dv' = dv + t da
             # a' = a + t j                     →  da' = da
             dp, dv, da = (dp + ti * dv + (ti * ti) / 2 * da, dv + ti * da, da)
+            i == 3 && (dv3 = dv; da3 = da)
+            i == 5 && (da5 = da)
         end
         # Residual derivatives: r = (pN-pf, vN-vf, aN-af, a3, c1, c2, c3)
         J[1, k] = dp
         J[2, k] = dv
         J[3, k] = da
-
-        # a3 = knots[4].a (after phases 1..3)
-        _, _, da3 = _sens_after_phase(3, k, times, knots, jerks)
         J[4, k] = da3
-
-        # Case residuals involving a1, a5, v3, t2, t4, t6
-        c1, c2, c3 = _case_residual_derivs(case, k, times, knots, jerks)
+        c1, c2, c3 = _case_residual_derivs(case, k, da1, dv3, da5)
         J[5, k] = c1
         J[6, k] = c2
         J[7, k] = c3
+        _, v, a = step_pva(zero(T), v, a, jk, tk)
     end
     return r0
 end
 
-function _sens_after_phase(k_end::Int, k_var::Int, times, knots, jerks)
-    # Sensitivity of state at end of phase k_end w.r.t. times[k_var]
-    T = eltype(times)
-    k_var > k_end && return zero(T), zero(T), zero(T)
-    pk = knots[k_var]
-    tk = times[k_var]
-    jk = jerks[k_var]
-    dp = pk.v + tk * pk.a + (tk * tk) * jk / 2
-    dv = pk.a + tk * jk
-    da = jk
-    for i in (k_var + 1):k_end
-        ti = times[i]
-        dp, dv, da = (dp + ti * dv + (ti * ti) / 2 * da, dv + ti * da, da)
-    end
-    return dp, dv, da
-end
-
-function _case_residual_derivs(case::Int, k::Int, times, knots, jerks)
-    T = eltype(times)
-    _, _, da1 = _sens_after_phase(1, k, times, knots, jerks)
-    _, dv3, _ = _sens_after_phase(3, k, times, knots, jerks)
-    _, _, da5 = _sens_after_phase(5, k, times, knots, jerks)
+@inline function _case_residual_derivs(case::Int, k::Int, da1::T, dv3::T, da5::T) where {T}
     dt2 = k == 2 ? one(T) : zero(T)
     dt4 = k == 4 ? one(T) : zero(T)
     dt6 = k == 6 ? one(T) : zero(T)
@@ -1021,6 +1001,33 @@ function _case_residual_derivs(case::Int, k::Int, times, knots, jerks)
     else
         return dt2, dt6, dt4
     end
+end
+
+"""
+Newton step `δ = (J + 1e-8 I) \\ r` in preallocated storage. BLAS floats use the
+LAPACK `getrf`/`getrs` pair that `\\` dispatches to, so steps match it bit for
+bit; returns `false` wherever `\\` would throw (singular or non-finite matrix).
+"""
+function _damped_solve!(δ::Vector{T}, A::Matrix{T}, ipiv::Vector{BlasInt},
+                        J::Matrix{T}, r) where {T}
+    copyto!(A, J)
+    @inbounds for i in 1:N_PHASES
+        A[i, i] += T(1e-8)
+        δ[i] = r[i]
+    end
+    if T <: BlasFloat && !istril(A) && !istriu(A)
+        all(isfinite, A) || return false
+        LAPACK.getrf!(A, ipiv; check = false)[3] == 0 || return false
+        LAPACK.getrs!('N', A, ipiv, δ)
+    else
+        # Triangular systems / non-BLAS element types: the generic `\` path.
+        try
+            copyto!(δ, A \ δ)
+        catch
+            return false
+        end
+    end
+    return true
 end
 
 function project_nonnegative!(t::Vector{T}) where {T}
@@ -1087,10 +1094,15 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
     t = t0 === nothing ? initial_guess(s0, sf, lim, case, polarity) : project_nonnegative!(Vector{T}(t0))
     length(t) == N_PHASES || throw(ArgumentError("t0 must have length $N_PHASES"))
     J = Matrix{T}(undef, N_PHASES, N_PHASES)
+    # Iteration workspace: factorized step matrix, pivots, step, line-search trial.
+    A = similar(J)
+    ipiv = Vector{BlasInt}(undef, N_PHASES)
+    δ = Vector{T}(undef, N_PHASES)
+    trial = similar(δ)
     best_t = copy(t)
     best_res = typemax(T)
     for _ in 1:max_iter
-        r_nt = if analytic
+        r = if analytic
             try
                 analytic_jacobian!(J, t, s0, sf, lim, case, jerks)
             catch
@@ -1099,23 +1111,19 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
         else
             fd_jacobian!(J, t, s0, sf, lim, case, jerks)
         end
-        r = collect(r_nt)
         res = norm(r)
         if res < best_res
             best_res = res
             best_t .= t
         end
         res < RES_TOL && break
-        δ = try
-            (J + T(1e-8) * I) \ r
-        catch
-            break
-        end
+        _damped_solve!(δ, A, ipiv, J, r) || break
         α = one(T)
         accepted = false
         for _ in 1:8
-            trial = project_nonnegative!(t .- α .* δ)
-            r_trial = norm(collect(profile_residuals(trial, s0, sf, lim, case, jerks)))
+            trial .= t .- α .* δ
+            project_nonnegative!(trial)
+            r_trial = norm(profile_residuals(trial, s0, sf, lim, case, jerks))
             if r_trial < res
                 t .= trial
                 accepted = true
@@ -1128,10 +1136,10 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
     t .= best_t
     pr = Profile(t, jerks)
     knots = integrate_profile(s0, pr)
-    r = collect(profile_residuals(t, s0, sf, lim, case, jerks))
-    ok = norm(r) < 1e-6 && all(≥(-TIME_EPS), t) &&
+    res = norm(profile_residuals(t, s0, sf, lim, case, jerks))
+    ok = res < 1e-6 && all(≥(-TIME_EPS), t) &&
          knots_respect_limits(knots, lim; profile = pr)
-    return TrajectoryResult(pr, knots, case, polarity, ok), norm(r)
+    return TrajectoryResult(pr, knots, case, polarity, ok), res
 end
 
 """Multi-start Newton over cases × polarities × seed guesses (Ruckig-style robustness)."""
@@ -1852,6 +1860,9 @@ end
 TopiCo-style interception: find the smallest arrival time `t*` such that a
 feasible TOTG from `s0` to the predicted waypoint state
 `p + v t + ½ a t²` (with matching `v,a`) has duration `≤ t*`.
+The returned trajectory arrives at `t*` (a time-optimal profile that would
+arrive early is stretched with [`solve_totg_timed`](@ref)); `(nothing, typemax)`
+when no such arrival is found.
 """
 function solve_intercept(s0::PVA, p_wayp::Real, v_wayp::Real, a_wayp::Real,
                          lim::Limits; t_lo::Real = 0, t_hi::Union{Nothing,Real} = nothing,
@@ -1893,6 +1904,13 @@ function solve_intercept(s0::PVA, p_wayp::Real, v_wayp::Real, a_wayp::Real,
         end
     end
     best_tr === nothing && ((_, best_tr) = feasible_at(hi))
+    # The bisection brackets the earliest t with d(t) ≤ t. Where the optimal
+    # duration d(t) jumps, the time-optimal profile reaches target_at(hi) early
+    # and, moving with the waypoint, never meets it: arrive exactly at `hi`.
+    if profile_duration(best_tr.profile) < hi - T(1e-6) * max(one(T), hi)
+        best_tr = solve_totg_timed(s0T, target_at(hi), limT, hi; base = best_tr)
+        best_tr.feasible || return nothing, typemax(T)
+    end
     return best_tr, hi
 end
 

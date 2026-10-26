@@ -41,3 +41,8 @@ include("embedding/embedding_final.jl")
 using .JuliaFunEmbedding
 emb = sinusoidal_time_embedding(Float32.(0:0.1:1), 32)
 ```
+
+## Batch H：低精度位置编码与激活尾部
+
+- `positional_embedding` / `relative_positional_embedding` 曾先把整数位置转换为输出类型 `T`：Float16 中 2049 舍入为 2048（相邻位置编码完全相同），超过 65504 溢出为 `Inf` 并报错；Float16 `L=3000` 最大误差 0.96，Float32 `L=4096, d=64` 为 2.1e-4。现于至少 Float64 中计算相位、最后只舍入一次（误差 ≤ 半 ulp）；`base` 仍在输出类型中校验。一次性建表开销约为原来的 2 倍（`1024×512` Float32：6.6 → 12.8 ms）。
+- `swish`/`silu`/`gelu`/`mish` 在 `-Inf` 返回极限 `-0.0`（此前 `-Inf·0 = NaN`）；`relu(NaN)` 传播 NaN（此前返回 0，会掩盖上游 NaN）。sigmoid 不再计算正指数：Float16 `swish(-12)` 由 0 变为 −7.37e-5。GELU 改用恒等式 `(1 + tanh u)/2 = σ(2u)`，避免 `1 + tanh(u)` 抵消：Float32 `gelu(-5)` 相对误差 30% → 5e-7，`gelu(-6)` 由 0 变为 −8.44e-11。
