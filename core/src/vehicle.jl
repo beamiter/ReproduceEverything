@@ -29,11 +29,30 @@ function bicycle_velocity(θ, δ, v; ref=:rear, L=2.7, lr=1.5)
     return v * c, v * s, ω
 end
 
+coordinate_difference(x, y) = float(x - y)
+
+function coordinate_difference(x::Integer, y::Integer)
+    T = promote_type(typeof(float(x)), typeof(float(y)))
+    difference = try
+        Base.Checked.checked_sub(x, y)
+    catch error
+        error isa Union{OverflowError,InexactError} || rethrow()
+        # The common path stays machine-sized; only overflowing or incompatible
+        # signed/unsigned inputs need a wider intermediate.
+        big(x) - big(y)
+    end
+    return T(difference)
+end
+
 function ellipse_coordinates(x, y, xc, yc, a, b, ψ)
     isfinite(a) && a > 0 || throw(ArgumentError("ellipse semiaxis a must be finite and positive"))
     isfinite(b) && b > 0 || throw(ArgumentError("ellipse semiaxis b must be finite and positive"))
+    all(isfinite, (x, y, xc, yc, ψ)) ||
+        throw(ArgumentError("ellipse coordinates and angle must be finite"))
     sn, cn = sincos(ψ)
-    Δx, Δy = x - xc, y - yc
+    # Subtract integers exactly before conversion so nearby large coordinates
+    # retain their separation as well as avoiding machine-integer wraparound.
+    Δx, Δy = coordinate_difference(x, xc), coordinate_difference(y, yc)
     return cn * Δx + sn * Δy, -sn * Δx + cn * Δy, sn, cn
 end
 
@@ -51,8 +70,18 @@ end
 """Return the analytic `(∂c/∂x, ∂c/∂y)` of [`ellipse_value`](@ref)."""
 function ellipse_gradient(x, y, xc, yc, a, b, ψ)
     x′, y′, sn, cn = ellipse_coordinates(x, y, xc, yc, a, b, ψ)
-    u, w = -2 * x′ / a^2, -2 * y′ / b^2
+    # Squaring a valid semiaxis can overflow/underflow even when its gradient
+    # is representable; divide in stages to preserve that range.
+    u, w = ellipse_axis_gradient(x′, a), ellipse_axis_gradient(y′, b)
     return u * cn - w * sn, u * sn + w * cn
+end
+
+function ellipse_axis_gradient(coordinate, semiaxis)
+    scaled = coordinate / semiaxis
+    doubled = -2 * scaled
+    # Multiply first to retain subnormal results, but divide first if the
+    # factor of two would overflow before a large semiaxis reduces it again.
+    return isfinite(doubled) ? doubled / semiaxis : -2 * (scaled / semiaxis)
 end
 
 end # module VehicleHelpers

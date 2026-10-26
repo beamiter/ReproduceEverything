@@ -17,6 +17,53 @@ using Statistics: mean
     @test_throws ArgumentError traj_unflatten(flat, μf, σf; D=3, T=5)
 end
 
+@testset "normalization degenerate batches and types" begin
+    for x in (Float32[3; 4;;], [3; 4;;])
+        xn, μ, σ = normalize_features(x)
+        @test xn == zeros(size(x))
+        @test all(isfinite, σ)
+        @test all(>(0), σ)
+        @test denormalize_features(xn, μ, σ) == x
+    end
+    x = [1 2 3; 4 5 6]
+    xn, μ, σ = normalize_features(x)
+    @test eltype(xn) == Float64
+    @test denormalize_features(xn, μ, σ) ≈ x
+    constant = fill(2.0f0, 2, 3)
+    @test first(normalize_features(constant)) == zeros(Float32, 2, 3)
+    @test_throws ArgumentError normalize_features(zeros(Float32, 2, 0))
+    @test_throws ArgumentError normalize_features(Float32[NaN;;])
+    for epsilon in (0, -1, Inf, NaN)
+        @test_throws ArgumentError normalize_features(constant; eps=epsilon)
+    end
+    @test_throws ArgumentError normalize_features(constant; eps=1e-100)
+    @test_throws ArgumentError normalize_features(constant; eps=1e100)
+end
+
+@testset "normalization complex inputs and ownership" begin
+    for x in (ComplexF64[1+im 2+2im], ComplexF32[3+im; 4-2im;;])
+        original = copy(x)
+        xn, μ, σ = normalize_features(x)
+        @test eltype(xn) == eltype(x)
+        @test eltype(σ) == typeof(real(zero(eltype(x))))
+        @test all(isfinite, xn)
+        @test all(>(0), σ)
+        @test denormalize_features(xn, μ, σ) ≈ original
+        size(x, 2) == 1 && @test iszero(xn)
+        xn[1] = 99
+        μ[1] = 99
+        σ[1] = 99
+        @test x == original
+    end
+    x = Float32[1 2; 3 4]
+    original = copy(x)
+    xn, μ, σ = normalize_features(x)
+    xn[1] = 99
+    μ[1] = 99
+    σ[1] = 99
+    @test x == original
+end
+
 @testset "RF interpolate & objective" begin
     z0 = Float32[0 0; 0 0; 0 0]
     x1 = Float32[2 4; 2 4; 2 4]
@@ -144,6 +191,79 @@ end
     @test mean(losses[end-4:end]) < mean(losses[1:5])
 end
 
+@testset "training differentiates the complete smoothness objective" begin
+    D, Tlen, B = 3, 4, 2
+    model = FlowVectorField(D*Tlen, D; hidden_dim=5, time_emb_dim=2, n_hidden=1,
+                            T=Float64, rng=MersenneTwister(41))
+    data_rng = MersenneTwister(42)
+    x1 = randn(data_rng, D*Tlen, B)
+    x0, xf = randn(data_rng, D, B), randn(data_rng, D, B)
+    sample_seed = 43
+    z0, t, xt = rf_batch_sample(x1; sigma=0.7, rng=MersenneTwister(sample_seed))
+    lr, h = 1e-4, 1e-6
+    for λ in (0.0, 0.7)
+        objective() = flow_matching_objective(model(xt, t, x0, xf), x1, z0, t;
+                                              D=D, T=Tlen, λ_smooth=λ)
+        expected_loss = objective()
+        gradients = map(model.layers) do layer
+            map((layer.W, layer.b)) do parameter
+                gradient = similar(parameter)
+                for index in eachindex(parameter)
+                    old = parameter[index]
+                    parameter[index] = old + h
+                    upper = objective()
+                    parameter[index] = old - h
+                    lower = objective()
+                    parameter[index] = old
+                    gradient[index] = (upper - lower) / (2h)
+                end
+                gradient
+            end
+        end
+        updated = copy_flow_field(model)
+        loss = rf_train_step!(updated, x1, x0, xf; lr=lr, sigma=0.7,
+                              D=D, T=Tlen, λ_smooth=λ, rng=MersenneTwister(sample_seed))
+        @test loss ≈ expected_loss rtol=1e-12
+        for (before, after, expected) in zip(model.layers, updated.layers, gradients)
+            @test (before.W .- after.W) ./ lr ≈ expected[1] rtol=1e-5 atol=1e-8
+            @test (before.b .- after.b) ./ lr ≈ expected[2] rtol=1e-5 atol=1e-8
+        end
+        adam_model = copy_flow_field(model)
+        opt = init_adam(adam_model)
+        rf_train_step!(adam_model, x1, x0, xf; lr=lr, sigma=0.7,
+                       D=D, T=Tlen, λ_smooth=λ, opt=opt, rng=MersenneTwister(sample_seed))
+        for (state, expected) in zip(opt.layers, gradients)
+            @test state.mW ./ (1 - Float64(opt.β1)) ≈ expected[1] rtol=1e-5 atol=1e-8
+            @test state.mb ./ (1 - Float64(opt.β1)) ≈ expected[2] rtol=1e-5 atol=1e-8
+        end
+    end
+end
+
+@testset "invalid training parameters do not change weights" begin
+    model = FlowVectorField(8, 2; hidden_dim=4, time_emb_dim=2, n_hidden=1,
+                            rng=MersenneTwister(44))
+    original = copy_flow_field(model)
+    x, condition = zeros(Float32, 8, 2), zeros(Float32, 2, 2)
+    for kwargs in ((;lr=Inf), (;lr=NaN), (;lr=1e100), (;lr=1e-100), (;sigma=Inf), (;sigma=1e100),
+                   (;sigma=1e-100), (;λ_smooth=-1), (;λ_smooth=NaN), (;λ_smooth=Inf))
+        opt = init_adam(model)
+        @test_throws ArgumentError rf_train_step!(model, x, condition, condition; opt=opt, kwargs...)
+        @test opt.step == 0
+        @test all(model.layers[i].W == original.layers[i].W &&
+                  model.layers[i].b == original.layers[i].b for i in eachindex(model.layers))
+    end
+    for kwargs in ((;ε=Inf), (;ε=NaN), (;ε=1e-100), (;ε=1e100),
+                   (;β1=1-1e-9), (;β2=1-1e-9))
+        @test_throws ArgumentError init_adam(model; kwargs...)
+    end
+    for λ in (-1.0, NaN, Inf)
+        @test_throws ArgumentError path_smoothness(x, 2, 4; λ=λ)
+        @test_throws ArgumentError flow_matching_objective(x, x, x, zeros(1, 2); λ_smooth=λ)
+    end
+    @test_throws ArgumentError path_smoothness(zeros(Float32, 8, 0), 2, 4)
+    @test_throws ArgumentError rf_train_step!(model, x[:, 1:0], condition[:, 1:0], condition[:, 1:0])
+end
+
 @testset "rf_train! early stop" begin
     D, Tlen, B = 2, 3, 4
     traj_dim = D * Tlen
@@ -194,6 +314,137 @@ end
     @test_throws ArgumentError init_adam(m; β1 = 1.5f0)
 end
 
+@testset "optimizer and EMA structure validation precedes mutation" begin
+    D = JuliaFunDiffusion
+    model = FlowVectorField(8, 2; hidden_dim=4, time_emb_dim=2, n_hidden=2,
+                            rng=MersenneTwister(91))
+    x, condition = zeros(Float32, 8, 2), zeros(Float32, 2, 2)
+    model_unchanged(m, before) = all(m.layers[i].W == before.layers[i].W &&
+        m.layers[i].b == before.layers[i].b for i in eachindex(m.layers))
+    moments(opt) = map(opt.layers) do state
+        map(copy, (state.mW, state.vW, state.mb, state.vb))
+    end
+    function unchanged(opt, arrays, metadata)
+        all((state.mW, state.vW, state.mb, state.vb) == prior
+            for (state, prior) in zip(opt.layers, arrays)) &&
+            (opt.β1, opt.β2, opt.ε, opt.step) == metadata
+    end
+    function malformed(opt, layer_index, field_index)
+        states = map(enumerate(opt.layers)) do (index, state)
+            fields = (copy(state.mW), copy(state.vW), copy(state.mb), copy(state.vb))
+            if index == layer_index
+                fields = ntuple(4) do field
+                    field != field_index && return fields[field]
+                    field <= 2 ? fill(7f0, 1, 1) : fill(7f0, 1)
+                end
+            end
+            D.AdamLayerState(fields...)
+        end
+        D.RFAdam(Tuple(states), opt.β1, opt.β2, opt.ε, opt.step)
+    end
+    for layer_index in (1, length(model.layers)), field_index in 1:4
+        valid = init_adam(model; β1=0.8, β2=0.7, ε=1e-6)
+        valid.step = 11
+        for state in valid.layers, array in (state.mW, state.vW, state.mb, state.vb)
+            fill!(array, 2f0)
+        end
+        opt = malformed(valid, layer_index, field_index)
+        before, saved = copy_flow_field(model), moments(opt)
+        metadata = (opt.β1, opt.β2, opt.ε, opt.step)
+        @test_throws ArgumentError init_adam!(model, opt; β1=0.5)
+        @test unchanged(opt, saved, metadata)
+        @test model_unchanged(model, before)
+        rng = MersenneTwister(92)
+        rng_before = copy(rng)
+        @test_throws ArgumentError rf_train_step!(model, x, condition, condition; opt=opt, rng=rng)
+        @test unchanged(opt, saved, metadata)
+        @test model_unchanged(model, before)
+        @test rand(rng, 4) == rand(rng_before, 4)
+    end
+    for layer_index in (1, length(model.layers)), field_index in 1:4
+        valid = init_adam(model)
+        states = map(enumerate(valid.layers)) do (index, state)
+            fields = (copy(state.mW), copy(state.vW), copy(state.mb), copy(state.vb))
+            if index == layer_index
+                fields = ntuple(field -> field == field_index ?
+                    fill(2, size(fields[field])) : fields[field], 4)
+            end
+            # The abstract storage parameters permit a malformed single field,
+            # not just a homogeneous all-integer moment state.
+            D.AdamLayerState{AbstractMatrix,AbstractVector}(fields...)
+        end
+        opt = D.RFAdam(Tuple(states), valid.β1, valid.β2, valid.ε, 11)
+        saved, before = moments(opt), copy_flow_field(model)
+        metadata = (opt.β1, opt.β2, opt.ε, opt.step)
+        @test_throws ArgumentError init_adam!(model, opt)
+        @test unchanged(opt, saved, metadata)
+        @test model_unchanged(model, before)
+        rng = MersenneTwister(93)
+        rng_before = copy(rng)
+        @test_throws ArgumentError rf_train_step!(model, x, condition, condition; opt=opt, rng=rng)
+        @test unchanged(opt, saved, metadata)
+        @test model_unchanged(model, before)
+        @test rand(rng, 4) == rand(rng_before, 4)
+    end
+    for parameter_type in (Float32, Float64, BigFloat), moment_type in (Float32, Float64, BigFloat)
+        mixed_model = FlowVectorField(8, 2; hidden_dim=4, time_emb_dim=2, n_hidden=1,
+                                      T=parameter_type, rng=MersenneTwister(94))
+        states = map(mixed_model.layers) do layer
+            D.AdamLayerState(zeros(moment_type, size(layer.W)), zeros(moment_type, size(layer.W)),
+                             zeros(moment_type, size(layer.b)), zeros(moment_type, size(layer.b)))
+        end
+        opt = D.RFAdam(states, 0.9f0, 0.999f0, 1f-8, 0)
+        loss = rf_train_step!(mixed_model, parameter_type.(x), parameter_type.(condition),
+                              parameter_type.(condition); opt=opt, rng=MersenneTwister(95))
+        @test isfinite(loss) && opt.step == 1
+        @test all(all(isfinite, array) for layer in mixed_model.layers for array in (layer.W, layer.b))
+        @test init_adam!(mixed_model, opt) === opt
+        @test opt.step == 0 && all(all(iszero, array) for state in opt.layers
+                                  for array in (state.mW, state.vW, state.mb, state.vb))
+    end
+    for (field, value) in ((:β1, 1f0), (:β2, NaN32), (:ε, 0f0), (:step, -1), (:step, typemax(Int)))
+        opt = init_adam(model)
+        setproperty!(opt, field, value)
+        saved, before = moments(opt), copy_flow_field(model)
+        metadata = (opt.β1, opt.β2, opt.ε, opt.step)
+        @test_throws ArgumentError rf_train_step!(model, x, condition, condition; opt=opt)
+        # isequal preserves the deliberately invalid NaN scalar in this check.
+        @test isequal((opt.β1, opt.β2, opt.ε, opt.step), metadata)
+        @test all((s.mW, s.vW, s.mb, s.vb) == prior for (s, prior) in zip(opt.layers, saved))
+        @test model_unchanged(model, before)
+    end
+    for invalid_field in (:W, :b)
+        source = copy_flow_field(model)
+        last = source.layers[end]
+        malformed_layer = invalid_field === :W ?
+            DenseLayer(zeros(Float32, 1, 1), last.b, last.σ) :
+            DenseLayer(last.W, zeros(Float32, 1), last.σ)
+        source = FlowVectorField(source.time_emb_dim,
+                                 (source.layers[1:end-1]..., malformed_layer))
+        target = copy_flow_field(model)
+        target.layers[1].W .+= 1f0
+        before = copy_flow_field(target)
+        @test_throws ArgumentError polyak_update!(target, source, 0.5)
+        @test model_unchanged(target, before)
+        @test_throws ArgumentError hard_update!(target, source)
+        @test model_unchanged(target, before)
+        opt = init_adam(model)
+        saved, online = moments(opt), copy_flow_field(model)
+        @test_throws ArgumentError rf_train!(model, x, condition, condition; epochs=1, opt=opt, ema=source)
+        @test model_unchanged(model, online)
+        @test opt.step == 0 && all((s.mW, s.vW, s.mb, s.vb) == prior
+                                  for (s, prior) in zip(opt.layers, saved))
+    end
+    opt = init_adam(model)
+    first_buffer = opt.layers[1].mW
+    opt.layers[1].mW .= 3
+    @test init_adam!(model, opt; β1=0.8, β2=0.7, ε=1e-6) === opt
+    @test opt.layers[1].mW === first_buffer
+    @test all(all(iszero, array) for state in opt.layers
+              for array in (state.mW, state.vW, state.mb, state.vb))
+    @test (opt.β1, opt.β2, opt.ε, opt.step) == (0.8f0, 0.7f0, 1f-6, 0)
+end
+
 @testset "polyak_update! EMA" begin
     Random.seed!(3)
     m = FlowVectorField(8, 2; hidden_dim=8, time_emb_dim=4, n_hidden=1,
@@ -209,6 +460,28 @@ end
     hard_update!(ema, m)
     @test ema.layers[1].W == m.layers[1].W
     @test_throws ArgumentError polyak_update!(ema, m, 0.0f0)
+end
+
+@testset "hard copies replace nonfinite target contents" begin
+    source = FlowVectorField(8, 2; hidden_dim=4, time_emb_dim=2, n_hidden=1,
+                             rng=MersenneTwister(96))
+    saved = copy_flow_field(source)
+    for update in (hard_update!, (target, source) -> polyak_update!(target, source, 1.0))
+        target = copy_flow_field(source)
+        buffers = map(layer -> (layer.W, layer.b), target.layers)
+        for layer in target.layers, array in (layer.W, layer.b)
+            fill!(array, NaN32)
+            array[1] = Inf32
+            array[end] = -Inf32
+        end
+        @test update(target, source) === target
+        @test all((target.layers[i].W, target.layers[i].b) ==
+                  (source.layers[i].W, source.layers[i].b) for i in eachindex(source.layers))
+        @test all((source.layers[i].W, source.layers[i].b) ==
+                  (saved.layers[i].W, saved.layers[i].b) for i in eachindex(source.layers))
+        @test all(target.layers[i].W === buffers[i][1] && target.layers[i].b === buffers[i][2]
+                  for i in eachindex(target.layers))
+    end
 end
 
 @testset "rf_eval_loss no weight change" begin

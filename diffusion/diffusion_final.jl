@@ -72,12 +72,22 @@ else
     end
 end
 
-"""Column-wise z-score; `std` floored by `eps` to avoid divide-by-zero."""
+"""
+Normalize each feature row across batch columns, using sample standard deviation
+plus `eps`. A single observation has zero variance and normalizes to zero.
+Integer inputs are promoted to floating point; complex inputs retain a complex
+mean and a real standard deviation. Empty batches are rejected.
+"""
 function normalize_features(x::AbstractMatrix; eps::Real=1f-6)
-    eps > 0 || throw(ArgumentError("eps must be positive"))
-    μ = mean(x; dims=2)
-    σ = std(x; dims=2) .+ eltype(x)(eps)
-    return (x .- μ) ./ σ, μ, σ
+    isfinite(eps) && eps > 0 || throw(ArgumentError("eps must be finite and positive"))
+    size(x, 2) > 0 || throw(ArgumentError("batch must contain at least one observation"))
+    all(isfinite, x) || throw(ArgumentError("features must be finite"))
+    xf = eltype(x) <: Union{AbstractFloat,Complex{<:AbstractFloat}} ? x : float.(x)
+    epsilon = typeof(real(zero(eltype(xf))))(eps)
+    isfinite(epsilon) && epsilon > 0 || throw(ArgumentError("eps must be finite and positive in the output type"))
+    μ = mean(xf; dims=2)
+    σ = std(xf; dims=2, corrected=size(x, 2) > 1) .+ epsilon
+    return (xf .- μ) ./ σ, μ, σ
 end
 
 function denormalize_features(x_norm::AbstractMatrix, μ::AbstractMatrix, σ::AbstractMatrix)
@@ -115,14 +125,33 @@ function path_smoothness(x1_hat::AbstractMatrix, D::Integer, T::Integer; λ::Rea
     D < 2 && throw(ArgumentError("D must be >= 2 for XY smoothness"))
     Tlen < 3 && throw(ArgumentError("T must be >= 3 for second differences"))
     size(x1_hat, 1) == D * Tlen || throw(ArgumentError("x1_hat rows must equal D*T"))
-    λ >= 0 || throw(ArgumentError("λ must be non-negative"))
+    isfinite(λ) && λ >= 0 || throw(ArgumentError("λ must be finite and non-negative"))
     B = size(x1_hat, 2)
+    B > 0 || throw(ArgumentError("smoothness requires a nonempty batch"))
+    weight = eltype(x1_hat)(λ)
+    isfinite(weight) || throw(ArgumentError("λ must be finite in the data type"))
     x = reshape(x1_hat, D, Tlen, B)
     xpos = @view x[1, :, :]
     ypos = @view x[2, :, :]
     ddx = xpos[3:end, :] .- 2 .* xpos[2:end-1, :] .+ xpos[1:end-2, :]
     ddy = ypos[3:end, :] .- 2 .* ypos[2:end-1, :] .+ ypos[1:end-2, :]
-    return eltype(x1_hat)(λ) * (mean(ddx .^ 2) + mean(ddy .^ 2))
+    return weight * (mean(ddx .^ 2) + mean(ddy .^ 2))
+end
+
+function _add_smoothness_gradient!(gradient, path, D, Tlen, λ)
+    B = size(path, 2)
+    trajectory = reshape(path, D, Tlen, B)
+    result = reshape(gradient, D, Tlen, B)
+    scale = eltype(gradient)(λ) * (eltype(gradient)(2) / ((Tlen - 2) * B))
+    for batch in 1:B, axis in 1:2, step in 1:(Tlen - 2)
+        difference = trajectory[axis, step + 2, batch] -
+                     2 * trajectory[axis, step + 1, batch] + trajectory[axis, step, batch]
+        value = scale * difference
+        result[axis, step, batch] += value
+        result[axis, step + 1, batch] -= 2 * value
+        result[axis, step + 2, batch] += value
+    end
+    return gradient
 end
 
 """
@@ -140,6 +169,8 @@ function flow_matching_objective(
     T::Union{Nothing,Integer}=nothing,
     λ_smooth::Real=0,
 )
+    isfinite(λ_smooth) && λ_smooth >= 0 ||
+        throw(ArgumentError("λ_smooth must be finite and non-negative"))
     size(v_hat) == size(x1) == size(z0) || throw(ArgumentError("v_hat/x1/z0 shape mismatch"))
     v_star = rf_target_velocity(x1, z0)
     loss = mean((v_hat .- v_star) .^ 2)
@@ -259,8 +290,10 @@ function rf_batch_sample(
     logit_mean::Real=0,
     logit_std::Real=1,
 )
-    sigma > 0 || throw(ArgumentError("sigma must be positive"))
+    isfinite(sigma) && sigma > 0 || throw(ArgumentError("sigma must be finite and positive"))
     T = float(eltype(x1))
+    scale = T(sigma)
+    isfinite(scale) && scale > 0 || throw(ArgumentError("sigma must be finite and positive in the data type"))
     B = size(x1, 2)
     t = rf_sample_times(
         B;
@@ -270,7 +303,7 @@ function rf_batch_sample(
         logit_std = logit_std,
         rng = rng,
     )
-    z0 = T(sigma) .* randn(rng, T, size(x1)...)
+    z0 = scale .* randn(rng, T, size(x1)...)
     xt = rf_interpolate(z0, x1, t)
     return z0, t, xt
 end
@@ -371,40 +404,64 @@ mutable struct RFAdam{L<:Tuple}
     step::Int
 end
 
-"""Allocate zeroed Adam moments matching `model` weights."""
-function init_adam(
-    model::FlowVectorField;
+function _adam_parameters(;
     β1::Real = 0.9f0,
     β2::Real = 0.999f0,
     ε::Real = 1.0f-8,
 )
     (0 <= β1 < 1 && isfinite(β1)) || throw(ArgumentError("β1 must be in [0, 1)"))
     (0 <= β2 < 1 && isfinite(β2)) || throw(ArgumentError("β2 must be in [0, 1)"))
-    ε > 0 || throw(ArgumentError("ε must be positive"))
+    ε > 0 && isfinite(ε) || throw(ArgumentError("ε must be finite and positive"))
+    b1, b2, epsilon = Float32(β1), Float32(β2), Float32(ε)
+    0 <= b1 < 1 && 0 <= b2 < 1 ||
+        throw(ArgumentError("Adam decay rates must remain below one in Float32 storage"))
+    epsilon > 0 && isfinite(epsilon) ||
+        throw(ArgumentError("ε must be finite and positive in Float32 storage"))
+    return b1, b2, epsilon
+end
+
+"""Allocate zeroed Adam moments matching `model` weights."""
+function init_adam(model::FlowVectorField; kwargs...)
+    b1, b2, epsilon = _adam_parameters(; kwargs...)
     states = ntuple(length(model.layers)) do i
         layer = model.layers[i]
         AdamLayerState(zero(layer.W), zero(layer.W), zero(layer.b), zero(layer.b))
     end
-    return RFAdam(states, Float32(β1), Float32(β2), Float32(ε), 0)
+    return RFAdam(states, b1, b2, epsilon, 0)
+end
+
+function _check_adam_shapes(model::FlowVectorField, opt::RFAdam)
+    length(opt.layers) == length(model.layers) ||
+        throw(ArgumentError("Adam state / model layer count mismatch"))
+    for i in eachindex(opt.layers)
+        state, layer = opt.layers[i], model.layers[i]
+        size(state.mW) == size(layer.W) && size(state.vW) == size(layer.W) ||
+            throw(ArgumentError("Adam state / model weight shape mismatch at layer $i"))
+        size(state.mb) == size(layer.b) && size(state.vb) == size(layer.b) ||
+            throw(ArgumentError("Adam state / model bias shape mismatch at layer $i"))
+        all(array -> eltype(array) <: AbstractFloat,
+            (state.mW, state.vW, state.mb, state.vb)) ||
+            throw(ArgumentError("Adam moments must use floating-point storage at layer $i"))
+    end
+    return nothing
 end
 
 """Reset moments and step counter in-place (or allocate if `opt === nothing`)."""
 function init_adam!(model::FlowVectorField, opt::Union{Nothing,RFAdam} = nothing; kwargs...)
-    fresh = init_adam(model; kwargs...)
-    opt === nothing && return fresh
-    length(opt.layers) == length(model.layers) ||
-        throw(ArgumentError("Adam state / model layer count mismatch"))
+    opt === nothing && return init_adam(model; kwargs...)
+    b1, b2, epsilon = _adam_parameters(; kwargs...)
+    # Check every state array before resetting any moments. Do not allocate an
+    # entire fresh optimizer merely to recover its scalar hyperparameters.
+    _check_adam_shapes(model, opt)
     for i in eachindex(opt.layers)
-        size(opt.layers[i].mW) == size(model.layers[i].W) ||
-            throw(ArgumentError("Adam state / model weight shape mismatch at layer $i"))
         opt.layers[i].mW .= 0
         opt.layers[i].vW .= 0
         opt.layers[i].mb .= 0
         opt.layers[i].vb .= 0
     end
-    opt.β1 = fresh.β1
-    opt.β2 = fresh.β2
-    opt.ε = fresh.ε
+    opt.β1 = b1
+    opt.β2 = b2
+    opt.ε = epsilon
     opt.step = 0
     return opt
 end
@@ -454,10 +511,20 @@ function rf_train_step!(
     opt::Union{Nothing,RFAdam}=nothing,
     rng::AbstractRNG=default_rng(),
 )
-    lr > 0 || throw(ArgumentError("lr must be positive"))
+    isfinite(lr) && lr > 0 || throw(ArgumentError("lr must be finite and positive"))
+    isfinite(λ_smooth) && λ_smooth >= 0 ||
+        throw(ArgumentError("λ_smooth must be finite and non-negative"))
+    size(x1, 2) > 0 || throw(ArgumentError("training requires a nonempty batch"))
+    for layer in model.layers, parameter in (layer.W, layer.b)
+        rate = eltype(parameter)(lr)
+        isfinite(rate) && rate > 0 ||
+            throw(ArgumentError("lr must be finite and positive in every parameter type"))
+    end
     if opt !== nothing
-        length(opt.layers) == length(model.layers) ||
-            throw(ArgumentError("Adam state / model layer count mismatch"))
+        _check_adam_shapes(model, opt)
+        _adam_parameters(; β1=opt.β1, β2=opt.β2, ε=opt.ε)
+        0 <= opt.step < typemax(Int) ||
+            throw(ArgumentError("Adam step must allow a nonnegative, nonoverflowing next step"))
     end
     z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
     t_emb = sinusoidal_time_embedding(t, model.time_emb_dim)
@@ -478,16 +545,17 @@ function rf_train_step!(
     diff = v_hat .- v_star
     loss = mean(diff .^ 2)
 
+    # Differentiate the same objective that is reported to the caller.
+    # This contribution must be accumulated before the optimizer updates.
+    n = length(diff)
+    δ = (eltype(diff)(2) / n) .* diff
     if λ_smooth > 0
         D === nothing && throw(ArgumentError("D required when λ_smooth > 0"))
         T === nothing && throw(ArgumentError("T required when λ_smooth > 0"))
-        loss = loss + path_smoothness(z0 .+ v_hat, D, T; λ=λ_smooth)
-        # Smoothness grad w.r.t. v_hat omitted (small regularizer); MSE drives learning.
+        path = z0 .+ v_hat
+        loss = loss + path_smoothness(path, D, T; λ=λ_smooth)
+        _add_smoothness_gradient!(δ, path, Int(D), Int(T), λ_smooth)
     end
-
-    # dL/dv_hat = 2/length * diff
-    n = length(diff)
-    δ = (eltype(diff)(2) / n) .* diff
 
     if opt !== nothing
         opt.step += 1
@@ -544,6 +612,8 @@ function rf_train!(
     patience < 0 && throw(ArgumentError("patience must be non-negative"))
     if ema !== nothing
         (0 < ema_τ <= 1 && isfinite(ema_τ)) || throw(ArgumentError("ema_τ must be in (0, 1]"))
+        # An incompatible EMA must fail before the online model takes a step.
+        _check_flow_shapes(ema, model)
     end
     losses = Vector{float(eltype(x1))}(undef, 0)
     best = typemax(eltype(x1))
@@ -602,22 +672,38 @@ function copy_flow_field(model::FlowVectorField)
     return FlowVectorField(model.time_emb_dim, layers)
 end
 
+function _check_flow_shapes(target::FlowVectorField, source::FlowVectorField)
+    length(target.layers) == length(source.layers) ||
+        throw(ArgumentError("target/source layer count mismatch"))
+    target.time_emb_dim == source.time_emb_dim ||
+        throw(ArgumentError("target/source time_emb_dim mismatch"))
+    for i in eachindex(target.layers)
+        tw, sw = target.layers[i], source.layers[i]
+        size(tw.W) == size(sw.W) || throw(ArgumentError("weight shape mismatch at layer $i"))
+        size(tw.b) == size(sw.b) || throw(ArgumentError("bias shape mismatch at layer $i"))
+    end
+    return nothing
+end
+
 """
 Polyak / EMA update: `target ← (1-τ)·target + τ·source` for matching
 `FlowVectorField` architectures.  `τ = 1` hard-copies source into target.
 """
 function polyak_update!(target::FlowVectorField, source::FlowVectorField, τ::Real)
     (0 < τ <= 1 && isfinite(τ)) || throw(ArgumentError("τ must be in (0, 1]"))
-    length(target.layers) == length(source.layers) ||
-        throw(ArgumentError("target/source layer count mismatch"))
-    target.time_emb_dim == source.time_emb_dim ||
-        throw(ArgumentError("target/source time_emb_dim mismatch"))
+    _check_flow_shapes(target, source)
     τT = float(τ)
     for i in eachindex(target.layers)
         tw, sw = target.layers[i], source.layers[i]
-        size(tw.W) == size(sw.W) || throw(ArgumentError("weight shape mismatch at layer $i"))
-        tw.W .= (1 - τT) .* tw.W .+ τT .* sw.W
-        tw.b .= (1 - τT) .* tw.b .+ τT .* sw.b
+        if τ == 1
+            # A hard copy must replace even NaN/Inf targets; 0*target + source
+            # would retain NaNs instead of performing the promised overwrite.
+            copyto!(tw.W, sw.W)
+            copyto!(tw.b, sw.b)
+        else
+            tw.W .= (1 - τT) .* tw.W .+ τT .* sw.W
+            tw.b .= (1 - τT) .* tw.b .+ τT .* sw.b
+        end
     end
     return target
 end

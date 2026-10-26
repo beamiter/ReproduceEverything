@@ -290,3 +290,162 @@ julia --startup-file=no run_module_tests.jl
 The `--compiled-modules=existing` workaround remains necessary because the
 current upstream RobotDynamics/Altro versions emit Julia 1.12 precompile
 compatibility failures; source loading and the headless suite still work.
+
+## Batch E — numerical stability and regression reliability (2026-10-26)
+
+117. **Core arithmetic before storage.** Waypoint evolution promotes integer
+     operands before products and avoids explicitly squaring time. Ellipse
+     coordinates use checked integer subtraction before conversion, preserving
+     nearby large coordinates; gradients divide by semiaxes in stages and
+     reorder the factor of two only when needed to avoid intermediate overflow.
+     Nonfinite coordinates and angles fail at the public boundary.
+118. **Activation and frequency contracts.** Integer activation inputs return
+     floating-point values; Float16 softplus avoids a positive exponential,
+     ELU uses `expm1`, and softsign handles infinite limits. Frequency bases
+     must remain finite and greater than one in the requested output type.
+119. **Singleton and complex normalization.** Feature normalization uses zero
+     variance for one observation, promotes integer data, retains real epsilon
+     for complex inputs, and rejects invalid data/epsilon before arithmetic.
+     Floating-point input arrays are read without an extra conversion copy;
+     returned arrays remain independent of their inputs.
+120. **CARLA evidence validation.** Explicit exceptions replace runtime
+     assertions in the baseline launcher, including optimized Python runs.
+     Counts and boolean outcomes have strict types; weather readback requires
+     complete finite numeric fields. Docker disk checks use the active daemon's
+     data directory. Existing baseline configuration and checkpoints are not
+     replaced by these engineering changes.
+121. **Reliable offline matrix.** `scripts/check_all.py` discovers Julia, lists
+     suites, validates selection before creating output, accepts bounded
+     per-suite timeouts, and records failures atomically. Missing executables
+     do not prevent later suites from running. Interruptions retain a terminal
+     report; owned process groups are cleaned up even when a successful parent
+     leaves a worker behind. Python regression tests exercise real timeout and
+     signal handling, and run in CI on Python 3.10/3.12.
+122. **Stable categorical sampling.** RL sampling scales weights before summing
+     so that finite large floating-point or integer weights cannot overflow
+     the total and bias all draws toward one outcome. A zero random variate
+     cannot select a zero-weight category; fixed-seed tests compare large and
+     ordinary weights against the same expected distribution.
+
+Local verification used Julia 1.12.6 and Python 3.10.12: **2,923 Julia
+assertions**, **249 CARLA Python tests**, and **12 regression-runner tests**
+passed. The Julia counts are core 576, astar 244, embedding 106, diffusion 100,
+traj 430, rl 124, dl 62, exp 118, bicycle 230, and full E2E 933. The core demo
+and notebook inventory check also passed. Initial matrix failures from missing
+local dependency manifests in astar/traj/rl/dl/exp were followed by offline
+`Pkg.instantiate()` and passing targeted reruns; their original failure logs
+were retained. Core, diffusion, and RL were rerun after their final fixes.
+`git diff --check` passed. Remote CI, GPU execution, and live CARLA driving were
+not part of this verification.
+
+## Batch F — learning correctness and planner limits (2026-10-26)
+
+123. **Continuous trajectory extrema.** Velocity limits and margins include
+     acceleration-zero crossings inside constant-jerk phases. Knot-only checks
+     can miss an overspeed excursion even when both endpoint velocities pass.
+     Newton and rest-to-rest solver validation use these continuous peaks while
+     preserving braking behavior. Jerk limits reject reversed-sign infinities.
+124. **Exact A* expansion budget.** Search checks its budget before expanding
+     another node, while still accepting a goal already reached at the budget
+     boundary.
+125. **Stable prioritized replay.** Replay probabilities and normalized
+     importance weights are computed in log space. Priority updates validate
+     every scalar index and converted value before writing any entry; invalid
+     requests cannot leave a partial update.
+126. **Replay sampling cost.** Each batch builds one CDF and uses binary search
+     for its draws. A separate closure-capture fix removes boxing allocations
+     in categorical sampling. The reproducible three-way comparison is in
+     `benchmarks/replay.jl`; these are distinct performance contributions.
+127. **Complete diffusion gradients.** The XY smoothness term now participates
+     in manual backpropagation for both SGD and Adam. Central finite differences
+     check all parameters against the full objective. Learning rates, noise
+     scales, and Adam settings are checked after conversion to their stored
+     numeric types as well as at the input boundary.
+128. **Temperature-stable decoding.** Transformer and experimental token
+     samplers center logits before temperature scaling, avoiding positive
+     overflow that changes the sampled distribution. Transformer decoding
+     retains small positive Float64 temperatures.
+129. **Masked statistics.** Experimental masked means and normalization exclude
+     unselected NaN/Inf values before arithmetic, reject invalid masks, and
+     preserve zero gradients for unselected entries.
+130. **CI module coverage.** The active-module job now covers all seven module
+     environments: embedding, diffusion, astar, traj, rl, dl, and exp. Plotting
+     tests run headlessly with one Julia/OpenBLAS thread.
+
+Local Julia 1.12.6 validation passed **1,812 assertions** across the affected
+modules and repository checks: core 577, astar 252, traj 452, diffusion 162,
+rl 166, dl 68, exp 135. The core example, notebook inventory, benchmark smoke,
+and workflow YAML/path checks passed. Masked-statistics gradients were also
+checked against finite differences with an unselected NaN input. An additional
+50-case general-trajectory comparison returned 28 feasible cases in both the
+prior internal-check implementation and the updated one; all 28 passed endpoint
+and continuous-limit checks. This is a correctness check, not a success-rate
+improvement claim. Unchanged CARLA/E2E suites were not rerun in this batch.
+
+Replay benchmark: 10,000 entries, batch 128, seed 42, one Julia thread, three
+warmups, median of 20 measurements. All three implementations selected the same
+fixed-seed indices; normalized weights agreed within `rtol=1e-6`.
+
+| Implementation | Median ms | Allocated bytes |
+| --- | ---: | ---: |
+| Previous implementation with captured-variable boxing | 109.817 | 101,719,568 |
+| Boxing removed, previous batch algorithm | 5.094 | 84,112 |
+| Updated CDF batch algorithm | 0.274 | 326,576 |
+
+Removing boxing and reusing a CDF are separate gains. The CDF version trades
+more temporary storage than the unboxed scalar reference for faster batch
+sampling. These local timings do not measure end-to-end training throughput.
+Reproduce with `julia --startup-file=no --project=rl benchmarks/replay.jl`;
+`--smoke` checks paths and matching outputs with a smaller workload.
+
+## Batch G — safe updates and extreme-scale numerics (2026-10-26)
+
+131. **Geometry at extreme scales.** Segment selection keeps a squared-distance
+     fast path, with a normalized-direction/wider-key fallback when squaring
+     overflows or underflows. Integer differences are formed safely before
+     conversion. Direct endpoint distances preserve first-segment ties. Tests
+     compare selection with a BigFloat reference across five coordinate scales.
+     Output records widen when needed, and reject insufficient active BigFloat
+     precision instead of silently collapsing distinct endpoints.
+132. **Optimizer prevalidation.** Adam reset/training and Polyak updates validate
+     every moment/weight/bias shape before any write; invalid EMA structure is
+     rejected before training starts. Integer moment arrays and invalid mutable
+     optimizer state are rejected before changing weights, moments, step, or RNG.
+     Hard updates copy arrays directly, replacing old NaN/Inf values instead
+     of propagating them through `0 * target + source`.
+133. **Reuse Adam state on reset.** `init_adam!` reuses existing moment arrays
+     rather than allocating a complete temporary optimizer to read its scalar
+     settings. The bounded comparison is `benchmarks/adam_reset.jl`.
+134. **Terminal-aware value targets.** DQN, discounted returns, and GAE mask
+     unused bootstrap values before arithmetic; true termination and time-limit
+     truncation retain different bootstrap/trace behavior. Active Double-DQN
+     action scores are checked before argmax, and Float32 values/configuration
+     are validated after conversion.
+135. **Wide-range categorical projection.** C51 atom positions are computed in
+     Float64 after power-of-two scaling, preserving valid very large and tiny
+     supports. Large finite rewards can still be clipped to the support.
+136. **Physical waiting and exact phase queries.** SyncWait rejects moving or
+     drifting endpoints instead of claiming an invalid hold; multi-axis failure
+     returns an invalid duration. `at_time` skips zero-duration phases, rejects
+     NaN, and no longer integrates a phase past its end via a tolerance. Stable
+     polynomial evaluation avoids `Inf*0` for long coasting times; sample spacing
+     and synchronization targets must be finite.
+
+Adam-reset microbenchmark: Julia 1.12.6, one thread, Float32 model with trajectory
+dimension 256, condition dimension 8, hidden dimension 256, three hidden layers,
+three warmups, median of 20 measurements. Final-code reset: **0.832 ms /
+2,206,016 allocated bytes** for the previous algorithm; **0.029 ms / 448 bytes**
+for reused state. Outputs matched. An earlier local run measured 0.592/0.058 ms;
+timing varies, while the measured allocation reduction was unchanged.
+This measures optimizer reset, not training throughput. Run
+`julia --startup-file=no --project=diffusion benchmarks/adam_reset.jl`, or append
+`--smoke` for a small path/output check. Geometry changes add numerical checks;
+they are correctness improvements, not a general geometry speedup claim.
+
+Final local validation passed **1,671 assertions**: core 597, traj 488, rl 230,
+and diffusion 356. The core count includes repository-wide Julia syntax and
+notebook metadata checks. The core example, notebook inventory, Adam-reset
+smoke and final full-size benchmark also passed; `git diff --check` was clean.
+Earlier failed exploratory geometry checks were corrected and rerun, including
+shared-endpoint ties across scales. Unchanged E2E/CARLA/GPU paths were not rerun
+in this batch.

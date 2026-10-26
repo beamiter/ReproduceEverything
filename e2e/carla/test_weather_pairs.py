@@ -15,6 +15,17 @@ class WeatherPairTests(unittest.TestCase):
         c=dict(version='complete-v1',values={k:0. for k in WEATHER_FIELDS});self.assertEqual(weather_readback_difference(c['values'],c),0.);bad=dict(c['values'],precipitation_deposits=40.)
         with self.assertRaises(RuntimeError):weather_readback_difference(bad,c)
         with self.assertRaises(ValueError):weather_readback_difference({},c)
+    def test_readback_rejects_nonfinite_nonnumeric_and_boolean_values(self):
+        contract=dict(version='complete-v1',values={k:0. for k in WEATHER_FIELDS})
+        for field in WEATHER_FIELDS:
+            for value in (float('nan'),float('inf'),float('-inf'),True,False,'0',None):
+                with self.subTest(field=field,value=value):
+                    actual=dict(contract['values']);actual[field]=value
+                    with self.assertRaises(ValueError):weather_readback_difference(actual,contract)
+        for actual in (None,[],list(WEATHER_FIELDS)):
+            with self.subTest(actual=actual):
+                with self.assertRaises(ValueError):weather_readback_difference(actual,contract)
+
     def test_model_actions_and_inference_mode_are_forbidden(self):
         e=object.__new__(WeatherPairEnvironment)
         with self.assertRaises(ValueError):e.advance((0.,.2,0.))

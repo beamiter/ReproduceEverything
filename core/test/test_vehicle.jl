@@ -25,6 +25,21 @@ end
     @test ellipse_value(0f0, 0f0, 0f0, 0f0, 2f0, 1f0, 0f0) isa Float32
     @test_throws ArgumentError ellipse_value(0., 0., 0., 0., 0., 1., 0.)
     @test_throws ArgumentError ellipse_gradient(0., 0., 0., 0., 1., -1., 0.)
+    for invalid in (Inf, -Inf, NaN)
+        @test_throws ArgumentError ellipse_value(invalid, 0., 0., 0., 1., 1., 0.)
+        @test_throws ArgumentError ellipse_gradient(0., 0., 0., 0., 1., 1., invalid)
+    end
+    @test ellipse_value(typemax(Int), 0, -typemax(Int), 0, 1e19, 1, 0) ≈
+        1 - (2 * Float64(typemax(Int)) / 1e19)^2
+    @test ellipse_value(Int64(2)^54 + 1, 0, Int64(2)^54, 0, 1, 1, 0) == 0
+    @test ellipse_value((Int64(2)^54 + 1)//3, 0, Int64(2)^54//3, 0, 1, 1, 0) ≈ 8/9
+    @test ellipse_value(UInt64(2)^54 + 1, 0, Int64(2)^54, 0, 1, 1, 0) == 0
+    @test ellipse_value(-1, 0, UInt64(1), 0, 1, 1, 0) == -3
+    @test ellipse_value(typemax(UInt64), 0, -1, 0, Float64(big(2)^64), 1, 0) == 0
+    @test collect(ellipse_gradient(1e200, 0., 0., 0., 1e200, 1., 0.)) ≈ [-2e-200, 0.] rtol=1e-14
+    @test collect(ellipse_gradient(1e-200, 0., 0., 0., 1e-200, 1., 0.)) ≈ [-2e200, 0.] rtol=1e-14
+    @test collect(ellipse_gradient(1e308, 0., 0., 0., 1.1, 1., 0.)) ≈ [-1.652892561983471e308, 0.] rtol=1e-14
+    @test first(ellipse_gradient(2nextfloat(0.0), 0., 0., 0., 2., 1., 0.)) == -nextfloat(0.0)
     for ψ in (-0.9, 0., 0.7), a in (0.5, 2., 3.), b in (0.3, 1., 4.)
         x, y, xc, yc, h = 0.8, -0.4, -0.2, 0.3, 1e-6
         gx, gy = ellipse_gradient(x, y, xc, yc, a, b, ψ)

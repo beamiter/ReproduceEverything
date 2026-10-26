@@ -599,19 +599,25 @@ end
 
 function _masked_mean(values, mask)
     size(values) == size(mask) || throw(DimensionMismatch("mask must match values"))
+    all(value -> isfinite(value) && value >= 0, mask) || throw(ArgumentError(
+        "mask must contain finite nonnegative weights",
+    ))
     total = sum(mask)
-    total > 0 || throw(ArgumentError("mask must select at least one value"))
-    return sum(values .* mask) / total
+    isfinite(total) && total > 0 || throw(ArgumentError("mask must have a finite positive total"))
+    # Multiplication by a floating-point zero does not mask NaN or Inf.
+    selected = ifelse.(iszero.(mask), zero(eltype(values)), values)
+    return sum(selected .* mask) / total
 end
 
 function normalize_masked(values, mask; epsilon::Real = 1.0f-8)
     size(values) == size(mask) || throw(DimensionMismatch("mask must match values"))
-    epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
+    epsilon > 0 && isfinite(epsilon) || throw(ArgumentError("epsilon must be finite and positive"))
     center = _masked_mean(values, mask)
-    variance = _masked_mean(abs2.(values .- center), mask)
+    selected = ifelse.(iszero.(mask), center, values)
+    variance = _masked_mean(abs2.(selected .- center), mask)
     scale = sqrt(variance)
     scale <= epsilon && return zero.(values)
-    return ((values .- center) ./ scale) .* mask
+    return ((selected .- center) ./ scale) .* mask
 end
 
 function generalized_advantages(
@@ -1269,7 +1275,10 @@ function sample_token(rng::AbstractRNG, logits::AbstractVector, config::Sampling
     _check_finite("logits", logits)
     _validate(config, length(logits))
     config.temperature == 0 && return argmax(logits)
-    scaled = Float64.(logits) ./ config.temperature
+    # Center first so a small positive temperature cannot overflow distinct
+    # finite scores into indistinguishable infinities.
+    scaled = Float64.(logits)
+    scaled = (scaled .- maximum(scaled)) ./ config.temperature
     candidates = collect(eachindex(scaled))
     if config.top_k > 0 && config.top_k < length(candidates)
         candidates = partialsortperm(scaled, 1:config.top_k; rev = true)

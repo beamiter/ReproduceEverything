@@ -326,9 +326,49 @@ end
         @test_throws ArgumentError Limits(1, 2, 0.5, -0.5, 1, -1)
         @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, -1, -1)
         @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, 1, 1)
+        @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, -Inf, -1)
+        @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, 1, Inf)
+        @test_throws ArgumentError Limits(1, -1, 0.5, -0.5, -Inf, Inf)
         # Inf jerk allowed for order reduction
         lim∞ = Limits(1.0, -1.0, 0.5, -0.5, Inf, -Inf)
         @test isinf(lim∞.j_max)
+    end
+
+    @testset "continuous phase velocity extrema" begin
+        lim = Limits(0.5, -0.5, 2.0, -2.0, 2.0, -2.0)
+        for direction in (-1.0, 1.0)
+            # v(t) = direction * (2t - t²): both endpoint velocities are
+            # zero, but the interior extremum at t=1 has magnitude one.
+            start = PVA(0.0, 0.0, 2direction)
+            profile = Profile([2.0], [-2direction])
+            tr = TrajectoryResult(profile, integrate_profile(start, profile), 0, 1, true)
+            peaks = peak_states(tr)
+            @test peaks.v_min ≈ min(0.0, direction)
+            @test peaks.v_max ≈ max(0.0, direction)
+            @test !within_limits(tr, lim)
+            # The solver's profile-aware guard must reject the same hidden
+            # overshoot even though its legacy knot-only check passes.
+            @test JuliaFunTraj.knots_respect_limits(tr.knots, lim)
+            @test !JuliaFunTraj.knots_respect_limits(tr.knots, lim; profile=profile)
+            @test JuliaFunTraj.knots_respect_limits(tr.knots, lim;
+                                                    profile=profile, tol=0.5)
+            boundary = Limits(1.0, -1.0, 2.0, -2.0, 2.0, -2.0)
+            @test JuliaFunTraj.knots_respect_limits(tr.knots, boundary;
+                                                    profile=profile, tol=0.0)
+            margins = limit_margins(tr, lim)
+            @test min(margins.v_lo, margins.v_hi) ≈ -0.5
+        end
+        # Zero-duration phases and failed-solve sentinels have no interior.
+        start = PVA(0.0, 0.0, 2.0)
+        profile = Profile([0.0, 2.0], [10.0, -2.0])
+        tr = TrajectoryResult(profile, integrate_profile(start, profile), 0, 1, true)
+        @test peak_states(tr).v_max ≈ 1.0
+        sentinel = TrajectoryResult(Profile([0.0], [0.0]), [start], 0, 1, false)
+        @test peak_states(sentinel).v_max == 0.0
+        start32 = PVA(0.0f0, 0.0f0, 2.0f0)
+        profile32 = Profile(Float32[2], Float32[-2])
+        tr32 = TrajectoryResult(profile32, integrate_profile(start32, profile32), 0, 1, true)
+        @test peak_states(tr32).v_max === 1.0f0
     end
 
     @testset "TOTG rest-to-rest" begin
@@ -624,6 +664,22 @@ end
         @test p[end] ≈ 2.0 atol = 5e-3
     end
 
+    @testset "finite polynomial integration across scales" begin
+        for T in (Float16, Float32, Float64)
+            values = T.((1, 2, 3, 4, 0.5))
+            result = step_pva(values...)
+            reference = Float64[1 + 0.5*2 + 0.5^2*3/2 + 0.5^3*4/6,
+                                2 + 0.5*3 + 0.5^2*4/2, 3 + 0.5*4]
+            @test all(x -> x isa T, result)
+            @test collect(result) ≈ reference rtol=20eps(T)
+        end
+        @test collect(step_pva(0., 1., 0., 0., 1e200)) ≈ [1e200, 1., 0.]
+        @test collect(step_pva(0., 0., 1e-200, 0., 1e200)) ≈ [5e199, 1., 1e-200]
+        @test collect(step_pva(0., 0., 0., 1e-300, 1e100)) ≈ [1/6, 5e-101, 1e-200]
+        @test first(step_pva(0, 0, 1, 0, 4_000_000_000)) ≈ 8e18
+        @test first(step_pva(0., 0., 1e200, 0., 1e-200)) ≈ 5e-201
+    end
+
     @testset "at_time query" begin
         lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
         s0 = PVA(0.0, 0.0, 0.0)
@@ -637,6 +693,60 @@ end
         # clamp beyond duration
         s_over, _ = at_time(s0, tr.profile, profile_duration(tr.profile) + 10)
         @test s_over.p ≈ s_end.p atol = 1e-9
+        @test at_time(s0, tr.profile, Inf)[1].p == s_end.p
+        @test at_time(s0, tr.profile, -Inf)[1] == s0
+        @test_throws ArgumentError at_time(s0, tr.profile, NaN)
+        zero_first = Profile([0., 1.], [1e12, 0.])
+        state, jerk = at_time(s0, zero_first, 5e-13)
+        @test state == s0
+        @test jerk == 0
+        tiny_first = Profile([1e-13, 1.], [1e12, 0.])
+        state, jerk = at_time(s0, tiny_first, 5e-13)
+        @test state.a ≈ 0.1
+        @test jerk == 0
+        empty_duration = Profile([0., 0.], [1e12, -1e12])
+        @test at_time(s0, empty_duration, 1.) == (s0, 0.)
+        for invalid_dt in (Inf, NaN, -Inf, 0.)
+            @test_throws ArgumentError sample_profile(s0, zero_first; dt=invalid_dt)
+        end
+    end
+
+    @testset "SyncWait requires a physical hold" begin
+        limits = Limits(2., -2., 1., -1., 1., -1.)
+        moving = PVA(0., 1., 0.)
+        profile = Profile([1.], [0.])
+        base = TrajectoryResult(profile, integrate_profile(moving, profile), 0, 1, true)
+        result = solve_totg_timed(moving, base.knots[end], limits, 2.;
+                                  base=base, sync_mode=SyncWait)
+        @test !result.feasible
+        @test result.knots[end] == base.knots[end]
+        @test profile.times == [1.]
+        @test solve_totg_timed(moving, base.knots[end], limits, 1.;
+                               base=base, sync_mode=SyncWait).feasible
+        stationary = PVA(1., 0., 0.)
+        hold = TrajectoryResult(profile, integrate_profile(stationary, profile), 0, 1, true)
+        result = solve_totg_timed(stationary, stationary, limits, 2.; base=hold, sync_mode=SyncWait)
+        @test result.feasible
+        @test result.knots[end] == stationary
+        @test profile_duration(result.profile) == 2
+        near_rest = PVA(0., 1e-9, 0.)
+        near_base = TrajectoryResult(profile, integrate_profile(near_rest, profile), 0, 1, true)
+        @test !solve_totg_timed(near_rest, near_base.knots[end], limits, 1e6;
+                                base=near_base, sync_mode=SyncWait).feasible
+        global_near_rest = PVA(1e9, 1e-9, 0.)
+        global_base = TrajectoryResult(profile, integrate_profile(global_near_rest, profile), 0, 1, true)
+        @test !solve_totg_timed(global_near_rest, global_base.knots[end], limits, 1e9;
+                                base=global_base, sync_mode=SyncWait).feasible
+        starts = [moving, moving]
+        goals = [PVA(1., 1., 0.), PVA(2., 1., 0.)]
+        synchronized = synchronize_axes(starts, goals, [limits, limits]; sync_mode=SyncWait)
+        @test isnan(synchronized.duration)
+        @test any(tr -> !tr.feasible, synchronized.trajectories)
+        for (tr, goal) in zip(synchronized.trajectories, goals)
+            tr.feasible && @test maximum(endpoint_error(tr, goal)) <= 1e-5
+        end
+        @test_throws ArgumentError solve_totg_timed(stationary, stationary, limits, Inf;
+                                                   base=hold, sync_mode=SyncWait)
     end
 
     @testset "cut_segments_to_time + evaluate_segments" begin

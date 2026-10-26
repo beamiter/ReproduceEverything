@@ -31,12 +31,13 @@ function time_frequencies(emb_dim::Integer; base::Real=10_000, T::Type{<:Abstrac
     emb_dim = Int(emb_dim)
     emb_dim < 2 && throw(ArgumentError("emb_dim must be >= 2"))
     iseven(emb_dim) || throw(ArgumentError("emb_dim must be even"))
-    base > 1 || throw(ArgumentError("base must be > 1"))
+    isfinite(base) && base > 1 || throw(ArgumentError("base must be finite and > 1"))
+    b = T(base)
+    isfinite(b) && b > one(T) || throw(ArgumentError("base must be finite and > 1 in the output type"))
     half = emb_dim ÷ 2
     if half == 1
         return T[one(T)]
     end
-    b = T(base)
     scale = log(b) / T(half - 1)
     return exp.(T.(0:(half - 1)) .* -scale)
 end
@@ -112,30 +113,33 @@ GELU with the tanh approximation (Hendrycks & Gimpel), matching common
 Transformer FFNs without pulling in NNlib.
 """
 @inline function gelu(x::Real)
-    return oftype(x, 0.5) * x * (1 + tanh(sqrt(oftype(x, 2 / π)) * (x + oftype(x, 0.044715) * x^3)))
+    xf = float(x)
+    return oftype(xf, 0.5) * xf * (1 + tanh(sqrt(oftype(xf, 2 / π)) * (xf + oftype(xf, 0.044715) * xf^3)))
 end
 """
 Mish activation `x · tanh(softplus(x))` (Misra 2019).  Softplus uses
 `log1p(exp(x))` with a large-|x| branch for stability.
 """
 @inline function mish(x::Real)
-    return oftype(x, float(x) * tanh(softplus(x)))
+    xf = float(x)
+    return oftype(xf, xf * tanh(softplus(xf)))
 end
 """
-Numerically stable softplus `log(1 + exp(x))`.  For `x > 20` returns `x`
-(avoids `exp` overflow); for `x < -20` returns `exp(x)`.
+Numerically stable softplus `log(1 + exp(x))`, evaluated without a positive
+exponential so that low-precision floating-point inputs cannot overflow.
+For compatibility, values above 20 use `x`, and values below -20 use `exp(x)`.
+Integer inputs produce floating-point outputs.
 """
 @inline function softplus(x::Real)
-    T = typeof(float(x))
     xf = float(x)
-    xf > T(20) && return oftype(x, xf)
-    xf < T(-20) && return oftype(x, exp(xf))
-    return oftype(x, log1p(exp(xf)))
+    xf > oftype(xf, 20) && return xf
+    xf < oftype(xf, -20) && return exp(xf)
+    return max(xf, zero(xf)) + log1p(exp(-abs(xf)))
 end
 """Leaky ReLU with negative slope `α` (default `0.01`)."""
 @inline function leaky_relu(x::Real; α::Real = 0.01)
     xf = float(x)
-    return oftype(x, xf >= 0 ? xf : float(α) * xf)
+    return oftype(xf, xf >= 0 ? xf : float(α) * xf)
 end
 """
 ELU `x` if `x ≥ 0` else `α·(exp(x) − 1)` (Clevert et al. 2016).  Default
@@ -144,14 +148,17 @@ ELU `x` if `x ≥ 0` else `α·(exp(x) − 1)` (Clevert et al. 2016).  Default
 @inline function elu(x::Real; α::Real = 1)
     xf = float(x)
     af = float(α)
-    return oftype(x, xf >= 0 ? xf : af * (exp(xf) - 1))
+    return oftype(xf, xf >= 0 ? xf : af * expm1(xf))
 end
 """Softsign `x / (1 + |x|)` — smooth, bounded alternative to `tanh`."""
-@inline softsign(x::Real) = oftype(x, float(x) / (1 + abs(float(x))))
+@inline function softsign(x::Real)
+    xf = float(x)
+    return isinf(xf) ? sign(xf) : xf / (one(xf) + abs(xf))
+end
 """Hardtanh clipped to `[lo, hi]` (default `[-1, 1]`)."""
 @inline function hardtanh(x::Real; lo::Real = -1, hi::Real = 1)
     xf = float(x)
-    return oftype(x, clamp(xf, float(lo), float(hi)))
+    return oftype(xf, clamp(xf, float(lo), float(hi)))
 end
 @inline relu(x::Real) = ifelse(x > 0, x, zero(x))
 

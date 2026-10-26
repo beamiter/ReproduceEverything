@@ -14,7 +14,22 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 配置在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding、diffusion 和 E2E CPU 测试。当前 GitHub 账号账单阻止 Actions 启动，本轮结果来自本地运行。真实求解器、GPU、绘图和完整视觉训练仍需要各自环境验证。
+CI 配置在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding、diffusion、astar、traj、rl、dl、exp 和 E2E CPU 测试。远端 Actions 的账单限制尚未复核，本轮结果来自本地运行。真实求解器、GPU、绘图和完整视觉训练仍需要各自环境验证。
+
+### 统一离线回归
+
+在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA：
+
+```sh
+python3 scripts/check_all.py --list
+python3 scripts/check_all.py --output /tmp/juliafun-check
+# 修改后的定向复核；报告明确标记为子集运行
+python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --output /tmp/juliafun-targeted
+```
+
+`--julia /path/to/julia` 可指定解释器；默认读取 `JULIA` 或 PATH。每套测试默认限时900秒，可用 `--timeout` 调整。输出目录必须全新，逐套日志和原子更新的 `summary.json` 保留成功、失败、启动错误、超时和中断；`complete` 表示所选套件均已处理，`status` 才表示是否通过，`full_run` 区分完整矩阵与子集。失败后继续收集其它套件结果，中断时停止后续套件并清理本次创建的进程组。CI 同时检查回归工具自身的故障处理。
+
+数值修复覆盖整数路点溢出、极端尺度几何、低精度激活函数、单样本标准化、大权重随机采样、轨迹段内速度峰值、平滑正则反传和终止状态的 bootstrap 屏蔽。优化器及参数拷贝会先校验完整结构再写入。CARLA 证据校验在 `python -O` 下继续生效，并拒绝非有限天气读回值。具体改动记录见 [升级记录](UPGRADE_ROUNDS.md)。优先经验回放的三组性能对照可用 `julia --startup-file=no --project=rl benchmarks/replay.jl` 复测；Adam 重置对照为 `julia --startup-file=no --project=diffusion benchmarks/adam_reset.jl`。两者均可追加 `--smoke` 快速检查输出一致性。
 
 保留的 Pluto 文件及环境见 [现存 notebook 索引](docs/NOTEBOOKS.md)。[原始审计](docs/AUDIT.md) 记录 `39e798b` 在旧main基线上的结果；[master整合说明](docs/MASTER_INTEGRATION.md) 记录目录迁移、兼容处理和本次发布验证。历史基准可用 `julia --project=core benchmarks/sampler.jl` / `benchmarks/regressions.jl` 运行，需完整Git历史；它们不代表现役master规划器的性能。
 

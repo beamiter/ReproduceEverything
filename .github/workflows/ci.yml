@@ -9,6 +9,20 @@ permissions:
   contents: read
 
 jobs:
+  regression-runner:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Test offline regression reporting and process cleanup
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -29,10 +43,25 @@ jobs:
 
   active-modules:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        module: [embedding, diffusion]
+        include:
+          - module: embedding
+            test: embedding_final_test.jl
+          - module: diffusion
+            test: diffusion_final_test.jl
+          - module: astar
+            test: astar_final_test.jl
+          - module: traj
+            test: traj_final_test.jl
+          - module: rl
+            test: rl_final_test.jl
+          - module: dl
+            test: transformer_final_test.jl
+          - module: exp
+            test: exp_final_test.jl
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -41,7 +70,11 @@ jobs:
       - name: Instantiate the selected module environment
         run: julia --startup-file=no --project=${{ matrix.module }} -e 'using Pkg; Pkg.instantiate()'
       - name: Test the current module on CPU
-        run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.module }}_final_test.jl
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          GKSwstype: '100'
+        run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.test }}
 
   e2e:
     runs-on: ubuntu-latest

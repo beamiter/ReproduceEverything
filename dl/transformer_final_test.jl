@@ -7,6 +7,38 @@ using .JuliaFunTransformers
 
 Random.seed!(42)
 
+@testset "stable temperature sampling" begin
+    Random.seed!(7)
+    # Both positive logits overflow Float32 when divided before centering.
+    scores = Float32[3e38, 2e38, 0]
+    @test all(==(1), [JuliaFunTransformers._sample_logits(
+        scores; temperature = 0.5f0, top_k = 0,
+    ) for _ in 1:30])
+    @test all(==(1), [JuliaFunTransformers._sample_logits(
+        scores; temperature = 0.5f0, top_k = 2, top_p = 0.9f0, min_p = 0.1f0,
+    ) for _ in 1:10])
+    @test JuliaFunTransformers._sample_logits(
+        [3.0, 2.0, 0.0]; temperature = 1e-50, top_k = 0,
+    ) == 1
+    # Shift invariance must hold even for offsets near the Float32 limit.
+    Random.seed!(13)
+    shifted = [JuliaFunTransformers._sample_logits(
+        fill(3e38, 3); temperature = 0.5f0, top_k = 0,
+    ) for _ in 1:20]
+    Random.seed!(13)
+    centered = [JuliaFunTransformers._sample_logits(
+        zeros(3); temperature = 0.5f0, top_k = 0,
+    ) for _ in 1:20]
+    @test shifted == centered
+    @test JuliaFunTransformers._sample_logits(
+        [-Inf, Inf, 0.0]; temperature = 0.5f0, top_k = 0,
+    ) == 2
+    @test_throws ArgumentError JuliaFunTransformers._sample_logits(
+        [-Inf, -Inf]; temperature = 0.5f0, top_k = 0,
+    )
+    Random.seed!(42) # Keep the existing model regression fixtures unchanged.
+end
+
 @testset "configuration and masks" begin
     @test_throws ArgumentError TransformerConfig(d_model = 30, n_heads = 8)
     @test_throws ArgumentError TransformerConfig(dropout = 1.0)

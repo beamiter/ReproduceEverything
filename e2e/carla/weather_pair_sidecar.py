@@ -1,5 +1,5 @@
 """Eight weather-paired DEV resets; teacher-only actuation and readback-gated weather."""
-import argparse,json,pathlib,signal,sys
+import argparse,json,pathlib,signal,sys,math
 from ready_sidecar import ReadyEnvironment
 from sidecar import parse_args,emit_frame
 from weather_contract import validate_weather_contract
@@ -11,7 +11,9 @@ def weather_case_id(side,profile):
 
 def weather_readback_difference(actual,declared):
     values=validate_weather_contract(declared)['values']
-    if set(actual)!=set(values):raise ValueError('installed/readback weather fields differ from full contract')
+    if not isinstance(actual,dict) or set(actual)!=set(values):raise ValueError('installed/readback weather fields differ from full contract')
+    if any(isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) for value in actual.values()):
+        raise ValueError('finite numeric weather readback values required')
     delta=max(abs(actual[k]-values[k]) for k in values)
     if delta>1e-4:raise RuntimeError('actual weather does not match full declared profile')
     return delta

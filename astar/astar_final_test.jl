@@ -426,6 +426,20 @@ end
     goal = Node(5.0, 100.0, 0.0, 0.0, 0.0)
     tiny = search_path(start, goal; lim=lim, max_expansions=1)
     @test tiny.expanded <= 1
+    # Keep a nonempty frontier so the budget, rather than exhaustion, stops us.
+    for budget in (1, 4)
+        bounded = search_path(Node(0, 0, 0, 0, 0), goal; max_expansions=budget)
+        @test !bounded.found
+        @test bounded.expanded == budget
+        @test bounded.generated > budget
+    end
+    # A goal already generated at the limit may still be accepted without
+    # expanding another node's successors.
+    exact_lim = SearchLimits(a_min=-1.0, a_max=1.0, a_num=3)
+    at_budget = search_path(Node(0, 0, 0, 0, 0), Node(0.25, 0, 0, 0, 0);
+                           lim=exact_lim, goal_mode=GoalExact, max_expansions=1)
+    @test at_budget.found
+    @test at_budget.expanded == 1
     # Impossible: already past t_max with nowhere to go.
     stuck = search_path(Node(5.0, 0.0, 0.0, 0.0, 0.0), goal;
                         lim=SearchLimits(t_max=1.0, s_max=1e9), max_expansions=10)

@@ -26,6 +26,14 @@ def checked(argv):
     return result.stdout.strip()
 
 
+def docker_data_root():
+    """Read the active daemon's data directory, including custom installations."""
+    root = json.loads(checked(['docker', 'info', '--format', '{{json .DockerRootDir}}']))
+    if not isinstance(root, str) or not root or not pathlib.Path(root).is_absolute():
+        raise ValueError('Docker data root must be an absolute directory')
+    return root
+
+
 def container_command(name, port, token, quality="Low"):
     if quality not in ("Low","Epic"):raise ValueError("unsupported rendering quality")
     return ['docker','run','-d','--init','--name',name,'--pull=never',
@@ -82,7 +90,7 @@ class OwnedCarlaServer:
         if ids:self.cid=ids[0]
 
     def start(self, carla, map_name='Town01', timeout=180):
-        if shutil.disk_usage('/var/lib/docker').free < 40*1024**3:
+        if shutil.disk_usage(docker_data_root()).free < 40*1024**3:
             raise RuntimeError('less than 40GiB free on Docker data filesystem')
         names=checked(['docker','ps','-a','--format','{{.Names}}']).splitlines()
         if self.name in names:

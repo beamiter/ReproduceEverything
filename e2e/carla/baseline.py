@@ -10,7 +10,9 @@ from weather_contract import validate_weather_contract
 CONFIG=pathlib.Path(__file__).with_name('baseline_config.json')
 
 def baseline_config():
-    c=json.loads(CONFIG.read_text());assert c['id']=='verified_town01_road13_v1';validate_weather_contract(c['weather_contract']);return c
+    c=json.loads(CONFIG.read_text())
+    if c['id']!='verified_town01_road13_v1':raise ValueError('unrecognized baseline configuration')
+    validate_weather_contract(c['weather_contract']);return c
 
 def trusted_checkpoint(path,c):
     if not path.is_file():raise FileNotFoundError('trusted local12/12checkpoint missing: '+str(path)+' expectedSHA256 '+c['checkpoint_sha256'])
@@ -39,12 +41,15 @@ def preflight(base,checkpoint,client,julia):
     if m['julia_version']!='1.12.6' or m['deps']['Flux'][0]['version']!='0.16.10':raise ValueError('baseline pinned environment mismatch')
     if not client.is_dir():raise FileNotFoundError('existing task-local CARLA0.9.16 wheel required: '+str(client))
     script="import sys,json;sys.path.insert(0,sys.argv[1]);import carla,numpy; c=carla.Client('127.0.0.1',25200);print(json.dumps(dict(version=c.get_client_version(),file=carla.__file__,numpy=numpy.__version__)))"
-    wheel=json.loads(command([sys.executable,'-c',script,str(client)]));assert wheel['version']=='0.9.16' and pathlib.Path(wheel['file']).is_relative_to(client)
+    wheel=json.loads(command([sys.executable,'-c',script,str(client)]))
+    if wheel['version']!='0.9.16' or not pathlib.Path(wheel['file']).resolve().is_relative_to(client.resolve()):raise ValueError('CARLA wheel version or location mismatch')
     version=tuple(int(__import__('re').match(r'\d+',p).group()) for p in wheel['numpy'].split('.')[:3])
     if not (1,21,5)<=version<(3,0,0):raise ValueError('camera dependencies require numpy>=1.21.5,<3')
     for port in (25200,25201):check_loopback_port(port)
-    image=command(['docker','image','inspect',IMAGE,'--format','{{.Id}}']);assert image=='sha256:'+IMAGE.split('@sha256:')[1]
-    runtime_info=command(['docker','info','--format','{{json .Runtimes}}\n{{.DockerRootDir}}']).splitlines();runtimes=json.loads(runtime_info[0]);docker_root=runtime_info[1];assert 'nvidia' in runtimes
+    image=command(['docker','image','inspect',IMAGE,'--format','{{.Id}}'])
+    if image!='sha256:'+IMAGE.split('@sha256:')[1]:raise ValueError('CARLA image digest mismatch')
+    runtime_info=command(['docker','info','--format','{{json .Runtimes}}\n{{.DockerRootDir}}']).splitlines();runtimes=json.loads(runtime_info[0]);docker_root=runtime_info[1]
+    if 'nvidia' not in runtimes:raise ValueError('NVIDIA Docker runtime required')
     taskfree=shutil.disk_usage(base).free;dockerfree=shutil.disk_usage(docker_root).free
     if min(taskfree,dockerfree)<40*1024**3:raise RuntimeError('40GiB startup disk margin required; no deletion/prune')
     gpu=command(['nvidia-smi','--id=0','--query-gpu=name,memory.free,memory.total','--format=csv,noheader,nounits']);parts=[x.strip() for x in gpu.split(',')]
@@ -70,7 +75,13 @@ def freeze(root,profile,checkpoint,client,julia,pre):
 
 def assess(root):
     c=baseline_config();p=json.loads((root/'contract.json').read_text());a=json.loads((root/'native-analysis.json').read_text());replay=tomli.loads((root/'replay/proof.toml').read_text());catalog=json.loads((root/'catalog.json').read_text())
-    assert a['counts']['resets']==p['max_resets'] and 0<=a['counts']['ready']<=p['max_resets'] and a['main_teacher_actions']==0 and a['heldout']==0 and a['all_native_checks_passed']
+    counts=(p['max_resets'],a['counts']['resets'],a['counts']['ready'],a['main_teacher_actions'],a['heldout'])
+    if any(type(value) is not int or value<0 for value in counts):
+        raise ValueError('baseline evidence counts must be nonnegative integers')
+    if type(a['accepted']) is not bool or type(a['all_native_checks_passed']) is not bool:
+        raise ValueError('baseline evidence flags must be booleans')
+    if not (a['counts']['resets']==p['max_resets'] and a['counts']['ready']<=p['max_resets'] and a['main_teacher_actions']==0 and a['heldout']==0 and a['all_native_checks_passed']):
+        raise ValueError('baseline native evidence violates the frozen evaluation contract')
     from weather_pair_sidecar import weather_readback_difference
     delta=0.
     for f in (root/'collection/telemetry').glob('episode*/frames.jsonl'):

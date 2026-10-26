@@ -58,10 +58,12 @@ function evolve_waypoints(waypoints::AbstractArray{<:Real}, time)
     T = float(promote_type(eltype(waypoints), eltype(times)))
     result = Array{T}(waypoints)
     for target in 1:n, axis in 1:m
-        t = times[axis, target]
-        velocity = waypoints[axis, 4, target]
-        acceleration = waypoints[axis, 5, target]
-        result[axis, 1, target] = waypoints[axis, 1, target] + velocity * t + acceleration * t^2 / 2
+        # Convert operands before arithmetic, not just on assignment: integer
+        # multiplication and t^2 can wrap even when the result is floating point.
+        t = T(times[axis, target])
+        velocity = result[axis, 4, target]
+        acceleration = result[axis, 5, target]
+        result[axis, 1, target] += velocity * t + (acceleration * t / 2) * t
         result[axis, 4, target] = velocity + acceleration * t
     end
     return result

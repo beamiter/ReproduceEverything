@@ -786,7 +786,7 @@ function greedy_decode(
         else
             _sample_logits(
                 scores;
-                temperature = Float32(temperature),
+                temperature = temperature,
                 top_k = top_k,
                 top_p = Float32(top_p),
                 min_p = Float32(min_p),
@@ -856,12 +856,22 @@ top-p → min-p → categorical draw.
 """
 function _sample_logits(
     scores::AbstractVector;
-    temperature::Float32,
+    temperature::Real,
     top_k::Int,
     top_p::Float32 = 1.0f0,
     min_p::Float32 = 0.0f0,
 )
-    logits = Float32.(scores) ./ temperature
+    # Shift before temperature scaling. Scaling large finite logits first can
+    # turn distinct scores into +Inf and silently flatten their distribution.
+    logits = Float64.(scores)
+    peak = maximum(logits)
+    if peak == Inf
+        # Preserve softmax's limiting distribution over tied positive infinities.
+        logits = ifelse.(logits .== Inf, 0.0, -Inf)
+    else
+        isfinite(peak) || throw(ArgumentError("sampling requires an eligible non-NaN logit"))
+        logits = (logits .- peak) ./ temperature
+    end
     if top_k > 0 && top_k < length(logits)
         keep = partialsortperm(logits, 1:top_k; rev = true)
         mask = fill(true, length(logits))
@@ -874,7 +884,7 @@ function _sample_logits(
         cumulative = cumsum(probs[order])
         keep_count = max(1, something(findfirst(>=(top_p), cumulative), length(order)))
         keep = order[1:keep_count]
-        filtered = zeros(Float32, length(probs))
+        filtered = zeros(eltype(probs), length(probs))
         @inbounds for i in keep
             filtered[i] = probs[i]
         end
@@ -884,7 +894,7 @@ function _sample_logits(
     end
     if min_p > 0
         thresh = min_p * maximum(probs)
-        filtered = ifelse.(probs .>= thresh, probs, zero(Float32))
+        filtered = ifelse.(probs .>= thresh, probs, zero(eltype(probs)))
         # Always keep the mode so the distribution cannot collapse to empty.
         filtered[argmax(probs)] = probs[argmax(probs)]
         total = sum(filtered)
@@ -893,12 +903,14 @@ function _sample_logits(
     end
     # Sample without depending on Random.jl RNG state being imported at call site.
     u = rand(Float32)
-    cdf = zero(Float32)
+    cdf = zero(eltype(probs))
+    last_positive = firstindex(probs)
     @inbounds for i in eachindex(probs)
+        probs[i] > 0 && (last_positive = i)
         cdf += probs[i]
-        cdf >= u && return i
+        cdf > u && return i
     end
-    return length(probs)
+    return last_positive
 end
 function _length_penalty(length_without_bos::Int, alpha::Real)
     return ((5 + length_without_bos) / 6)^alpha

@@ -404,9 +404,9 @@ function search_path(
             path = [k.node for k in key_path]
             return SearchResult{T}(path, g_costs[current_key], expanded, generated, true)
         end
+        expanded >= max_expansions && break
         push!(closed, current_key)
         expanded += 1
-        expanded > max_expansions && break
 
         for neighbor in neighbor_nodes(current, limT)
             feasible !== nothing && !feasible(neighbor) && continue

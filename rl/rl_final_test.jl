@@ -8,6 +8,175 @@ using .JuliaFunRL
 
 const TEST_RNG = MersenneTwister(20260822)
 
+@testset "terminal targets ignore unavailable bootstrap values" begin
+    for unused in (NaN, Inf, -Inf, 1e100)
+        next_q = fill(unused, 2, 1)
+        @test dqn_targets([1.0], [true], next_q) == [1.0]
+        @test dqn_targets([1.0], Float32[1], next_q;
+                          online_next_values=next_q) == [1.0]
+        @test discounted_returns([1.0]; terminated=[true], bootstrap=unused) == Float32[1]
+        advantages, returns = generalized_advantages([1.0], [0.0], [unused], [true];
+                                                      normalize=false)
+        @test advantages == Float32[1]
+        @test returns == Float32[1]
+    end
+    @test dqn_targets([1.0], [false], fill(NaN, 2, 1); discount=0) == [1.0]
+    for invalid in (NaN, Inf, -Inf)
+        @test_throws ArgumentError dqn_targets([0.0], [false], reshape([1.0, 100.0], 2, 1);
+                                               online_next_values=reshape([invalid, 1.0], 2, 1),
+                                               discount=1)
+    end
+    @test dqn_targets([1.0], [false], reshape([1.0, 100.0], 2, 1);
+                      online_next_values=fill(NaN, 2, 1), discount=0) == [1.0]
+    @test dqn_targets([0.0, 1.0], [false, true], [1.0 NaN; 100.0 NaN];
+                      online_next_values=[1.0 NaN; 2.0 NaN], discount=1) == [100.0, 1.0]
+    @test discounted_returns([1.0, 2.0]; discount=0, bootstrap=NaN) == Float32[1, 2]
+    @test discounted_returns([1.0, 2.0]; discount=1, terminated=[true, false],
+                             bootstrap=10) == Float32[1, 12]
+    advantages, returns = generalized_advantages([1.0, 2.0], [0.0, 0.0], [4.0, NaN],
+                                                  [false, true]; discount=0.5,
+                                                  truncated=[true, false], normalize=false)
+    @test advantages == Float32[3, 2]
+    @test returns == Float32[3, 2]
+    @test_throws ArgumentError dqn_targets([1.0], [false], fill(NaN, 2, 1))
+    @test_throws ArgumentError discounted_returns([1.0]; bootstrap=1e100)
+    @test_throws ArgumentError generalized_advantages([1.0], [0.0], [NaN], [false];
+                                                      truncated=[true])
+    @test_throws ArgumentError generalized_advantages([1.0], [0.0], [1e100], [false])
+    @test_throws ArgumentError dqn_targets([1.0], [0.5], zeros(2, 1))
+    @test_throws ArgumentError discounted_returns([1.0]; terminated=[NaN])
+    @test_throws ArgumentError generalized_advantages([1.0], [0.0], [0.0], [false];
+                                                      truncated=[0.5])
+end
+
+@testset "wide finite C51 support and reward projection" begin
+    probabilities = reshape([0.2, 0.3, 0.5], 3, 1)
+    for support in (Float32[-2e38, 0, 2e38], [-1e100, 0.0, 1e100],
+                    [-floatmax(Float64), 0.0, floatmax(Float64)],
+                    [0.0, nextfloat(0.0), 2nextfloat(0.0)])
+        projected = c51_projection(probabilities, [0.0], [false], support; discount=1)
+        @test projected ≈ probabilities atol=1e-14
+        @test all(isfinite, projected)
+        @test sum(projected) ≈ 1.0 atol=1e-14
+    end
+    for reward in (1e100, floatmax(Float64))
+        @test vec(c51_projection(probabilities, [reward], [false], [-1, 0, 1])) == [0, 0, 1]
+        @test vec(c51_projection(probabilities, [-reward], [true], [-1, 0, 1])) == [1, 0, 0]
+    end
+    @test eltype(c51_projection(Float32.(probabilities), [0.0], [true], [-1, 0, 1])) == Float32
+    for support in ([-Inf, 0.0, Inf], [-1.0, NaN, 1.0])
+        @test_throws ArgumentError c51_projection(probabilities, [0.0], [false], support)
+    end
+    @test_throws ArgumentError c51_projection(probabilities, [NaN], [true], [-1, 0, 1])
+end
+
+@testset "Float32 targets and DQN configuration reject conversion overflow" begin
+    @test_throws ArgumentError JuliaFunRL.td_errors(zeros(Float32, 1, 1), [1], [1e100])
+    @test_throws ArgumentError dqn_targets([1e100], [true], zeros(Float32, 1, 1))
+    @test_throws ArgumentError discounted_returns([1e100])
+    @test_throws ArgumentError generalized_advantages([1e100], [0.0], [0.0], [true])
+    for delta in (1e-100, 1e100)
+        @test_throws ArgumentError DQNConfig(huber_delta=delta)
+    end
+    @test DQNConfig(huber_delta=0.5).huber_delta == 0.5f0
+end
+
+struct FixedCategoricalRNG <: AbstractRNG
+    value::Float64
+end
+Random.rand(rng::FixedCategoricalRNG) = rng.value
+
+@testset "categorical sampling with overflowing finite weights" begin
+    expected_rng = MersenneTwister(42)
+    expected = [rand(expected_rng) < 0.5 ? 1 : 2 for _ in 1:64]
+    @test 1 in expected && 2 in expected
+    for weight in (floatmax(Float16), floatmax(Float32), floatmax(Float64), typemax(Int64))
+        rng = MersenneTwister(42)
+        weights = [weight, weight, zero(weight)]
+        @test [sample_categorical(rng, weights) for _ in 1:64] == expected
+    end
+    rng = MersenneTwister(42)
+    @test [sample_categorical(rng, [1.0, 1.0, 0.0]) for _ in 1:64] == expected
+    @test_throws ArgumentError sample_categorical([Inf, 1.0])
+    @test_throws ArgumentError sample_categorical([NaN, 1.0])
+    @test sample_categorical(FixedCategoricalRNG(0.0), [0.0, 1.0, 0.0]) == 2
+    @test sample_categorical(FixedCategoricalRNG(prevfloat(1.0)), [0.0, 1.0, 0.0]) == 2
+    @test sample_categorical(FixedCategoricalRNG(0.5), [1.0, 0.0, 1.0, 0.0]) == 3
+end
+
+@testset "stable and transactional prioritized replay" begin
+    for invalid in (1e100, Inf, NaN)
+        @test_throws ArgumentError PrioritizedReplayBuffer{Int}(2; alpha=invalid)
+        @test_throws ArgumentError PrioritizedReplayBuffer{Int}(2; epsilon=invalid)
+    end
+    @test_throws ArgumentError PrioritizedReplayBuffer{Int}(2; epsilon=1e-100)
+
+    huge = PrioritizedReplayBuffer{Int}(2; alpha=2, rng=FixedCategoricalRNG(0.1))
+    push!(huge, 1; priority=1f30)
+    push!(huge, 2; priority=2f30)
+    batch, indices, weights = sample_batch(huge, 2; beta=1)
+    @test batch == indices == [1, 1]
+    @test weights == ones(Float32, 2)
+
+    tiny = PrioritizedReplayBuffer{Int}(2; alpha=1, epsilon=1f-44, rng=FixedCategoricalRNG(0))
+    push!(tiny, 1; priority=1f-40)
+    push!(tiny, 2; priority=1)
+    batch, indices, weights = sample_batch(tiny, 2; beta=1)
+    @test batch == indices == [1, 1]
+    @test weights == ones(Float32, 2)
+
+    # With alpha zero, priorities do not affect the uniform draw, even if
+    # their untransformed sum would overflow or their ratio would underflow.
+    uniform = PrioritizedReplayBuffer{Int}(2; alpha=0, epsilon=1f-44, rng=FixedCategoricalRNG(0.5))
+    push!(uniform, 1; priority=1f-40)
+    push!(uniform, 2; priority=floatmax(Float32))
+    @test sample_batch(uniform, 2)[2] == [2, 2]
+
+    buffer = PrioritizedReplayBuffer{Int}(2; rng=MersenneTwister(17))
+    push!(buffer, 1; priority=2)
+    push!(buffer, 2; priority=4)
+    saved = copy(buffer.priorities)
+    for (indices, errors, exception) in (([1, 3], [9.0, 8.0], BoundsError),
+                                        ([1, 2], [9.0, NaN], ArgumentError),
+                                        ([1, 2], [9.0, 1e100], ArgumentError))
+        @test_throws exception update_priorities!(buffer, indices, errors)
+        @test buffer.priorities == saved
+    end
+    for invalid in (1:2, :, [1, 2], true, 1.0, CartesianIndex(1))
+        @test_throws ArgumentError update_priorities!(buffer, Any[1, invalid], [9.0, 8.0])
+        @test buffer.priorities == saved
+    end
+    @test_throws BoundsError update_priorities!(buffer, [big(1), big(2)^100], [9.0, 8.0])
+    @test buffer.priorities == saved
+    @test_throws ArgumentError push!(buffer, 3; priority=1e100)
+    @test buffer.storage == [1, 2]
+    @test buffer.priorities == saved
+    @test update_priorities!(buffer, [1, 1], [3.0, 5.0]) === buffer
+    @test buffer.priorities[1] ≈ 5 + buffer.epsilon
+    update_priorities!(buffer, [2], [typemin(Int64)])
+    @test isfinite(buffer.priorities[2]) && buffer.priorities[2] > 0
+
+    # Ordinary priorities still implement p_i ∝ priority_i^alpha and the
+    # normalized importance ratio (p_min / p_i)^beta for the sampled batch.
+    ordinary = PrioritizedReplayBuffer{Int}(8; alpha=0.6, rng=MersenneTwister(42))
+    for i in 1:8
+        push!(ordinary, i; priority=i)
+    end
+    reference_rng = MersenneTwister(42)
+    p = Float64.(ordinary.priorities) .^ Float64(ordinary.alpha)
+    p ./= sum(p)
+    expected = [searchsortedlast(cumsum(p), rand(reference_rng)) + 1 for _ in 1:8]
+    _, indices, weights = sample_batch(ordinary, 8; beta=0.7)
+    reference_weights = (minimum(p[indices]) ./ p[indices]) .^ Float64(Float32(0.7))
+    @test indices == expected
+    @test weights ≈ Float32.(reference_weights)
+    ordinary.alpha = Inf32
+    @test_throws ArgumentError sample_batch(ordinary, 1)
+    ordinary.alpha = 0.6f0
+    ordinary.priorities[1] = NaN32
+    @test_throws ArgumentError sample_batch(ordinary, 1)
+end
+
 @testset "JuliaFunRL" begin
     @testset "environment and tabular control" begin
         environment = GridWorld(size = (2, 2), goal = (2, 2), trap = nothing)

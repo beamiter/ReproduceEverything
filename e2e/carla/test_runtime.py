@@ -4,10 +4,24 @@ import tempfile
 import socket
 from unittest.mock import Mock,patch
 from types import SimpleNamespace
-from runtime import container_command,OwnedCarlaServer,IMAGE,run_owned_command,check_loopback_port
+from runtime import container_command,OwnedCarlaServer,IMAGE,run_owned_command,check_loopback_port,docker_data_root
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_disk_budget_uses_active_docker_data_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server=OwnedCarlaServer('juliafun-carla-unit',25200,directory)
+            with patch('runtime.checked',return_value='"/custom/docker data"') as query,patch('runtime.shutil.disk_usage',return_value=SimpleNamespace(free=0)) as usage:
+                with self.assertRaisesRegex(RuntimeError,'40GiB'):
+                    server.start(None)
+            usage.assert_called_once_with('/custom/docker data')
+            query.assert_called_once_with(['docker','info','--format','{{json .DockerRootDir}}'])
+
+    def test_invalid_docker_data_root_is_rejected(self):
+        for value in ('null','42','""','"relative/docker"'):
+            with self.subTest(value=value),patch('runtime.checked',return_value=value):
+                with self.assertRaises(ValueError):docker_data_root()
+
     def test_quality_is_explicit_and_bounded(self):
         self.assertIn("-quality-level=Epic",container_command("juliafun-carla-unit",25200,"token","Epic"))
         with self.assertRaises(ValueError):container_command("juliafun-carla-unit",25200,"token","arbitrary")

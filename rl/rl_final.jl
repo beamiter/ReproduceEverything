@@ -84,6 +84,19 @@ function _positive_integer(name::AbstractString, value::Integer)
     return Int(value)
 end
 
+function _finite_float32(name::AbstractString, value::Real)
+    isfinite(value) || throw(ArgumentError("$name must be finite"))
+    converted = Float32(value)
+    isfinite(converted) || throw(ArgumentError("$name must remain finite in Float32"))
+    return converted
+end
+
+function _episode_flags(name::AbstractString, values)
+    all(value -> value isa Real && (value == 0 || value == 1), values) ||
+        throw(ArgumentError("$name must contain boolean or zero/one flags"))
+    return values .== 1
+end
+
 """Small deterministic grid environment used by the tabular examples."""
 mutable struct GridWorld
     position::Tuple{Int,Int}
@@ -290,15 +303,25 @@ function PrioritizedReplayBuffer{T}(
     capacity = _positive_integer("capacity", capacity)
     alpha >= 0 && isfinite(alpha) || throw(ArgumentError("alpha must be finite and nonnegative"))
     epsilon > 0 && isfinite(epsilon) || throw(ArgumentError("epsilon must be finite and positive"))
-    return PrioritizedReplayBuffer(T[], Float32[], capacity, 1, Float32(alpha), Float32(epsilon), rng)
+    alpha, epsilon = Float32(alpha), Float32(epsilon)
+    isfinite(alpha) || throw(ArgumentError("alpha must remain finite in Float32"))
+    isfinite(epsilon) && epsilon > 0 || throw(ArgumentError("epsilon must remain finite and positive in Float32"))
+    return PrioritizedReplayBuffer(T[], Float32[], capacity, 1, alpha, epsilon, rng)
 end
 
 Base.length(buffer::PrioritizedReplayBuffer) = length(buffer.storage)
 Base.isempty(buffer::PrioritizedReplayBuffer) = isempty(buffer.storage)
 
+function _replay_priority(error, epsilon)
+    isfinite(error) || throw(ArgumentError("priority errors must be finite"))
+    value = Float32(abs(float(error)) + epsilon)
+    isfinite(value) && value > 0 || throw(ArgumentError("priority must remain finite and positive in Float32"))
+    return value
+end
+
 function Base.push!(buffer::PrioritizedReplayBuffer{T}, item::T; priority::Union{Nothing,Real} = nothing) where {T}
     default_priority = isempty(buffer.priorities) ? 1.0f0 : maximum(buffer.priorities)
-    value = priority === nothing ? default_priority : Float32(abs(priority) + buffer.epsilon)
+    value = priority === nothing ? default_priority : _replay_priority(priority, buffer.epsilon)
     isfinite(value) && value > 0 || throw(ArgumentError("priority must be finite and positive"))
     if length(buffer.storage) < buffer.capacity
         push!(buffer.storage, item)
@@ -316,15 +339,25 @@ function sample_categorical(rng::AbstractRNG, probabilities::AbstractVector{<:Re
     all(value -> isfinite(value) && value >= 0, probabilities) || throw(ArgumentError(
         "probabilities must be finite and nonnegative",
     ))
-    total = sum(probabilities)
-    total > 0 || throw(ArgumentError("at least one probability must be positive"))
+    largest_weight = maximum(probabilities)
+    largest_weight > 0 || throw(ArgumentError("at least one probability must be positive"))
+    # Normalize by the largest weight before summing: finite weights can have
+    # an overflowing total (including integer weights). Accumulate low-precision
+    # inputs in Float64 without losing BigFloat precision.
+    T = promote_type(Float64, typeof(float(largest_weight)))
+    scale = T(largest_weight)
+    total = sum(value -> T(value) / scale, probabilities)
     threshold = rand(rng) * total
-    cumulative = zero(float(total))
+    cumulative = zero(T)
+    last_positive = firstindex(probabilities)
     for index in eachindex(probabilities)
-        cumulative += probabilities[index]
-        threshold <= cumulative && return index
+        weight = T(probabilities[index]) / scale
+        weight > 0 && (last_positive = index)
+        cumulative += weight
+        threshold < cumulative && return index
     end
-    return lastindex(probabilities)
+    # Sum and cumulative may round differently; never fall back to zero mass.
+    return last_positive
 end
 
 sample_categorical(probabilities::AbstractVector{<:Real}) =
@@ -334,11 +367,24 @@ function sample_batch(buffer::PrioritizedReplayBuffer, batch_size::Integer; beta
     batch_size = _positive_integer("batch_size", batch_size)
     length(buffer) >= batch_size || throw(ArgumentError("not enough replay samples"))
     beta = _probability("beta", beta)
-    scaled = buffer.priorities .^ buffer.alpha
-    probabilities = scaled ./ sum(scaled)
-    indices = [sample_categorical(buffer.rng, probabilities) for _ in 1:batch_size]
-    weights = (length(buffer) .* probabilities[indices]) .^ (-beta)
-    weights ./= maximum(weights)
+    isfinite(buffer.alpha) && buffer.alpha >= 0 || throw(ArgumentError("alpha must be finite and nonnegative"))
+    all(value -> isfinite(value) && value > 0, buffer.priorities) ||
+        throw(ArgumentError("stored priorities must be finite and positive"))
+    # Subtract the largest log-priority before exponentiation: even positive
+    # finite Float32 priorities can overflow when raised to alpha or summed.
+    log_priorities = log.(Float64.(buffer.priorities))
+    log_scaled = Float64(buffer.alpha) .* (log_priorities .- maximum(log_priorities))
+    scaled = exp.(log_scaled)
+    cumulative = cumsum(scaled)
+    total = last(cumulative)
+    # Build the CDF once, rather than resumming and validating it for every draw.
+    last_positive = findlast(>(0), scaled)
+    indices = [min(searchsortedlast(cumulative, rand(buffer.rng) * total) + 1,
+                   last_positive) for _ in 1:batch_size]
+    # Both N and the distribution normalizer cancel when weights are divided
+    # by their maximum; working in log space also avoids Inf/Inf here.
+    log_weights = -Float64(beta) .* log_scaled[indices]
+    weights = exp.(log_weights .- maximum(log_weights))
     return buffer.storage[indices], indices, Float32.(weights)
 end
 
@@ -346,10 +392,16 @@ function update_priorities!(buffer::PrioritizedReplayBuffer, indices, td_errors)
     length(indices) == length(td_errors) || throw(DimensionMismatch(
         "indices and td_errors must have equal lengths",
     ))
-    for (index, error) in zip(indices, td_errors)
+    updates = map(zip(indices, td_errors)) do (index, error)
+        index isa Integer && !(index isa Bool) ||
+            throw(ArgumentError("priority indices must be non-Boolean scalar integers"))
         checkbounds(buffer.priorities, index)
-        isfinite(error) || throw(ArgumentError("TD errors must be finite"))
-        buffer.priorities[index] = Float32(abs(error) + buffer.epsilon)
+        return Int(index), _replay_priority(error, buffer.epsilon)
+    end
+    # Validate the entire request before committing any changes, including
+    # representability after conversion to the buffer's stored priority type.
+    for (index, value) in updates
+        buffer.priorities[index] = value
     end
     return buffer
 end
@@ -655,6 +707,10 @@ function dqn_targets(
     ))
     discount = _probability("discount", discount)
     all(>(0), n_steps) || throw(ArgumentError("n_steps entries must be positive"))
+    terminal = _episode_flags("terminated", terminated)
+    reward_values = map(value -> _finite_float32("rewards", value), rewards)
+    discounts = Float32.(discount .^ n_steps)
+    active = .!terminal .& (discounts .!= 0)
 
     bootstrap = if online_next_values === nothing
         vec(maximum(target_next_values; dims = 1))
@@ -662,11 +718,19 @@ function dqn_targets(
         size(online_next_values) == size(target_next_values) || throw(DimensionMismatch(
             "online and target next values must have equal shapes",
         ))
+        all(batch -> !active[batch] || all(isfinite, view(online_next_values, :, batch)),
+            eachindex(active)) || throw(ArgumentError("nonterminal online next values must be finite"))
         best_actions = [argmax(column) for column in eachcol(online_next_values)]
         gather_actions(target_next_values, best_actions)
     end
-    discounts = Float32.(discount .^ n_steps)
-    return Float32.(rewards) .+ discounts .* (1.0f0 .- Float32.(terminated)) .* bootstrap
+    # Terminal next states need not have meaningful network outputs. Mask them
+    # before multiplication: zero times NaN/Inf is still NaN.
+    all(i -> !active[i] || isfinite(bootstrap[i]), eachindex(bootstrap)) ||
+        throw(ArgumentError("nonterminal bootstrap values must be finite"))
+    selected_bootstrap = ifelse.(active, bootstrap, zero(eltype(bootstrap)))
+    targets = reward_values .+ discounts .* selected_bootstrap
+    all(isfinite, targets) || throw(ArgumentError("DQN targets must remain finite"))
+    return targets
 end
 
 function dqn_loss(values::AbstractMatrix, actions, targets; weights = nothing, delta::Real = 1.0)
@@ -680,8 +744,8 @@ raw signal for prioritized-replay priority updates (`|δ| + ε`).
 """
 function td_errors(values::AbstractMatrix, actions, targets)
     length(targets) == size(values, 2) || throw(DimensionMismatch("targets must match batch size"))
-    all(isfinite, targets) || throw(ArgumentError("targets must be finite"))
-    return gather_actions(values, actions) .- Float32.(targets)
+    converted = map(value -> _finite_float32("targets", value), targets)
+    return gather_actions(values, actions) .- converted
 end
 
 struct DQNConfig
@@ -695,7 +759,9 @@ function DQNConfig(; discount::Real = 0.99, double_q::Bool = true, huber_delta::
     huber_delta > 0 && isfinite(huber_delta) || throw(ArgumentError(
         "huber_delta must be finite and positive",
     ))
-    return DQNConfig(discount, double_q, Float32(huber_delta))
+    stored_delta = _finite_float32("huber_delta", huber_delta)
+    stored_delta > 0 || throw(ArgumentError("huber_delta must remain positive in Float32"))
+    return DQNConfig(discount, double_q, stored_delta)
 end
 
 function _transition_batch(transitions)
@@ -766,24 +832,35 @@ function c51_projection(
     length(n_steps) == batch_size || throw(DimensionMismatch("n_steps must match batch size"))
     all(>(0), n_steps) || throw(ArgumentError("n_steps entries must be positive"))
     discount = _probability("discount", discount)
-    support_values = Float32.(support)
+    support_values = Float64.(support)
+    all(isfinite, support_values) || throw(ArgumentError("support must remain finite in Float64"))
     all(diff(support_values) .> 0) || throw(ArgumentError("support must be strictly increasing"))
-    delta = support_values[2] - support_values[1]
-    all(isapprox.(diff(support_values), delta; rtol = 1.0f-5, atol = 1.0f-6)) ||
+    # Scale by an exact power of two before subtracting support endpoints.
+    # Even finite, evenly spaced atoms can span more than floatmax(Float32).
+    _, exponent = frexp(maximum(abs, support_values))
+    scaled_support = ldexp.(support_values, -exponent)
+    delta = scaled_support[2] - scaled_support[1]
+    all(isapprox.(diff(scaled_support), delta; rtol = 1.0e-5, atol = 0)) ||
         throw(ArgumentError("support must be uniformly spaced"))
     all(isapprox.(vec(sum(next_probabilities; dims = 1)), 1; atol = 1.0f-4)) ||
         throw(ArgumentError("each next distribution must sum to one"))
     all(value -> isfinite(value) && value >= 0, next_probabilities) || throw(ArgumentError(
         "next probabilities must be finite and nonnegative",
     ))
+    reward_values = Float64.(rewards)
+    all(isfinite, reward_values) || throw(ArgumentError("rewards must remain finite in Float64"))
+    terminal = _episode_flags("terminated", terminated)
 
     projected = zeros(promote_type(eltype(next_probabilities), Float32), n_atoms, batch_size)
     lower_bound, upper_bound = first(support_values), last(support_values)
     for batch in 1:batch_size, atom in 1:n_atoms
-        transformed = Float32(rewards[batch]) +
-            discount^n_steps[batch] * (1.0f0 - Float32(terminated[batch])) * support_values[atom]
+        transformed = reward_values[batch]
+        if !terminal[batch] && discount != 0
+            transformed += Float64(discount)^n_steps[batch] * support_values[atom]
+        end
         transformed = clamp(transformed, lower_bound, upper_bound)
-        location = (transformed - lower_bound) / delta
+        location = clamp((ldexp(transformed, -exponent) - first(scaled_support)) / delta,
+                         0.0, Float64(n_atoms - 1))
         lower = clamp(floor(Int, location) + 1, 1, n_atoms)
         upper = clamp(ceil(Int, location) + 1, 1, n_atoms)
         mass = next_probabilities[atom, batch]
@@ -814,13 +891,17 @@ function discounted_returns(
     terminated = falses(length(rewards)),
 )
     length(terminated) == length(rewards) || throw(DimensionMismatch("terminated must match rewards"))
-    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
     discount = _probability("discount", discount)
-    isfinite(bootstrap) || throw(ArgumentError("bootstrap must be finite"))
+    terminal = _episode_flags("terminated", terminated)
+    reward_values = map(value -> _finite_float32("rewards", value), rewards)
     returns = zeros(Float32, length(rewards))
-    running = Float32(bootstrap)
+    # No terminal or zero-discount transition depends on the supplied bootstrap.
+    running = isempty(rewards) || terminal[lastindex(terminal)] || iszero(discount) ?
+              0.0f0 : _finite_float32("bootstrap", bootstrap)
     for index in reverse(eachindex(rewards))
-        running = Float32(rewards[index]) + discount * (1.0f0 - Float32(terminated[index])) * running
+        running = terminal[index] || iszero(discount) ? reward_values[index] :
+                  reward_values[index] + discount * running
+        isfinite(running) || throw(ArgumentError("discounted returns must remain finite in Float32"))
         returns[index] = running
     end
     return returns
@@ -909,15 +990,15 @@ function generalized_advantages(
 )
     length(rewards) == length(values) == length(next_values) == length(terminated) ||
         throw(DimensionMismatch("GAE inputs must have equal lengths"))
-    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
-    all(isfinite, values) || throw(ArgumentError("values must be finite"))
-    all(isfinite, next_values) || throw(ArgumentError("next_values must be finite"))
+    reward_values = map(value -> _finite_float32("rewards", value), rewards)
+    state_values = map(value -> _finite_float32("values", value), values)
+    terminal = _episode_flags("terminated", terminated)
     trunc_flags = if truncated === nothing
         falses(length(terminated))
     else
         length(truncated) == length(terminated) ||
             throw(DimensionMismatch("truncated must match rewards"))
-        truncated
+        _episode_flags("truncated", truncated)
     end
     discount = _probability("discount", discount)
     lambda = _probability("lambda", lambda)
@@ -926,16 +1007,17 @@ function generalized_advantages(
     for index in reverse(eachindex(rewards))
         # True episode end: no value bootstrap.  Time-limit truncation still
         # bootstraps `next_values` but cuts the GAE eligibility trace.
-        term = Float32(terminated[index])
-        trunc = Float32(trunc_flags[index])
-        bootstrap = 1.0f0 - term
-        eligibility = 1.0f0 - max(term, trunc)
-        delta = Float32(rewards[index]) + discount * bootstrap * Float32(next_values[index]) -
-            Float32(values[index])
-        running = delta + discount * lambda * eligibility * running
+        next_value = terminal[index] || iszero(discount) ? 0.0f0 :
+                     _finite_float32("nonterminal next_values", next_values[index])
+        delta = reward_values[index] + discount * next_value - state_values[index]
+        continuation = terminal[index] || trunc_flags[index] || iszero(discount) || iszero(lambda) ?
+                       0.0f0 : discount * lambda * running
+        running = delta + continuation
+        isfinite(running) || throw(ArgumentError("advantages must remain finite in Float32"))
         advantages[index] = running
     end
-    returns = advantages .+ Float32.(values)
+    returns = advantages .+ state_values
+    all(isfinite, returns) || throw(ArgumentError("returns must remain finite in Float32"))
     return normalize ? normalize_advantages(advantages) : advantages, returns
 end
 

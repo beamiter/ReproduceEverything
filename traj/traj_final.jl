@@ -126,8 +126,8 @@ function Limits(v_max, v_min, a_max, a_min, j_max, j_min)
     vals[1] < vals[2] && throw(ArgumentError("v_max < v_min"))
     vals[3] < vals[4] && throw(ArgumentError("a_max < a_min"))
     # j_max > 0 or +Inf; j_min < 0 or -Inf
-    !(vals[5] > 0 || isinf(vals[5])) && throw(ArgumentError("j_max must be positive or +Inf"))
-    !(vals[6] < 0 || isinf(vals[6])) && throw(ArgumentError("j_min must be negative or -Inf"))
+    !(vals[5] > 0) && throw(ArgumentError("j_max must be positive or +Inf"))
+    !(vals[6] < 0) && throw(ArgumentError("j_min must be negative or -Inf"))
     return Limits{T}(vals...)
 end
 
@@ -199,31 +199,50 @@ function endpoint_error(tr::TrajectoryResult, sf::PVA)
 end
 
 """
-Extremal velocity / acceleration on trajectory knots, plus commanded jerk
-extrema from the profile.  Useful for limit audits without dense resampling.
+Extremal velocity / acceleration across trajectory phases, plus commanded jerk
+extrema from the profile. Velocity extrema include interior acceleration zeros;
+linear acceleration extrema occur on the knots. No dense resampling is needed.
 """
 function peak_states(tr::TrajectoryResult{T}) where {T}
-    isempty(tr.knots) && throw(ArgumentError("trajectory has no knots"))
-    vmin = vmax = tr.knots[1].v
-    amin = amax = tr.knots[1].a
-    @inbounds for i in 2:length(tr.knots)
-        s = tr.knots[i]
+    return _peak_states(tr.knots, tr.profile)
+end
+
+function _peak_states(knots::Vector{PVA{T}}, profile::Profile{T}) where {T}
+    isempty(knots) && throw(ArgumentError("trajectory has no knots"))
+    vmin = vmax = knots[1].v
+    amin = amax = knots[1].a
+    @inbounds for i in 2:length(knots)
+        s = knots[i]
         vmin = min(vmin, s.v); vmax = max(vmax, s.v)
         amin = min(amin, s.a); amax = max(amax, s.a)
     end
-    if isempty(tr.profile.jerks)
+    for i in eachindex(profile.times)
+        duration = profile.times[i]
+        jerk = profile.jerks[i]
+        # A zero-duration phase has no interior, including failed-solve
+        # sentinels whose profile is zero but whose only knot is the start.
+        duration > 0 && jerk != 0 || continue
+        start = knots[i]
+        t_extremum = -start.a / jerk
+        if 0 < t_extremum < duration
+            _, velocity, _ = step_pva(start.p, start.v, start.a, jerk, t_extremum)
+            vmin = min(vmin, velocity); vmax = max(vmax, velocity)
+        end
+    end
+    if isempty(profile.jerks)
         jmin = jmax = zero(T)
     else
-        jmin = minimum(tr.profile.jerks)
-        jmax = maximum(tr.profile.jerks)
+        jmin = minimum(profile.jerks)
+        jmax = maximum(profile.jerks)
     end
     return (; v_min = vmin, v_max = vmax, a_min = amin, a_max = amax,
               j_min = jmin, j_max = jmax)
 end
 
 """
-Return `true` when every knot's `(v,a)` and every commanded jerk lie inside
-`lim` (expanded by `tol`).  Infinite jerk limits always pass the jerk check.
+Return `true` when continuous-phase velocity/acceleration extrema and every
+commanded jerk lie inside `lim` (expanded by `tol`). Infinite jerk limits always
+pass the jerk check.
 """
 function within_limits(tr::TrajectoryResult, lim::Limits; tol::Real = 0)
     tolT = float(tol)
@@ -463,9 +482,14 @@ end
 # --------------------------- kinematics ---------------------------------
 
 @inline function step_pva(p, v, a, j, t)
-    p2 = p + t * v + (t * t) * a / 2 + (t * t * t) * j / 6
-    v2 = v + t * a + (t * t) * j / 2
-    a2 = a + t * j
+    p, v, a, j, t = promote(float(p), float(v), float(a), float(j), float(t))
+    # Multiply each coefficient before another power of time. In particular,
+    # a large finite coast time must not form Inf * 0 through t^2 or t^3.
+    ta, tj = t * a, t * j
+    t2j = t * tj
+    p2 = p + t * (v + ta / 2 + t2j / 6)
+    v2 = v + ta + t2j / 2
+    a2 = a + tj
     return p2, v2, a2
 end
 
@@ -485,7 +509,7 @@ end
 """Sample (t, p, v, a, j) along the profile at spacing `dt` (plus every knot)."""
 function sample_profile(s0::PVA{T}, pr::Profile{T}; dt::Real = 0.01) where {T}
     dtT = T(dt)
-    dtT > 0 || throw(ArgumentError("dt must be positive"))
+    isfinite(dtT) && dtT > 0 || throw(ArgumentError("dt must be finite and positive"))
     ts = T[0]
     ps = T[s0.p]
     vs = T[s0.v]
@@ -517,17 +541,19 @@ Evaluate `(p, v, a, j)` at absolute time `t` on a single-axis profile
 """
 function at_time(s0::PVA{T}, pr::Profile{T}, t::Real) where {T}
     tt = T(t)
+    isnan(tt) && throw(ArgumentError("query time cannot be NaN"))
     tt < 0 && (tt = zero(T))
     dur = profile_duration(pr)
     tt > dur && (tt = dur)
     p, v, a = s0.p, s0.v, s0.a
-    j_last = isempty(pr.jerks) ? zero(T) : pr.jerks[1]
+    j_last = zero(T)
     remain = tt
     @inbounds for i in eachindex(pr.times)
         ti = pr.times[i]
         ji = pr.jerks[i]
+        iszero(ti) && continue
         j_last = ji
-        if remain <= ti + TIME_EPS
+        if remain <= ti
             p, v, a = step_pva(p, v, a, ji, remain)
             return PVA{T}(p, v, a), j_last
         end
@@ -999,7 +1025,13 @@ function project_nonnegative!(t::Vector{T}) where {T}
 end
 
 function knots_respect_limits(knots::Vector{PVA{T}}, lim::Limits{T};
-                              tol::Real = 1e-6) where {T}
+                              tol::Real = 1e-6,
+                              profile::Union{Nothing,Profile{T}} = nothing) where {T}
+    if profile !== nothing
+        peaks = _peak_states(knots, profile)
+        return peaks.v_max <= lim.v_max + tol && peaks.v_min >= lim.v_min - tol &&
+               peaks.a_max <= lim.a_max + tol && peaks.a_min >= lim.a_min - tol
+    end
     @inbounds for s in knots
         s.v > lim.v_max + tol && return false
         s.v < lim.v_min - tol && return false
@@ -1091,7 +1123,8 @@ function newton_solve_case(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, case::Int,
     pr = Profile(t, jerks)
     knots = integrate_profile(s0, pr)
     r = collect(profile_residuals(t, s0, sf, lim, case, jerks))
-    ok = norm(r) < 1e-6 && all(≥(-TIME_EPS), t) && knots_respect_limits(knots, lim)
+    ok = norm(r) < 1e-6 && all(≥(-TIME_EPS), t) &&
+         knots_respect_limits(knots, lim; profile = pr)
     return TrajectoryResult(pr, knots, case, polarity, ok), norm(r)
 end
 
@@ -1345,7 +1378,7 @@ function solve_rest_to_rest_analytic(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}) whe
         ok = abs(knots[end].p - sf.p) < 1e-5 &&
              abs(knots[end].v) < 1e-5 &&
              abs(knots[end].a) < 1e-5 &&
-             knots_respect_limits(knots, lim; tol = 1e-4)
+             knots_respect_limits(knots, lim; tol = 1e-4, profile = pr)
         return TrajectoryResult(pr, knots, case, Int(dir), ok)
     end
 
@@ -1655,7 +1688,7 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
                           sync_mode::SyncMode = SyncLimits,
                           sync_v::Bool = true, sync_a::Bool = true,
                           sync_j::Bool = true)
-    T_target >= 0 || throw(ArgumentError("T_target must be ≥ 0"))
+    isfinite(T_target) && T_target >= 0 || throw(ArgumentError("T_target must be finite and ≥ 0"))
     tr = base === nothing ? solve_totg(s0, sf, lim) : base
     tr.feasible || return tr
     T0 = profile_duration(tr.profile)
@@ -1672,6 +1705,13 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
     sN = tr.knots[end]
     rest_end = abs(sN.v) <= 1e-8 && abs(sN.a) <= 1e-8
 
+    # A moving endpoint cannot wait without changing its requested state.
+    # Return the usual failed-solve result rather than raising inside multi-axis
+    # synchronization, which may try SyncWait as a fallback.
+    if sync_mode == SyncWait && !rest_end
+        return TrajectoryResult(tr.profile, tr.knots, tr.case, tr.polarity, false)
+    end
+
     if sync_mode == SyncWait || (sync_mode == SyncLimits && rest_end)
         # Cheap exact catch-up when terminal state is at rest.
         times = copy(tr.profile.times)
@@ -1681,7 +1721,14 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
         tt, jj = simplify_segments(times, jerks)
         pr = Profile(tt, jj)
         knots = integrate_profile(s0T, pr)
-        return TrajectoryResult(pr, knots, tr.case, tr.polarity, true)
+        # Even near-rest numerical residuals can accumulate over a long dwell.
+        # Keep the physical integration and reject a hold that drifts noticeably.
+        tolerance = max(T(1e-8), T(32) * eps(T))
+        waited = knots[end]
+        held = isapprox(waited.p, sN.p; atol=tolerance, rtol=zero(T)) &&
+               isapprox(waited.v, sN.v; atol=tolerance, rtol=zero(T)) &&
+               isapprox(waited.a, sN.a; atol=tolerance, rtol=zero(T))
+        return TrajectoryResult(pr, knots, tr.case, tr.polarity, held)
     end
 
     if sync_mode == SyncLimits
@@ -2027,7 +2074,8 @@ function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
             )
         end
     end
-    return SyncResult(trajs, T_sync)
+    duration = all(tr -> tr.feasible, trajs) ? T_sync : oftype(T_sync, NaN)
+    return SyncResult(trajs, duration)
 end
 
 """

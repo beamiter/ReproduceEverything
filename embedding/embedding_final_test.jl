@@ -13,6 +13,10 @@ using Test
     @test_throws ArgumentError time_frequencies(1)
     @test_throws ArgumentError time_frequencies(3)
     @test_throws ArgumentError time_frequencies(32; base=0.5)
+    @test_throws ArgumentError time_frequencies(4; base=Inf)
+    @test_throws ArgumentError time_frequencies(2; base=NaN)
+    @test_throws ArgumentError time_frequencies(4; base=1e100, T=Float32)
+    @test_throws ArgumentError time_frequencies(4; base=1 + eps(Float64), T=Float32)
 end
 
 @testset "sinusoidal embedding shape and values" begin
@@ -62,6 +66,25 @@ end
     @test hardtanh(2.0) == 1.0
     @test hardtanh(-2.0) == -1.0
     @test hardtanh(3.0; lo = -0.5, hi = 0.5) == 0.5
+end
+
+# Public Real inputs must not be rounded back to integers, and Float16 must
+# remain finite even when exp(x) would overflow at a moderate positive input.
+@testset "activation numeric types and stability" begin
+    for activation in (gelu, mish, softplus, leaky_relu, elu, softsign, hardtanh)
+        @test activation(-2) ≈ activation(-2.0)
+        @test activation(1) ≈ activation(1.0)
+        for T in (Float16, Float32, Float64)
+            @test activation(T(-2)) isa T
+        end
+    end
+    @test softplus(Float16(12)) ≈ Float16(12)
+    @test isfinite(softplus(floatmax(Float32)))
+    @test softplus(-Inf) == 0.0
+    @test softplus(Inf) == Inf
+    @test softsign(-Inf) == -1.0
+    @test softsign(Inf) == 1.0
+    @test elu(-1e-12) ≈ expm1(-1e-12) rtol=1e-14
 end
 
 # Notebook numeric regression: dim-32 embedding at t=1 uses lowest freq sin/cos.

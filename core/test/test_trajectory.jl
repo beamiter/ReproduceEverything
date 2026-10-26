@@ -47,6 +47,10 @@
         @test evolve_waypoints(targets, [2, 3])[:, :, 2] == evolve_waypoints(targets[:, :, 2], [2, 3])
         @test evolve_waypoints(targets, reshape([2, 3], 2, 1)) == evolve_waypoints(targets, [2, 3])
         @test eltype(evolve_waypoints(Float32.(waypoints), 1.0f0)) == Float32
+        # Promote before t^2 and products, avoiding integer wraparound.
+        @test evolve_waypoints([0 0 0 0 1], 4_000_000_000)[1, 1] ≈ 8e18
+        @test evolve_waypoints([0 0 0 4_000_000_000 0], 4_000_000_000)[1, 1] ≈ 1.6e19
+        @test evolve_waypoints([0. 0. 0. 0. 1e-200], 1e200)[1, 1] ≈ 5e199
         @test_throws DimensionMismatch evolve_waypoints(zeros(2, 4), 1)
         @test_throws DimensionMismatch evolve_waypoints(waypoints, [1, 2, 3])
         @test_throws DimensionMismatch evolve_waypoints(targets, zeros(2, 3))

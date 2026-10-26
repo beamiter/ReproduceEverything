@@ -135,6 +135,19 @@ const TEST_RNG = MersenneTwister(20260822)
         masked = normalize_masked(Float32[1 2; 3 100], Float32[1 1; 1 0])
         @test masked[2, 2] == 0
         @test sum(masked .* Float32[1 1; 1 0]) ≈ 0 atol = 1.0f-6
+        for invalid in (NaN, Inf, -Inf)
+            ignored = normalize_masked([1.0, 3.0, invalid], [1.0, 1.0, 0.0])
+            @test ignored ≈ [-1.0, 1.0, 0.0]
+            @test normalize_masked([1.0, invalid], [1.0, 0.0]) == [0.0, 0.0]
+        end
+        @test normalize_masked(Float32[1, 3, NaN], Float32[1, 1, 0]) ≈ Float32[-1, 1, 0]
+        @test normalize_masked([1.0, 3.0, NaN], Bool[true, true, false]) ≈ [-1.0, 1.0, 0.0]
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [-1.0, 2.0])
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [NaN, 1.0])
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [Inf, 1.0])
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [0.0, 0.0])
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [1.0, 1.0]; epsilon = Inf)
+        @test_throws ArgumentError normalize_masked([1.0, 2.0], [1.0, 1.0]; epsilon = NaN)
 
         logits = reshape(Float32[2, 0, 0, 2], 2, 2, 1)
         actions = reshape(Float32[1, 0, 0, 1], 2, 2, 1)
@@ -286,6 +299,16 @@ const TEST_RNG = MersenneTwister(20260822)
             SamplingConfig(temperature = 1, top_k = 1),
         )
         @test sampled == 2
+        for config in (SamplingConfig(temperature = 0.5f0),
+                       SamplingConfig(temperature = 0.5f0, top_k = 2, top_p = 0.9f0, min_p = 0.1f0))
+            @test all(==(1), [sample_token(
+                MersenneTwister(seed), [floatmax(Float64), 0.0, -1.0], config,
+            ) for seed in 1:20])
+        end
+        @test [sample_token(MersenneTwister(seed), fill(floatmax(Float64), 3),
+                           SamplingConfig(temperature = 0.5f0)) for seed in 1:20] ==
+              [sample_token(MersenneTwister(seed), zeros(3),
+                           SamplingConfig(temperature = 0.5f0)) for seed in 1:20]
         # Softmax([5,0,0]) ≈ [0.986, 0.007, 0.007]; min_p=0.05 keeps only index 1.
         sharp_picks = [
             sample_token(
