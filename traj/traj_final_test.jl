@@ -904,10 +904,108 @@ end
         @test worst < 0.05
     end
 
-    @testset "random stress general ≥65%" begin
+    @testset "random stress general ≥99%" begin
+        # Before negative moves pinned their mirrored faces: 105/150 and 256/400.
         n_ok, n_tot, worst = stress_random_totg(150; seed = 7, general = true)
-        @test n_ok / n_tot >= 0.65
-        @test worst < 0.05
+        @test n_ok / n_tot >= 0.99
+        @test worst < 1e-6
+        n_ok, n_tot, worst = stress_random_totg(400; seed = 11, general = true)
+        @test n_ok / n_tot >= 0.99
+        @test worst < 1e-6
+    end
+
+    @testset "negative moves pin the mirrored limit faces" begin
+        # Polarity −1 mirrors the jerk program, so its first ramp saturates
+        # a_min, the second a_max and the cruise sits at v_min. The case
+        # residuals used to pin a_max / a_min / v_max regardless, which only
+        # the no-saturation case could satisfy: this mirror image of a 6.27 s
+        # move took 7.80 s.
+        lim = Limits(1.0, -1.0, 1.0, -1.0, 2.0, -2.0)
+        fwd = solve_totg(PVA(0.0, 0.2, 0.0), PVA(5.0, 0.0, 0.0), lim)
+        bwd = solve_totg(PVA(0.0, -0.2, 0.0), PVA(-5.0, 0.0, 0.0), lim)
+        assert_reaches(fwd, PVA(5.0, 0.0, 0.0); atol = 1e-6)
+        assert_reaches(bwd, PVA(-5.0, 0.0, 0.0); atol = 1e-6)
+        assert_within_limits(bwd, lim; tol = 1e-6)
+        @test profile_duration(bwd.profile) ≈ profile_duration(fwd.profile) atol = 1e-6
+        @test profile_duration(bwd.profile) ≈ 6.27 atol = 1e-6
+        tr, res = JuliaFunTraj.newton_solve_case(PVA(0.0, -0.2, 0.0), PVA(-5.0, 0.0, 0.0), lim, 1, -1)
+        @test tr.feasible
+        @test res < 1e-9
+        @test tr.knots[2].a ≈ lim.a_min atol = 1e-9
+        @test tr.knots[4].v ≈ lim.v_min atol = 1e-9
+        @test tr.knots[6].a ≈ lim.a_max atol = 1e-9
+    end
+
+    @testset "Newton residuals and Jacobian" begin
+        lim = Limits(1.5, -1.1, 0.9, -0.7, 2.5, -1.8)
+        s0, sf = PVA(0.3, 0.2, -0.1), PVA(-1.4, -0.3, 0.0)
+        times = [0.31, 0.47, 0.22, 0.83, 0.29, 0.41, 0.37]
+        for pol in (1, -1), case in 1:8
+            jerks = JuliaFunTraj.jerk_program(pol, lim)
+            # The allocation-free residuals step the knots exactly like
+            # integrate_profile: compare bit for bit.
+            knots = integrate_profile(s0, Profile(times, jerks))
+            expected = (knots[end].p - sf.p, knots[end].v - sf.v, knots[end].a - sf.a,
+                        knots[4].a, JuliaFunTraj.case_residuals(case, knots, times, lim, pol)...)
+            @test JuliaFunTraj.profile_residuals(times, s0, sf, lim, case, jerks) === expected
+            J = Matrix{Float64}(undef, 7, 7)
+            Jfd = similar(J)
+            r = JuliaFunTraj.analytic_jacobian!(J, copy(times), s0, sf, lim, case, jerks)
+            JuliaFunTraj.fd_jacobian!(Jfd, copy(times), s0, sf, lim, case, jerks)
+            @test r === expected
+            @test isapprox(J, Jfd; rtol = 1e-4, atol = 1e-4)
+        end
+    end
+
+    @testset "timed solves report only exact durations as feasible" begin
+        # SyncPhase scaled phase times but kept the jerks, so this 8 s rest move
+        # stretched to 12 s ended at p = 33.75 while reporting feasible.
+        lim = Limits(2.0, -2.0, 1.0, -1.0, 1.0, -1.0)
+        s0, sf = PVA(0.0, 0.0, 0.0), PVA(10.0, 0.0, 0.0)
+        T0 = profile_duration(solve_totg(s0, sf, lim).profile)
+        tr = solve_totg_timed(s0, sf, lim, 1.5T0; sync_mode = SyncPhase)
+        @test profile_duration(tr.profile) ≈ 1.5T0
+        assert_reaches(tr, sf; atol = 1e-9)
+        assert_within_limits(tr, lim; tol = 1e-9)
+        # A moving start cannot keep its path under a pure time scale.
+        moving = PVA(0.0, 0.5, 0.0)
+        Tm = 1.5 * profile_duration(solve_totg(moving, sf, lim).profile)
+        trm = solve_totg_timed(moving, sf, lim, Tm; sync_mode = SyncPhase)
+        @test !trm.feasible || maximum(endpoint_error(trm, sf)) <= 1e-6
+        # SyncLimits: targets inside a blocked duration interval used to return
+        # a shorter profile (2.04 s for 2.21 s) still flagged feasible.
+        lim2 = Limits(3.9, -3.9, 0.85, -0.85, 19.0, -19.0)
+        s1, s2 = PVA(0.0, 0.85, 0.0), PVA(0.97, 0.1, 0.0)
+        for Tt in (1.62305, 2.21325, 2.6559, 2.951)
+            trl = solve_totg_timed(s1, s2, lim2, Tt; sync_mode = SyncLimits)
+            err = endpoint_error(trl, s2)
+            @test !trl.feasible ||
+                  (abs(profile_duration(trl.profile) - Tt) <= 1e-6 * Tt && max(err...) <= 1e-6)
+        end
+        @test solve_totg_timed(s1, s2, lim2, 1.62305; sync_mode = SyncLimits).feasible
+        @test solve_totg_timed(s1, s2, lim2, 2.951; sync_mode = SyncLimits).feasible
+    end
+
+    @testset "interception arrives together with the waypoint" begin
+        # The bisection used to return the time-optimal profile to the waypoint's
+        # position at t★ even when that profile ends early: here 0.77 s and
+        # 0.16 s for t★ = 2.69 s and 4.66 s, i.e. before the waypoint arrives.
+        cases = (((2.0, 3.0, 15.0), -1.0, -2.0, 0.7, 1.400314),
+                 ((1.25, 2.25, 7.5), 0.45, -2.25, 0.5, 2.337301),
+                 ((3.8, 1.9, 3.0), 1.0, -1.2, 0.8, nothing))
+        for ((vmax, amax, jmax), v0, pw, vw, expected) in cases
+            lim = Limits(vmax, -vmax, amax, -amax, jmax, -jmax)
+            tr, t★ = solve_intercept(PVA(0.0, v0, 0.0), pw, vw, 0.0, lim)
+            if expected !== nothing
+                @test tr !== nothing
+                @test t★ ≈ expected atol = 1e-5
+            end
+            # Never report an interception that is not one.
+            @test tr === nothing || (tr.feasible &&
+                abs(profile_duration(tr.profile) - t★) <= 1e-6 * max(1, t★) &&
+                abs(tr.knots[end].p - (pw + vw * t★)) <= 1e-5 &&
+                abs(tr.knots[end].v - vw) <= 1e-6)
+        end
     end
 
     @testset "safe_newton_root + duration_discretize" begin

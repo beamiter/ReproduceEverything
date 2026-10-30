@@ -126,3 +126,11 @@ out["trajectory"]                                    # [2, traj_len + path_len, 
 `Float64`、`testmode!` 传播、masked pooling 对 padding 不敏感、`FlowMHA` 与逐头循环参照实现
 逐元素相符、OT 路径的直线性质、采样在固定种子下可复现、Zygote 梯度有限，以及各层对
 非法输入的报错路径。
+
+## Batch H
+
+| 范围 | 原状 | 现状 |
+| --- | --- | --- |
+| **静止段的 along/cross-track 分解** | GT 段长度为零（停车、起步前静止）时切线退回世界系 `+x`，同一场景旋转后 along/cross 会互换：沿 `+y` 行驶后停车、末点超出 1 m 时给出 along 0 / cross 0.25 | 静止点沿用最近一次非零行驶方向，起步前的前导静止点用第一段非零方向；只有全程静止才退回 `+x`。旋转任意角度结果不变（0.25 / 0） |
+| **`miss_rate` 与 NaN** | `count(>(thr), err)`：NaN 与任何数比较都是 false，发散或缺坐标的样本被悄悄算成命中 | 以 `!(e <= thr)` 计 miss，NaN 与 Inf 一样只能算 miss |
+| **GRPO `:zscore` 常数组** | 直接减 Float32 均值：常数组（无相对优劣）的均值舍入误差被 `sd` 同步放大，例如 `fill(1000.1f0, 1, 3, 1)` 得到 ±1 的伪优势 | 先减组内最小值再标准化（z-score 平移不变，数学等价）；常数组精确为 0，非常数组结果不变 |

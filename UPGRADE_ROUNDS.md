@@ -449,3 +449,155 @@ smoke and final full-size benchmark also passed; `git diff --check` was clean.
 Earlier failed exploratory geometry checks were corrected and rerun, including
 shared-endpoint ties across scales. Unchanged E2E/CARLA/GPU paths were not rerun
 in this batch.
+
+## Batch H — silent wrong answers and planner throughput (2026-10-30)
+
+Each correctness round below has a regression test that fails on the Batch G
+baseline (`95b6c9a`) and passes now; the failure was reproduced, not inferred.
+
+137. **Rounding at lattice boundaries.** A* successors that land on a bound
+     through floating-point arithmetic are no longer pruned. Fifteen
+     `t += 0.2` steps give `3.0000000000000004`, and the old `t_max + eps`
+     slack rounded back to 3.0. As a result, `t_step=0.2, t_max=3` could
+     never reach `GoalHorizon`. Braking onto `v_min = 0`, and jerks of exactly
+     one grid step, were dropped the same way. Overshoot up to `sqrt(eps)`
+     times the bound's scale is admitted and then clamped into the box.
+     Interior states are unchanged bit for bit.
+138. **A* key and heuristic consistency.** Search bins count time steps from
+     `start.t`. The previous `round(t / t_step)` sent ties to even numbers,
+     which merged two layers of an off-lattice start into one bin, so a
+     waiting vehicle collided with its own closed parent (cost 7.435 instead
+     of 4.0). A non-finite `goal.s` / `goal.t` now gives the heuristic the
+     same `s_max` / `t_max` fallback as the goal test, instead of making
+     every priority Inf or NaN.
+139. **A* bookkeeping.** Each lattice bin gets a dense id on first sight.
+     g-cost, parent, closed flag and heap position are stored in arrays, and
+     an array heap repeats `PriorityQueue`'s sift order exactly. The neighbor
+     buffer is reused. Paths, costs and counters are bit-identical (5 fixed
+     scenarios in `benchmarks/astar_search.jl`, plus 400 randomized ones
+     checked during development). The module no longer loads DataStructures.
+140. **Mirrored Newton cases for negative moves.** The polarity −1 jerk program
+     is mirrored, but its case residuals still pinned `a_max` / `a_min` /
+     `v_max`. Only the no-saturation case could converge. With symmetric
+     limits, the mirror image of a 6.27 s move took 7.80 s. On 800 random
+     asymmetric-limit problems, valid solutions rose from 414 to 799 and no
+     duration got longer. General stress success rose from 105/150 to
+     150/150 (seed 7) and from 256/400 to 400/400 (seed 11). The test
+     threshold rose from 65% to 99%.
+141. **Timed solves no longer claim feasibility they lack.** `SyncPhase`
+     scaled the phase times but not the jerks (`j ∝ s⁻³`), so a 10 m rest
+     move stretched to 12 s ended at p = 33.75 while reporting
+     `feasible=true`. It now preserves the path from rest and flags drift
+     from a moving start. `SyncLimits` returned shorter profiles for targets
+     inside a blocked duration interval (2.04 s for 2.21 s); it now accepts
+     a candidate only if it lasts the target duration.
+142. **Interception arrives with the waypoint.** Where the optimal duration
+     jumps, the bisection returned a profile that reached the waypoint's t★
+     position early. This happened in 551 of 1,652 random interceptions from
+     a moving start, for example 0.77 s for t★ = 2.69 s. Such profiles are
+     now stretched to t★, or no interception is reported. On 3,000 random
+     cases, exact interceptions rose from 1,101 to 2,774 and wrong ones fell
+     from 551 to 0. In 123 cases the stretch fails and no interception is
+     reported; a later one may exist, which is a known limitation.
+143. **Allocation-free Newton inner loop.** Residuals step the knots without
+     allocating a `Profile`. The analytic Jacobian reads the pinned knots in
+     a single propagation pass. The damped step reuses `getrf!`/`getrs!`
+     buffers, the same LAPACK path that `\` takes. Phase times are
+     bit-identical to the previous loop.
+144. **Beam search and decode length.** `beam_search_decode` keeps the best
+     finished hypothesis that was ever in the beam. Previously live beams
+     could evict it and then decay below its score. Greedy and beam decoding
+     accept `max_new_tokens == max_len`, because the decoder never sees more
+     positions than a teacher-forced target. Each decoding step projects only
+     the last decoder position onto the vocabulary.
+145. **Padding-invariant token F1.** Predictions at padded target positions
+     are no longer counted as false positives. One sample scored precision
+     1.0 unpadded and 0.5 with two pad positions.
+146. **Replay and C51 numerics (exp).** `c51_projection` accepted only 223 of
+     1,200 valid supports such as `range(-20, 20; length=51)`: it used a
+     fixed 1e-6 gap tolerance below one Float32 ulp. It now accepts all
+     1,200 and rejects non-finite supports. `SumTree` descent clamps the
+     leftover mass below the right child's sum, so rounded parent sums
+     cannot walk into an empty leaf. `sample_categorical` adopts round 122's
+     scaled, strict-threshold sampler.
+147. **ACER policy gradient.** `acer_loss` differentiated through the
+     truncated importance weight and the bias-correction coefficients. This
+     multiplied the main term by `1 + log π(a)` and reversed the update for
+     actions with π(a) < 1/e: with π(a) = 0.1 and a positive advantage, the
+     gradient was +0.469 where it should be −0.36. These quantities are now
+     constants, as in Wang et al.
+148. **DDPG/Retrace targets and n-step truncation.** `ddpg_targets` broadcast
+     rewards against a critic's `(1, batch)` output into a batch×batch
+     matrix. Targets are now computed per transition, and terminal bootstrap
+     values are masked before arithmetic (round 134's rule). `retrace_targets`
+     and `NStepAccumulator` accept `truncated`, so a time-limit end keeps its
+     bootstrap but never chains into the next episode.
+149. **Embedding precision.** Integer positions are evaluated in at least
+     Float64 and rounded to `T` once. Float16 previously merged positions
+     above 2048 and overflowed above 65504. Swish, GELU and Mish return
+     their −0 limit at −Inf instead of NaN. GELU uses
+     `(1 + tanh u)/2 = σ(2u)`: Float32 `gelu(-6)` was exactly 0, and its
+     worst grid error dropped from 8.4e6 to 124 eps. ReLU propagates NaN.
+150. **Adam settings in the weight precision.** Diffusion Adam rejects ε or
+     β values that round to 0 or 1 in a layer's element type. A default
+     Float16 step previously wrote NaN weights. The check happens before any
+     write.
+151. **E2E trajectory metrics.** Along/cross-track errors keep the last
+     nonzero ground-truth tangent across stationary points instead of world
+     `+x`, so stopping vehicles give rotation-invariant splits. `miss_rate`
+     counts NaN errors as misses. GRPO `:zscore` shifts by the group minimum
+     before standardizing, so constant groups give exactly zero instead of
+     up to ±1 from Float32 mean rounding.
+152. **CI cost.** Julia depots and pip downloads are cached, a newer push
+     cancels a superseded run on the same ref, and every job has a timeout.
+     The workflow token stays read-only.
+
+Benchmarks were re-measured after all audits finished, on an otherwise idle
+4-core machine: Julia 1.12.6, one Julia/BLAS thread, medians. Each script keeps
+the previous implementation as an in-file reference and checks that outputs
+match before timing. `--smoke` runs the same checks with a small workload.
+
+| Benchmark | Workload | Previous | Current | Output check |
+| --- | --- | ---: | ---: | --- |
+| `astar_search.jl` | cruise horizon, 4,663 expansions | 12.6 ms / 11.7 MB | 3.9 ms / 2.8 MB | paths, costs, counters bit-identical |
+| `astar_search.jl` | budget failure, 80,000 expansions | 465.8 ms / 152.8 MB | 93.9 ms / 29.6 MB | as above |
+| `astar_search.jl` | three short scenarios (152–762 expansions) | 0.37–2.53 ms | 0.12–0.71 ms | as above |
+| `totg.jl` | 40 problems × 80 Newton starts | 23.2 ms / 49.1 MB | 15.4 ms / 6.8 MB | phase times bit-identical |
+| `transformer.jl` | greedy decode of 48 tokens, vocab 16k | 1036 ms / 288 MB | 690 ms / 213 MB | tokens equal; logits within 6e-7 |
+
+These measure the changed kernels, not end-to-end training or planning
+throughput. The A* gain comes from bookkeeping, so the expanded-node counts are
+unchanged.
+
+**Validation.** Local validation ran on Julia 1.12.6 and Python 3.13. One full
+`scripts/check_all.py` matrix covered every suite. The full E2E suite exceeded
+the default 900 s per-suite limit on this machine, so it was rerun alone with
+`--timeout 3600`; it passed with no failures before or after the cutoff.
+
+All suites pass with no failures or errors. Julia assertions rose from 3,395
+to 3,789:
+
+| Suite | Before | After |
+| --- | ---: | ---: |
+| core | 597 | 600 |
+| astar | 252 | 336 |
+| embedding | 106 | 191 |
+| diffusion | 356 | 365 |
+| traj | 488 | 609 |
+| rl | 230 | 254 |
+| dl | 68 | 81 |
+| exp | 135 | 151 |
+| bicycle | 230 | 230 |
+| full E2E | 933 | 972 |
+
+The 249 CARLA Python tests, 12 regression-runner tests, core example and
+notebook inventory also passed, and `git diff --check` was clean.
+
+For every new correctness test, I ran the new test file against the `95b6c9a`
+module and confirmed that it fails there. On traj, 27 assertions failed, plus
+one expected error from a test that calls the new residual signature. On E2E,
+26 assertions failed.
+
+A few PNGs re-render with a handful of different pixel bytes on every run,
+including from the old code. They were restored, so plots are unchanged.
+Remote CI, GPU execution and live CARLA driving were not part of this batch.
