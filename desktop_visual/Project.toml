@@ -1,0 +1,14 @@
+name = "DesktopVisual"
+uuid = "8c85a6cf-99b2-46ec-a783-9b2a1a6ea7c0"
+version = "0.1.0"
+authors = ["JWM contributors"]
+
+[compat]
+julia = "1.10"
+
+[extras]
+Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Sockets", "Test"]

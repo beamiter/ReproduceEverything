@@ -8,3 +8,8 @@ coverage/
 .upgrade_loop/
 e2e/artifacts/
 __pycache__/
+
+# WaterLily's exact production environment moved from JWM; keep this lock.
+!waterlily/Manifest.toml
+/waterlily/LocalPreferences.toml
+/waterlily/.cuda-toolkit/

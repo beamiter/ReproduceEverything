@@ -1,0 +1,61 @@
+name: WaterLily provider and DesktopVisual SDK
+
+on:
+  push:
+    paths: [waterlily/**, desktop_visual/**, .github/workflows/waterlily.yml]
+  pull_request:
+    paths: [waterlily/**, desktop_visual/**, .github/workflows/waterlily.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: waterlily-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.12.6', '1.10.12']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          delete-old-caches: 'false'
+      - name: Parse all provider and SDK sources
+        run: |
+          mapfile -t sources < <(find waterlily desktop_visual -type f -name '*.jl' -print)
+          julia --startup-file=no -e 'valid(x) = !(x isa Expr) || (x.head ∉ (:error, :incomplete) && all(valid, x.args)); foreach(p -> valid(Meta.parseall(read(p, String))) || error("syntax error: $p"), ARGS)' "${sources[@]}"
+      - name: Test the standalone SDK without simulation dependencies
+        run: julia --startup-file=no desktop_visual/test/runtests.jl
+      - name: Test the locked production provider
+        if: matrix.julia == '1.12.6'
+        env:
+          JULIA_NUM_THREADS: '2'
+        run: |
+          julia --startup-file=no --project=waterlily -e 'using Pkg; Pkg.instantiate(); Pkg.test(; allow_reresolve=false)'
+          git diff --exit-code -- waterlily/Project.toml waterlily/Manifest.toml
+      - name: Test the Julia 1.10 compatibility floor in an isolated copy
+        if: matrix.julia == '1.10.12'
+        env:
+          JULIA_NUM_THREADS: '2'
+        run: |
+          compat_root="$RUNNER_TEMP/visual-provider-compat"
+          mkdir -p "$compat_root"
+          cp -R waterlily desktop_visual "$compat_root/"
+          rm "$compat_root/waterlily/Manifest.toml"
+          julia --startup-file=no --project="$compat_root/waterlily" -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+          git diff --exit-code -- waterlily/Project.toml waterlily/Manifest.toml
+      - name: Test no-consumer lifecycle without a desktop or socket bind
+        if: matrix.julia == '1.12.6'
+        run: python3 waterlily/test/test_no_consumer.py

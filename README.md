@@ -270,3 +270,12 @@ python3 e2e/carla/recovery_experiment.py --client-path ../carla-client --road-ca
 [8次纵向控制配对DEV诊断](docs/CARLA_SPEED_CONTROL_RESULTS.md)：冻结相同神经转向，原神经纵向与仅用实测速率的3m/s调速器均0/4严格成功，全部压线终止。速度MAE仅改善7.46%，未达预注册30%门槛，不能排除其他纵向方案，也没有混合驾驶升级。8/8就绪、4/4初态配对和14字段天气读回通过；219次真实控车与离线重放一致，所有失败保留，未训练、未运行未来测试，资源已清理。
 
 [短因果RGB历史匹配实验](docs/CARLA_CAUSAL_HISTORY_RESULTS.md)：同参数量9通道CNN，512固定当前TRAIN/16episode，对比重复当前帧与真实前两帧；各800匹配更新、51200曝光，完整原始帧/时序/无泄漏和552窗口重放通过。既有DEV左误差下降14.6%未达门槛，右回退4.6%，两侧均不合格，未启动新CARLA控车或未来测试，不能声称闭环改善。原9/9、12/12及其接口保持不变。
+
+## Desktop visual providers
+
+[`waterlily/`](waterlily/README.md) contains the WaterLily simulations and worker
+extracted from JWM, with the original package identity and effect switches.
+[`desktop_visual/`](desktop_visual/README.md) is the independent Julia producer
+SDK for the versioned, input-free desktop rendering extension protocol; it has
+no WaterLily dependency. See the provider guide for legacy compatibility and
+the new `--transport desktop-visual` mode.
