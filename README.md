@@ -279,3 +279,8 @@ extracted from JWM, with the original package identity and effect switches.
 SDK for the versioned, input-free desktop rendering extension protocol; it has
 no WaterLily dependency. See the provider guide for legacy compatibility and
 the new `--transport desktop-visual` mode.
+
+
+## G1 并联踝技术分享
+
+新增 [`ankle/parallel_ankle.jl`](ankle/parallel_ankle.jl) Pluto notebook：真实 G1 推杆几何、解析逆解、局部正解、传动 Jacobian、力矩与反射惯量、交互投影机构与工作空间。仅依赖 Julia 标准库，数值回归命令：`julia --startup-file=no ankle/test/runtests.jl`。模型来源、MuJoCo 可选验证及限制见 [`ankle/README.md`](ankle/README.md)。

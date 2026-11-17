@@ -1,0 +1,6 @@
+Derived from Closing the Loop by Kevin Zakka and Qiayuan Liao (2026).
+Source: https://kzakka.com/closing-the-loop/assets/g1_ankle_models.zip
+Code and MJCF are Apache-2.0.
+Changes: removed all CAD meshes, added massless primitive visual geometry.
+No Unitree meshes are redistributed. Original inertial and constraint parameters retained.
+Unitree and G1 are trademarks of Unitree Robotics. Not affiliated or endorsed.

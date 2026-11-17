@@ -122,3 +122,20 @@ jobs:
         run: julia --startup-file=no --project=e2e e2e/full_tests.jl
       - name: Test all CARLA Python helpers without a simulator
         run: python3 -m unittest discover -s e2e/carla -p 'test_*.py'
+
+
+  parallel-ankle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        julia-version: ['1.10', '1.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia-version }}
+      - name: Verify parallel ankle kinematics and notebook execution
+        run: |
+          julia --startup-file=no ankle/test/runtests.jl
+          julia --startup-file=no ankle/parallel_ankle.jl

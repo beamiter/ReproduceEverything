@@ -1,0 +1,85 @@
+<mujoco model="g1_left_ankle_tendon_primitives">
+  <compiler angle="radian" />
+  <option integrator="discrete" />
+  <default>
+    <default class="g1">
+      <site group="5" rgba="1 0 0 1" />
+      <default class="visual">
+        <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" material="silver" />
+      </default>
+      <default class="collision">
+        <geom type="capsule" group="3" rgba="0.2 0.6 0.2 0.3" />
+        <default class="foot_capsule">
+          <geom size="0.01 0 0" />
+        </default>
+      </default>
+    </default>
+  </default>
+  <asset>
+    <material name="silver" rgba="0.7 0.7 0.7 1" />
+    <material name="black" rgba="0.2 0.2 0.2 1" />
+  </asset>
+  <worldbody>
+    <body name="left_knee_link" childclass="g1" pos="-0.078273 0.0021489 -0.17734" quat="0.996179 0 0.0873386 0">
+      <inertial pos="0.005457 0.003964 -0.12074" quat="0.923418 -0.0327699 0.0158246 0.382067" mass="1.932" diaginertia="0.0113804 0.0112778 0.00146458" />
+      <body name="left_ankle_pitch_link" pos="0 -9.4445e-05 -0.30001">
+        <inertial pos="-0.007269 0 0.011137" quat="0.603053 0.369225 0.369225 0.603053" mass="0.074" diaginertia="1.89e-05 1.40805e-05 6.9195e-06" />
+        <joint name="left_ankle_pitch_joint" range="-0.87267 0.5236" axis="0 1 0" limited="false" />
+        <body name="left_ankle_roll_link" pos="0 0 -0.017558">
+          <inertial pos="0.026505 0 -0.016425" quat="-0.000481092 0.728482 -0.000618967 0.685065" mass="0.608" diaginertia="0.00167218 0.0016161 0.000217621" />
+          <joint name="left_ankle_roll_joint" range="-0.2618 0.2618" axis="1 0 0" limited="true" />
+          <site name="left_ankle_A_site" pos="0.022 0.015 0.0079999" />
+          <site name="left_ankle_B_site" pos="0.022 -0.015 0.0079999" />
+          <geom type="box" size="0.075 0.035 0.006" pos="0.025 0 -0.006" mass="0" contype="0" conaffinity="0" rgba="0.2 0.5 0.9 1" />
+        </body>
+      </body>
+      <body name="left_ankle_B_link" pos="0.045763 -2.647e-05 -0.085014" quat="0.999948 0 0.0101738 0">
+        <inertial pos="0 0 0" mass="1e-06" diaginertia="1e-06 1e-06 1e-06" />
+        <joint name="left_ankle_B_joint" range="-1.48353 0.820305" armature="0.00360972" axis="1 0 0" />
+        <site name="left_ankle_B_rod" pos="0 -0.016484 -0.0041567" />
+        <geom type="capsule" fromto="0 0 0 0 -0.016484 -0.0041567" size="0.003" mass="0" contype="0" conaffinity="0" rgba="0.9 0.3 0.3 1" />
+      </body>
+      <body name="left_ankle_A_link" pos="0.039941 -4.6937e-05 -0.14991" quat="0.999948 0 0.0101738 0">
+        <inertial pos="0 0 0" mass="1e-06" diaginertia="1e-06 1e-06 1e-06" />
+        <joint name="left_ankle_A_joint" range="-0.820305 1.48353" armature="0.00360972" axis="1 0 0" />
+        <site name="left_ankle_A_rod" pos="0 0.016626 -0.0035474" />
+        <geom type="capsule" fromto="0 0 0 0 0.016626 -0.0035474" size="0.003" mass="0" contype="0" conaffinity="0" rgba="0.9 0.3 0.3 1" />
+      </body>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.30001" size="0.008" mass="0" contype="0" conaffinity="0" rgba="0.5 0.6 0.7 1" />
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="left_ankle_A_pushrod" width="0.0015" rgba="0.9 0.2 0.2 1" springlength="0.15714">
+      <site site="left_ankle_A_rod" />
+      <site site="left_ankle_A_site" />
+    </spatial>
+    <spatial name="left_ankle_B_pushrod" width="0.0015" rgba="0.9 0.2 0.2 1" springlength="0.221671">
+      <site site="left_ankle_B_rod" />
+      <site site="left_ankle_B_site" />
+    </spatial>
+    <fixed name="left_ankle_face0" limited="true" range="-100 0.13708" solreflimit="0.005" solimplimit="0.95 0.999 0.0001" springlength="0">
+      <joint joint="left_ankle_roll_joint" coef="-0.2618" />
+      <joint joint="left_ankle_pitch_joint" coef="0.2618" />
+    </fixed>
+    <fixed name="left_ankle_face1" limited="true" range="-100 0.13708" solreflimit="0.005" solimplimit="0.95 0.999 0.0001" springlength="0">
+      <joint joint="left_ankle_roll_joint" coef="0.2618" />
+      <joint joint="left_ankle_pitch_joint" coef="0.2618" />
+    </fixed>
+    <fixed name="left_ankle_face2" limited="true" range="-100 0.22846" solreflimit="0.005" solimplimit="0.95 0.999 0.0001" springlength="0">
+      <joint joint="left_ankle_roll_joint" coef="-0.14967" />
+      <joint joint="left_ankle_pitch_joint" coef="-0.2618" />
+    </fixed>
+    <fixed name="left_ankle_face3" limited="true" range="-100 0.22846" solreflimit="0.005" solimplimit="0.95 0.999 0.0001" springlength="0">
+      <joint joint="left_ankle_roll_joint" coef="0.14967" />
+      <joint joint="left_ankle_pitch_joint" coef="-0.2618" />
+    </fixed>
+  </tendon>
+  <equality>
+    <tendon name="left_ankle_A_pushrod" tendon1="left_ankle_A_pushrod" solref="0.01" solimp="0.95 0.99 0.0001" />
+    <tendon name="left_ankle_B_pushrod" tendon1="left_ankle_B_pushrod" solref="0.01" solimp="0.95 0.99 0.0001" />
+  </equality>
+  <actuator>
+    <general name="left_ankle_A_joint" joint="left_ankle_A_joint" ctrllimited="false" forcelimited="true" forcerange="-25 25" input="pos" biastype="affine" gainprm="14.2506" biasprm="0 -14.2506 -0.907223" />
+    <general name="left_ankle_B_joint" joint="left_ankle_B_joint" ctrllimited="false" forcelimited="true" forcerange="-25 25" input="pos" biastype="affine" gainprm="14.2506" biasprm="0 -14.2506 -0.907223" />
+  </actuator>
+</mujoco>

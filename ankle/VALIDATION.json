@@ -1,0 +1,13 @@
+{
+  "state": "local candidate; not published",
+  "date": "2026-11-17",
+  "tests": {
+    "Julia1.12.6": 502,
+    "notebook_script": "pass",
+    "Pluto1.1.0_reactive_bond_update": "pass",
+    "browser_mouse_drag": "not run",
+    "MuJoCo4.0.1_steps": 1000,
+    "independent_site_coordinate_error_m": 5.55e-17
+  },
+  "upstream_zip_sha256": "32eb7206e4996b7d76956590544039377fe3ec67e9387a7a2df2f7334f3529d5"
+}
