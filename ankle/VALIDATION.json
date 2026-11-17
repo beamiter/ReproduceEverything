@@ -1,5 +1,5 @@
 {
-  "state": "local candidate; not published",
+  "state": "published; push CI not verified",
   "date": "2026-11-17",
   "tests": {
     "Julia1.12.6": 502,
@@ -9,5 +9,12 @@
     "MuJoCo4.0.1_steps": 1000,
     "independent_site_coordinate_error_m": 5.55e-17
   },
-  "upstream_zip_sha256": "32eb7206e4996b7d76956590544039377fe3ec67e9387a7a2df2f7334f3529d5"
+  "upstream_zip_sha256": "32eb7206e4996b7d76956590544039377fe3ec67e9387a7a2df2f7334f3529d5",
+  "publication": {
+    "repository": "beamiter/juliafun",
+    "branch": "master",
+    "implementation_commit": "68545d2834988e85da86d39bbd8d7ff698d1a16f",
+    "remote_head_verified_at_publication": true,
+    "push_ci": "not verified; available workflow lookup filters pull-request runs"
+  }
 }
