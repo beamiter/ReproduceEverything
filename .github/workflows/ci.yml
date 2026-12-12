@@ -92,6 +92,24 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
           GKSwstype: '100'
         run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.test }}
+      - name: Audit interception and timed profiles against feasible trajectories
+        if: matrix.module == 'traj'
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          julia --startup-file=no --project=traj benchmarks/intercept.jl
+          julia --startup-file=no --project=traj benchmarks/timed_trajectory.jl
+          julia --startup-file=no --project=traj ankle/test/planned_trajectory.jl
+      - name: Compare cached and full-prefix Transformer inference
+        if: matrix.module == 'dl'
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          julia --startup-file=no --project=dl benchmarks/transformer.jl --smoke
+          julia --startup-file=no --project=dl benchmarks/batch_decode.jl --smoke
+          julia --startup-file=no --project=dl benchmarks/beam_decode.jl --smoke
 
   e2e:
     runs-on: ubuntu-latest

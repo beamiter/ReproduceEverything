@@ -28,6 +28,8 @@ export
     actor_s,
     actor_v,
     yield_gap_ok,
+    edge_min_gap_to,
+    edge_yield_gap_ok,
     ahead_gap_ok,
     path_timeseries,
     path_metrics,
@@ -236,18 +238,33 @@ function _neighbor_nodes!(
     # then snap v and j into the box.
     rtol = sqrt(eps(T))
     t_next > lim.t_max + rtol * dt && return neighbors
-    v_tol = rtol * max(abs(lim.v_min), abs(lim.v_max))
-    j_tol = rtol * max(abs(lim.j_min), abs(lim.j_max))
     sizehint!(neighbors, min(lim.a_num, 256))
     for a_next in range(lim.a_min, lim.a_max; length=lim.a_num)
         v_next = v + a_next * dt
         s_next = s + v * dt + T(0.5) * a_next * dt * dt
         j_next = (a_next - a) / dt
-        if !(lim.v_min - v_tol <= v_next <= lim.v_max + v_tol) ||
+        # Roundoff comes from the local arithmetic and the bound being
+        # compared, with a small local allowance for accumulated updates.
+        # Unselected accelerations and the horizon cannot relax a bound.
+        v_scale = max(abs(v), abs(a_next * dt), abs(a * dt))
+        v_lo_tol = 128eps(T) * max(v_scale, abs(lim.v_min))
+        v_hi_tol = 128eps(T) * max(v_scale, abs(lim.v_max))
+        j_scale = max(abs(a_next), abs(a)) / dt
+        j_lo_tol = 8eps(T) * max(j_scale, abs(lim.j_min))
+        j_hi_tol = 8eps(T) * max(j_scale, abs(lim.j_max))
+        if !(lim.v_min - v_lo_tol <= v_next <= lim.v_max + v_hi_tol) ||
            !(lim.a_min <= a_next <= lim.a_max) ||
-           !(lim.j_min - j_tol <= j_next <= lim.j_max + j_tol) ||
+           !(lim.j_min - j_lo_tol <= j_next <= lim.j_max + j_hi_tol) ||
            s_next < lim.s_min
             continue
+        end
+        # Position is quadratic within this constant-acceleration edge.
+        # When velocity changes from negative to positive its minimum lies
+        # inside the step, even if both sampled positions are admissible.
+        if v < 0 < v_next && a_next > 0
+            t_min = -v / a_next
+            s_at_min = s + (v * t_min) / 2
+            s_at_min < lim.s_min && continue
         end
         push!(neighbors, Node{T}(
             t_next,
@@ -337,13 +354,83 @@ end
 actor_s(actor::LonActor, t::Real) = actor.s0 + actor.v0 * t + (actor.a * t * t) / 2
 actor_v(actor::LonActor, t::Real) = actor.v0 + actor.a * t
 
+# Relative-coordinate evaluation keeps sub-ulp gaps when world positions share
+# a large offset. Rare cancellation/overflow cases use exact binary rationals,
+# so no global BigFloat precision or rounding mode is changed.
+@inline function _cancellation(value, terms...)
+    all(isfinite, (value, terms...)) || return true
+    scale = maximum(abs, terms)
+    return scale > 0 && abs(value) <= 64eps(typeof(float(value))) * scale
+end
+
+function _traffic_node_gap(node::Node, actor::LonActor)
+    all(isfinite, (node.t, node.s, node.v, node.a)) ||
+        throw(ArgumentError("traffic node kinematic fields must be finite"))
+    t = node.t
+    initial = actor.s0 - node.s
+    linear = actor.v0 * t
+    quadratic = (actor.a * t) * (t / 2)
+    value = initial + t * muladd(actor.a, t / 2, actor.v0)
+    if _cancellation(value, initial, linear, quadratic) ||
+       (iszero(initial) && iszero(linear) && iszero(quadratic) && !iszero(t) &&
+        (!iszero(actor.v0) || !iszero(actor.a)))
+        Q = Rational{BigInt}
+        time = Q(t)
+        exact = Q(actor.s0) - Q(node.s) +
+            time * (Q(actor.v0) + Q(actor.a) * time / 2)
+        value = typeof(value)(exact)
+    end
+    isfinite(value) || throw(ArgumentError("traffic gap arithmetic must remain finite"))
+    return value
+end
+
+function _traffic_relative_velocity(node::Node, actor::LonActor)
+    initial = actor.v0 - node.v
+    change = actor.a * node.t
+    value = initial + change
+    if _cancellation(value, initial, change)
+        Q = Rational{BigInt}
+        value = typeof(value)(Q(actor.v0) - Q(node.v) + Q(actor.a) * Q(node.t))
+    end
+    return value
+end
+
+function _traffic_gap_arguments(gap, atol)
+    isfinite(gap) && gap >= 0 || throw(ArgumentError("gap must be finite and nonnegative"))
+    isfinite(atol) && atol >= 0 || throw(ArgumentError("atol must be finite and nonnegative"))
+    return nothing
+end
+
+function _edge_min_gap_exact(start::Node, stop::Node, actor::LonActor)
+    Q = Rational{BigInt}
+    t0, t1 = Q(start.t), Q(stop.t)
+    dt = t1 - t0
+    actor_position(t) = Q(actor.s0) + t * (Q(actor.v0) + t * Q(actor.a) / 2)
+    gap0 = actor_position(t0) - Q(start.s)
+    gap1 = actor_position(t1) - Q(stop.s)
+    velocity = Q(actor.v0) + Q(actor.a) * t0 - Q(start.v)
+    acceleration = Q(actor.a) - Q(stop.a)
+    at(t) = gap0 + t * (velocity + t * acceleration / 2)
+    minimum_gap = min(gap0, gap1, at(dt))
+    if acceleration > 0
+        turning_time = -velocity / acceleration
+        if 0 < turning_time < dt
+            minimum_gap = min(minimum_gap, at(turning_time))
+        end
+    end
+    T = promote_type(typeof(start.t), typeof(stop.t), typeof(actor.s0))
+    value = T(minimum_gap)
+    isfinite(value) || throw(ArgumentError("edge gap arithmetic must remain finite"))
+    return value
+end
+
 """
 Return `true` when ego stays at least `gap` behind `actor` at `node.t`
 (`s_ego + gap ≤ s_actor`).  Used as a car-following / yield predicate.
 """
 function yield_gap_ok(node::Node, actor::LonActor; gap::Real, atol::Real=1e-9)
-    gap >= 0 || throw(ArgumentError("gap must be nonnegative"))
-    return node.s + gap <= actor_s(actor, node.t) + atol
+    _traffic_gap_arguments(gap, atol)
+    return _traffic_node_gap(node, actor) >= gap - atol
 end
 
 """
@@ -351,8 +438,65 @@ Return `true` when ego is at least `gap` ahead of `actor`
 (`s_ego ≥ s_actor + gap`).
 """
 function ahead_gap_ok(node::Node, actor::LonActor; gap::Real, atol::Real=1e-9)
-    gap >= 0 || throw(ArgumentError("gap must be nonnegative"))
-    return node.s + atol >= actor_s(actor, node.t) + gap
+    _traffic_gap_arguments(gap, atol)
+    return -_traffic_node_gap(node, actor) >= gap - atol
+end
+
+"""
+    edge_min_gap_to(start, stop, actor)
+
+Minimum signed actor-minus-ego distance on a constant-acceleration search edge.
+The interior ego motion starts at `start.s, start.v` and uses `stop.a` until
+`stop.t`. Actor motion uses its absolute-time law. Both stored endpoint gaps
+and the integrated edge endpoint are included. Times must be finite and
+nondecreasing, and the kinematic fields must be finite.
+
+For externally constructed paths, use `path_kinematics_consistent` separately
+to verify that stored endpoints agree with the edge motion.
+"""
+function edge_min_gap_to(start::Node, stop::Node, actor::LonActor)
+    all(isfinite, (start.t, start.s, start.v, start.a,
+                   stop.t, stop.s, stop.v, stop.a)) ||
+        throw(ArgumentError("edge kinematic fields must be finite"))
+    dt = stop.t - start.t
+    isfinite(dt) && dt >= 0 ||
+        throw(ArgumentError("edge times must be finite and nondecreasing"))
+    gap0 = _traffic_node_gap(start, actor)
+    gap1 = _traffic_node_gap(stop, actor)
+    iszero(dt) && return min(gap0, gap1)
+    relative_v = _traffic_relative_velocity(start, actor)
+    relative_a = actor.a - stop.a
+    integrated_gap1 = gap0 + dt * (relative_v + dt * relative_a / 2)
+    if _cancellation(integrated_gap1, gap0, relative_v * dt,
+                     (relative_a * dt) * (dt / 2))
+        return _edge_min_gap_exact(start, stop, actor)
+    end
+    minimum_gap = min(gap0, gap1, integrated_gap1)
+    if relative_a > 0
+        turning_time = -relative_v / relative_a
+        if 0 < turning_time < dt
+            turning_gap = gap0 + turning_time * (relative_v + turning_time * relative_a / 2)
+            if _cancellation(turning_gap, gap0, turning_time * relative_v,
+                             (relative_a * turning_time) * (turning_time / 2))
+                return _edge_min_gap_exact(start, stop, actor)
+            end
+            minimum_gap = min(minimum_gap, turning_gap)
+        end
+    end
+    return minimum_gap
+end
+
+"""
+    edge_yield_gap_ok(start, stop, actor; gap, atol=1e-9)
+
+Check the continuous minimum distance from `edge_min_gap_to` against `gap`.
+Use this predicate in a search `edge_feasible` callback and with
+`path_yields_to(...; continuous=true)` for the same planning and audit rule.
+"""
+function edge_yield_gap_ok(start::Node, stop::Node, actor::LonActor;
+                           gap::Real, atol::Real=1e-9)
+    _traffic_gap_arguments(gap, atol)
+    return edge_min_gap_to(start, stop, actor) >= gap - atol
 end
 
 # Search-lattice bins.  Unlike `quantize`, time counts steps from the start:
@@ -443,13 +587,19 @@ end
 
 """
     search_path(start, goal; lim=SearchLimits(), max_expansions=200_000,
-                feasible=nothing)
+                feasible=nothing, edge_feasible=nothing)
 
 A* on the longitudinal lattice.  Returns a `SearchResult`; `found=false` and an
 empty path when the open set is exhausted or the expansion budget is hit.
 
 Optional `feasible(node)::Bool` rejects neighbors (and the start, if it fails)
 — used for yield / traffic gap constraints.
+A non-finite start or a start outside the time, minimum-position, velocity,
+acceleration or jerk bounds returns an unsuccessful result before goal testing.
+Positions at or beyond s_max remain valid distance-terminal states.
+Optional `edge_feasible(current, successor)::Bool` rejects an entire edge after
+the successor passes `feasible`, before lattice insertion. It is not called for
+a zero-edge start that already meets the goal.
 """
 function search_path(
     start::Node,
@@ -459,6 +609,7 @@ function search_path(
     goal_mode::GoalMode=GoalHorizon,
     t_tol=0.1,
     feasible=nothing,
+    edge_feasible=nothing,
 )
     max_expansions = Int(max_expansions)
     max_expansions < 1 && throw(ArgumentError("max_expansions must be positive"))
@@ -485,6 +636,15 @@ function search_path(
         t_weight=T(lim.t_weight),
         heuristic_alpha=T(lim.heuristic_alpha),
     )
+
+    valid_start = all(isfinite, (start.t, start.s, start.v, start.a, start.j)) &&
+        0 <= start.t <= limT.t_max && start.s >= limT.s_min &&
+        limT.v_min <= start.v <= limT.v_max &&
+        limT.a_min <= start.a <= limT.a_max &&
+        limT.j_min <= start.j <= limT.j_max
+    if !valid_start
+        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
+    end
 
     if feasible !== nothing && !feasible(start)
         return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
@@ -536,6 +696,7 @@ function search_path(
 
         for neighbor in _neighbor_nodes!(buffer, current, limT)
             feasible !== nothing && !feasible(neighbor) && continue
+            edge_feasible !== nothing && !edge_feasible(current, neighbor) && continue
             new_id = length(nodes) + 1
             id = get!(ids, _search_bins(neighbor, t0, limT), new_id)
             id != new_id && closed[id] && continue
@@ -639,8 +800,10 @@ function path_metrics(path::AbstractVector{<:Node})
 end
 
 """
-Return `true` when every node’s `(v, a, j)` lies inside `lim` (expanded by
-`atol`).  Empty paths are vacuously feasible.
+Return `true` when every node’s `(v, a, j)` lies inside `lim` and position
+stays above `s_min`, including quadratic minima inside each constant-acceleration
+edge (bounds expanded by `atol`). `s_max` remains a distance terminal condition.
+This does not check kinematic consistency. Empty paths are vacuously feasible.
 """
 function path_within_limits(
     path::AbstractVector{<:Node},
@@ -652,6 +815,17 @@ function path_within_limits(
         (lim.v_min - atol <= n.v <= lim.v_max + atol) || return false
         (lim.a_min - atol <= n.a <= lim.a_max + atol) || return false
         (lim.j_min - atol <= n.j <= lim.j_max + atol) || return false
+        n.s >= lim.s_min - atol || return false
+    end
+    @inbounds for i in 1:(length(path) - 1)
+        a, b = path[i], path[i + 1]
+        dt = b.t - a.t
+        if a.v < 0 && b.a > 0
+            t_min = -a.v / b.a
+            if 0 < t_min < dt
+                a.s + a.v * t_min / 2 >= lim.s_min - atol || return false
+            end
+        end
     end
     return true
 end
@@ -939,27 +1113,51 @@ function path_time_span(path::AbstractVector{<:Node})
 end
 
 """
-Minimum bumper gap `s_actor(t) − s_ego(t)` along `path`.  Empty → `+Inf`.
+Minimum signed actor-minus-ego gap along `path`. By default only stored
+nodes are sampled. With `continuous=true`, include the exact quadratic
+minimum on each constant-acceleration edge via `edge_min_gap_to`.
+Empty paths return `+Inf`.
 """
-function path_min_gap_to(path::AbstractVector{<:Node}, actor::LonActor)
+function path_min_gap_to(path::AbstractVector{<:Node}, actor::LonActor;
+                         continuous::Bool=false)
     isempty(path) && return Inf
+    if continuous && length(path) > 1
+        g = Inf
+        @inbounds for i in 1:(length(path) - 1)
+            g = min(g, edge_min_gap_to(path[i], path[i + 1], actor))
+        end
+        return g
+    end
     g = Inf
     @inbounds for n in path
-        g = min(g, actor_s(actor, n.t) - n.s)
+        g = min(g, _traffic_node_gap(n, actor))
     end
     return g
 end
 
 """
 Return `true` when every sample keeps at least `gap` behind `actor`
-([`yield_gap_ok`](@ref)).  Empty paths are vacuously true.
+([`yield_gap_ok`](@ref)). With `continuous=true`, check every constant-acceleration
+edge including its endpoints with `edge_yield_gap_ok`. Empty paths are vacuously
+true. The default preserves point-sampling behavior.
 """
 function path_yields_to(
     path::AbstractVector{<:Node},
     actor::LonActor;
     gap::Real,
     atol::Real=1e-9,
+    continuous::Bool=false,
 )
+    _traffic_gap_arguments(gap, atol)
+    if continuous
+        isempty(path) && return true
+        length(path) == 1 &&
+            return edge_yield_gap_ok(first(path), first(path), actor; gap, atol)
+        @inbounds for i in 1:(length(path) - 1)
+            edge_yield_gap_ok(path[i], path[i + 1], actor; gap, atol) || return false
+        end
+        return true
+    end
     @inbounds for n in path
         yield_gap_ok(n, actor; gap=gap, atol=atol) || return false
     end
@@ -983,9 +1181,9 @@ function path_overtakes(
     clear_gap::Real=0,
     atol::Real=1e-9,
 )
-    clear_gap >= 0 || throw(ArgumentError("clear_gap must be nonnegative"))
+    _traffic_gap_arguments(clear_gap, atol)
     isempty(path) && return (; overtakes=false, cross_index=0, cross_t=NaN)
-    started_behind = path[1].s + atol < actor_s(actor, path[1].t)
+    started_behind = _traffic_node_gap(first(path), actor) > atol
     started_behind || return (; overtakes=false, cross_index=0, cross_t=NaN)
     @inbounds for i in eachindex(path)
         n = path[i]

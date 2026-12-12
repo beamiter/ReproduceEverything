@@ -23,7 +23,14 @@ function with_server(f, mode="happy")
             status == :ok && isfile(joinpath(directory, "ready")) || error(read(log_path, String))
             f(directory, process)
         finally
-            process_running(process) && kill(process)
+            if process_running(process)
+                kill(process)
+                # Julia may still be compiling when TERM arrives. Bound cleanup
+                # and escalate only this fixture's owned child.
+                if timedwait(() -> process_exited(process), 2; pollint=0.02) != :ok
+                    kill(process, Base.SIGKILL)
+                end
+            end
             wait(process)
             close(log)
         end

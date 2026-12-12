@@ -4,7 +4,7 @@ using Test
 using Plots
 
 const ATOL = 1e-5
-const PLOT_DIR = joinpath(@__DIR__, "plots")
+const PLOT_DIR = get(ENV, "JULIAFUN_PLOT_DIR", joinpath(@__DIR__, "plots"))
 
 # ── visual theme: industrial motion-control (ink + amber + teal) ──────────
 const C_BG     = RGB(0.07, 0.08, 0.10)
@@ -823,6 +823,13 @@ end
         @test isfile(path)
     end
 
+    include("test_motion.jl")
+    include("test_axis_sync.jl")
+    include("test_timing.jl")
+    include("test_brake.jl")
+    include("test_evaluation.jl")
+    include("test_fixed_limits.jl")
+
     @testset "closed-form rest-to-rest" begin
         lim = Limits(1.0, -1.0, 0.5, -0.5, 1.0, -1.0)
         s0 = PVA(0.0, 0.0, 0.0)
@@ -992,7 +999,7 @@ end
         # 0.16 s for t★ = 2.69 s and 4.66 s, i.e. before the waypoint arrives.
         cases = (((2.0, 3.0, 15.0), -1.0, -2.0, 0.7, 1.400314),
                  ((1.25, 2.25, 7.5), 0.45, -2.25, 0.5, 2.337301),
-                 ((3.8, 1.9, 3.0), 1.0, -1.2, 0.8, nothing))
+                 ((3.8, 1.9, 3.0), 1.0, -1.2, 0.8, 2.492955))
         for ((vmax, amax, jmax), v0, pw, vw, expected) in cases
             lim = Limits(vmax, -vmax, amax, -amax, jmax, -jmax)
             tr, t★ = solve_intercept(PVA(0.0, v0, 0.0), pw, vw, 0.0, lim)

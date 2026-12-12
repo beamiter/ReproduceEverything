@@ -73,3 +73,26 @@ include("bicycle/bicycle_final.jl")
 using .JuliaFunBicycle
 prob, opts = BicycleCar(x0, xf, N, tf)
 ```
+
+## Batch K 椭圆局部坐标与解析梯度
+
+活跃 EllipseConstraint 和 OffsetEllipseConstraint 的 evaluate、evaluate! 与
+jacobian! 先旋转世界位置再相减。在中心坐标均为 1e16、旋转角 0.7 rad、
+半轴为 2 和 0.75 的椭圆中心，旧实现返回残差 0.75，实际应为 1；
+同一点产生了非零梯度。共同平移还会改变带车身偏移的约束值与航向梯度。
+
+现在先计算相对椭圆中心的位置，再加车身偏移并旋转，与 core 的局部坐标
+实现保持一致。两种椭圆约束的全部求值与解析梯度入口复用同一坐标计算。
+梯度先形成 x′/a，再分阶段除以 a，避免 a² 或 b² 上溢、下溢。
+在 1e-200 和 1e200 半轴尺度，原本可表示的梯度曾变成 Inf、NaN 或 0。
+1e308 半轴、同尺度坐标的次正规梯度 −2e-308 也保留有效结果。
+
+新增 32 项断言覆盖平移不变性、两种求值入口、普通与带偏移椭圆、
+量纲归一化后的有限差分，以及次正规梯度。新增测试在原 constraints.jl
+的独立副本上失败 27 项。修复后使用默认 depot 执行
+`julia --startup-file=no --compiled-modules=existing --project=bicycle bicycle/bicycle_final_test.jl`，
+完整 262 项断言通过，既有动力学和问题构造回归也通过。
+
+本次没有改变椭圆约束定义、求解器或采样策略。局部差值或最终约束本身超出
+浮点范围时，仍可能得到非有限结果；本次覆盖的是中间旋转和半轴平方导致的
+精度损失，并未增加任意精度求解或扩大模型的有效数值范围承诺。

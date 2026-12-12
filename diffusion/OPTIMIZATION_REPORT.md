@@ -90,3 +90,20 @@ julia --project=diffusion diffusion/diffusion_final_test.jl
 `_adam_update!` 在每层权重的元素类型中运算。Float16 中默认 `ε = 1f-8` 舍入为 0，零梯度元素（例如全零条件特征）得到 `m̂/(√v̂ + ε) = 0/0`；`β2 = 0.9999` 舍入为 1 时 `v̂ = 0/0`：一步训练即静默写入 NaN 权重。`init_adam`、`init_adam!` 与 `rf_train_step!` 现在在任何写入前检查 β/ε 转换到各层权重类型后的有效性；Float32 及更宽类型行为不变，Float16 模型需显式选择可表示的 ε（如 `1f-3`）。Float16 moment 仍可能下溢，纯 Float16 Adam 只适合短实验。
 
 同批核查未发现缺陷的部分：Euler/Heun/midpoint/RK4 在非线性时变场上的实测收敛阶为 0.97/2.01/1.95/3.96；同一 RNG 下 `rf_eval_loss` 与 `rf_train_step!` 返回的更新前损失逐位相等；Adam 三步更新与手写 bias-corrected 参考的权重差为 5e-10。
+
+## Batch J 激活函数的训练梯度
+
+公开的 DenseLayer 构造允许指定激活函数，而旧版手写反传只区分 identity，
+其余函数全部使用 swish 导数。tanh 模型能正常前向并返回有限损失，但更新方向错误。
+固定 RNG 的 Float64 三样本案例中，第一层某偏置梯度为 +0.820153，
+完整目标中心有限差分为 −0.061631，方向相反。
+
+现在手写反传对 identity、swish 和 tanh 分别求导。其它 callable 仍可用于推理，
+训练入口在任何权重、moment 或 step 写入之前拒绝没有实现导数的激活，
+避免先更新输出层再在隐藏层失败。新增 tanh 模型所有参数的中心有限差分检查，
+以及 sin 模型训练失败时参数和 Adam 状态不变的检查。
+
+新增测试在旧模块上分别得到 2 项梯度失败和 4 项状态/错误行为失败。
+修复后完整模块回归通过，新增 10 项断言全部通过。Adam reset 的 benchmark
+smoke 输出一致性检查也通过。这一轮没有对任意用户 callable 引入自动微分，
+也没有改变现有默认 swish 模型的导数和优化器算法。

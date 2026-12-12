@@ -601,3 +601,280 @@ one expected error from a test that calls the new residual signature. On E2E,
 A few PNGs re-render with a handful of different pixel bytes on every run,
 including from the old code. They were restored, so plots are unchanged.
 Remote CI, GPU execution and live CARLA driving were not part of this batch.
+
+## Batch I — trajectory feasibility and offline coverage (2026-12-12)
+
+153. **Rest moves and phase timing.** Independent acceleration and braking
+     ramps remove an arbitrary 10 s plateau cap. Very short jerk pulses
+     survive profile concatenation and timed synchronization. Zero-duration
+     rest moves can hold for a requested phase duration. Typed `Limits` and
+     `Profile` constructors enforce the same input checks as mixed inputs.
+154. **Jerk-only stops.** A moment-based duration solve covers switches that
+     keep acceleration on one side of zero. A 0.9 s stop used to take 1.837 s
+     via the bridge. Endpoint and continuous limit checks gate this fast path.
+155. **Moving targets.** A relative-frame solve with world-frame verification
+     recovered 209 constant-velocity and 2,790 accelerating targets missed by
+     `c7618e3` in the new [6,000-case audit](benchmarks/intercept.jl).
+     The [trajectory report](traj/OPTIMIZATION_REPORT.md) explains the
+     reference times, limits and remaining numerical search limitations.
+156. **TOPICO.** Phase synchronization uses directional speed bounds and a
+     shared numeric type. Each axis samples the same timestamps, including
+     every phase boundary. Moving waypoints return world coordinates across
+     segments. Unreachable segments invalidate subsequent arrival times.
+     Short axes cannot coast beyond their velocity limits while other axes finish.
+157. **Longitudinal A*.** Start validation precedes goal checks and callbacks.
+     Search and path audits reject an interior position below `s_min`.
+     Boundary tolerances depend on the local operation and the relevant bound.
+158. **Advantage normalization.** Midpoint subtraction and scaling preserve
+     differences at large offsets, avoid overflow in the variance and give
+     zero for constant advantages. Non-finite inputs raise an error.
+159. **Parallel ankle.** The forward solve checks the last permitted Newton
+     update. A zero iteration budget checks the supplied seed. Invalid
+     tolerances are rejected before closure checks.
+160. **Offline regression.** The matrix adds interception, ankle, ankle
+     notebook execution, DesktopVisual, WaterLily and the no-consumer
+     lifecycle. The chosen Julia executable reaches Python child processes.
+     The runner respects the caller's depot and isolates generated plots in
+     each report. SDK tests bound the wait for their own fixture process.
+
+**Local validation.** All 20 suites passed across targeted runs with Julia
+1.12.6 and Python 3.10.12. The first bicycle run lacked its pinned packages.
+All 230 bicycle assertions passed after instantiating the locked environment,
+first in an isolated depot and then in the default Julia depot. No project or
+manifest changes were required. The new motion test file produced 113 failed
+assertions and one mixed-precision method error on `c7618e3`. The current
+solver passes all 251 assertions, including checks conditional on successful
+interception.
+
+| Suite | Passed |
+| --- | ---: |
+| Core, including repository syntax | 637 |
+| A* | 367 |
+| Embedding | 191 |
+| Diffusion | 365 |
+| Trajectory | 862 |
+| RL | 266 |
+| DL | 81 |
+| Exp | 151 |
+| Bicycle | 230 |
+| Full E2E | 972 |
+| Parallel ankle | 517 |
+| DesktopVisual | 99 |
+| WaterLily | 3,133 |
+| Python CARLA helpers | 249 |
+| Python runner | 16 |
+| Python no-consumer lifecycle | 1 |
+
+The remaining four entries ran the interception audit, ankle notebook,
+core example and notebook inventory. Fresh output directories contained
+17 A* and 18 trajectory plots. A* search and Newton benchmark smoke checks
+matched their reference results. Remote Actions, GPU execution, live CARLA
+and hardware tests were outside this local validation.
+
+## Batch J — timed motion and training correctness (2026-12-12)
+
+161. **Moving boundary states.** The jerk-only solver searches over the width
+     of an inner pulse, including roots near zero, and checks the reconstructed
+     profile. A separate fixed-duration solver searches over the permitted
+     jerk scale. In the first 120 seeded motions, the Batch I base solve
+     exceeded 35 known feasible durations and the timed solve missed 66 more.
+     All 120 now pass. The full [timing audit](benchmarks/timed_trajectory.jl)
+     covers 3,000 fixed durations and 5,000 switching cases.
+162. **Independent axis controls.** TOPICO now reads each axis × waypoint
+     flag independently. A waiting axis no longer forces a second axis with
+     nonzero terminal velocity to wait. Independent axes can finish early.
+     Their zero-jerk continuation must remain inside the speed box.
+163. **Recovery and fallback.** Initial-state checks use the forward braking
+     envelope. Backward checks apply to terminal states. The brake computes
+     a bounded acceleration plateau if needed. Of 10,000 generated states,
+     7,352 previously failed to recover and 54 already viable states received
+     an unnecessary command. Both counts are now zero. A bridge with separate
+     stopping positions recovered the last three misses in an independent
+     10,000-case asymmetric-limit experiment.
+164. **Timing and limit invariants.** A one-sided infinite jerk limit keeps
+     the opposite cap. Identical moving states allow zero duration. Duration
+     snapping checks reconstructed ticks so rounding cannot add a full cycle
+     to a grid point. Phase-stretch position checks use displacement instead
+     of the absolute coordinate.
+165. **Transformer masks.** Fully blocked Boolean attention queries receive
+     no value contribution or value gradient. The output projection retains
+     its bias. Additive numeric masks keep their existing meaning.
+166. **Flow training.** Dense tanh layers now use the derivative of tanh.
+     The previous hand-written backward pass used the swish derivative,
+     reversing one measured bias gradient. Unsupported activation functions
+     remain available for inference and fail before any training update.
+167. **GAE and masked normalization.** Terminals suppress bootstrap and the
+     trace. Time truncation keeps the final observation's bootstrap and cuts
+     the trace. Invalid padding stays zero. Direct return targets preserve
+     a small reward next to a large critic value. Scaled deviations avoid
+     spurious advantages and overflow in the weighted variance.
+168. **Parallel offline regression.** The runner accepts `--jobs N` with
+     serial execution by default. Parallel jobs have separate deadlines,
+     ordered reports and bounded cleanup. Regression cases cover concurrent
+     starts, overlapping timeouts, launch failures during active work,
+     interruption during cleanup and cancellation of multiple process groups.
+
+The [trajectory report](traj/OPTIMIZATION_REPORT.md) records sample generation,
+remaining limitations and a runnable multi-axis example. The workflow now
+runs both motion audits. The [DL](dl/OPTIMIZATION_REPORT.md),
+[diffusion](diffusion/OPTIMIZATION_REPORT.md) and [experiment](exp/OPTIMIZATION_REPORT.md)
+reports describe the training regressions and numerical checks.
+
+**Local validation.** Julia 1.12.6 and Python 3.10.12 completed the 21-suite
+offline matrix with `--jobs 6 --timeout 3600`. Further changes to the trajectory
+solver, attention weights, advantage calculations and runner were checked with
+a separate eight-suite run using `--jobs 5`. The final serial and parallel
+motion audit logs matched byte for byte. The full E2E suite passed 972 checks.
+No live CARLA, hardware, GPU training or remote Actions runs were performed.
+
+| Suite | Batch I | Latest local result |
+| --- | ---: | ---: |
+| Core and repository syntax | 637 | 641 |
+| Trajectory, including 5,160 brake checks | 862 | 6,189 |
+| Transformer | 81 | 92 |
+| Diffusion | 365 | 375 |
+| Experiments | 151 | 206 |
+| Offline runner | 16 | 25 |
+
+The Newton, Adam reset and Transformer smoke benchmarks also passed their
+output comparisons. These smoke runs serve as consistency checks only.
+
+## Batch K — incremental inference and continuous gap checks (2026-12-12)
+
+169. **Incremental Transformer inference.** Decoder layers cache source
+     keys and values once. The self-attention cache accepts one token or
+     a chunk with the correct position offset and causal mask. Target buffers
+     are private to each live beam. Siblings share the encoder projections
+     and reuse slots from pruned hypotheses. A projection-width regression
+     checks that previously decoded targets are not projected again.
+170. **Decode compatibility.** Both public decoders accept `use_cache=false`.
+     Greedy sampling accepts an independent RNG. Empty token vectors are
+     rejected consistently and impossible continuations can no longer produce
+     a forbidden padding token. A synthetic CPU copy task uses 48 training
+     strings and 16 disjoint held-out strings. After 300 updates the two
+     decoding paths agree for all 16. Seven strings are correct in full.
+171. **Inference benchmark.** On the [documented workload](dl/OPTIMIZATION_REPORT.md),
+     the cached greedy and beam calls were 2.28× and 1.57× as fast as their
+     full-prefix counterparts. A small comparison is part of the DL workflow.
+     The offline matrix adds `transformer_copy`.
+172. **Continuous longitudinal gaps.** An optional search callback checks
+     the edge between adjacent A* nodes. In one constant-acceleration case,
+     both sampled gaps were 0.2, but the interior gap was −0.05. Checking the
+     edge chose a different successor with minimum gap 1/30. The same test
+     is available for completed paths. It covers projected longitudinal
+     motion only. Severe cancellation uses a rational arithmetic fallback.
+173. **Bicycle constraint accuracy.** Both ellipse variants translate to
+     local coordinates before rotation. Their analytic gradients divide by
+     each semiaxis in stages. This recovered finite derivatives at scales of
+     1e-200 and 1e200. Of 32 new assertions, 27 failed on the prior callbacks.
+
+**Local validation.** The affected suites passed with Julia 1.12.6 and
+Python 3.10.12. There were 417 DL assertions, 660 A* assertions, 262 bicycle
+assertions, 644 core checks and 25 runner tests. The copy example, repository
+inventory, core example, A* smoke comparison and both Transformer benchmark
+sizes passed. This batch used targeted CPU runs. The earlier Batch J full
+matrix is recorded separately.
+
+## Batch L — multi-source inference and trajectory diagnostics (2026-12-12)
+
+174. **Batched incremental decoding.** The cache accepts several source
+     columns and matrix chunks. `greedy_decode_batch` runs the encoder once,
+     removes completed sources from future decoder steps and restores
+     outputs in the original order. Independent sampling RNGs remain paired
+     with their source. A controlled EOS fixture verifies projected widths
+     of 5, 4, 3, 1 and 1 over five steps.
+175. **Throughput.** The [batch benchmark](benchmarks/batch_decode.jl)
+     compares eight independent calls and one batched call with the same KV
+     caching enabled. For 24 generated tokens per source on one CPU thread,
+     medians over ten alternating trials were 716.32 ms and 166.99 ms.
+     Generated sequences matched and maximum absolute logit difference was
+     below 6.56e-7. These measurements apply to the documented workload.
+176. **Controlled copy study.** The default position gain remains 1.
+     Validation selected a gain of 2 from two fixed candidates. On 125
+     separate length-four strings, mean exact accuracy over two paired seeds
+     improved from 82% to 100%. The [study report](examples/TRANSFORMER_COPY_STUDY.md)
+     records the split, budgets, both seeds and all four runs. Replaying the
+     frozen settings with the public configuration matched all twelve metric
+     rows. Batched, cached singleton and full-prefix generation agreed on
+     500 final-test predictions. The separate length-three example retained
+     its original split and 7/16 exact result.
+177. **Multi-axis evaluation.** Shape and command checks precede integration.
+     Common floating types preserve fractional and mixed-precision motion.
+     Absolute phase-boundary comparisons avoid applying part of a short
+     pulse at a previous knot. The endpoint includes the final pulse even
+     when it cannot advance the accumulated clock. Sampling integrates each
+     position from its phase origin to keep knots consistent.
+178. **Sampled parallel ankle analysis.** The [ankle example](ankle/examples/trajectory.jl)
+     evaluates 51 poses and their velocity mappings. A failed frame resets
+     the next inverse-kinematics seed. Per-frame diagnostics report violations
+     and unavailable outputs. These checks do not certify motion between
+     samples or performance on physical hardware.
+
+**Local validation.** The 22-suite offline matrix passed with six concurrent
+slots. The new implementation was then verified by a separate nine-suite
+run with five slots. The most recent results include 650 core, 508 DL,
+6,278 trajectory, 655 ankle and 972 E2E checks. The complete timed-motion
+and interception audits passed. Summing each suite's latest test counts once
+gives 14,530. Examples, inventory and the numerical audits run separately
+from those counts. The two DL benchmark smoke commands and documentation
+examples passed. No GPU run, remote workflow, live CARLA or hardware trial
+was performed.
+
+## Batch M — multi-source beams and constrained planning (2026-12-12)
+
+179. **Batched beam search.** `beam_search_decode_batch` scores all live
+     candidates in one decoder pass per step while pruning separately per
+     source. Repeated parent slots and swaps use separate target buffers.
+     Finished results survive eviction and an upper bound stops sources that
+     cannot improve. Both single and multi-source paths accumulate scores in
+     Float64. An independent comparison with the Batch L singleton decoder
+     passed 8,245 assertions. The [benchmark](benchmarks/beam_decode.jl)
+     matched every output sequence and measured 3.46× and 4.44× speedups
+     in two local CPU runs.
+180. **Exact motion authority.** Locked velocity or acceleration is handled
+     analytically. Direction checks reject impossible displacement and speed
+     changes. A reproducible false positive had a duration of about 2.4
+     million seconds for a nonzero displacement with both speed and
+     acceleration fixed at zero. The new solver rejects it before sampling.
+181. **Small limits.** Forward ramps now admit unequal initial and final
+     speed with zero boundary acceleration. Limiting internal numerical slack
+     by the available speed or acceleration interval prevents false acceptance
+     in very narrow boxes. Tests cover motion in both directions. The
+     two-stop fallback plans its connector between nominal rest states and
+     verifies the complete command from the original input.
+182. **Reusable sampling.** `sample_trajectory` resamples a TOPICO plan
+     without another solve. Both the single-axis sampler and shared-grid
+     rollout can reject an oversized sample request before output allocation.
+183. **Parallel ankle integration.** The [optional adapter](ankle/src/PlannedAnkle.jl)
+     joins a pitch/roll plan to the ankle geometry and transmission analysis.
+     The [example](ankle/examples/planned_trajectory.jl) covers 159 valid
+     samples over three waypoints plus a separate failure at motor limits.
+     Missing or invalid frames cannot count as a successful trajectory.
+184. **Replay and DQN.** Discounted returns preserve small terms across
+     cancellation. Accumulator flushes validate every output before changing
+     the queue. Target construction, TD residuals, weighted Huber loss and
+     optimizer updates use per-transition vector shapes for both column and
+     row batches. The [RL report](rl/OPTIMIZATION_REPORT.md) includes
+     precision limits, gradient checks and actual SGD update comparisons.
+
+**Local validation.** Julia 1.12.6 and Python 3.10.12 completed the 23-suite
+offline matrix. Subsequent changes were checked in separate motion and
+learning runs. An intermediate motion run rejected three valid asymmetric
+cases because minute velocity residuals at a stop were interpreted as
+reverse motion. After correcting the bridge, the same 10,000-case audit
+and all other motion checks passed without relaxing the tests.
+
+| Suite | Latest local count |
+| --- | ---: |
+| Core, including repository syntax | 657 |
+| Trajectory | 7,001 |
+| Planned ankle integration | 761 |
+| Parallel ankle | 655 |
+| RL | 390 |
+| Transformer | 899 |
+| Full E2E | 972 |
+
+Across the 23 suites the latest reported counts sum to 16,536, counting
+each suite once. Source examples, independent trajectory audits, notebook
+execution and inventory checks also passed. These are local CPU results.
+Remote Actions, live CARLA, GPU training and physical hardware were not tested.

@@ -1,7 +1,8 @@
 module JuliaFunTransformers
 
 using Flux
-using NNlib: batched_mul, gelu, logsoftmax, softmax
+using Random: AbstractRNG, default_rng
+using NNlib: batched_mul, batched_transpose, gelu, logsoftmax, softmax
 
 export TransformerConfig,
     MultiHeadAttentionBlock,
@@ -21,14 +22,21 @@ export TransformerConfig,
     sequence_perplexity,
     parameter_count,
     train_step!,
+    init_decode_cache,
+    decode_step!,
+    reset_decode_cache!,
     greedy_decode,
-    beam_search_decode
+    greedy_decode_batch,
+    beam_search_decode,
+    beam_search_decode_batch
 
 """
 Configuration shared by the encoder and decoder.
 
 The implementation uses pre-layer normalization, GELU feed-forward blocks,
 sinusoidal positions, and independent attention/residual dropout.
+`position_gain` scales the fixed encoder and decoder position tables once
+at construction. Its default of 1 keeps the original encoding.
 """
 struct TransformerConfig
     d_model::Int
@@ -38,6 +46,7 @@ struct TransformerConfig
     max_len::Int
     dropout::Float32
     attention_dropout::Float32
+    position_gain::Float32
 
     function TransformerConfig(
         d_model::Int,
@@ -47,6 +56,7 @@ struct TransformerConfig
         max_len::Int,
         dropout::Real,
         attention_dropout::Real,
+        position_gain::Real = 1.0,
     )
         d_model > 0 || throw(ArgumentError("d_model must be positive"))
         n_heads > 0 || throw(ArgumentError("n_heads must be positive"))
@@ -57,7 +67,10 @@ struct TransformerConfig
         max_len > 0 || throw(ArgumentError("max_len must be positive"))
         0 <= dropout < 1 || throw(ArgumentError("dropout must be in [0, 1)"))
         0 <= attention_dropout < 1 || throw(ArgumentError("attention_dropout must be in [0, 1)"))
-        new(d_model, n_heads, n_layers, d_ff, max_len, Float32(dropout), Float32(attention_dropout))
+        gain = Float32(position_gain)
+        isfinite(gain) && gain >= 0 && position_gain >= 0 ||
+            throw(ArgumentError("position_gain must be finite and nonnegative in Float32"))
+        new(d_model, n_heads, n_layers, d_ff, max_len, Float32(dropout), Float32(attention_dropout), gain)
     end
 end
 
@@ -69,8 +82,9 @@ function TransformerConfig(;
     max_len::Int = 512,
     dropout::Real = 0.1,
     attention_dropout::Real = dropout,
+    position_gain::Real = 1.0,
 )
-    return TransformerConfig(d_model, n_heads, n_layers, d_ff, max_len, dropout, attention_dropout)
+    return TransformerConfig(d_model, n_heads, n_layers, d_ff, max_len, dropout, attention_dropout, position_gain)
 end
 
 struct SinusoidalPositionEncoding{A<:AbstractMatrix}
@@ -117,9 +131,11 @@ end
 
 function TokenEmbedding(vocab_size::Int, config::TransformerConfig)
     vocab_size > 0 || throw(ArgumentError("vocab_size must be positive"))
+    position = SinusoidalPositionEncoding(config.d_model, config.max_len)
+    position.table .*= config.position_gain
     return TokenEmbedding(
         Flux.Embedding(vocab_size, config.d_model),
-        SinusoidalPositionEncoding(config.d_model, config.max_len),
+        position,
         Flux.Dropout(config.dropout),
         sqrt(Float32(config.d_model)),
     )
@@ -127,15 +143,15 @@ end
 
 Flux.@layer TokenEmbedding
 
-function (embedding::TokenEmbedding)(tokens)
+function (embedding::TokenEmbedding)(tokens; offset::Int=0)
     ndims(tokens) == 2 || throw(DimensionMismatch("tokens must have shape (sequence, batch)"))
     x = embedding.token(tokens) .* embedding.scale
-    return embedding.dropout(embedding.position(x))
+    return embedding.dropout(embedding.position(x; offset))
 end
 
 function _token_matrix(tokens, label::AbstractString)
     if ndims(tokens) == 1
-        return reshape(tokens, :, 1)
+        tokens = reshape(tokens, :, 1)
     end
     ndims(tokens) == 2 || throw(DimensionMismatch("$label must have shape (sequence, batch)"))
     size(tokens, 1) > 0 || throw(DimensionMismatch("$label sequence cannot be empty"))
@@ -257,13 +273,16 @@ function _mask_for_scores(mask, key_length::Int, query_length::Int, n_heads::Int
     throw(DimensionMismatch("attention mask must have 2, 3, or 4 dimensions"))
 end
 
-function _apply_attention_mask(scores, mask, n_heads::Int, batch_size::Int)
-    mask === nothing && return scores
+function _attention_weights(scores, mask, n_heads::Int, batch_size::Int)
+    mask === nothing && return softmax(scores; dims=1)
     shaped = _mask_for_scores(mask, size(scores, 1), size(scores, 2), n_heads, batch_size)
-    if eltype(shaped) <: Bool
-        return ifelse.(shaped, -floatmax(eltype(scores)), scores)
-    end
-    return scores .+ shaped
+    eltype(shaped) <: Bool || return softmax(scores .+ shaped; dims=1)
+    # A finite sentinel alone gives uniform attention to a fully blocked
+    # query. Explicitly zero the blocked keys and normalize only active ones.
+    masked = ifelse.(shaped, -floatmax(eltype(scores)), scores)
+    weights = ifelse.(shaped, zero(eltype(scores)), softmax(masked; dims=1))
+    totals = sum(weights; dims=1)
+    return weights ./ ifelse.(totals .> 0, totals, one(eltype(weights)))
 end
 
 function (attention::MultiHeadAttentionBlock)(query, key, value; mask = nothing)
@@ -279,19 +298,22 @@ function (attention::MultiHeadAttentionBlock)(query, key, value; mask = nothing)
     all(size(tensor, 3) == size(query, 3) for tensor in (key, value)) ||
         throw(DimensionMismatch("query, key, and value batch sizes must match"))
 
-    batch_size = size(query, 3)
-    query_length = size(query, 2)
-    key_length = size(key, 2)
-
-    q = _split_heads(attention.query_projection(query), attention.n_heads, attention.head_dim)
     k = _split_heads(attention.key_projection(key), attention.n_heads, attention.head_dim)
     v = _split_heads(attention.value_projection(value), attention.n_heads, attention.head_dim)
 
+    return _attend_projected(attention, query, permutedims(k, (2, 1, 3)), v, mask)
+end
+
+function _attend_projected(attention, query, transposed_keys, v, mask)
+    batch_size = size(query, 3)
+    query_length = size(query, 2)
+    key_length = size(v, 2)
+    q = _split_heads(attention.query_projection(query), attention.n_heads, attention.head_dim)
     scale = sqrt(convert(eltype(q), attention.head_dim))
-    scores = batched_mul(permutedims(k, (2, 1, 3)), q) ./ scale
+    scores = batched_mul(transposed_keys, q) ./ scale
     scores = reshape(scores, key_length, query_length, attention.n_heads, batch_size)
-    scores = _apply_attention_mask(scores, mask, attention.n_heads, batch_size)
-    weights = attention.attention_dropout(softmax(scores; dims = 1))
+    weights = _attention_weights(scores, mask, attention.n_heads, batch_size)
+    weights = attention.attention_dropout(weights)
     weights = reshape(weights, key_length, query_length, attention.n_heads * batch_size)
 
     attended = batched_mul(v, weights)
@@ -726,84 +748,122 @@ function _next_token_logits(model::Seq2SeqTransformer, generated, memory, source
     return model.output_projection(decoded[:, end, 1])
 end
 
-function _append_token(tokens, token::Integer)
-    row = similar(tokens, eltype(tokens), 1, 1)
-    row .= token
-    return vcat(tokens, row)
+include("decode_cache.jl")
+
+function _generation_options(model; max_new_tokens::Int=64, temperature::Real=0.0,
+                             top_k::Integer=0, top_p::Real=1.0, min_p::Real=0.0,
+                             repetition_penalty::Real=1.0, frequency_penalty::Real=0.0,
+                             presence_penalty::Real=0.0)
+    limit = size(model.decoder.embedding.position.table, 2)
+    1 <= max_new_tokens <= limit ||
+        throw(ArgumentError("max_new_tokens must be in 1:decoder max_len"))
+    temperature >= 0 || throw(ArgumentError("temperature must be nonnegative"))
+    top_k >= 0 || throw(ArgumentError("top_k must be nonnegative"))
+    0 < top_p <= 1 || throw(ArgumentError("top_p must be in (0, 1]"))
+    0 <= min_p <= 1 || throw(ArgumentError("min_p must be in [0, 1]"))
+    penalty, freq, presence = Float32.((repetition_penalty, frequency_penalty, presence_penalty))
+    isfinite(penalty) && penalty > 0 ||
+        throw(ArgumentError("repetition_penalty must be finite and positive in Float32"))
+    isfinite(freq) && isfinite(presence) ||
+        throw(ArgumentError("frequency and presence penalties must be finite in Float32"))
+    return (; max_new_tokens, temperature, top_k=Int(top_k), top_p=Float32(top_p),
+            min_p=Float32(min_p), penalty, freq, presence)
+end
+
+# Share filtering and sampling between singleton, batched and reference paths.
+function _choose_token!(scores, model, history, options, rng)
+    scores[model.tgt_pad_id] = -Inf
+    scores[model.bos_id] = -Inf
+    options.penalty == 1 || _apply_repetition_penalty!(scores, history, options.penalty)
+    iszero(options.freq) || _apply_frequency_penalty!(scores, history, options.freq)
+    iszero(options.presence) || _apply_presence_penalty!(scores, history, options.presence)
+    if options.temperature == 0 || !isfinite(options.temperature)
+        index = argmax(scores)
+        scores[index] > -Inf || throw(ArgumentError("no eligible target token"))
+        return index
+    end
+    return _sample_logits(scores; temperature=options.temperature, rng, top_k=options.top_k,
+                          top_p=options.top_p, min_p=options.min_p)
 end
 
 """
-Greedy autoregressive decoding for one source sample.
+    greedy_decode(model, src; max_new_tokens=64, temperature=0, rng=default_rng(),
+                  top_k=0, top_p=1, min_p=0, repetition_penalty=1,
+                  frequency_penalty=0, presence_penalty=0, use_cache=true)
 
-The returned vector includes BOS and, if generated, EOS. Calling this function
-switches the model to test mode; call `Flux.trainmode!` before further training.
+Decode one source. The result includes BOS and, if generated, EOS. The model
+switches to test mode. Call `Flux.trainmode!` before further training.
+The built-in decoder uses a KV cache by default. Set `use_cache=false` for
+full-prefix decoding. Use [`greedy_decode_batch`](@ref) for multiple sources.
 """
-function greedy_decode(
-    model::Seq2SeqTransformer,
-    src;
-    max_new_tokens::Int = 64,
-    temperature::Real = 0.0,
-    top_k::Integer = 0,
-    top_p::Real = 1.0,
-    min_p::Real = 0.0,
-    repetition_penalty::Real = 1.0,
-    frequency_penalty::Real = 0.0,
-    presence_penalty::Real = 0.0,
-)
-    max_new_tokens > 0 || throw(ArgumentError("max_new_tokens must be positive"))
-    temperature >= 0 || throw(ArgumentError("temperature must be nonnegative"))
-    top_k = Int(top_k)
-    top_k < 0 && throw(ArgumentError("top_k must be nonnegative"))
-    (0 < top_p <= 1 && isfinite(top_p)) || throw(ArgumentError("top_p must be in (0, 1]"))
-    (0 <= min_p <= 1 && isfinite(min_p)) || throw(ArgumentError("min_p must be in [0, 1]"))
-    repetition_penalty > 0 && isfinite(repetition_penalty) ||
-        throw(ArgumentError("repetition_penalty must be finite and positive"))
-    isfinite(frequency_penalty) || throw(ArgumentError("frequency_penalty must be finite"))
-    isfinite(presence_penalty) || throw(ArgumentError("presence_penalty must be finite"))
+function greedy_decode(model::Seq2SeqTransformer, src; rng::AbstractRNG=default_rng(),
+                       use_cache::Bool=model.decoder isa TransformerDecoder, kwargs...)
     src = _token_matrix(src, "greedy-decode source")
     size(src, 2) == 1 || throw(ArgumentError("greedy_decode supports batch size one"))
-    # The decoder sees at most BOS plus max_new_tokens - 1 generated tokens, the
-    # same length as a teacher-forced target of max_new_tokens tokens.
-    max_new_tokens <= size(model.decoder.embedding.position.table, 2) ||
-        throw(ArgumentError("requested generation exceeds the decoder max_len"))
-
-    Flux.testmode!(model)
-    source_mask = _source_mask(model, src)
-    memory = model.encoder(src; mask = source_mask)
-    generated = similar(src, eltype(src), 1, 1)
-    generated .= model.bos_id
-    penalty = Float32(repetition_penalty)
-    freq_pen = Float32(frequency_penalty)
-    pres_pen = Float32(presence_penalty)
-
-    for _ = 1:max_new_tokens
-        scores = Array(_next_token_logits(model, generated, memory, source_mask))
-        scores[model.tgt_pad_id] = -Inf
-        scores[model.bos_id] = -Inf
-        if penalty != 1
-            _apply_repetition_penalty!(scores, generated, penalty)
-        end
-        if freq_pen != 0
-            _apply_frequency_penalty!(scores, generated, freq_pen)
-        end
-        if pres_pen != 0
-            _apply_presence_penalty!(scores, generated, pres_pen)
-        end
-        next_token = if temperature == 0 || !isfinite(temperature)
-            argmax(scores)
-        else
-            _sample_logits(
-                scores;
-                temperature = temperature,
-                top_k = top_k,
-                top_p = Float32(top_p),
-                min_p = Float32(min_p),
-            )
-        end
-        generated = _append_token(generated, next_token)
-        next_token == model.eos_id && break
+    options = _generation_options(model; kwargs...)
+    state = _decode_state(model, src, options.max_new_tokens, use_cache)
+    generated = eltype(src)[model.bos_id]
+    sizehint!(generated, options.max_new_tokens + 1)
+    for _ in 1:options.max_new_tokens
+        scores = Array(_decode_scores!(state, model, 1, generated))
+        token = _choose_token!(scores, model, generated, options, rng)
+        push!(generated, token)
+        token == model.eos_id && break
     end
-    return vec(Array(generated))
+    return generated
+end
+
+"""
+    greedy_decode_batch(model, src; rng=default_rng(), use_cache=true, kwargs...)
+
+Encode a `(source_length, batch)` matrix once and generate one vector per
+column in input order. Each vector includes BOS and stops at its own EOS or
+the token limit. Finished columns are removed from subsequent decoder passes.
+
+Options match [`greedy_decode`](@ref). A single RNG draws in step-major order
+over active columns. Supply a vector of independent RNGs, one per input, for
+sampling streams that do not depend on when other columns finish.
+"""
+function greedy_decode_batch(model::Seq2SeqTransformer, src;
+                             rng=default_rng(), use_cache::Bool=model.decoder isa TransformerDecoder,
+                             kwargs...)
+    src = _token_matrix(src, "batched source")
+    batch = size(src, 2)
+    if !(rng isa AbstractRNG)
+        rng isa AbstractVector && length(rng) == batch && all(r -> r isa AbstractRNG, rng) ||
+            throw(ArgumentError("rng must be an RNG or one RNG per source"))
+        Base.require_one_based_indexing(rng)
+    end
+    options = _generation_options(model; kwargs...)
+    limit = options.max_new_tokens
+    state = use_cache ? init_decode_cache(model, src; max_len=limit) :
+                        _decode_state(model, src, limit, false)
+    # Histories stay in original column order. Only the projection buffers
+    # and the live-to-original index map shrink on EOS.
+    history = Matrix{Int}(undef, limit + 1, batch)
+    history[1, :] .= model.bos_id
+    lengths = fill(limit + 1, batch)
+    active = collect(1:batch)
+    for step in 1:limit
+        scores = Array(_batch_scores!(state, model, @view history[1:step, active]))
+        size(scores) == (model.tgt_vocab_size, length(active)) ||
+            throw(DimensionMismatch("decoder must return one score column per live source"))
+        for (slot, column) in enumerate(active)
+            stream = rng isa AbstractRNG ? rng : rng[column]
+            token = _choose_token!(@view(scores[:, slot]), model, @view(history[1:step, column]),
+                                   options, stream)
+            history[step+1, column] = token
+            token == model.eos_id && (lengths[column] = step+1)
+        end
+        step == limit && break
+        keep = findall(col -> lengths[col] > step+1, active)
+        isempty(keep) && break
+        if length(keep) < length(active)
+            state = _retain_columns!(state, keep)
+            active = active[keep]
+        end
+    end
+    return [history[1:lengths[i], i] for i in 1:batch]
 end
 
 """
@@ -865,6 +925,7 @@ top-p → min-p → categorical draw.
 function _sample_logits(
     scores::AbstractVector;
     temperature::Real,
+    rng::AbstractRNG = default_rng(),
     top_k::Int,
     top_p::Float32 = 1.0f0,
     min_p::Float32 = 0.0f0,
@@ -909,8 +970,7 @@ function _sample_logits(
         total > 0 || return argmax(scores)
         probs = filtered ./ total
     end
-    # Sample without depending on Random.jl RNG state being imported at call site.
-    u = rand(Float32)
+    u = rand(rng, Float32)
     cdf = zero(eltype(probs))
     last_positive = firstindex(probs)
     @inbounds for i in eachindex(probs)
@@ -924,86 +984,6 @@ function _length_penalty(length_without_bos::Int, alpha::Real)
     return ((5 + length_without_bos) / 6)^alpha
 end
 
-"""
-Beam-search decoding for one source sample.
-
-Returns `(tokens, score)` for the best length-normalized hypothesis among the
-final beams and every finished hypothesis that was kept in the beam; `tokens`
-includes BOS and possibly EOS.
-"""
-function beam_search_decode(
-    model::Seq2SeqTransformer,
-    src;
-    beam_size::Int = 4,
-    max_new_tokens::Int = 64,
-    length_penalty::Real = 0.6,
-)
-    beam_size > 0 || throw(ArgumentError("beam_size must be positive"))
-    max_new_tokens > 0 || throw(ArgumentError("max_new_tokens must be positive"))
-    length_penalty >= 0 || throw(ArgumentError("length_penalty must be nonnegative"))
-    src = _token_matrix(src, "beam-search source")
-    size(src, 2) == 1 || throw(ArgumentError("beam_search_decode supports batch size one"))
-    max_new_tokens <= size(model.decoder.embedding.position.table, 2) ||
-        throw(ArgumentError("requested generation exceeds the decoder max_len"))
-
-    Flux.testmode!(model)
-    source_mask = _source_mask(model, src)
-    memory = model.encoder(src; mask = source_mask)
-    initial = similar(src, eltype(src), 1, 1)
-    initial .= model.bos_id
-    beams = [(tokens = initial, log_probability = 0.0f0, finished = false)]
-    score(beam) = beam.log_probability / _length_penalty(size(beam.tokens, 1) - 1, length_penalty)
-    # Finished hypotheses compete for beam slots, so live candidates can evict one
-    # and then decay below it; keep the best finished hypothesis ever retained.
-    best_finished = nothing
-
-    for _ = 1:max_new_tokens
-        candidates = typeof(beams)()
-        for beam in beams
-            if beam.finished
-                push!(candidates, beam)
-                continue
-            end
-
-            scores = Array(
-                logsoftmax(_next_token_logits(model, beam.tokens, memory, source_mask); dims = 1),
-            )
-            scores[model.tgt_pad_id] = -Inf
-            scores[model.bos_id] = -Inf
-            candidate_count = min(beam_size, length(scores) - 2)
-            for token in partialsortperm(scores, 1:candidate_count; rev = true)
-                push!(
-                    candidates,
-                    (
-                        tokens = _append_token(beam.tokens, token),
-                        log_probability = beam.log_probability + scores[token],
-                        finished = token == model.eos_id,
-                    ),
-                )
-            end
-        end
-
-        keep = partialsortperm(
-            eachindex(candidates),
-            1:min(beam_size, length(candidates));
-            by = index -> score(candidates[index]),
-            rev = true,
-        )
-        beams = candidates[keep]
-        for beam in beams
-            beam.finished || continue
-            if best_finished === nothing || score(beam) > score(best_finished)
-                best_finished = beam
-            end
-        end
-        all(beam -> beam.finished, beams) && break
-    end
-
-    best = beams[argmax(score.(beams))]
-    if best_finished !== nothing && score(best_finished) > score(best)
-        best = best_finished
-    end
-    return vec(Array(best.tokens)), score(best)
-end
+include("beam_decode.jl")
 
 end # module

@@ -148,6 +148,20 @@ function validate_segment_points(points)
   return nothing
 end
 
+# Work in the obstacle-local frame before rotation. Rotating world positions
+# first can lose a small separation between a vehicle and a distant obstacle.
+@inline function _ellipse_local_coordinates(x, y, h, k, sn, cn, Δx=zero(x), Δy=zero(y))
+  dx = (x - h) + Δx
+  dy = (y - k) + Δy
+  return cn * dx + sn * dy, -sn * dx + cn * dy
+end
+
+@inline function _ellipse_axis_gradient(coordinate, semiaxis)
+  scaled = coordinate / semiaxis
+  doubled = -2 * scaled
+  return isfinite(doubled) ? doubled / semiaxis : -2 * (scaled / semiaxis)
+end
+
 struct OffsetEllipseConstraint{P,T<:AbstractFloat} <: StageConstraint
   n::Int
   m::Int
@@ -234,8 +248,7 @@ function RD.evaluate(con::OffsetEllipseConstraint{P}, X::RD.DataVector) where {P
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k + cn * Δx + sn * Δy
-    y′ = -sn * x + cn * y + sn * h - cn * k - sn * Δx + cn * Δy
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn, Δx, Δy)
     c[i] = -(x′ / a[i])^2 - (y′ / b[i])^2 + 1
   end
   c
@@ -257,8 +270,7 @@ function RD.evaluate!(con::OffsetEllipseConstraint{P}, c, X::RD.DataVector) wher
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k + cn * Δx + sn * Δy
-    y′ = -sn * x + cn * y + sn * h - cn * k - sn * Δx + cn * Δy
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn, Δx, Δy)
     c[i] = -(x′ / a[i])^2 - (y′ / b[i])^2 + 1
   end
   return nothing
@@ -282,17 +294,14 @@ function RD.jacobian!(con::OffsetEllipseConstraint{P}, ∇c, c, z::RD.AbstractKn
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k + cn * Δx + sn * Δy
-    y′ = -sn * x + cn * y + sn * h - cn * k - sn * Δx + cn * Δy
-    dxx = cn
-    dxy = sn
-    dyx = -sn
-    dyy = cn
-    ∇c[i, xi] = -2 * x′ * dxx / a[i]^2 - 2 * y′ * dyx / b[i]^2
-    ∇c[i, yi] = -2 * x′ * dxy / a[i]^2 - 2 * y′ * dyy / b[i]^2
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn, Δx, Δy)
+    gx = _ellipse_axis_gradient(x′, a[i])
+    gy = _ellipse_axis_gradient(y′, b[i])
+    ∇c[i, xi] = gx * cn - gy * sn
+    ∇c[i, yi] = gx * sn + gy * cn
     dx′dθ = -cn * Δy + sn * Δx
     dy′dθ = sn * Δy + cn * Δx
-    ∇c[i, θi] = -2 * x′ * dx′dθ / a[i]^2 - 2 * y′ * dy′dθ / b[i]^2
+    ∇c[i, θi] = gx * dx′dθ + gy * dy′dθ
   end
   return nothing
 end
@@ -376,8 +385,7 @@ function RD.evaluate(con::EllipseConstraint{P}, X::RD.DataVector) where {P}
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k
-    y′ = -sn * x + cn * y + sn * h - cn * k
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn)
     c[i] = -(x′ / a[i])^2 - (y′ / b[i])^2 + 1
   end
   c
@@ -396,8 +404,7 @@ function RD.evaluate!(con::EllipseConstraint{P}, c, X::RD.DataVector) where {P}
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k
-    y′ = -sn * x + cn * y + sn * h - cn * k
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn)
     c[i] = -(x′ / a[i])^2 - (y′ / b[i])^2 + 1
   end
   return nothing
@@ -418,14 +425,11 @@ function RD.jacobian!(con::EllipseConstraint{P}, ∇c, c, z::RD.AbstractKnotPoin
     sn, cn = sincos(ψ[i])
     h = xc[i]
     k = yc[i]
-    x′ = cn * x + sn * y - cn * h - sn * k
-    y′ = -sn * x + cn * y + sn * h - cn * k
-    dxx = cn
-    dxy = sn
-    dyx = -sn
-    dyy = cn
-    ∇c[i, xi] = -2 * x′ * dxx / a[i]^2 - 2 * y′ * dyx / b[i]^2
-    ∇c[i, yi] = -2 * x′ * dxy / a[i]^2 - 2 * y′ * dyy / b[i]^2
+    x′, y′ = _ellipse_local_coordinates(x, y, h, k, sn, cn)
+    gx = _ellipse_axis_gradient(x′, a[i])
+    gy = _ellipse_axis_gradient(y′, b[i])
+    ∇c[i, xi] = gx * cn - gy * sn
+    ∇c[i, yi] = gx * sn + gy * cn
   end
   return nothing
 end

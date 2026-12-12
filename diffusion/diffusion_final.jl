@@ -382,7 +382,10 @@ end
 
 @inline _sigmoid(x::Real) = 1 / (1 + exp(-x))
 @inline _swish_deriv(x::Real) = (s = _sigmoid(x); s + x * s * (1 - s))
-@inline _act_deriv(σ, z) = σ === identity ? one(z) : _swish_deriv(z)
+@inline _act_deriv(::typeof(identity), z) = one(z)
+@inline _act_deriv(::typeof(swish), z) = _swish_deriv(z)
+@inline _act_deriv(::typeof(tanh), z) = one(z) - tanh(z)^2
+@inline _act_deriv(σ, z) = throw(ArgumentError("training supports identity, swish, and tanh activations"))
 
 """Per-layer first/second moment buffers for Adam."""
 struct AdamLayerState{TW<:AbstractMatrix,Tb<:AbstractVector}
@@ -512,7 +515,8 @@ end
     rf_train_step!(model, x1, x0, xf; lr=1e-3, opt=nothing, …)
 
 One optimizer step on `‖vθ - (x1 - z0)‖²` (+ optional smoothness).  Manual
-backprop through `DenseLayer` / swish — no Flux/Zygote.  Pass `opt::RFAdam`
+backprop through `DenseLayer` with identity, swish, or tanh activations — no Flux/Zygote.
+Other callable activations remain available for inference and are rejected before training updates.  Pass `opt::RFAdam`
 for Adam, or omit for plain SGD.  Returns the scalar loss before the update.
 """
 function rf_train_step!(
@@ -532,6 +536,10 @@ function rf_train_step!(
     isfinite(λ_smooth) && λ_smooth >= 0 ||
         throw(ArgumentError("λ_smooth must be finite and non-negative"))
     size(x1, 2) > 0 || throw(ArgumentError("training requires a nonempty batch"))
+    # Validate all activations before the reverse pass can mutate later layers.
+    # Arbitrary callables are valid for inference but need their own derivative.
+    all(layer -> layer.σ in (identity, swish, tanh), model.layers) ||
+        throw(ArgumentError("training supports identity, swish, and tanh activations"))
     for layer in model.layers, parameter in (layer.W, layer.b)
         rate = eltype(parameter)(lr)
         isfinite(rate) && rate > 0 ||

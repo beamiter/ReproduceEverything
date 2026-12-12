@@ -18,16 +18,80 @@ CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运�
 
 ### 统一离线回归
 
-在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA：
+在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
 ```sh
 python3 scripts/check_all.py --list
-python3 scripts/check_all.py --output /tmp/juliafun-check
+python3 scripts/check_all.py --timeout 3600 --output /tmp/juliafun-check
+# 可选并行模式，每次使用新目录
+python3 scripts/check_all.py --jobs 4 --timeout 3600 --output /tmp/juliafun-parallel
 # 修改后的定向复核；报告明确标记为子集运行
 python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --output /tmp/juliafun-targeted
 ```
 
-`--julia /path/to/julia` 可指定解释器；默认读取 `JULIA` 或 PATH。每套测试默认限时900秒，可用 `--timeout` 调整。输出目录必须全新，逐套日志和原子更新的 `summary.json` 保留成功、失败、启动错误、超时和中断；`complete` 表示所选套件均已处理，`status` 才表示是否通过，`full_run` 区分完整矩阵与子集。失败后继续收集其它套件结果，中断时停止后续套件并清理本次创建的进程组。CI 同时检查回归工具自身的故障处理。
+`--julia /path/to/julia` 可指定解释器，默认读取 `JULIA` 或 PATH。脚本沿用当前的 `JULIA_DEPOT_PATH`，未设置时使用 Julia 默认路径。每套测试默认限时 900 秒，完整 E2E 首次编译较长时可用 `--timeout` 调整。输出目录必须全新，逐套日志和原子更新的 `summary.json` 保留成功、失败、启动错误、超时和中断。`complete` 表示所选套件均已处理，`status` 表示是否通过，`full_run` 区分完整矩阵与子集。失败后继续收集其它套件结果，中断时停止后续套件并清理本次创建的进程组。
+
+默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
+
+完整矩阵现有 23 套检查，涵盖 Transformer 合成序列复制训练、定时轨迹、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+
+### Batch M 多源束搜索与并联踝规划
+
+- [多源束搜索](dl/OPTIMIZATION_REPORT.md)用 `beam_search_decode_batch(model, src; beam_size=4)` 同时处理输入矩阵的多列。每列独立保留候选和最优结束序列，返回顺序与输入一致。
+- [轨迹规划](traj/OPTIMIZATION_REPORT.md)支持固定速度或固定加速度的解析解，拒绝违反单向限值的运动。`sample_trajectory` 可在同一计划上改用不同采样间隔，`max_samples` 可在分配输出前限制样本数。
+- [并联踝路点示例](ankle/README.md)把 pitch/roll 轨迹规划、传动和逐帧诊断连接起来。示例覆盖规划可行且采样检查通过的轨迹，以及关节轨迹可行但电机角度超限的反例。
+- [强化学习](rl/OPTIMIZATION_REPORT.md)修正多步回报抵消和折扣下溢。DQN 目标、损失及参数更新支持行向量和列向量批次，避免样本之间交叉广播。
+
+```sh
+julia --startup-file=no ankle/examples/planned_trajectory.jl
+JULIA_NUM_THREADS=1 julia --startup-file=no --project=dl benchmarks/beam_decode.jl
+python3 scripts/check_all.py --only planned_ankle,traj,dl,rl --jobs 4 --output /tmp/juliafun-m
+```
+
+### Batch L 批量推理与采样轨迹
+
+- [Transformer 批量解码](dl/OPTIMIZATION_REPORT.md)支持 `greedy_decode_batch(model, src)`。输入矩阵每列是一条序列，已结束的列会退出后续计算。单线程 CPU 上 8 条输入各生成 24 个词，批量耗时中位数 167 毫秒，逐条使用相同缓存耗时 716 毫秒。
+- [复制学习对照](examples/TRANSFORMER_COPY_STUDY.md)固定 400 条训练、100 条验证、125 条最终测试。验证集选中位置增益 2。在两个初始化种子下，最终测试平均整序列准确率从 82% 提高到 100%。实验仅覆盖长度 4 的 A–E 字符串，默认增益仍为 1。
+- [多轴轨迹求值](traj/OPTIMIZATION_REPORT.md)在积分前校验各轴的数组长度，并在短脉冲切换处按绝对时间查询。[并联踝采样分析](ankle/README.md)可逐帧返回电机角、速度映射、杆长误差及失败原因。无效帧后会重新选择逆解分支。
+
+以下命令可单独运行复制学习对照、批量推理基准和并联踝示例。
+
+```sh
+julia --startup-file=no --project=dl examples/transformer_copy_study.jl
+OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --startup-file=no --project=dl benchmarks/batch_decode.jl
+julia --startup-file=no ankle/examples/trajectory.jl
+```
+
+### Batch K 增量解码与连续间距
+
+- [Transformer 解码](dl/OPTIMIZATION_REPORT.md)默认缓存每层的键和值。`greedy_decode`、`beam_search_decode` 可用 `use_cache=false` 切回完整前缀。流式调用可先 `init_decode_cache(model, src)`，再用 `decode_step!` 传入单个词或一段前缀。
+- [A* 纵向搜索](astar/OPTIMIZATION_REPORT.md)可通过 `edge_feasible` 检查相邻节点之间的最小间距。事后用 `path_yields_to(...; continuous=true)` 按相同规则核对。默认仍按节点采样。
+- [自行车椭圆约束](bicycle/OPTIMIZATION_REPORT.md)改用相对中心的局部坐标。带偏移和无偏移的约束都能保留大坐标附近的小距离，并减少半轴平方引起的梯度溢出。
+
+以下两条命令使用 `dl` 环境。第一条训练一个小型序列复制模型，比较留出样本上的生成结果。第二条比较缓存开关的逐步输出、时间与分配字节，可追加 `--smoke` 快速检查。
+
+```sh
+julia --startup-file=no --project=dl examples/transformer_copy.jl
+OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --startup-file=no --project=dl benchmarks/transformer.jl
+```
+
+### Batch J 定时轨迹与训练计算
+
+- `solve_totg_timed` 可以按指定时间求解运动中的起点和终点。`topico` 支持每根轴、每个路点独立选择等待、追赶和可调整的速度、加速度及 jerk 限值。见[轨迹报告](traj/OPTIMIZATION_REPORT.md)。
+- `brake_to_feasible` 先纠正超限加速度，再按需要增加匀加速度段。它返回恢复后的状态。初始状态已越界时，恢复段也可能越界，使用前可用 `feasibility_code` 检查恢复结果。
+- [Transformer](dl/OPTIMIZATION_REPORT.md) 修正全遮蔽查询的注意力与梯度。[Diffusion](diffusion/OPTIMIZATION_REPORT.md) 增加 tanh 的正确反传。[实验模块](exp/OPTIMIZATION_REPORT.md) 区分终止和时间截断，处理填充数据并保留大数附近的优势差异。
+
+定时轨迹的独立检查可运行 `julia --startup-file=no --project=traj benchmarks/timed_trajectory.jl`，快速复核可加 `--smoke`。这组固定种子实验覆盖 3,000 条定时轨迹、5,000 个脉冲切换案例、10,000 个初态恢复案例和 10,000 组非对称限值。结果只适用于该批样本，未证明全局最优。
+
+### Batch I 规划与数值升级
+
+- `solve_intercept` 先在移动坐标系里求解，再回到世界坐标系检查整条轨迹。新增的 6,000 个固定种子样本中，旧版未找到解的 2,999 个样本现在都通过了独立积分核验。加速目标还逐项对照了已知可行轨迹的时长。详见[轨迹报告](traj/OPTIMIZATION_REPORT.md)。
+- `topico` 的各轴位置、速度和加速度共用一条时间轴，包含所有相位边界。移动路点返回世界坐标。A* 在目标判断前校验起点，并检查常加速度步内的最低位置。
+- 强化学习优势标准化保留大偏移下的相邻浮点差异。并联踝正解会检查最后一次 Newton 更新是否已收敛。
+
+单独复核拦截结果可运行 `julia --startup-file=no --project=traj benchmarks/intercept.jl`，追加 `--smoke` 可先检查 100 个样本。
+
+### 以往升级
 
 数值修复覆盖整数路点溢出、极端尺度几何、低精度激活函数、单样本标准化、大权重随机采样、轨迹段内速度峰值、平滑正则反传和终止状态的 bootstrap 屏蔽。优化器及参数拷贝会先校验完整结构再写入。CARLA 证据校验在 `python -O` 下继续生效，并拒绝非有限天气读回值。具体改动记录见 [升级记录](UPGRADE_ROUNDS.md)。优先经验回放的三组性能对照可用 `julia --startup-file=no --project=rl benchmarks/replay.jl` 复测；Adam 重置对照为 `julia --startup-file=no --project=diffusion benchmarks/adam_reset.jl`。两者均可追加 `--smoke` 快速检查输出一致性。
 

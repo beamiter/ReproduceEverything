@@ -457,3 +457,104 @@ end
         )
     end
 end
+
+@testset "Terminal bootstrap and zero discounts" begin
+    for unused in (NaN32, Inf32, -Inf32)
+        advantages, returns = generalized_advantages(Float32[2], Float32[.5],
+            [unused], [true]; normalize=false)
+        @test advantages == Float32[1.5]
+        @test returns == Float32[2]
+        advantages, returns = generalized_advantages(Float32[2], Float32[.5],
+            [unused], [false]; discount=0, normalize=false)
+        @test advantages == Float32[1.5]
+        @test returns == Float32[2]
+    end
+end
+
+@testset "GAE episode boundaries and padding" begin
+    # Row two belongs to a new episode and must not affect truncated row one.
+    adv, ret = generalized_advantages(Float32[1, 100], zeros(Float32, 2),
+        Float32[10, NaN], [false, true]; truncated=[true, false],
+        discount=.5, lambda=1, normalize=false)
+    @test adv == Float32[6, 100]
+    @test ret == adv
+    batch_adv, batch_ret = generalized_advantages(Float32[1 3; 100 200],
+        zeros(Float32, 2, 2), Float32[10 20; 0 0], Bool[0 0; 1 1];
+        truncated=Bool[1 0; 0 0], discount=.5, lambda=1, normalize=false)
+    @test batch_adv == Float32[6 113; 100 200]
+    @test batch_ret == batch_adv
+    # Terminal row one also cuts a non-finite advantage from the next episode.
+    adv, ret = generalized_advantages(Float32[2, NaN], Float32[.5, NaN],
+        Float32[Inf, NaN], [true, false]; normalize=false)
+    @test adv[1] == 1.5f0
+    @test ret[1] == 2f0
+    # A zero trace coefficient must ignore the future trace but keep bootstrap.
+    adv, ret = generalized_advantages(Float32[2, NaN], Float32[.5, NaN],
+        Float32[4, NaN], [false, false]; discount=.5, lambda=0, normalize=false)
+    @test adv[1] == 3.5f0
+    @test ret[1] == 4f0
+    rewards = Float32[1 NaN; NaN 2]
+    values = Float32[.5 NaN; NaN .5]
+    valid = Bool[1 0; 0 1]
+    adv, ret = generalized_advantages(rewards, values, fill(NaN32, 2, 2),
+        trues(2, 2); valid, normalize=false)
+    @test adv == Float32[.5 0; 0 1.5]
+    @test ret == Float32[1 0; 0 2]
+    norm_adv, norm_ret = generalized_advantages(rewards, values, fill(NaN32, 2, 2),
+        trues(2, 2); valid)
+    @test norm_adv ≈ Float32[-1 0; 0 1]
+    @test norm_ret == ret
+    @test_throws DimensionMismatch generalized_advantages([1], [0], [0], [true]; truncated=[true, false])
+    @test_throws ArgumentError generalized_advantages([1], [0], [0], [.5])
+end
+
+@testset "Stable advantage scale and targets" begin
+    @test normalize_masked(Float32[-1e30,1e30], ones(Float32,2)) ≈ Float32[-1,1]
+    @test normalize_masked([-floatmax(Float64),floatmax(Float64)], ones(2)) ≈ [-1,1]
+    @test normalize_masked(fill(0.1f0,100), ones(Float32,100)) == zeros(Float32,100)
+    @test normalize_masked([1e30,nextfloat(1e30)], ones(2); epsilon=1e-30) ≈ [-1,1]
+    _, ret = generalized_advantages(Float32[1], Float32[1e30],
+        Float32[NaN], [true]; normalize=false)
+    @test ret == Float32[1]
+    adv, ret = generalized_advantages(Float32[-1e30,1e30],zeros(Float32,2),
+        fill(NaN32,2),trues(2))
+    @test adv ≈ Float32[-1,1]
+end
+
+@testset "Masked normalization preserves weights and precision" begin
+    @test normalize_masked([-1e-300, 1e-300], ones(2); epsilon=1e-310) ≈ [-1, 1]
+    @test normalize_masked([0., 2., NaN], [1., 3., 0.]) ≈ [-sqrt(3), sqrt(3), 0]
+    @test normalize_masked([0., 2., Inf], [1., 3., 0.]) ≈ [-sqrt(3), sqrt(3), 0]
+    @test normalize_masked([0., 2.], [1., 3.]; epsilon=1) == [0., 0.]
+    @test eltype(normalize_masked(Float32[-1e30, 1e30], ones(Float32, 2))) == Float32
+    @test eltype(normalize_masked(Float16[-100, 100], trues(2))) == Float16
+    for value in (.1f0, 1f20, floatmax(Float32))
+        @test normalize_masked(fill(value, 100), ones(Float32, 100)) == zeros(Float32, 100)
+        adv, ret = generalized_advantages(fill(value, 100), zeros(Float32,100),
+            fill(NaN32,100), trues(100))
+        @test adv == zeros(Float32,100)
+        @test ret == fill(value,100)
+    end
+    # Large opposite critic values exceed Float32 range before normalization.
+    m = floatmax(Float32)
+    adv, ret = generalized_advantages(Float32[-m, m], Float32[m, -m],
+        fill(NaN32,2), trues(2))
+    @test adv ≈ Float32[-1, 1]
+    @test ret == Float32[-m, m]
+    # A large baseline cannot erase a small terminal or zero-discount target.
+    for terminal in (true, false)
+        _, ret = generalized_advantages(Float32[1], Float32[1e30],
+            Float32[NaN], [terminal]; discount=0)
+        @test ret == Float32[1]
+    end
+end
+
+@testset "GAE preserves input differences and fully padded batches" begin
+    adv, ret = generalized_advantages([1., 1.], [1e10, nextfloat(1e10)], zeros(2), trues(2))
+    @test adv ≈ Float32[1, -1]
+    @test ret == ones(Float32, 2)
+    padding = fill(NaN32, 3, 2)
+    adv, ret = generalized_advantages(padding, padding, padding, falses(3, 2); valid=falses(3, 2))
+    @test adv == zeros(Float32, 3, 2)
+    @test ret == zeros(Float32, 3, 2)
+end

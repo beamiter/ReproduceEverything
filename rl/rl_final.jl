@@ -241,9 +241,9 @@ function Transition(
     n_steps::Integer = 1,
 ) where {S}
     action > 0 || throw(ArgumentError("action must be positive"))
-    isfinite(reward) || throw(ArgumentError("reward must be finite"))
+    reward_value = _finite_float32("reward", reward)
     n_steps = _positive_integer("n_steps", n_steps)
-    return Transition{S}(state, Int(action), Float32(reward), next_state, terminated, n_steps)
+    return Transition{S}(state, Int(action), reward_value, next_state, terminated, n_steps)
 end
 
 mutable struct ReplayBuffer{T,R<:AbstractRNG}
@@ -416,21 +416,54 @@ function NStepAccumulator{S}(n::Integer, discount::Real = 0.99) where {S}
     return NStepAccumulator(Transition{S}[], _positive_integer("n", n), _probability("discount", discount))
 end
 
-function _aggregate_first(accumulator::NStepAccumulator)
-    reward = 0.0f0
-    last_transition = first(accumulator.queue)
+# Keep an error-free floating-point expansion of the discounted rewards.
+# A single correction is insufficient when several large scales cancel.
+# Float64 work also prevents Float32 overflow/discount underflow before the
+# final Float32 return is formed.
+function _add_reward!(partials::Vector{Float64}, term::Float64)
+    iszero(term) && return partials
+    value = term
+    index = 1
+    for partial in partials
+        if abs(value) < abs(partial)
+            value, partial = partial, value
+        end
+        combined = value + partial
+        remainder = partial - (combined - value)
+        if !iszero(remainder)
+            partials[index] = remainder
+            index += 1
+        end
+        value = combined
+    end
+    resize!(partials, index)
+    partials[index] = value
+    return partials
+end
+
+_reward_total(partials::Vector{Float64}) = isempty(partials) ? 0.0 : sum(partials)
+
+function _aggregate_first(accumulator::NStepAccumulator; offset::Int=0, appended=nothing)
+    source = appended === nothing ? accumulator.queue :
+        Iterators.flatten((accumulator.queue, (appended,)))
+    window = Iterators.take(Iterators.drop(source, offset), accumulator.n)
+    first_transition = first(window)
+    partials = Float64[]
+    discount = 1.0
+    last_transition = first_transition
     steps = 0
-    for transition in Iterators.take(accumulator.queue, accumulator.n)
-        reward += accumulator.discount^steps * transition.reward
+    for transition in window
+        value = _finite_float32("reward", transition.reward)
+        _add_reward!(partials, discount * Float64(value))
         steps += 1
         last_transition = transition
         transition.terminated && break
+        discount *= Float64(accumulator.discount)
     end
-    first_transition = first(accumulator.queue)
     return Transition(
         first_transition.state,
         first_transition.action,
-        reward,
+        _reward_total(partials),
         last_transition.next_state,
         last_transition.terminated;
         n_steps = steps,
@@ -452,17 +485,24 @@ function Base.push!(
     truncated::Bool = false,
 ) where {S}
     transition.n_steps == 1 || throw(ArgumentError("n-step accumulator accepts one-step transitions"))
-    push!(accumulator.queue, transition)
+    transition.action > 0 || throw(ArgumentError("action must be positive"))
+    _finite_float32("reward", transition.reward)
+    _positive_integer("n", accumulator.n)
+    _probability("discount", accumulator.discount)
+    flush = transition.terminated || truncated
+    size_after = length(accumulator.queue) + 1
+    count = flush ? size_after : (size_after >= accumulator.n ? 1 : 0)
+    # Compute every emitted target before mutating the queue. A failing window
+    # must not append a bad transition or partially flush a valid episode.
     emitted = Transition{S}[]
-    if length(accumulator.queue) >= accumulator.n
-        push!(emitted, _aggregate_first(accumulator))
-        popfirst!(accumulator.queue)
+    for offset in 0:(count - 1)
+        push!(emitted, _aggregate_first(accumulator; offset, appended=transition))
     end
-    if transition.terminated || truncated
-        while !isempty(accumulator.queue)
-            push!(emitted, _aggregate_first(accumulator))
-            popfirst!(accumulator.queue)
-        end
+    if flush
+        empty!(accumulator.queue)
+    else
+        push!(accumulator.queue, transition)
+        !isempty(emitted) && popfirst!(accumulator.queue)
     end
     return emitted
 end
@@ -680,28 +720,68 @@ function epsilon_greedy(
     return argmax(values)
 end
 
+_batch_vector(values) = values isa Number ? [values] : vec(collect(values))
+
 function gather_actions(values::AbstractMatrix, actions)
-    length(actions) == size(values, 2) || throw(DimensionMismatch(
+    flat_actions = _batch_vector(actions)
+    length(flat_actions) == size(values, 2) || throw(DimensionMismatch(
         "one action is required for each batch column",
     ))
-    all(action -> 1 <= action <= size(values, 1), actions) || throw(BoundsError(values, actions))
-    indices = CartesianIndex.(actions, axes(values, 2))
+    all(action -> action isa Integer && !(action isa Bool), flat_actions) ||
+        throw(ArgumentError("actions must contain non-Boolean integer indices"))
+    all(action -> 1 <= action <= size(values, 1), flat_actions) ||
+        throw(BoundsError(values, actions))
+    Base.require_one_based_indexing(values)
+    indices = CartesianIndex.(flat_actions, axes(values, 2))
     return values[indices]
+end
+
+function _huber_mean(losses, normalized_weights)
+    isempty(losses) && return mean(losses)
+    # Ordinary reductions can overflow even when their mean is finite. Scale
+    # only near that range, keeping small-loss gradients away from reciprocals
+    # of tiny values. The scale cancels algebraically and need not carry AD.
+    scale = Flux.Zygote.dropgrad(maximum(losses))
+    if isfinite(scale) && scale > floatmax(eltype(losses)) / max(2, length(losses))
+        unit_losses = losses ./ scale
+        unit_mean = normalized_weights === nothing ? mean(unit_losses) :
+            sum(normalized_weights .* unit_losses)
+        # Roundoff can put a convex mean just above one. Correct the value
+        # without changing its weighted-mean derivative.
+        correction = Flux.Zygote.dropgrad(max(zero(unit_mean), unit_mean - one(unit_mean)))
+        return scale * (unit_mean - correction)
+    end
+    return normalized_weights === nothing ? mean(losses) :
+        sum(normalized_weights .* losses)
 end
 
 function huber_loss(errors; delta::Real = 1.0, weights = nothing)
     delta > 0 && isfinite(delta) || throw(ArgumentError("delta must be finite and positive"))
-    absolute = abs.(errors)
-    losses = ifelse.(absolute .<= delta, 0.5 .* errors .^ 2, delta .* (absolute .- 0.5delta))
-    if weights === nothing
-        return mean(losses)
+    flat_errors = _batch_vector(errors)
+    flat_weights = weights === nothing ? nothing : _batch_vector(weights)
+    if flat_weights !== nothing
+        length(flat_weights) == length(flat_errors) ||
+            throw(DimensionMismatch("weights must match errors"))
+        all(weight -> isfinite(weight) && weight >= 0, flat_weights) ||
+            throw(ArgumentError("weights must be finite and nonnegative"))
+        isempty(flat_weights) && throw(ArgumentError("at least one weight must be positive"))
     end
-    length(weights) == length(losses) || throw(DimensionMismatch("weights must match errors"))
-    all(weight -> isfinite(weight) && weight >= 0, weights) || throw(ArgumentError(
-        "weights must be finite and nonnegative",
-    ))
-    sum(weights) > 0 || throw(ArgumentError("at least one weight must be positive"))
-    return sum(weights .* losses) / sum(weights)
+    W = promote_type(Float64, float(eltype(flat_errors)), typeof(float(delta)),
+        flat_weights === nothing ? Float64 : float(eltype(flat_weights)))
+    absolute = abs.(W.(flat_errors))
+    bounded = min.(absolute, W(delta))
+    # This identity avoids evaluating a huge, unused squared-error branch.
+    losses = bounded .* (absolute .- bounded ./ 2)
+    normalized_weights = if flat_weights === nothing
+        nothing
+    else
+        converted = W.(flat_weights)
+        largest = maximum(converted)
+        largest > 0 || throw(ArgumentError("at least one weight must be positive"))
+        scaled = converted ./ largest
+        scaled ./ sum(scaled)
+    end
+    return _huber_mean(losses, normalized_weights)
 end
 
 function dqn_targets(
@@ -719,11 +799,15 @@ function dqn_targets(
         "target next values must have one column per reward",
     ))
     discount = _probability("discount", discount)
-    all(>(0), n_steps) || throw(ArgumentError("n_steps entries must be positive"))
-    terminal = _episode_flags("terminated", terminated)
-    reward_values = map(value -> _finite_float32("rewards", value), rewards)
-    discounts = Float32.(discount .^ n_steps)
-    active = .!terminal .& (discounts .!= 0)
+    steps = vec(collect(n_steps))
+    all(n -> n isa Integer && !(n isa Bool) && n > 0, steps) ||
+        throw(ArgumentError("n_steps entries must be positive non-Boolean integers"))
+    terminal = vec(collect(_episode_flags("terminated", terminated)))
+    reward_values = vec(map(value -> _finite_float32("rewards", value), collect(rewards)))
+    R = promote_type(Float32, eltype(target_next_values))
+    W = promote_type(Float64, R)
+    discounts = W(discount) .^ steps
+    active = .!terminal .& !iszero(discount)
 
     bootstrap = if online_next_values === nothing
         vec(maximum(target_next_values; dims = 1))
@@ -736,12 +820,22 @@ function dqn_targets(
         best_actions = [argmax(column) for column in eachcol(online_next_values)]
         gather_actions(target_next_values, best_actions)
     end
-    # Terminal next states need not have meaningful network outputs. Mask them
-    # before multiplication: zero times NaN/Inf is still NaN.
     all(i -> !active[i] || isfinite(bootstrap[i]), eachindex(bootstrap)) ||
         throw(ArgumentError("nonterminal bootstrap values must be finite"))
-    selected_bootstrap = ifelse.(active, bootstrap, zero(eltype(bootstrap)))
-    targets = reward_values .+ discounts .* selected_bootstrap
+    # Discount the bootstrap in a wider work type before rounding the result.
+    # When even that discount underflows, evaluate the combined product in log
+    # space so a large finite Q value can still yield a nonzero target.
+    targets = map(eachindex(reward_values)) do i
+        reward = W(reward_values[i])
+        !active[i] && return R(reward)
+        value = W(bootstrap[i])
+        discounted = if iszero(discounts[i]) && !iszero(value)
+            copysign(exp(log(abs(value)) + W(steps[i]) * log(W(discount))), value)
+        else
+            discounts[i] * value
+        end
+        return R(reward + discounted)
+    end
     all(isfinite, targets) || throw(ArgumentError("DQN targets must remain finite"))
     return targets
 end
@@ -757,7 +851,7 @@ raw signal for prioritized-replay priority updates (`|δ| + ε`).
 """
 function td_errors(values::AbstractMatrix, actions, targets)
     length(targets) == size(values, 2) || throw(DimensionMismatch("targets must match batch size"))
-    converted = map(value -> _finite_float32("targets", value), targets)
+    converted = map(value -> _finite_float32("targets", value), _batch_vector(targets))
     return gather_actions(values, actions) .- converted
 end
 
@@ -778,16 +872,17 @@ function DQNConfig(; discount::Real = 0.99, double_q::Bool = true, huber_delta::
 end
 
 function _transition_batch(transitions)
-    isempty(transitions) && throw(ArgumentError("transition batch cannot be empty"))
-    states = reduce(hcat, (transition.state for transition in transitions))
-    next_states = reduce(hcat, (transition.next_state for transition in transitions))
+    flat = _batch_vector(transitions)
+    isempty(flat) && throw(ArgumentError("transition batch cannot be empty"))
+    states = reduce(hcat, (transition.state for transition in flat))
+    next_states = reduce(hcat, (transition.next_state for transition in flat))
     return (
         states = states,
-        actions = [transition.action for transition in transitions],
-        rewards = Float32[transition.reward for transition in transitions],
+        actions = [transition.action for transition in flat],
+        rewards = Float32[transition.reward for transition in flat],
         next_states = next_states,
-        terminated = Float32[transition.terminated for transition in transitions],
-        n_steps = Int[transition.n_steps for transition in transitions],
+        terminated = Float32[transition.terminated for transition in flat],
+        n_steps = Int[transition.n_steps for transition in flat],
     )
 end
 
@@ -800,6 +895,9 @@ function dqn_update!(
     weights = nothing,
 )
     batch = _transition_batch(transitions)
+    batch_weights = weights === nothing ? nothing : _batch_vector(weights)
+    batch_weights === nothing || length(batch_weights) == length(batch.actions) ||
+        throw(DimensionMismatch("weights must match transition batch"))
     target_next = target_model(batch.next_states)
     online_next = config.double_q ? online_model(batch.next_states) : nothing
     targets = dqn_targets(
@@ -811,11 +909,11 @@ function dqn_update!(
         n_steps = batch.n_steps,
     )
     loss, gradients = Flux.withgradient(online_model) do model
-        first(dqn_loss(model(batch.states), batch.actions, targets; weights = weights, delta = config.huber_delta))
+        first(dqn_loss(model(batch.states), batch.actions, targets; weights = batch_weights, delta = config.huber_delta))
     end
     isfinite(loss) || throw(ErrorException("DQN update produced a non-finite loss"))
     Flux.update!(optimizer_state, online_model, gradients[1])
-    _, errors = dqn_loss(online_model(batch.states), batch.actions, targets; weights = weights, delta = config.huber_delta)
+    _, errors = dqn_loss(online_model(batch.states), batch.actions, targets; weights = batch_weights, delta = config.huber_delta)
     return loss, errors
 end
 
@@ -937,56 +1035,64 @@ function n_step_returns(
 )
     n = _positive_integer("n", n)
     length(terminated) == length(rewards) || throw(DimensionMismatch("terminated must match rewards"))
-    all(isfinite, rewards) || throw(ArgumentError("rewards must be finite"))
+    Base.require_one_based_indexing(rewards, terminated)
+    reward_values = map(value -> _finite_float32("rewards", value), rewards)
+    terminal = _episode_flags("terminated", terminated)
     discount = _probability("discount", discount)
     Tlen = length(rewards)
     boot_is_scalar = bootstrap isa Real
-    if boot_is_scalar
-        isfinite(bootstrap) || throw(ArgumentError("bootstrap must be finite"))
-    else
-        length(bootstrap) == Tlen || throw(DimensionMismatch("bootstrap must match rewards"))
-        all(isfinite, bootstrap) || throw(ArgumentError("bootstrap must be finite"))
-    end
-    γ = Float32(discount)
+    boot_is_scalar || length(bootstrap) == Tlen ||
+        throw(DimensionMismatch("bootstrap must match rewards"))
+    !boot_is_scalar && Base.require_one_based_indexing(bootstrap)
+    gamma = Float64(discount)
     returns = zeros(Float32, Tlen)
+    partials = Float64[]
     @inbounds for t in eachindex(rewards)
-        g = 0.0f0
-        disc = 1.0f0
+        empty!(partials)
+        disc = 1.0
         steps = 0
         stopped = false
-        for k = 0:(n - 1)
+        for k in 0:(n - 1)
             idx = t + k
             idx > Tlen && break
-            g += disc * Float32(rewards[idx])
+            _add_reward!(partials, disc * Float64(reward_values[idx]))
             steps += 1
-            if terminated[idx]
+            if terminal[idx]
                 stopped = true
                 break
             end
-            disc *= γ
+            disc *= gamma
         end
-        if !stopped && steps == n
-            if boot_is_scalar
-                g += disc * Float32(bootstrap)
-            else
-                boot_idx = t + n
-                if boot_idx <= Tlen
-                    g += disc * Float32(bootstrap[boot_idx])
-                end
+        if !stopped && steps == n && !iszero(disc)
+            boot_idx = t + n
+            if boot_is_scalar || boot_idx <= Tlen
+                raw = boot_is_scalar ? bootstrap : bootstrap[boot_idx]
+                value = _finite_float32("bootstrap", raw)
+                _add_reward!(partials, disc * Float64(value))
             end
         end
-        returns[t] = g
+        returns[t] = _finite_float32("n-step returns", _reward_total(partials))
     end
     return returns
 end
 
 function normalize_advantages(advantages; epsilon::Real = 1.0f-8)
     isempty(advantages) && throw(ArgumentError("advantages cannot be empty"))
-    epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
-    centered = advantages .- mean(advantages)
+    isfinite(epsilon) && epsilon > 0 || throw(ArgumentError("epsilon must be finite and positive"))
+    all(isfinite, advantages) || throw(ArgumentError("advantages must be finite"))
+    # Remove the large common offset before scaling. Centering scaled absolute
+    # values loses adjacent floating-point differences near a large baseline.
+    values = float.(advantages)
+    lower, upper = extrema(values)
+    midpoint = lower / 2 + upper / 2
+    shifted = values .- midpoint
+    magnitude = maximum(abs, shifted)
+    iszero(magnitude) && return zero.(values)
+    scaled = shifted ./ magnitude
+    centered = scaled .- mean(scaled)
     scale = sqrt(mean(abs2, centered))
-    if !isfinite(scale) || scale <= epsilon
-        return zero.(advantages)
+    if iszero(scale) || scale <= epsilon / magnitude
+        return zero.(values)
     end
     return centered ./ scale
 end

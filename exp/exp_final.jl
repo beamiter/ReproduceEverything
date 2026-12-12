@@ -597,13 +597,18 @@ end
 # PPO and GRPO objectives
 # -----------------------------------------------------------------------------
 
-function _masked_mean(values, mask)
-    size(values) == size(mask) || throw(DimensionMismatch("mask must match values"))
+function _mask_total(mask)
     all(value -> isfinite(value) && value >= 0, mask) || throw(ArgumentError(
         "mask must contain finite nonnegative weights",
     ))
     total = sum(mask)
     isfinite(total) && total > 0 || throw(ArgumentError("mask must have a finite positive total"))
+    return total
+end
+
+function _masked_mean(values, mask)
+    size(values) == size(mask) || throw(DimensionMismatch("mask must match values"))
+    total = _mask_total(mask)
     # Multiplication by a floating-point zero does not mask NaN or Inf.
     selected = ifelse.(iszero.(mask), zero(eltype(values)), values)
     return sum(selected .* mask) / total
@@ -612,26 +617,62 @@ end
 function normalize_masked(values, mask; epsilon::Real = 1.0f-8)
     size(values) == size(mask) || throw(DimensionMismatch("mask must match values"))
     epsilon > 0 && isfinite(epsilon) || throw(ArgumentError("epsilon must be finite and positive"))
-    center = _masked_mean(values, mask)
-    selected = ifelse.(iszero.(mask), center, values)
-    variance = _masked_mean(abs2.(selected .- center), mask)
-    scale = sqrt(variance)
-    scale <= epsilon && return zero.(values)
-    return ((selected .- center) ./ scale) .* mask
+    # Validate weights with the existing masked-mean contract without summing
+    # the potentially extreme input values.
+    _mask_total(mask)
+    W = promote_type(Float64, eltype(values), eltype(mask))
+    R = typeof(zero(eltype(values)) / one(eltype(mask)))
+    reference = W(values[findfirst(!iszero, mask)])
+    shifted = ifelse.(iszero.(mask), zero(W), W.(values) .- reference)
+    factor = one(W)
+    if any(isinf, shifted)
+        # Opposite finite extremes may overflow their difference. Halving
+        # before subtracting represents the same deviations at half scale.
+        shifted = ifelse.(iszero.(mask), zero(W), W.(values) ./ 2 .- reference / 2)
+        factor = W(2)
+    end
+    peak = maximum(abs, shifted)
+    iszero(peak) && return zero.(values)
+    scaled = shifted ./ peak
+    weights = W.(mask)
+    total = sum(weights)
+    center = sum(scaled .* weights) / total
+    centered = ifelse.(iszero.(mask), zero(W), scaled .- center)
+    residual_peak = maximum(abs, centered)
+    iszero(residual_peak) && return zero.(values)
+    residual = centered ./ residual_peak
+    scale = sqrt(sum(abs2.(residual) .* weights) / total)
+    # Compare without reconstructing a standard deviation that may overflow.
+    scale <= (W(epsilon) / factor / peak / residual_peak) && return zero.(values)
+    return R.(ifelse.(iszero.(mask), zero(W), (residual ./ scale) .* mask))
 end
 
+"""
+    generalized_advantages(rewards, values, next_values, terminated;
+                           valid=trues(size(rewards)), truncated=falses(size(rewards)), ...)
+
+Compute GAE independently down each time-major batch column. Termination suppresses
+bootstrap and the advantage trace. Truncation retains the supplied next-state
+bootstrap but stops the trace before the following episode. Invalid entries reset
+the trace and return zero advantages and returns, ignoring their stored data.
+"""
 function generalized_advantages(
     rewards,
     values,
     next_values,
     terminated;
     valid = trues(size(rewards)),
+    truncated = falses(size(rewards)),
     discount::Real = 0.99,
     lambda::Real = 0.95,
     normalize::Bool = true,
 )
-    size(rewards) == size(values) == size(next_values) == size(terminated) == size(valid) ||
+    size(rewards) == size(values) == size(next_values) == size(terminated) == size(valid) == size(truncated) ||
         throw(DimensionMismatch("GAE inputs must have equal shapes"))
+    for (name, flags) in (("terminated", terminated), ("truncated", truncated), ("valid", valid))
+        all(value -> value == 0 || value == 1, flags) ||
+            throw(ArgumentError("$name must contain only boolean flags or 0/1"))
+    end
     discount = _probability("discount", discount)
     lambda = _probability("lambda", lambda)
     matrix_shape = ndims(rewards) == 1 ? (length(rewards), 1) : size(rewards)
@@ -641,27 +682,38 @@ function generalized_advantages(
     next_matrix = reshape(next_values, matrix_shape)
     terminated_matrix = reshape(terminated, matrix_shape)
     valid_matrix = reshape(valid, matrix_shape)
-    advantages = zeros(Float32, matrix_shape)
+    truncated_matrix = reshape(truncated, matrix_shape)
+    advantages = zeros(Float64, matrix_shape)
+    returns = zeros(Float32, matrix_shape)
+    trace_discount = Float64(discount) * Float64(lambda)
     for batch in axes(advantages, 2)
-        running = 0.0f0
+        running = 0.0
         for step in reverse(axes(advantages, 1))
-            if !valid_matrix[step, batch]
-                running = 0.0f0
+            if iszero(valid_matrix[step, batch])
+                running = 0.0
                 continue
             end
-            continuation = 1.0f0 - Float32(terminated_matrix[step, batch])
-            delta = Float32(rewards_matrix[step, batch]) +
-                discount * continuation * Float32(next_matrix[step, batch]) -
-                Float32(values_matrix[step, batch])
-            running = delta + discount * lambda * continuation * running
+            terminal = !iszero(terminated_matrix[step, batch])
+            cutoff = terminal || !iszero(truncated_matrix[step, batch])
+            value = Float64(values_matrix[step, batch])
+            reward = Float64(rewards_matrix[step, batch])
+            bootstrap = 0.0
+            if !terminal && !iszero(discount)
+                bootstrap = Float64(discount) * Float64(next_matrix[step, batch])
+            end
+            trace = cutoff || iszero(trace_discount) ? 0.0 : trace_discount * running
+            # Build the value target directly. Subtracting a large critic value
+            # and adding it back can erase even an exactly representable reward.
+            target = reward + (bootstrap + trace)
+            running = target - value
             advantages[step, batch] = running
+            returns[step, batch] = target
         end
     end
-    returns = advantages .+ Float32.(values_matrix)
-    if normalize
-        advantages = normalize_masked(advantages, Float32.(valid_matrix))
+    if normalize && any(!iszero, valid_matrix)
+        advantages = normalize_masked(advantages, valid_matrix)
     end
-    return reshape(advantages, size(rewards)), reshape(returns, size(rewards))
+    return reshape(Float32.(advantages), size(rewards)), reshape(returns, size(rewards))
 end
 
 function _selected_logprobs(logits, actions_onehot)

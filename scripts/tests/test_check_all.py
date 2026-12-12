@@ -21,6 +21,56 @@ SPEC.loader.exec_module(runner)
 
 
 class RunnerTests(unittest.TestCase):
+    def test_new_module_commands_use_selected_julia(self):
+        rows = dict(runner.commands('/selected/julia'))
+        for name in ('intercept', 'timed_trajectory', 'transformer_copy',
+                     'ankle', 'planned_ankle', 'ankle_notebook', 'desktop_visual', 'waterlily'):
+            self.assertEqual(rows[name][0], '/selected/julia')
+        self.assertEqual(rows['planned_ankle'][2], '--project=traj')
+        self.assertEqual(pathlib.Path(rows['planned_ankle'][-1]),
+                         runner.ROOT / 'ankle/test/planned_trajectory.jl')
+        self.assertEqual(rows['transformer_copy'][2:], ['--project=dl', 'examples/transformer_copy.jl'])
+        self.assertEqual(rows['timed_trajectory'][-1], 'benchmarks/timed_trajectory.jl')
+        self.assertEqual(rows['intercept'][-1], 'benchmarks/intercept.jl')
+        self.assertIn('--threads=2', rows['waterlily'])
+        self.assertIn('Pkg.test(; allow_reresolve=false, julia_args=["--threads=2"])', rows['waterlily'][-1])
+        self.assertEqual(rows['waterlily_lifecycle'][0], sys.executable)
+
+    def test_main_preserves_depot_and_passes_selected_julia_to_children(self):
+        for depot in (None, '/explicit/depot'):
+            with self.subTest(depot=depot), tempfile.TemporaryDirectory() as directory:
+                environment = {} if depot is None else {'JULIA_DEPOT_PATH': depot}
+                with patch.dict(os.environ, environment, clear=True), \
+                        patch.object(runner, 'run_matrix', return_value=0) as matrix:
+                    runner.main(['--julia', '/selected/julia', '--only', 'waterlily_lifecycle',
+                                 '--output', str(pathlib.Path(directory) / 'run')])
+                env = matrix.call_args.args[2]
+                self.assertEqual(env.get('JULIA_DEPOT_PATH'), depot)
+                self.assertEqual(env['JULIA'], '/selected/julia')
+                self.assertEqual(env['JULIA_PKG_OFFLINE'], 'true')
+                self.assertFalse(matrix.call_args.kwargs['full_run'])
+
+    def test_subset_exclusions_do_not_claim_unselected_bicycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / 'run'
+            with contextlib.redirect_stdout(io.StringIO()):
+                runner.run_matrix([], out, {}, 1, full_run=False)
+            self.assertEqual(json.loads((out / 'summary.json').read_text())['excluded'], {})
+
+    def test_module_plots_are_isolated_per_run_and_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / 'run'
+            command = [sys.executable, '-c', 'import os; print(os.getenv("JULIAFUN_PLOT_DIR"))']
+            rows = [(name, command) for name in ('astar', 'traj', 'other')]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = runner.run_matrix(rows, out, dict(os.environ, JULIAFUN_PLOT_DIR='parent'),
+                                         5, full_run=False)
+            self.assertEqual(code, 0)
+            for name in ('astar', 'traj'):
+                self.assertEqual((out / (name + '.log')).read_text().strip(),
+                                 str(out / 'plots' / name))
+            self.assertEqual((out / 'other.log').read_text().strip(), 'parent')
+
     def test_list_is_read_only_and_needs_no_julia(self):
         result = subprocess.run([sys.executable, str(SCRIPT), '--list',
                                  '--julia', '/missing/julia'], capture_output=True, text=True)
@@ -195,6 +245,289 @@ class RunnerTests(unittest.TestCase):
                         os.kill(int(pidfile.read_text()), signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+
+
+class ParallelRunnerTests(unittest.TestCase):
+    def test_jobs_validation_and_default(self):
+        for jobs in ('0', '-1', '1.5', 'nan', 'inf'):
+            with tempfile.TemporaryDirectory() as directory:
+                out = pathlib.Path(directory) / 'run'
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    runner.main(['--jobs', jobs, '--output', str(out)])
+                self.assertFalse(out.exists())
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runner, 'run_matrix', return_value=0) as matrix:
+            runner.main(['--only', 'runner', '--output', str(pathlib.Path(directory) / 'run')])
+            self.assertEqual(matrix.call_args.kwargs['jobs'], 1)
+            runner.main(['--jobs', '3', '--only', 'runner',
+                         '--output', str(pathlib.Path(directory) / 'parallel')])
+            self.assertEqual(matrix.call_args.kwargs['jobs'], 3)
+
+    def test_parallel_empty_and_spawn_interruption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for invalid in (0, -1, 1.5):
+                with self.assertRaises(ValueError):
+                    runner.run_matrix([], root / 'invalid', {}, 1, full_run=False, jobs=invalid)
+            self.assertFalse((root / 'invalid').exists())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(runner.run_matrix([], root / 'empty', {}, 1,
+                                                  full_run=False, jobs=2), 0)
+                with patch.object(runner.subprocess, 'Popen', side_effect=KeyboardInterrupt):
+                    code = runner.run_matrix([('first', ['fixture']), ('later', ['unused'])],
+                                             root / 'interrupt', {}, 1, full_run=False, jobs=2)
+            self.assertEqual(code, 130)
+            report = json.loads((root / 'interrupt' / 'summary.json').read_text())
+            self.assertEqual([r['status'] for r in report['results']], ['interrupted'])
+
+    def test_real_concurrency_and_ordered_atomic_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            out = root / 'run'
+            # Both tasks must be alive together to pass. A sequential runner
+            # times out waiting for its peer, regardless of host speed.
+            def fixture(own, peer, delay):
+                return [sys.executable, '-c',
+                        'import pathlib,time; '
+                        f'pathlib.Path({str(root / own)!r}).touch(); '
+                        f'p=pathlib.Path({str(root / peer)!r}); '
+                        '\nwhile not p.exists(): time.sleep(0.01)\n'
+                        f'time.sleep({delay})']
+            rows = [('first', fixture('one', 'two', 0.3)),
+                    ('second', fixture('two', 'one', 0.0)),
+                    ('fail', [sys.executable, '-c', 'raise SystemExit(7)']),
+                    ('missing', ['/no/such/juliafun-test']),
+                    ('last', [sys.executable, '-c', 'pass'])]
+            snapshots = []
+            real_save = runner.atomic_json
+            def save(path, report):
+                real_save(path, report)
+                snapshots.append(json.loads(path.read_text()))
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(runner, 'atomic_json', side_effect=save):
+                code = runner.run_matrix(rows, out, dict(os.environ), 5,
+                                         full_run=False, jobs=2)
+            report = json.loads((out / 'summary.json').read_text())
+            self.assertEqual(code, 1)
+            self.assertTrue(report['complete'])
+            self.assertEqual([r['suite'] for r in report['results']], [n for n, _ in rows])
+            self.assertEqual([r['status'] for r in report['results']],
+                             ['passed', 'passed', 'failed', 'start_error', 'passed'])
+            self.assertTrue(any(len(s['results']) >= 2 and
+                                s['results'][0]['status'] == 'running' and
+                                s['results'][1]['status'] == 'passed' for s in snapshots))
+            order = {name: i for i, (name, _) in enumerate(rows)}
+            for snapshot in snapshots:
+                indices = [order[r['suite']] for r in snapshot['results']]
+                self.assertEqual(indices, sorted(indices))
+
+    def test_spawn_failures_do_not_hide_an_active_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / 'run'
+            missing = '/no/such/juliafun-slow-launch'
+            rows = [('slow', [sys.executable, '-c', 'import time; time.sleep(0.25)'])]
+            rows += [(f'missing{i}', [missing]) for i in range(12)]
+            spawn = runner.subprocess.Popen
+            def delayed_spawn(command, **kwargs):
+                if command[0] == missing:
+                    time.sleep(0.03)
+                return spawn(command, **kwargs)
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(runner.subprocess, 'Popen', side_effect=delayed_spawn):
+                code = runner.run_matrix(rows, out, dict(os.environ), 0.1,
+                                         full_run=False, jobs=2)
+            report = json.loads((out / 'summary.json').read_text())
+            self.assertEqual(code, 1)
+            self.assertEqual(report['results'][0]['status'], 'timeout')
+            self.assertTrue(report['complete'])
+            self.assertEqual([r['status'] for r in report['results'][1:]],
+                             ['start_error'] * 12)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX cancellation grace')
+    def test_cancellation_uses_one_wall_clock_grace_for_all_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            rows = []
+            for i in range(2):
+                command = ('import pathlib,signal,time; '
+                           'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+                           f'pathlib.Path({str(root / str(i))!r}).touch(); time.sleep(60)')
+                rows.append((str(i), [sys.executable, '-c', command]))
+            pulse = ('import pathlib,time; '
+                     f'root=pathlib.Path({str(root)!r}); '
+                     '\nwhile not all((root/str(i)).exists() for i in range(2)): time.sleep(0.01)')
+            rows.append(('pulse', [sys.executable, '-c', pulse]))
+            write = runner.atomic_json
+            cancelled_at = []
+            def save(path, report):
+                write(path, report)
+                if not cancelled_at and all((root / str(i)).exists() for i in range(2)):
+                    cancelled_at.append(time.monotonic())
+                    os.kill(os.getpid(), signal.SIGTERM)
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(runner, '_TERMINATION_GRACE_SECONDS', 0.4), \
+                    patch.object(runner, 'atomic_json', side_effect=save):
+                code = runner.run_matrix(rows, root / 'run', dict(os.environ), 5,
+                                         full_run=False, jobs=3)
+            self.assertEqual(code, 130)
+            self.assertTrue(cancelled_at)
+            elapsed = time.monotonic() - cancelled_at[0]
+            self.assertLess(elapsed, 0.7, 'each child must share the same 0.4s grace')
+            report = json.loads((root / 'run' / 'summary.json').read_text())
+            self.assertEqual([r['status'] for r in report['results'][:2]],
+                             ['interrupted', 'interrupted'])
+            self.assertTrue(all(r['exit'] is not None for r in report['results']))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX process groups')
+    def test_timeout_parallel_preserves_other_work_and_cleans_workers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            marker = root / 'escaped'
+            worker = ('import pathlib,time; time.sleep(0.8); '
+                      f'pathlib.Path({str(marker)!r}).touch()')
+            parent = ('import subprocess,sys,time; '
+                      f'subprocess.Popen([sys.executable,"-c",{worker!r}]); time.sleep(60)')
+            rows = [('timeout', [sys.executable, '-c', parent]),
+                    ('ok', [sys.executable, '-c', 'pass']),
+                    ('later', [sys.executable, '-c', 'pass'])]
+            out = root / 'run'
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = runner.run_matrix(rows, out, dict(os.environ), 0.3,
+                                         full_run=False, jobs=2)
+            report = json.loads((out / 'summary.json').read_text())
+            self.assertEqual(code, 1)
+            self.assertTrue(report['complete'])
+            self.assertEqual([r['status'] for r in report['results']],
+                             ['timeout', 'passed', 'passed'])
+            time.sleep(0.9)
+            self.assertFalse(marker.exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX timeout cleanup')
+    def test_slow_timeout_cleanup_does_not_delay_other_deadlines_or_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory) / 'run'
+            stubborn = ('import signal,time; '
+                        'signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)')
+            rows = [('stubborn', [sys.executable, '-c', stubborn]),
+                    ('also_timeout', [sys.executable, '-c', 'import time; time.sleep(0.7)']),
+                    ('next', [sys.executable, '-c', 'pass'])]
+            snapshots = []
+            write = runner.atomic_json
+            def save(path, report):
+                write(path, report)
+                snapshots.append(json.loads(path.read_text()))
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(runner, 'atomic_json', side_effect=save):
+                code = runner.run_matrix(rows, out, dict(os.environ), 0.3,
+                                         full_run=False, jobs=2)
+            report = json.loads((out / 'summary.json').read_text())
+            self.assertEqual(code, 1)
+            self.assertEqual([r['status'] for r in report['results']],
+                             ['timeout', 'timeout', 'passed'])
+            self.assertIsNotNone(report['results'][0]['exit'])
+            self.assertTrue(any(len(s['results']) == 3 and
+                                s['results'][0]['status'] == 'timeout' and
+                                s['results'][0]['exit'] is None and
+                                s['results'][2]['status'] == 'passed' for s in snapshots),
+                            'later work must finish during the stubborn child cleanup grace period')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX signals during timeout cleanup')
+    def test_interrupt_during_timeout_grace_keeps_timeout_and_cleans_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            out = root / 'run'
+            escaped = root / 'escaped'
+            worker = ('import pathlib,time; time.sleep(1); '
+                      f'pathlib.Path({str(escaped)!r}).touch()')
+            parent = ('import signal,subprocess,sys,time; '
+                      'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+                      f'subprocess.Popen([sys.executable,"-c",{worker!r}]); time.sleep(60)')
+            rows = [('timeout', [sys.executable, '-c', parent]),
+                    ('next', [sys.executable, '-c', 'pass'])]
+            supervisor = (
+                f'import sys,pathlib,os; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
+                'import check_all as r; original=r.stop_process; '
+                'r.stop_process=lambda child, grace_seconds=0.1: '
+                'original(child,grace_seconds=min(grace_seconds,0.1)); '
+                f'raise SystemExit(r.run_matrix({rows!r}, pathlib.Path({str(out)!r}), '
+                'dict(os.environ), 0.3, full_run=False, jobs=2))')
+            child = subprocess.Popen([sys.executable, '-c', supervisor],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 5
+                ready = False
+                while child.poll() is None and time.monotonic() < deadline:
+                    summary = out / 'summary.json'
+                    if summary.exists():
+                        report = json.loads(summary.read_text())
+                        ready = any(r['status'] == 'timeout' and r['exit'] is None
+                                    for r in report['results'])
+                        if ready:
+                            break
+                    time.sleep(0.02)
+                self.assertTrue(ready, 'must observe live timeout cleanup before interrupting')
+                child.terminate()
+                _, stderr = child.communicate(timeout=5)
+                self.assertEqual(child.returncode, 130, stderr)
+                report = json.loads((out / 'summary.json').read_text())
+                self.assertEqual(report['status'], 'interrupted')
+                self.assertFalse(report['complete'])
+                self.assertEqual(report['results'][0]['status'], 'timeout')
+                self.assertIsNotNone(report['results'][0]['exit'])
+                time.sleep(1.1)
+                self.assertFalse(escaped.exists())
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate(timeout=5)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX signals and process groups')
+    def test_repeated_interrupt_cleans_all_active_groups_and_stops_pending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            out = root / 'run'
+            rows = []
+            for i in range(3):
+                ready, escaped = root / f'ready{i}', root / f'escaped{i}'
+                worker = ('import pathlib,time; time.sleep(1); '
+                          f'pathlib.Path({str(escaped)!r}).touch()')
+                parent = ('import signal,subprocess,sys,pathlib,time; '
+                          'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+                          f'subprocess.Popen([sys.executable,"-c",{worker!r}]); '
+                          f'pathlib.Path({str(ready)!r}).touch(); time.sleep(60)')
+                rows.append((str(i), [sys.executable, '-c', parent]))
+            supervisor = (
+                f'import sys,pathlib,os; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
+                'import check_all as r; original=r.stop_process; '
+                'r.stop_process=lambda child, grace_seconds=0.3: '
+                'original(child,grace_seconds=min(grace_seconds,0.3)); '
+                f'raise SystemExit(r.run_matrix({rows!r}, pathlib.Path({str(out)!r}), '
+                'dict(os.environ), 60, full_run=False, jobs=2))')
+            child = subprocess.Popen([sys.executable, '-c', supervisor],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 10
+                while (not all((root / f'ready{i}').exists() for i in range(2))
+                       and child.poll() is None and time.monotonic() < deadline):
+                    time.sleep(0.02)
+                self.assertTrue(all((root / f'ready{i}').exists() for i in range(2)))
+                child.terminate()
+                time.sleep(0.05)
+                child.send_signal(signal.SIGINT)
+                _, stderr = child.communicate(timeout=10)
+                self.assertEqual(child.returncode, 130, stderr)
+                report = json.loads((out / 'summary.json').read_text())
+                self.assertEqual(report['status'], 'interrupted')
+                self.assertFalse(report['complete'])
+                self.assertEqual([r['status'] for r in report['results']],
+                                 ['interrupted', 'interrupted'])
+                self.assertFalse((root / 'ready2').exists())
+                time.sleep(1.1)
+                self.assertFalse(any(root.glob('escaped*')))
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate(timeout=5)
 
 
 if __name__ == '__main__':

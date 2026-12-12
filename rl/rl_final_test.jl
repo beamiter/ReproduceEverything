@@ -615,3 +615,207 @@ end
         @test_throws ArgumentError dpo_loss(Float32[], Float32[], Float32[], Float32[])
     end
 end
+
+@testset "stable advantage normalization" begin
+    @test normalize_advantages(fill(0.1f0, 1000)) == zeros(Float32, 1000)
+    @test normalize_advantages(Float32[-1e30, 1e30]) ≈ Float32[-1, 1]
+    @test normalize_advantages([-1e300, 1e300]) ≈ [-1, 1]
+    @test_throws ArgumentError normalize_advantages([NaN, 1.0])
+    @test_throws ArgumentError normalize_advantages([1.0, 2.0]; epsilon=Inf)
+end
+
+@testset "advantage normalization preserves differences at large offsets" begin
+    for baseline in (1f8, 1e16)
+        @test normalize_advantages([baseline, nextfloat(baseline)]) ≈ [-1, 1]
+        @test eltype(normalize_advantages([baseline, nextfloat(baseline)])) == typeof(baseline)
+    end
+    @test normalize_advantages([typemin(Int), typemax(Int)]) ≈ [-1, 1]
+    @test normalize_advantages(reshape(Float32[1e8, nextfloat(1f8)], 1, 2)) ≈ reshape([-1, 1], 1, 2)
+    @test normalize_advantages([1.0, 1.0 + 1e-9]) == [0, 0]
+end
+
+_n_step_attempt(f) = try f() catch error; error end
+@testset "N-step reward precision and stream transactions" begin
+    m = floatmax(Float32)
+    @test n_step_returns(Float32[m,1,-m]; n=3,discount=1) == Float32[1,-m,-m]
+    @test n_step_returns(Float32[m,m,-m]; n=3,discount=1) == Float32[m,0,-m]
+    sparse = zeros(Float32,151); sparse[end] = m
+    @test first(n_step_returns(sparse; n=151,discount=.5)) ≈ Float32(Float64(m)*2.0^-150)
+    @test _n_step_attempt(() -> n_step_returns(Float32[1]; n=1,terminated=[true],bootstrap=NaN)) == Float32[1]
+    @test _n_step_attempt(() -> n_step_returns(Float32[1]; n=1,discount=0,bootstrap=Inf)) == Float32[1]
+    @test_throws ArgumentError Transition(0,1,1e100,1,false)
+    acc = NStepAccumulator{Int}(3,1)
+    push!(acc,Transition(0,1,m,1,false))
+    push!(acc,Transition(1,1,m,2,false))
+    saved = copy(acc.queue)
+    @test_throws ArgumentError push!(acc,Transition(2,1,0,3,false))
+    @test acc.queue == saved
+    replacement = _n_step_attempt(() -> push!(acc,Transition(2,1,-m,3,true)))
+    @test replacement isa Vector{Transition{Int}}
+    if replacement isa Vector{Transition{Int}}
+        @test getproperty.(replacement,:reward) == Float32[m,0,-m]
+        @test isempty(acc.queue)
+    end
+end
+
+@testset "DQN batch layout and discounted bootstrap range" begin
+    m = floatmax(Float32)
+    @test dqn_targets(Float32[1 2], Bool[false false], Float32[3 4]; discount=1, n_steps=[1 1]) == Float32[4,6]
+    @test dqn_targets(Float32[0], [false], fill(m,1,1); discount=.5, n_steps=[151]) ==
+        Float32[Float64(m)*2.0^-151]
+    @test dqn_targets([0.], [false], fill(floatmax(Float64),1,1); discount=.5, n_steps=[1075]) ≈ [2.0^-51]
+end
+
+@testset "N-step accumulator and target consistency" begin
+    m = floatmax(Float32)
+    nested = Float32[m,1e20,1,-m,-1e20]
+    @test first(n_step_returns(nested;n=5,discount=1)) == 1f0
+    acc_nested = NStepAccumulator{Int}(5,1)
+    for i in 1:4
+        push!(acc_nested,Transition(i,1,nested[i],i+1,false))
+    end
+    @test only(push!(acc_nested,Transition(5,1,nested[5],6,false))).reward == 1f0
+    for rewards in (Float32[m,1,-m],Float32[m,m,-m],Float32[1,2,3])
+        acc = NStepAccumulator{Int}(3,1.)
+        @test isempty(push!(acc,Transition(0,1,rewards[1],1,false)))
+        @test isempty(push!(acc,Transition(1,1,rewards[2],2,false)))
+        emitted = push!(acc,Transition(2,1,rewards[3],3,true))
+        @test getproperty.(emitted,:reward) == n_step_returns(rewards;n=3,discount=1,terminated=[false,false,true])
+        @test getproperty.(emitted,:n_steps) == [3,2,1]
+        @test all(t -> t.terminated && t.next_state==3, emitted)
+        @test isempty(acc.queue)
+    end
+    acc = NStepAccumulator{Int}(151,.5)
+    premature = Transition{Int}[]
+    for i in 1:150
+        append!(premature,push!(acc,Transition(i,1,0,i+1,false)))
+    end
+    @test isempty(premature)
+    emitted = only(push!(acc,Transition(151,1,m,152,false)))
+    @test emitted.reward == Float32(Float64(m)*2.0^-150)
+    @test emitted.n_steps == 151
+
+    # A later flush window overflows, while the first emitted window is valid.
+    # No part of the queue may be committed until all flush results validate.
+    acc = NStepAccumulator{Int}(3,1.)
+    push!(acc,Transition(0,1,-m,1,false))
+    push!(acc,Transition(1,1,m,2,false))
+    before = copy(acc.queue)
+    @test_throws ArgumentError push!(acc,Transition(2,1,m,3,true))
+    @test acc.queue == before
+    emitted = push!(acc,Transition(2,1,-m,3,true))
+    @test getproperty.(emitted,:reward) == Float32[-m,0,-m]
+    @test isempty(acc.queue)
+
+    acc = NStepAccumulator{Int}(3,1.)
+    push!(acc,Transition(0,1,1,1,false))
+    before = copy(acc.queue)
+    raw_invalid = Transition{Int}(1,1,Inf32,2,false,1)
+    @test_throws ArgumentError push!(acc,raw_invalid)
+    @test acc.queue == before
+    @test_throws ArgumentError n_step_returns(Float32[m,m];n=2,discount=1)
+    @test_throws ArgumentError n_step_returns([1e100];n=1)
+    @test_throws ArgumentError n_step_returns([1.];terminated=[.5])
+
+    # Only bootstrap values actually selected by the horizon are required.
+    @test n_step_returns(Float32[1,2];n=1,discount=.5,bootstrap=[NaN,3.]) == Float32[2.5,2]
+    @test_throws ArgumentError n_step_returns(Float32[1,2];n=1,discount=.5,bootstrap=[0.,NaN])
+    @test n_step_returns(Float32[1,2];n=2,discount=.5,terminated=[true,false],bootstrap=NaN) == Float32[1,2]
+    @test n_step_returns(Float32[1,2];n=1,discount=0,bootstrap=[NaN,Inf]) == Float32[1,2]
+
+    for gamma in (0.,.5,.9,1.)
+        rewards = Float32[1.,-2.,.75]
+        flags = Bool[false,true,false]
+        expected = n_step_returns(rewards;n=1,discount=gamma,bootstrap=3.,terminated=flags)
+        target = dqn_targets(rewards,flags,fill(3f0,1,3);discount=gamma)
+        @test target ≈ expected
+        @test eltype(target) == Float32
+        @test dqn_targets(reshape(rewards,1,:),reshape(flags,1,:),fill(3f0,1,3);
+            discount=gamma,n_steps=ones(Int,1,3)) == target
+    end
+    q = Float32[m NaN; 1 NaN]
+    online = Float32[2 NaN; 1 NaN]
+    @test dqn_targets(Float32[0 1],Bool[false true],q;online_next_values=online,
+        discount=.5,n_steps=[151 1]) == Float32[Float64(m)*2.0^-151,1]
+    @test eltype(dqn_targets([0.],[false],ones(Float64,1,1))) == Float64
+end
+
+@testset "DQN per-transition loss shapes and stable weights" begin
+    q = Float32[1 4; 2 8]
+    @test gather_actions(q,[2 1]) == Float32[2,4]
+    @test JuliaFunRL.td_errors(q,[2,1],Float32[1 2]) == Float32[1,2]
+    @test first(dqn_loss(q,[2 1],Float32[1 2];weights=Float32[1 0])) == .5
+    @test huber_loss(Float32[1,3];weights=Float32[1 0]) == .5
+    for T in (Float32,Float64)
+        m = floatmax(T)
+        @test huber_loss(Float32[1,3];weights=T[m,m]) ≈ 1.5
+    end
+    @test only(Flux.gradient(x -> huber_loss(x),[floatmax(Float32)])) == Float32[1]
+    for invalid in (1.5,1.0,true)
+        @test_throws ArgumentError dqn_targets([0.],[false],ones(1,1);n_steps=[invalid])
+    end
+end
+
+@testset "DQN layout invariance and analytic gradients" begin
+    q = Float32[1 4;2 8]
+    layouts(v) = (v,reshape(v,1,:),reshape(v,:,1))
+    for actions in layouts([2,1]), targets in layouts(Float32[1,2])
+        loss, errors = dqn_loss(q,actions,targets;weights=Float32[1 0])
+        @test (loss,errors) == (.5,Float32[1,2])
+        @test gather_actions(q,actions) == Float32[2,4]
+    end
+    for errors in layouts(Float32[1,3]), weights in layouts(Float32[1,3])
+        @test huber_loss(errors;weights) == 2.
+    end
+    gradient = only(Flux.gradient(x ->
+        first(dqn_loss(x,[2 1],Float32[1 2];weights=Float32[1 3])),q))
+    @test gradient ≈ Float32[0 .75;.25 0]
+    grad_huber = only(Flux.gradient(x -> huber_loss(x;weights=[1 2 3 4]),
+        reshape([-2.,0.,.5,3.],1,:)))
+    @test grad_huber ≈ [-.1 0. .15 .4]
+    @test only(Flux.gradient(x -> huber_loss(x),floatmax(Float32))) == 1f0
+    @test only(Flux.gradient(x -> huber_loss(x),zeros(Float32,2))) == zeros(Float32,2)
+    maximum_error = floatmax(Float64)
+    @test huber_loss(fill(maximum_error,3)) == maximum_error
+    @test huber_loss(fill(maximum_error,3);weights=fill(maximum_error,3)) == maximum_error
+    grad_max = only(Flux.gradient(x -> huber_loss(x;weights=[1.,2.,3.]),fill(maximum_error,3)))
+    @test grad_max ≈ [1/6,1/3,1/2]
+    for actions in ([1.0,2.0],[true,false])
+        @test_throws ArgumentError gather_actions(q,actions)
+    end
+    @test_throws BoundsError gather_actions(q,[0,1])
+    @test_throws DimensionMismatch gather_actions(q,[1])
+    @test_throws DimensionMismatch dqn_loss(q,[1,2],[1.])
+    @test_throws DimensionMismatch huber_loss([1.,2.];weights=[1.])
+    @test_throws ArgumentError huber_loss([1.,2.];weights=[0. 0.])
+    for invalid in (NaN,Inf,-1.)
+        @test_throws ArgumentError huber_loss([1.,2.];weights=[1. invalid])
+    end
+end
+
+@testset "DQN updates agree for vector and row batches" begin
+    transitions = [
+        Transition(Float32[1,0],1,0,Float32[0,1],true),
+        Transition(Float32[0,1],2,1,Float32[1,0],true)]
+    function run_update(batch,weights)
+        online = Dense(2=>2;bias=false)
+        online.weight .= Float32[1 2;3 4]
+        target = deepcopy(online)
+        optimizer = Flux.setup(Flux.Descent(.1f0),online)
+        loss,errors = dqn_update!(online,target,optimizer,batch;weights)
+        return loss,errors,copy(online.weight)
+    end
+    vector = run_update(transitions,Float32[1,0])
+    row = run_update(transitions,Float32[1 0])
+    all_row = run_update(reshape(transitions,1,:),Float32[1 0])
+    @test vector == row == all_row
+    @test vector[1] == .5
+    @test vector[2] ≈ Float32[.9,3]
+    @test vector[3] ≈ Float32[.9 2;3 4]
+    online = Dense(2=>2;bias=false)
+    target = deepcopy(online)
+    optimizer = Flux.setup(Flux.Descent(.1f0),online)
+    before = copy(online.weight)
+    @test_throws DimensionMismatch dqn_update!(online,target,optimizer,transitions;weights=ones(1,3))
+    @test online.weight == before
+end

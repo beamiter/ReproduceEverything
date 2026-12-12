@@ -72,3 +72,44 @@ julia --project=. exp_final_test.jl
 | C51 support 检查 | Float32 存储的均匀 support 用固定 `atol=1e-6` 比较相邻间距，`range(-20, 20; length=51)`、`±30` 等常见 support 被误判为非均匀而抛错（vmax=1…300、11/21/51/101 atoms 中 977/1200 被拒）；`[-Inf, 0, Inf]` 通过检查后以 `InexactError` 崩溃 | 容差按最大幅值的 Float32 ulp 放宽，间距改用端到端 `(max-min)/(atoms-1)`（相对 BigFloat 参考的最大误差 9.9e-5 → 8.8e-6），非有限 support 明确报 `ArgumentError` |
 | SumTree 采样 | 父节点和经 Float32 舍入，`mass - left` 可能达到右子树和并走进未初始化的零优先级叶子，`sample_replay` 抛 `sampled an uninitialized replay leaf` | 右转时把剩余质量截断到 `prevfloat(right)`，保证落在正优先级叶子 |
 | `sample_categorical` | 零随机数可选中首个零权重类别；有限大权重求和溢出时总选同一类别，整数权重求和溢出时误报 "no positive probability" | 与 RL 采样器一致：按最大权重缩放、严格比较、回退到最后一个正权重 |
+
+## Batch J 的 GAE 目标修正
+
+现役 `generalized_advantages` 原先在终止状态和零折扣时仍计算
+`0 * next_value`。未使用的 bootstrap 为 NaN 或 Inf 时会污染优势与回报，
+终止前的有效转移也会受到影响。NaN、正负 Inf 与两种屏蔽条件的十二条
+回归断言在旧实现全部失败。现在先判断是否使用 bootstrap，再读取它。
+
+GAE 还会将下一个 episode 的非有限 trace 乘以零，或在 padding 位置把
+零优势加回无效 value，生成 NaN return。现在终止边界和零 trace 系数直接
+结束递归，无效位置的优势及回报均为零。旧版 padding 回报断言同样先失败。
+
+新增可选 `truncated` 标记，时间限制结束保留输入的 next-state value，
+并在后向 trace 中隔断下一个 episode。标记形状必须匹配输入，三个标记
+数组只接受布尔值或 0/1。调用方应提供截断前最终观测的 value。
+向量与时间×batch 矩阵测试覆盖终止、截断、零折扣、零 lambda、padding
+以及归一化后的回报。
+
+CPU 完整模块测试的原 151 条断言继续通过，新增 26 条。测试不覆盖完整
+训练或 GPU，GAE 继续采用原有 Float32 输出约定。
+
+### GAE 默认归一化及回报精度
+
+后续数值复核发现，Float32 的 ±1e30 优势在方差平方时溢出，归一化把
+有效信号全部变为零；常数组也可能因均值舍入产生非零优势。Float64 的
+相反极值可在减均值时溢出。现归一化先减一个有效参考点，再按最大差值
+缩放，必要时先将相反极值减半，最后对中心差值再次缩放后计算方差。
+常数组直接得到精确零，偏移附近相邻浮点值的差异也保留。权重继续用于
+加权均值及方差，并在输出阶段按原约定再次相乘。零权重的 NaN/Inf 继续忽略，
+权重仍须有限、非负且原精度下总和有限为正。输出保留原浮点精度。
+
+GAE 先以 Float64 累计优势，并在归一化后转换为原有 Float32 输出，
+避免可归一化的有效优势过早溢出。回报直接构建为 reward 加 bootstrap 和
+trace，不再通过先减 critic value 再加回它重建。例如 terminal reward=1、
+value=1e30 时原回报为零，现回报严格为 Float32(1)。
+
+六个定向回归在修复前五失败、一通过，修复后全部通过。新增二十五条数值
+断言覆盖常数、极端正负值、相邻大数、微小数、权重、padding 和输出类型。
+再补四条断言，验证全填充批次的优势和回报均为零，以及 Float64 输入差异在
+归一化前得到保留。完整 exp CPU 模块测试共 206 条断言全部通过。有限精度仍限制可表达的极小
+相对权重及差值，未执行完整训练或 GPU 验证。

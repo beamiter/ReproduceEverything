@@ -22,3 +22,23 @@ using .ParallelAnkle
     @test_throws ArgumentError transmission(g,[0.3,0.2],[0.,0.])
     @test occursin("<svg",svg_view(g,[0.,0.]))
 end
+
+@testset "Forward solve iteration budget and tolerances" begin
+    g=g1_geometry(); q=[0.2,-0.1]; m=inverse_kinematics(g,q)
+    # This problem converges on its second update.
+    solved=forward_kinematics(g,m; seed=q+[0.005,-0.004],iterations=2)
+    @test maximum(abs,residual(g,solved,m)) < 1e-10
+    @test solved ≈ q atol=1e-7
+    @test forward_kinematics(g,m;seed=q,iterations=0) == q
+    @test_throws ErrorException forward_kinematics(g,m;seed=[0.,0.],iterations=0)
+    @test_throws ErrorException forward_kinematics(g,m;seed=q+[0.005,-0.004],iterations=1)
+    for tolerance in (Inf,NaN,0.,-1.)
+        @test_throws ArgumentError forward_kinematics(g,m;tolerance)
+        @test_throws ArgumentError transmission(g,q,m;tolerance)
+    end
+    for iterations in (-1,1.5)
+        @test_throws ArgumentError forward_kinematics(g,m;iterations)
+    end
+end
+
+include("trajectory.jl")

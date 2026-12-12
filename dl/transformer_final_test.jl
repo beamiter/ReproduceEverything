@@ -353,3 +353,29 @@ end
     missed = token_f1(logits, reshape([4, 3, 1, 1], :, 1); pad_id = 1)
     @test missed.precision == 1 && missed.recall == 0.5
 end
+
+@testset "fully masked attention blocks value and gradient leakage" begin
+    Random.seed!(19)
+    attention = MultiHeadAttentionBlock(4, 2; attention_dropout=0.0)
+    q = randn(Float32,4,2,1)
+    k = randn(Float32,4,3,1)
+    v = randn(Float32,4,3,1)
+    for mask in (trues(3,2), trues(3,1,1), trues(3,1,2,1))
+        result = attention(q,k,v;mask)
+        expected = repeat(reshape(attention.output_projection.bias,4,1,1),1,2,1)
+        @test result ≈ expected atol=1e-7
+        @test attention(q,k,100 .* v;mask) ≈ result atol=1e-7
+        grad = Flux.gradient(x -> sum(abs2,attention(q,k,x;mask)),v)[1]
+        @test all(iszero,grad)
+    end
+    # A fully masked query must not alter other queries in the same batch.
+    mask = falses(3,2);mask[:,1] .= true
+    result = attention(q,k,v;mask)
+    @test result[:,2,:] ≈ attention(q,k,v)[:,2,:]
+    @test result[:,1,1] ≈ attention.output_projection.bias atol=1e-7
+    Random.seed!(42)
+end
+
+include("test_decode_cache.jl")
+include("test_batch_decode.jl")
+include("test_beam_batch.jl")

@@ -3,7 +3,7 @@ using .JuliaFunAStar
 using Test
 using Plots
 
-const PLOT_DIR = joinpath(@__DIR__, "plots")
+const PLOT_DIR = get(ENV, "JULIAFUN_PLOT_DIR", joinpath(@__DIR__, "plots"))
 
 # ── visual theme: night-lattice / amber + teal (match traj industrial look) ─
 const C_BG    = RGB(0.07, 0.08, 0.10)
@@ -939,6 +939,241 @@ apply_astar_theme!()
         p = joinpath(PLOT_DIR, name)
         @test isfile(p)
         @test filesize(p) > 1_000
+    end
+end
+
+
+@testset "Invalid terminal starts" begin
+    lim = SearchLimits()
+    for start in (Node(lim.t_max, 0, lim.v_max + 1, 0, 0),
+                  Node(lim.t_max, 0, 0, lim.a_max + 1, 0),
+                  Node(lim.t_max, 0, 0, 0, lim.j_max + 1),
+                  Node(lim.t_max, lim.s_min - 1, 0, 0, 0),
+                  Node(lim.t_max + 1, lim.s_max, 0, 0, 0))
+        result = search_path(start, Node(lim.t_max, lim.s_max, 0, 0, 0); lim)
+        @test !result.found
+        @test isempty(result.path)
+    end
+end
+
+@testset "Start validation before lattice and callbacks" begin
+    lim = SearchLimits()
+    goal = Node(lim.t_max, lim.s_max, 0, 0, 0)
+    for start in (Node(NaN, 0, 0, 0, 0), Node(0, Inf, 0, 0, 0),
+                  Node(-1, 0, 0, 0, 0), Node(0, 0, NaN, 0, 0))
+        result = search_path(start, goal; lim, feasible=n -> error("invalid start reached callback"))
+        @test !result.found && isempty(result.path)
+        @test result.expanded == result.generated == 0
+    end
+    for start in (Node(lim.t_max, 0, lim.v_min, lim.a_min, lim.j_min),
+                  Node(lim.t_max, 0, lim.v_max, lim.a_max, lim.j_max),
+                  Node(0, lim.s_max + 1, 0, 0, 0))
+        @test search_path(start, goal; lim).found
+    end
+end
+
+@testset "Continuous limits" begin
+    lim = SearchLimits(t_step=1., v_min=-2., v_max=3., v_cruise=1.,
+        a_min=-2., a_max=2., a_num=3, j_min=-5., j_max=5.)
+    ns = neighbor_nodes(Node(0., .1, -1., 0., 0.), lim)
+    @test !any(n -> n.a == 2., ns)
+    limwide = SearchLimits(t_step=1., v_max=1e8, v_cruise=1.,
+        a_min=-1., a_max=1., a_num=3)
+    ns = neighbor_nodes(Node(0., 10., .5, 0., 0.), limwide)
+    @test !any(n -> n.a == -1., ns)
+    limupper = SearchLimits(t_step=1., v_min=-1e8, v_max=1., v_cruise=1.,
+        a_min=-1., a_max=1., a_num=3)
+    @test !any(n -> n.a == 1.,
+        neighbor_nodes(Node(0., 10., .5, 0., 0.), limupper))
+    limjerk = SearchLimits(t_step=1., a_min=-2., a_max=2., a_num=5,
+        j_min=-1., j_max=1e8)
+    @test !any(n -> n.j < -1. || n.a < -1.,
+        neighbor_nodes(Node(0., 10., 5., 0., 0.), limjerk))
+    # The interior minimum touches the boundary exactly and remains feasible.
+    @test any(n -> n.a == 2.,
+        neighbor_nodes(Node(0., .25, -1., 0., 0.), lim))
+end
+
+@testset "Unselected acceleration does not relax velocity bounds" begin
+    lim = SearchLimits(t_step=1., a_min=-1., a_max=1e15, a_num=2)
+    @test !any(n -> n.a == -1., neighbor_nodes(Node(0., 10., .5, 0., 0.), lim))
+    limlong = SearchLimits(t_step=1., t_max=1e15, a_min=-1., a_max=1., a_num=3)
+    @test !any(n -> n.a == -1., neighbor_nodes(Node(0., 10., .5, 0., 0.), limlong))
+end
+@testset "Path audit includes continuous position minimum" begin
+    lim = SearchLimits(t_step=1., v_min=-2., v_max=3., v_cruise=1.,
+        a_min=-2., a_max=2., a_num=3, j_min=-5., j_max=5.)
+    @test !path_within_limits([Node(0., .1, -1., 0., 0.), Node(1., .1, 1., 2., 2.)], lim)
+    @test path_within_limits([Node(0., .25, -1., 0., 0.), Node(1., .25, 1., 2., 2.)], lim; atol=0)
+    @test !path_within_limits([Node(0., -.1, 0., 0., 0.)], lim)
+end
+
+
+@testset "Continuous traffic gap on constant-acceleration edges" begin
+    start = Node(0., 0., 1., 0., 0.)
+    stop = Node(1., 1., 1., 0., 0.)
+    actor = LonActor(.2, 0., 2.)
+    path = [start, stop]
+    @test yield_gap_ok(start, actor; gap=0.)
+    @test yield_gap_ok(stop, actor; gap=0.)
+    @test path_yields_to(path, actor; gap=0.)
+    @test path_min_gap_to(path, actor) ≈ .2
+    @test edge_min_gap_to(start, stop, actor) ≈ -.05
+    @test path_min_gap_to(path, actor; continuous=true) ≈ -.05
+    @test !edge_yield_gap_ok(start, stop, actor; gap=0.)
+    @test !path_yields_to(path, actor; gap=0., continuous=true)
+    @test path_min_gap_to(Node{Float64}[], actor; continuous=true) == Inf
+    @test path_yields_to(Node{Float64}[], actor; gap=0., continuous=true)
+    @test path_min_gap_to([start], actor; continuous=true) ≈ .2
+
+    # Absolute-time actor motion must give the same minimum after a time shift.
+    shift = 8.125
+    shifted_start = Node(shift, 0., 1., 0., 0.)
+    shifted_stop = Node(shift + 1., 1., 1., 0., 0.)
+    shifted_actor = LonActor(.2 + shift^2, -2shift, 2.)
+    @test edge_min_gap_to(shifted_start, shifted_stop, shifted_actor) ≈ -.05 atol=1e-12
+    # A vertex that exactly touches the required gap is accepted with zero slack.
+    touching = LonActor(.25, 0., 2.)
+    @test edge_min_gap_to(start, stop, touching) == 0.
+    @test edge_yield_gap_ok(start, stop, touching; gap=0., atol=0.)
+    @test !edge_yield_gap_ok(start, stop, touching; gap=1e-6, atol=0.)
+    @test edge_yield_gap_ok(start, stop, touching; gap=1e-6, atol=1e-6)
+    for lead in (LonActor(.5, 2., 0.), LonActor(2., 0., -1.))
+        @test edge_min_gap_to(start, stop, lead) ≈
+            min(lead.s0, actor_s(lead, 1.) - 1.)
+    end
+    @test edge_min_gap_to(start, start, actor) ≈ .2
+    @test_throws ArgumentError edge_min_gap_to(stop, start, actor)
+    @test_throws ArgumentError edge_min_gap_to(start, Node(Inf, 1., 1., 0., 0.), actor)
+    @test_throws ArgumentError edge_yield_gap_ok(start, stop, actor; gap=NaN)
+    @test_throws ArgumentError edge_yield_gap_ok(start, stop, actor; gap=0., atol=-1.)
+    @test_throws ArgumentError edge_yield_gap_ok(start, stop, actor; gap=Inf)
+
+    # Independently sample each relative trajectory. The closest grid point
+    # misses a quadratic minimum by at most |relative_a| * dt^2 / (8N^2).
+    samples = 2000
+    for i in 1:100
+        t0 = 2sin(i)
+        dt = .1 + abs(cos(3i))
+        s0, v0, acc = sin(2i), 3cos(i), 2sin(5i)
+        a = Node(t0, s0, v0, -1., 0.)
+        b = Node(t0 + dt, s0 + v0*dt + acc*dt^2/2, v0 + acc*dt, acc, 0.)
+        lead = LonActor(2cos(2i), 3sin(3i), 2cos(7i))
+        exact = edge_min_gap_to(a, b, lead)
+        dense = minimum(actor_s(lead, t0 + tau) -
+            (s0 + v0*tau + acc*tau^2/2) for tau in range(0., dt; length=samples+1))
+        @test exact <= dense + 1e-12
+        @test dense - exact <= abs(lead.a - acc) * dt^2 / (8samples^2) + 1e-12
+    end
+end
+
+@testset "Search edge callbacks and matching traffic audit" begin
+    lim = SearchLimits(t_step=1., t_max=1., s_max=10., v_min=0., v_max=2.,
+        v_cruise=1., a_min=-1., a_max=1., a_num=3, j_min=-2., j_max=2.)
+    start, goal = Node(0., 0., 1., 0., 0.), Node(1., 1., 1., 0., 0.)
+    actor = LonActor(.2, 0., 2.)
+    node_ok = n -> yield_gap_ok(n, actor; gap=0.)
+    edge_ok = (a,b) -> edge_yield_gap_ok(a, b, actor; gap=0.)
+    sampled = search_path(start, goal; lim, feasible=node_ok)
+    compatible = search_path(start, goal; lim, feasible=node_ok, edge_feasible=nothing)
+    @test sampled.path == compatible.path
+    @test sampled.g_cost == compatible.g_cost
+    @test (sampled.expanded, sampled.generated) == (compatible.expanded, compatible.generated)
+    @test sampled.found && sampled.path[end].a == 0.
+    @test path_yields_to(sampled.path, actor; gap=0.)
+    @test !path_yields_to(sampled.path, actor; gap=0., continuous=true)
+    continuous = search_path(start, goal; lim, feasible=node_ok, edge_feasible=edge_ok)
+    @test continuous.found
+    @test continuous.path[end].a == -1.
+    @test continuous.g_cost ≈ 4.1
+    @test path_min_gap_to(continuous.path, actor; continuous=true) ≈ 1/30
+    @test path_yields_to(continuous.path, actor; gap=0., continuous=true)
+    @test path_kinematics_consistent(continuous.path, lim)
+    @test path_edge_cost_sum(continuous.path, lim) ≈ continuous.g_cost
+    calls = Ref(0)
+    rejected = search_path(start, goal; lim, feasible=node_ok,
+        edge_feasible=(a,b) -> begin
+            calls[] += 1
+            @test node_ok(b)
+            false
+        end)
+    @test !rejected.found
+    @test rejected.generated == 1
+    @test calls[] == 2
+    # An edge callback applies only to edges, including zero-edge goal results.
+    never_called = (a,b) -> error("callback should not run")
+    terminal = Node(1., 0., 1., 0., 0.)
+    @test search_path(terminal, goal; lim, edge_feasible=never_called).found
+    infeasible = search_path(start, goal; lim, feasible=n -> false,
+        edge_feasible=never_called)
+    @test !infeasible.found && infeasible.expanded == 0
+end
+
+
+@testset "Common offsets preserve sub-ulp traffic gap" begin
+    node = Node(1., 1e16, 0., 0., 0.)
+    actor = LonActor(1e16, .5, 0.)
+    @test path_min_gap_to([node], actor) == .5
+    @test path_min_gap_to([node], actor; continuous=true) == .5
+    @test !yield_gap_ok(node, actor; gap=.75, atol=0.)
+    @test !ahead_gap_ok(node, actor; gap=.25, atol=0.)
+    @test edge_min_gap_to(node, Node(2., 1e16, 0., 0., 0.), actor) == .5
+    @test_throws ArgumentError path_min_gap_to([Node(NaN,0.,0.,0.,0.)], actor; continuous=true)
+    @test_throws ArgumentError path_yields_to(Node{Float64}[], actor; gap=NaN, continuous=true)
+end
+
+@testset "Relative traffic arithmetic under cancellation" begin
+    # A high-precision independent reference covers large times and reversals.
+    function reference_gap(node, actor)
+        setprecision(BigFloat, 8192) do
+            t = BigFloat(node.t)
+            Float64(BigFloat(actor.s0) + t * BigFloat(actor.v0) +
+                BigFloat(actor.a) * t * t / 2 - BigFloat(node.s))
+        end
+    end
+    witnesses = (
+        (Node(2., -1e308, 0., 0., 0.), LonActor(1e308, -1e308, 0.)),
+        (Node(1e200, 0., 0., 0., 0.), LonActor(0., -.5, 1e-200)),
+        (Node(1e200, 0., 0., 0., 0.), LonActor(.25, 1e200, -2.)),
+    )
+    for (node, actor) in witnesses
+        expected = reference_gap(node, actor)
+        @test path_min_gap_to([node], actor) == expected
+        @test path_min_gap_to([node], actor; continuous=true) == expected
+        @test edge_min_gap_to(node, node, actor) == expected
+    end
+    reversing = LonActor(1e308, -1e308, 0.)
+    start = Node(1.5, -5e307, -1e308, 0., 0.)
+    stop = Node(2., -1e308, -1e308, 0., 0.)
+    @test edge_min_gap_to(start, stop, reversing) == 0.
+    @test path_yields_to([start,stop], reversing; gap=0., atol=0., continuous=true)
+
+    # Recover a quarter-unit vertex gap after cancellation of 2^1000 terms.
+    tstar = 2.0^500
+    actor = LonActor(2.0^1000, -2.0^501, 2.)
+    start, stop = Node(0., -.25, 0., 0., 0.), Node(2tstar, -.25, 0., 0., 0.)
+    middle = Node(tstar, -.25, 0., 0., 0.)
+    @test edge_min_gap_to(start, stop, actor) == .25
+    @test path_min_gap_to([start,stop], actor; continuous=true) == .25
+    @test path_min_gap_to([middle], actor) == reference_gap(middle, actor) == .25
+    @test edge_yield_gap_ok(start, stop, actor; gap=.25, atol=0.)
+    @test !edge_yield_gap_ok(start, stop, actor; gap=.5, atol=0.)
+
+    # The overtake detector uses the same relative-coordinate node predicate.
+    actor = LonActor(1e16, .5, 0.)
+    pass = [Node(1., 1e16, 0., 0., 0.), Node(2., 1e16+4., 0., 0., 0.)]
+    @test path_overtakes(pass, actor; clear_gap=1.).overtakes
+    @test path_overtakes(pass, actor; clear_gap=1.).cross_index == 2
+    for continuous in (false, true)
+        @test path_min_gap_to(Node{Float64}[], actor; continuous) == Inf
+        @test path_yields_to(Node{Float64}[], actor; gap=0., continuous)
+        @test_throws ArgumentError path_yields_to(Node{Float64}[], actor; gap=Inf, continuous)
+        @test_throws ArgumentError path_yields_to(Node{Float64}[], actor; gap=0., atol=NaN, continuous)
+        for invalid in (Node(NaN, 0., 0., 0., 0.), Node(0., Inf, 0., 0., 0.),
+                        Node(0., 0., NaN, 0., 0.), Node(0., 0., 0., Inf, 0.))
+            @test_throws ArgumentError path_min_gap_to([invalid], actor; continuous)
+            @test_throws ArgumentError path_yields_to([invalid], actor; gap=0., continuous)
+        end
     end
 end
 

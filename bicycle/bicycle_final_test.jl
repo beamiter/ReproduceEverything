@@ -607,3 +607,49 @@ end
   @test isempty(get_constraints(unconstrained_problem).constraints)
   @test length(get_constraints(constrained_problem).constraints) == 1
 end
+
+@testset "ellipse local frame and semiaxis range" begin
+  # A common world translation must not change the constraint or Jacobian.
+  for offset in (nothing, 0.4), angle in (0.3, 0.7, 1.1)
+    make(center) = offset === nothing ?
+      EllipseConstraint(6, 2, SA[center], SA[center], SA[2.0], SA[0.75], SA[angle]) :
+      OffsetEllipseConstraint(6, 2, SA[center], SA[center], SA[2.0], SA[0.75], SA[angle], offset)
+    local_constraint, world_constraint = make(0.0), make(1e16)
+    local_state = [0., 0., 0.4, 0., 0., 0.]
+    world_state = [1e16, 1e16, 0.4, 0., 0., 0.]
+    expected = RD.evaluate(local_constraint, local_state)
+    @test RD.evaluate(world_constraint, world_state) ≈ expected atol=1e-14
+    inplace = fill(NaN, 1)
+    RD.evaluate!(world_constraint, inplace, world_state)
+    @test inplace ≈ expected atol=1e-14
+    @test analytic_constraint_jacobian(world_constraint, world_state) ≈
+          analytic_constraint_jacobian(local_constraint, local_state) atol=1e-14
+  end
+
+  # Differentiate in dimensionless coordinates so both tiny and large
+  # semiaxes admit a meaningful, representable finite-difference step.
+  for scale in (1e-200, 1e200), offset in (nothing, 0.2scale)
+    con = offset === nothing ?
+      EllipseConstraint(6, 2, SA[0.], SA[0.], SA[scale], SA[2scale], SA[0.7]) :
+      OffsetEllipseConstraint(6, 2, SA[0.], SA[0.], SA[scale], SA[2scale], SA[0.7], offset)
+    normalized = [0.4, -0.6, 0.4, 0., 0., 0.]
+    physical(u) = [u[1]*scale, u[2]*scale, u[3], u[4], u[5], u[6]]
+    state = physical(normalized)
+    jac = analytic_constraint_jacobian(con, state)
+    @test all(isfinite, jac)
+    jac[:, 1:2] .*= scale
+    numeric = FiniteDiff.finite_difference_jacobian(u -> RD.evaluate(con, physical(u)), normalized)
+    @test jac ≈ numeric atol=2e-6 rtol=2e-6
+    value = RD.evaluate(con, state)
+    inplace = fill(NaN, 1)
+    RD.evaluate!(con, inplace, state)
+    @test inplace ≈ value
+  end
+
+  # Compare a subnormal but representable derivative to its closed form.
+  con = EllipseConstraint(6, 2, SA[0.], SA[0.], SA[1e308], SA[1.], SA[0.])
+  state = [1e308, 0., 0., 0., 0., 0.]
+  jac = analytic_constraint_jacobian(con, state)
+  @test jac[1,1] ≈ -2e-308 rtol=1e-14 atol=0
+  @test all(isfinite, jac)
+end

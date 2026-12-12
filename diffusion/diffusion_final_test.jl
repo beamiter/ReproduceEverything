@@ -529,4 +529,51 @@ end
     @test init_adam(FlowVectorField(4, 2; hidden_dim=8, time_emb_dim=4, n_hidden=1)).ε == 1f-8
 end
 
+
+@testset "Training differentiates tanh activations" begin
+    rng=MersenneTwister(312)
+    original=FlowVectorField(2,1; hidden_dim=2,time_emb_dim=2,n_hidden=1,T=Float64,rng=rng)
+    # Public DenseLayer constructor permits caller-selected activation functions.
+    model=FlowVectorField(2, (DenseLayer(copy(original.layers[1].W),
+                                       copy(original.layers[1].b), tanh),
+                              original.layers[2]))
+    x1=randn(rng,2,3); x0=randn(rng,1,3); xf=randn(rng,1,3)
+    before=copy_flow_field(model)
+    lr=0.01
+    loss=rf_train_step!(model,x1,x0,xf;lr,rng=MersenneTwister(41))
+    @test loss ≈ rf_eval_loss(before,x1,x0,xf;rng=MersenneTwister(41))
+    for i in eachindex(model.layers), key in (:W,:b)
+        parameter=getproperty(before.layers[i],key)
+        actual=(parameter-getproperty(model.layers[i],key))/lr
+        numeric=similar(parameter)
+        for j in eachindex(parameter)
+            value=parameter[j]; h=1e-6
+            parameter[j]=value+h
+            plus=rf_eval_loss(before,x1,x0,xf;rng=MersenneTwister(41))
+            parameter[j]=value-h
+            minus=rf_eval_loss(before,x1,x0,xf;rng=MersenneTwister(41))
+            parameter[j]=value
+            numeric[j]=(plus-minus)/(2h)
+        end
+        @test actual ≈ numeric atol=1e-8 rtol=1e-6
+    end
+end
+
+@testset "Unsupported training activation fails before Adam writes" begin
+    original=FlowVectorField(2,1;hidden_dim=2,time_emb_dim=2,n_hidden=1,
+                             T=Float64,rng=MersenneTwister(96))
+    model=FlowVectorField(2, (DenseLayer(copy(original.layers[1].W),
+                                       copy(original.layers[1].b), sin),
+                              original.layers[2]))
+    saved=copy_flow_field(model); opt=init_adam(model)
+    x1=ones(2,3); condition=ones(1,3)
+    @test all(isfinite,model(x1,zeros(1,3),condition,condition))
+    @test_throws ArgumentError rf_train_step!(model,x1,condition,condition;opt,
+                                              rng=MersenneTwister(1))
+    @test opt.step == 0
+    @test all(all(iszero,array) for st in opt.layers for array in (st.mW,st.vW,st.mb,st.vb))
+    @test all(model.layers[i].W == saved.layers[i].W &&
+              model.layers[i].b == saved.layers[i].b for i in eachindex(model.layers))
+end
+
 println("diffusion_final_test: all passed")
