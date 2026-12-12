@@ -379,3 +379,8 @@ end
 include("test_decode_cache.jl")
 include("test_batch_decode.jl")
 include("test_beam_batch.jl")
+include("test_sequence_loss.jl")
+include("test_sequence_batch.jl")
+include("test_rotary.jl")
+include("test_relative.jl")
+include("test_additive.jl")

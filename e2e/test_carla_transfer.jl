@@ -1,6 +1,6 @@
 module CarlaTransferTests
 using Test,Flux,Random
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "color control preserves batch and exposure pairing" begin
     rng=MersenneTwister(71)

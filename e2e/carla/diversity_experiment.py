@@ -3,6 +3,7 @@
 import argparse,copy,hashlib,json,os,pathlib,random,shutil,signal,subprocess,sys,time
 try:import tomllib as tomli
 except ImportError:import tomli
+from experiment_environment import archive_julia_environment
 from runtime import IMAGE
 from scale_data import digest
 REPO=pathlib.Path(__file__).resolve().parents[2]
@@ -54,7 +55,7 @@ def main():
     raw=(json.dumps(plan,indent=2,sort_keys=True)+'\n').encode();(root/'contract.json').write_bytes(raw);(root/'contract.sha256').write_text(hashlib.sha256(raw).hexdigest()+'\n')
     for q in sourcefiles:
         t=root/'environment/source'/q.relative_to(REPO);t.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(q,t)
-    for name in ('Project.toml','Manifest.toml'):shutil.copy2(REPO/'e2e'/name,root/'environment'/name)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     env=dict(os.environ,JULIA_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1');stages=[];peak=0
     def measure(serverdir=None):
         nonlocal peak

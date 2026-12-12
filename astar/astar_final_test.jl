@@ -1177,5 +1177,9 @@ end
     end
 end
 
+include("test_optimal.jl")
+include("test_clearance.jl")
+include("test_lookahead.jl")
+
 println("astar_final_test: all passed")
 println("Plots written to: ", PLOT_DIR)

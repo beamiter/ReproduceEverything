@@ -77,6 +77,8 @@ export
     unnormalize_xy,
     trajectory_path_length,
     trajectory_metrics,
+    trajectory_errors,
+    multimodal_trajectory_metrics,
     average_displacement_error,
     final_displacement_error,
     miss_rate,
@@ -435,207 +437,7 @@ unnormalize_xy(traj_norm::AbstractArray) = vcat(
     traj_norm[2:2, :, :] .* TRAJ_STD[2] .+ TRAJ_MEAN[2],
 )
 
-"""
-    trajectory_path_length(traj) -> Vector
-
-Arc length along an xy trajectory `[2, T, B]` (or `[2, T]` → length scalar as
-length-1 vector).  Uses `hypot` segment sums so extreme deltas stay finite.
-"""
-function trajectory_path_length(traj::AbstractArray)
-    ndims(traj) == 2 && size(traj, 1) == 2 &&
-        return trajectory_path_length(reshape(traj, 2, size(traj, 2), 1))
-    (ndims(traj) == 3 && size(traj, 1) == 2) ||
-        throw(ArgumentError("traj 需为 [2, T] 或 [2, T, B]，收到 size=$(size(traj))"))
-    T, B = size(traj, 2), size(traj, 3)
-    out = zeros(Float32, B)
-    T < 2 && return out
-    @inbounds for b = 1:B
-        s = 0.0f0
-        for t = 1:(T-1)
-            s += hypot(traj[1, t+1, b] - traj[1, t, b], traj[2, t+1, b] - traj[2, t, b])
-        end
-        out[b] = s
-    end
-    return out
-end
-
-"""
-    trajectory_metrics(traj) -> NamedTuple
-
-Public audit for sampled / GT trajectories `[2, T, B]`:
-`n`, `path_length`, `displacement`, `peak_abs_x`, `peak_abs_y` (per-batch vectors
-except `n`).
-"""
-function trajectory_metrics(traj::AbstractArray)
-    ndims(traj) == 2 && size(traj, 1) == 2 &&
-        return trajectory_metrics(reshape(traj, 2, size(traj, 2), 1))
-    (ndims(traj) == 3 && size(traj, 1) == 2) ||
-        throw(ArgumentError("traj 需为 [2, T] 或 [2, T, B]，收到 size=$(size(traj))"))
-    T, B = size(traj, 2), size(traj, 3)
-    path_length = trajectory_path_length(traj)
-    displacement = zeros(Float32, B)
-    peak_abs_x = zeros(Float32, B)
-    peak_abs_y = zeros(Float32, B)
-    @inbounds for b = 1:B
-        px = py = 0.0f0
-        for t = 1:T
-            px = max(px, abs(traj[1, t, b]))
-            py = max(py, abs(traj[2, t, b]))
-        end
-        peak_abs_x[b] = px
-        peak_abs_y[b] = py
-        if T >= 1
-            displacement[b] =
-                hypot(traj[1, T, b] - traj[1, 1, b], traj[2, T, b] - traj[2, 1, b])
-        end
-    end
-    return (; n = T, path_length, displacement, peak_abs_x, peak_abs_y)
-end
-
-"""
-    average_displacement_error(pred, target) -> Vector{Float32}
-
-Per-batch ADE: mean Euclidean distance over time between predicted and GT
-xy trajectories `[2, T, B]` (or `[2, T]`).
-"""
-function average_displacement_error(pred::AbstractArray, target::AbstractArray)
-    pred, target = _traj_pair(pred, target)
-    T, B = size(pred, 2), size(pred, 3)
-    out = zeros(Float32, B)
-    T < 1 && return out
-    @inbounds for b = 1:B
-        s = 0.0f0
-        for t = 1:T
-            s += hypot(pred[1, t, b] - target[1, t, b], pred[2, t, b] - target[2, t, b])
-        end
-        out[b] = s / Float32(T)
-    end
-    return out
-end
-
-"""
-    final_displacement_error(pred, target) -> Vector{Float32}
-
-Per-batch FDE: Euclidean distance at the last timestep.
-"""
-function final_displacement_error(pred::AbstractArray, target::AbstractArray)
-    pred, target = _traj_pair(pred, target)
-    T, B = size(pred, 2), size(pred, 3)
-    out = zeros(Float32, B)
-    T < 1 && return out
-    @inbounds for b = 1:B
-        out[b] = hypot(pred[1, T, b] - target[1, T, b], pred[2, T, b] - target[2, T, b])
-    end
-    return out
-end
-
-"""
-    miss_rate(pred, target; threshold=2, metric=:fde) -> Float32
-
-Fraction of batch samples whose displacement error is not within `threshold`.
-`metric` is `:fde` (default — standard trajectory-prediction miss rate on
-[`final_displacement_error`](@ref)) or `:ade` (on
-[`average_displacement_error`](@ref)). A NaN error (diverged or missing
-coordinates) counts as a miss, like `Inf`; it can never count as a hit.
-"""
-function miss_rate(
-    pred::AbstractArray,
-    target::AbstractArray;
-    threshold::Real = 2,
-    metric::Symbol = :fde,
-)
-    thr = Float32(threshold)
-    thr >= 0 && isfinite(thr) || throw(ArgumentError("threshold must be finite and nonnegative"))
-    metric in (:fde, :ade) ||
-        throw(ArgumentError("metric must be :fde or :ade, got $metric"))
-    err = metric === :fde ? final_displacement_error(pred, target) :
-          average_displacement_error(pred, target)
-    isempty(err) && return 0.0f0
-    # `!(e <= thr)` rather than `e > thr`: every comparison with NaN is false.
-    return Float32(count(e -> !(e <= thr), err) / length(err))
-end
-
-"""
-    along_track_error(pred, target) -> Vector{Float32}
-
-Mean absolute along-track error: projection of `pred − target` onto the GT
-path tangent (from the previous GT point). A zero-length GT segment (e.g. the
-vehicle has stopped) keeps the most recent nonzero tangent; leading stationary
-points use the first nonzero one. Only an entirely stationary GT falls back to
-`+x`.
-"""
-function along_track_error(pred::AbstractArray, target::AbstractArray)
-    return _track_errors(pred, target).along
-end
-
-"""
-    cross_track_error(pred, target) -> Vector{Float32}
-
-Mean absolute cross-track error: projection of `pred − target` onto the left
-normal of the GT tangent (same tangent rule as [`along_track_error`](@ref)).
-"""
-function cross_track_error(pred::AbstractArray, target::AbstractArray)
-    return _track_errors(pred, target).cross
-end
-
-function _track_errors(pred::AbstractArray, target::AbstractArray)
-    pred, target = _traj_pair(pred, target)
-    Tlen, B = size(pred, 2), size(pred, 3)
-    along = zeros(Float32, B)
-    cross = zeros(Float32, B)
-    Tlen < 1 && return (; along, cross)
-    @inbounds for b = 1:B
-        s_a = 0.0f0
-        s_c = 0.0f0
-        # A fixed world `+x` for a stopped segment would make the split depend on
-        # the scene's rotation, so carry the GT direction across stationary points.
-        ux, uy = 1.0f0, 0.0f0
-        for t = 2:Tlen
-            seg = _gt_unit_segment(target, t, b)
-            if seg !== nothing
-                ux, uy = seg
-                break
-            end
-        end
-        for t = 1:Tlen
-            if t > 1
-                seg = _gt_unit_segment(target, t, b)
-                seg === nothing || ((ux, uy) = seg)
-            end
-            ex = pred[1, t, b] - target[1, t, b]
-            ey = pred[2, t, b] - target[2, t, b]
-            s_a += abs(ex * ux + ey * uy)
-            s_c += abs(-ex * uy + ey * ux)
-        end
-        along[b] = s_a / Float32(Tlen)
-        cross[b] = s_c / Float32(Tlen)
-    end
-    return (; along, cross)
-end
-
-"Unit GT direction of segment `t-1 → t`, or `nothing` for a (near) zero-length segment."
-function _gt_unit_segment(target::AbstractArray, t::Int, b::Int)
-    dx = target[1, t, b] - target[1, t-1, b]
-    dy = target[2, t, b] - target[2, t-1, b]
-    n = hypot(dx, dy)
-    return n < 1.0f-8 ? nothing : (Float32(dx / n), Float32(dy / n))
-end
-
-function _traj_pair(pred::AbstractArray, target::AbstractArray)
-    if ndims(pred) == 2 && size(pred, 1) == 2
-        pred = reshape(pred, 2, size(pred, 2), 1)
-    end
-    if ndims(target) == 2 && size(target, 1) == 2
-        target = reshape(target, 2, size(target, 2), 1)
-    end
-    (ndims(pred) == 3 && size(pred, 1) == 2) ||
-        throw(ArgumentError("pred 需为 [2, T] 或 [2, T, B]，收到 size=$(size(pred))"))
-    (ndims(target) == 3 && size(target, 1) == 2) ||
-        throw(ArgumentError("target 需为 [2, T] 或 [2, T, B]，收到 size=$(size(target))"))
-    size(pred) == size(target) ||
-        throw(DimensionMismatch("pred $(size(pred)) 与 target $(size(target)) 形状不一致"))
-    return pred, target
-end
+include("trajectory_metrics.jl")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 3. 注意力基元
@@ -2136,20 +1938,59 @@ function flow_velocity(
 end
 
 """
-    sample_optimal_transport(x1; rng=Random.default_rng()) -> (x_t, v_t, t, x0)
+    sample_optimal_transport(x1; rng=Random.default_rng(), noise=nothing, times=nothing)
 
-Optimal Transport 路径采样。噪声到目标的直线插值 `x_t = (1-t)·x0 + t·x1`，
-对应的速度场 `v_t = x1 - x0` 与 `t` 无关。相比 VP-SDE 等路径，OT 路径是直线、
-速度场恒定，训练更稳，采样时少量 Euler 步即可。
-
-`rng` 显式传入，保证可复现 —— 原实现直接用全局 RNG。
+沿 `x_t = (1-t)·x0 + t·x1` 采样，返回 `(x_t, x1-x0, t, x0)`。
+最后一维是批次。每个样本给一个 [0,1] 内的时间，支持向量和仅有
+前导单例维度的数组。显式噪声需与目标同形。给定两项时不消耗随机数。
+时间和噪声沿用模型的 Float32 接口。
 """
-function sample_optimal_transport(x1::AbstractArray; rng::AbstractRNG = Random.default_rng())
-    B = size(x1, 3)
-    t = rand(rng, Float32, B)
-    x0 = _like(x1, randn(rng, Float32, size(x1)))
-    t_b = reshape(_like(x1, t), 1, 1, B)
-    return (1.0f0 .- t_b) .* x0 .+ t_b .* x1, x1 .- x0, t, x0
+function sample_optimal_transport(x1::AbstractArray; rng::AbstractRNG=Random.default_rng(),
+                                  noise=nothing, times=nothing)
+    ndims(x1) > 0 && !isempty(x1) || throw(ArgumentError("expected a nonempty transport batch"))
+    B = size(x1, ndims(x1))
+    if times !== nothing
+        times isa AbstractArray{<:Real} && ndims(times)>0 &&
+            size(times,ndims(times)) == length(times) == B ||
+            throw(DimensionMismatch("expected one time per example on the last axis"))
+        all(v -> 0 <= v <= 1, times) || throw(ArgumentError("times must be in [0,1]"))
+    end
+    if noise !== nothing
+        noise isa AbstractArray{<:Real} && size(noise) == size(x1) ||
+            throw(DimensionMismatch("noise must match the transport batch"))
+        all(v -> isfinite(Float32(v)), noise) ||
+            throw(ArgumentError("noise must be finite in Float32"))
+    end
+    t = times === nothing ? rand(rng,Float32,B) : Float32.(vec(times))
+    z = noise === nothing ? randn(rng,Float32,size(x1)) : Float32.(noise)
+    x0 = _like(x1, z)
+    shape = ntuple(i -> i == ndims(x1) ? B : 1, ndims(x1))
+    t_b = reshape(_like(x1,t),shape)
+    return (1f0 .- t_b) .* x0 .+ t_b .* x1, x1 .- x0, t, x0
+end
+
+# The trajectory and world models both use a vector of Float32 times.
+# A callable may reuse its output scratch on the next field evaluation.
+function _checked_velocity(f, x, t, encoding, keep)
+    v = f(x,t,encoding)
+    v isa AbstractArray && size(v) == size(x) ||
+        throw(DimensionMismatch("velocity must match the state on every axis"))
+    return keep ? copy(v) : v
+end
+
+# Keep the usual Float32 clock and ordinary arithmetic of the E2E
+# samplers. When unscaled slopes overflow, average before multiplication.
+@inline function _velocity_increment(dt, a, b)
+    total = a+b
+    isfinite(total) && return (dt/2f0)*total
+    return dt * (a/2f0+b/2f0)
+end
+
+@inline function _velocity_increment(dt, a, b, c, d)
+    total = a+2f0*b+2f0*c+d
+    isfinite(total) && return (dt/6f0)*total
+    scale = max(abs(a),abs(b),abs(c),abs(d))
+    return (dt*scale)*((a/scale+2f0*(b/scale)+2f0*(c/scale)+d/scale)/6f0)
 end
 
 """
@@ -2157,7 +1998,8 @@ end
 
 把 `dx/dt = velocity(x, t, encoding)` 从 `t=0` 积到 `t=1`。步法与 diffusion
 `integrate_field` 相同：`:euler`、`:heun`、`:midpoint`、`:rk4`。世界模型和
-轨迹后验共用这一套，不再各写一个 ODE。
+轨迹后验共用这一套。每次求值都必须返回与状态完全同形的速度，
+允许复用输出缓冲区。
 """
 function integrate_velocity(
     velocity,
@@ -2174,28 +2016,28 @@ function integrate_velocity(
     for i = 0:(n_steps-1)
         t0 = Float32(i) * dt
         t = fill(t0, B)
-        k1 = velocity(x, t, encoding)
+        k1 = _checked_velocity(velocity,x,t,encoding,method === :heun || method === :rk4)
         if method === :euler
             x = x .+ k1 .* dt
         elseif method === :midpoint
             half = dt / 2.0f0
             mid = x .+ k1 .* half
             t_mid = fill(t0 + half, B)
-            k2 = velocity(mid, t_mid, encoding)
+            k2 = _checked_velocity(velocity,mid,t_mid,encoding,false)
             x = x .+ k2 .* dt
         elseif method === :heun
             predictor = x .+ k1 .* dt
             t1 = fill(t0 + dt, B)
-            k2 = velocity(predictor, t1, encoding)
-            x = x .+ (dt / 2.0f0) .* (k1 .+ k2)
+            k2 = _checked_velocity(velocity,predictor,t1,encoding,false)
+            x = x .+ _velocity_increment.(dt,k1,k2)
         else  # :rk4
             half = dt / 2.0f0
             t_half = fill(t0 + half, B)
             t_end = fill(t0 + dt, B)
-            k2 = velocity(x .+ k1 .* half, t_half, encoding)
-            k3 = velocity(x .+ k2 .* half, t_half, encoding)
-            k4 = velocity(x .+ k3 .* dt, t_end, encoding)
-            x = x .+ (dt / 6.0f0) .* (k1 .+ 2.0f0 .* k2 .+ 2.0f0 .* k3 .+ k4)
+            k2 = _checked_velocity(velocity,x .+ k1 .* half,t_half,encoding,true)
+            k3 = _checked_velocity(velocity,x .+ k2 .* half,t_half,encoding,true)
+            k4 = _checked_velocity(velocity,x .+ k3 .* dt,t_end,encoding,false)
+            x = x .+ _velocity_increment.(dt,k1,k2,k3,k4)
         end
     end
     return x
@@ -2220,6 +2062,9 @@ function sample_posterior(
     rng::AbstractRNG = Random.default_rng(),
     x0::Union{Nothing,AbstractArray} = nothing,
 )
+    B > 0 || throw(ArgumentError("posterior batch must be positive"))
+    x0 === nothing || size(x0) == (2,horizon(m),B) ||
+        throw(DimensionMismatch("trajectory noise must have shape (2, horizon, batch)"))
     ref = encoding["bev"]
     x = x0 === nothing ? _like(ref, randn(rng, Float32, 2, horizon(m), B)) : x0
     return integrate_velocity(
@@ -2244,7 +2089,7 @@ sample_posterior_rk4(m::FlowTrajModel, encoding::AbstractDict, B::Int; kwargs...
     sample_posterior(m, encoding, B; method = :rk4, kwargs...)
 
 """
-    flow_matching_loss(model, encoding, gt_traj; rng=...) -> (loss, v_pred, v_target)
+    flow_matching_loss(model, encoding, gt_traj; rng=..., noise=nothing, times=nothing) -> (loss, v_pred, v_target)
 
 Flow Matching 训练损失：对归一化后的真值轨迹做 OT 采样，回归目标速度场。
 `gt_traj` 为**未归一化**的 `[2, horizon, B]`。
@@ -2253,89 +2098,16 @@ function flow_matching_loss(
     m::FlowTrajModel,
     encoding::AbstractDict,
     gt_traj::AbstractArray;
+    noise=nothing,
+    times=nothing,
     rng::AbstractRNG = Random.default_rng(),
 )
-    x_t, v_t, t, _ = sample_optimal_transport(normalize_xy(gt_traj); rng = rng)
+    x_t, v_t, t, _ = sample_optimal_transport(normalize_xy(gt_traj); rng, noise, times)
     v_pred = flow_velocity(m, x_t, t, encoding)
     return mean((v_pred .- v_t) .^ 2), v_pred, v_t
 end
 
-"""
-    grpo_advantages(rewards; mode=:positive, eps=1f-6) -> Array
-
-组内相对优势。`rewards` 形如 `[n_mc, n_rollout, B]`，在 `n_rollout` 轴上归一化，
-消除不同场景的奖励基线差异，降低梯度估计方差。
-
-* `:positive` —— `r - r_min`，最差的 rollout 权重为 0；
-* `:minmax` —— 归一化到 `[0, 1]`，消除奖励绝对尺度；
-* `:positive_normal` —— 减最小值后除以标准差，兼顾尺度与分布；
-* `:zscore` —— 在 rollout 轴上做标准 z-score（减均值除标准差）。
-"""
-function grpo_advantages(rewards::AbstractArray; mode::Symbol = :positive, eps::Real = 1.0f-6)
-    ndims(rewards) == 3 ||
-        throw(ArgumentError("rewards 需为 [n_mc, n_rollout, B]，收到 $(ndims(rewards)) 维"))
-    e = Float32(eps)
-    r_min = minimum(rewards, dims = 2)
-    if mode === :positive
-        return rewards .- r_min
-    elseif mode === :minmax
-        r_max = maximum(rewards, dims = 2)
-        return (rewards .- r_min) ./ max.(r_max .- r_min, e)
-    elseif mode === :positive_normal
-        centered = rewards .- r_min
-        sd = sqrt.(mean((centered .- mean(centered, dims = 2)) .^ 2, dims = 2))
-        return centered ./ max.(sd, e)
-    elseif mode === :zscore
-        # 先减组内最小值再做 z-score（数学上等价）。直接减 `mean` 时，常数组的
-        # Float32 均值舍入误差会被 `sd` 同步放大成 ±1 量级的伪优势；平移后常数组
-        # 精确为 0，非常数组的抵消误差也更小。
-        centered = rewards .- r_min
-        μ = mean(centered, dims = 2)
-        sd = sqrt.(mean((centered .- μ) .^ 2, dims = 2))
-        return (centered .- μ) ./ max.(sd, e)
-    end
-    throw(ArgumentError(
-        "未知的归一化方式 $(mode)，可选 :positive / :minmax / :positive_normal / :zscore",
-    ))
-end
-
-"""
-    fpo_loss(v_pred, v_target, advantages; hard_weights=nothing) -> Float32
-
-Flow Policy Optimization：`E[A(τ)·‖v_θ - u_t‖²]`。高奖励轨迹的 advantage 大，
-网络更努力地去匹配它们的速度场；低奖励轨迹权重小，可以被偏离。
-
-`advantages` 需能广播到 `v_pred` 的形状（通常是 `[1, 1, B]`）。
-`hard_weights` 同样可广播，用来放大车队难例（小动物、异物、复杂灯）的权重。
-注意 rollout 阶段应当用 `Zygote.ignore` 包住 —— 它只提供奖励信号，梯度由这里的
-重新采样路径给出，否则要存下 `n_steps × n_rollout` 次前向的中间状态。
-"""
-function fpo_loss(
-    v_pred::AbstractArray,
-    v_target::AbstractArray,
-    advantages;
-    hard_weights = nothing,
-)
-    size(v_pred) == size(v_target) ||
-        throw(DimensionMismatch("v_pred $(size(v_pred)) 与 v_target $(size(v_target)) 形状不一致"))
-    adv = hard_weights === nothing ? advantages : advantages .* hard_weights
-    return mean(adv .* mean((v_pred .- v_target) .^ 2, dims = (1, 2)))
-end
-
-"""
-    advantages_from_rewards(rewards; hard_weights=nothing, mode=:positive, eps=1f-6)
-
-先乘难例权重，再走 [`grpo_advantages`](@ref)。`rewards` 为 `[n_mc, n_rollout, B]`。
-"""
-function advantages_from_rewards(
-    rewards::AbstractArray;
-    hard_weights = nothing,
-    mode::Symbol = :positive,
-    eps::Real = 1.0f-6,
-)
-    scaled = hard_weights === nothing ? rewards : rewards .* hard_weights
-    return grpo_advantages(scaled; mode = mode, eps = eps)
-end
+include("flow_objectives.jl")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 12b. v14 合同：动作、辅助查询、感官 token、世界模型
@@ -2943,7 +2715,7 @@ function world_velocity(
 end
 
 """
-    world_matching_loss(model, latent_now, latent_next, action; rng=...)
+    world_matching_loss(model, latent_now, latent_next, action; rng=..., noise=nothing, times=nothing)
 
 对下一潜变量做 OT 流匹配，条件是当前潜变量和动作。
 """
@@ -2952,9 +2724,11 @@ function world_matching_loss(
     latent_now::AbstractArray,
     latent_next::AbstractArray,
     action::AbstractArray;
+    noise=nothing,
+    times=nothing,
     rng::AbstractRNG = Random.default_rng(),
 )
-    x_t, v_t, t, _ = sample_optimal_transport(latent_next; rng = rng)
+    x_t, v_t, t, _ = sample_optimal_transport(latent_next; rng, noise, times)
     v = world_velocity(wm, x_t, latent_now, action, t)
     return mean((v .- v_t) .^ 2)
 end
@@ -2973,6 +2747,8 @@ function sample_next_latent(
     rng::AbstractRNG = Random.default_rng(),
     x0::Union{Nothing,AbstractArray} = nothing,
 )
+    x0 === nothing || size(x0) == size(latent_now) ||
+        throw(DimensionMismatch("latent noise must match the current latent state"))
     x = x0 === nothing ? _like(latent_now, randn(rng, Float32, size(latent_now))) : x0
     enc = Dict{String,Any}("now" => latent_now, "action" => action)
     return integrate_velocity(

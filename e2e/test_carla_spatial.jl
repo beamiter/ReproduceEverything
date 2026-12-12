@@ -1,6 +1,6 @@
 module SpatialPolicyTests
 using Test,Flux,Random,Serialization
-include("e2e_final.jl");using .JuliaFunE2E
+include("load_runtime.jl");using .JuliaFunE2E
 @testset "fixed spatial prior, equal capacity and actual image gradient" begin
     Random.seed!(51);raw=VisualDrivingPolicy(;navigation=true);gated=spatial_gate_policy(raw)
     @test sum(length,Flux.trainables(raw))==sum(length,Flux.trainables(gated))==36626

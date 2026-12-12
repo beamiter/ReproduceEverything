@@ -1,6 +1,6 @@
 module CarlaRoadTests
 using Test,Flux,Random
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "photometric training preserves source pixels and gradients" begin
     Random.seed!(31)

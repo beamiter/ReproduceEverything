@@ -14,7 +14,7 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行；它在 Julia 1.10/1.12 运行 core 回归与全仓库语法/Pluto元数据检查；Julia1.12额外运行现役 embedding、diffusion、astar、traj、rl、dl、exp 和 E2E CPU 测试。远端 Actions 的账单限制尚未复核，本轮结果来自本地运行。真实求解器、GPU、绘图和完整视觉训练仍需要各自环境验证。
+CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/juliafun/actions) 查看各提交结果。
 
 ### 统一离线回归
 
@@ -29,11 +29,171 @@ python3 scripts/check_all.py --jobs 4 --timeout 3600 --output /tmp/juliafun-para
 python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --output /tmp/juliafun-targeted
 ```
 
-`--julia /path/to/julia` 可指定解释器，默认读取 `JULIA` 或 PATH。脚本沿用当前的 `JULIA_DEPOT_PATH`，未设置时使用 Julia 默认路径。每套测试默认限时 900 秒，完整 E2E 首次编译较长时可用 `--timeout` 调整。输出目录必须全新，逐套日志和原子更新的 `summary.json` 保留成功、失败、启动错误、超时和中断。`complete` 表示所选套件均已处理，`status` 表示是否通过，`full_run` 区分完整矩阵与子集。失败后继续收集其它套件结果，中断时停止后续套件并清理本次创建的进程组。
+`--julia /path/to/julia` 可指定解释器，默认读取 `JULIA` 或 PATH。脚本沿用当前的 `JULIA_DEPOT_PATH`，未设置时使用 Julia 默认路径。默认每套 900 秒，完整 E2E 为 2,400 秒。显式传 `--timeout` 会统一覆盖全部套件，实际时限可查看报告的 `timeout_seconds`。输出目录必须全新，逐套日志和原子更新的 `summary.json` 保留成功、失败、启动错误、超时和中断。`complete` 表示所选套件均已处理，`status` 表示是否通过，`full_run` 区分完整矩阵与子集。失败后继续收集其它套件结果，中断时停止后续套件并清理本次创建的进程组。
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 23 套检查，涵盖 Transformer 合成序列复制训练、定时轨迹、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 36 套检查，涵盖流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+
+最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
+
+```sh
+python3 scripts/check_report.py --current --require-all /tmp/juliafun-check
+python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --json
+```
+
+汇总工具只读，支持输出目录或 `summary.json` 文件，按参数从旧到新合并。复测会替换同名套件，失败或中断后未启动的套件不会沿用旧成功记录。多份报告标记为 `merged`，每套保留来源编号。日志须与对应的 `summary.json` 放在同一目录。新版报告记录源码、项目清单和各套日志的 SHA-256。
+
+可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
+
+### Batch AL 固定起终状态的轨迹参数
+
+[轨迹模块](traj/OPTIMIZATION_REPORT.md)可用 `JerkBasis` 表示保持起终位置、速度和加速度的运动。
+`bounded_jerk_plan` 按连续时间限值调整自由参数。运行 `julia --startup-file=no --project=traj benchmarks/jerk_coordinates.jl --stress` 可复核投影与限值对照。
+
+### Batch AK 离线轨迹实验室
+
+运行 `julia --startup-file=no --project=traj examples/motion_lab.jl /tmp/juliafun-motion.html`，即可在浏览器里拖动时间轴、调节半径和采样间隔、导出 CSV。[示例说明](examples/MOTION_LAB.md)展示了为什么每秒一次的测量可能错过一次真实接触。
+
+### Batch AJ 连续最近距离
+
+[轨迹模块](traj/OPTIMIZATION_REPORT.md)的 `closest_approach` 可检查运动点与移动球体的最小距离、首次接触和相切。两版 Julia 各通过 20,000 条直线、2,000 条曲线和 400 组多段轨迹的独立对照。运行 `julia --startup-file=no --project=traj benchmarks/closest_approach.jl --stress` 可复核。
+
+### Batch AI E2E 测试与快速模式
+
+聚合测试复用模型定义，并逐文件记录编译时间。运行 `python3 scripts/check_all.py --only full_e2e --fast-e2e --output /tmp/e2e-quick` 可关闭这套测试的编译优化。两种设置均通过 2,041 项检查，训练检查中有一个 Float32 刻度差异。详见[实测记录](e2e/OPTIMIZATION_REPORT.md)和[参数说明](docs/OFFLINE_REGRESSION.md)。
+
+### Batch AH 指定速度并放开末加速度
+
+[轨迹求解](traj/OPTIMIZATION_REPORT.md)支持对 `PVA(p,v,NaN)` 指定 `free_acceleration=true`，可按轴或路点设置。未开启时沿用末加速度零的默认值。两版 Julia 各复核了 100 万个可行目标及对应定时解。运行 `julia --startup-file=no --project=traj benchmarks/free_acceleration.jl --stress` 可复跑。
+
+### Batch AG 最小代价搜索前瞻
+
+[A* 搜索](astar/OPTIMIZATION_REPORT.md)可使用 `optimal=true, lookahead=8` 提前估计可达范围和剩余代价下界。6 万个离散场景与穷举一致，Julia 1.12.6 上扩展节点数减少 87.09%。运行 `julia --startup-file=no benchmarks/astar_guidance.jl` 可复核五个固定场景的耗时。默认行为不变。
+
+### Batch AF Julia 1.12 依赖复现
+
+五个学习模块新增版本清单，保留现有项目配置。工作区与干净副本初始化后的 480 项输入完全一致。DQN、PPO 和错位替换实验在两套依赖下重放的日志均逐字节相同。详见[版本对照](docs/OFFLINE_REGRESSION.md)。
+
+### Batch AD 流匹配跨模块对齐
+
+[扩散、实验和 E2E 的采样接口](docs/FLOW_SAMPLING.md)均按最后一维对齐时间向量，支持显式指定噪声和时间。运行 `julia --startup-file=no --project=e2e benchmarks/flow_consistency.jl --stress` 可复核 2 万批插值、三个输入的梯度和四种固定步长方法。
+
+### Batch AC 条件双峰生成
+
+[配对训练实验](examples/CONDITIONAL_FLOW_STUDY.md)区分分布拟合误差和数值积分误差。三个种子下，均匀时间与 logit-normal 时间的平均绝对分位误差为 0.0373 和 0.0566，后者的峰间比例更接近目标。运行 `julia --startup-file=no --project=diffusion examples/conditional_flow.jl` 可复核。
+
+### Batch AB 可复现的流训练
+
+[流训练](diffusion/OPTIMIZATION_REPORT.md)支持指定噪声、时间矩阵、时间分布和整网梯度范数上限。数值检查失败时，当步的权重、Adam 状态和移动平均参数保持原样。传入噪声和时间矩阵可复现同一批更新前损失。
+
+### Batch AA 自适应流积分
+
+[扩散模块](diffusion/OPTIMIZATION_REPORT.md)新增 `adaptive_integrate_field`，支持反向积分、按指定时刻取样和原地写入向量场输出。四种固定步长积分均可配合复用输出缓冲区的向量场。运行 `julia --startup-file=no --project=diffusion benchmarks/adaptive_flow.jl --stress` 可独立核对 1 万批时变振荡方程、窄脉冲和条件网络。
+
+### Batch Z 加法注意力掩码
+
+[Transformer](dl/OPTIMIZATION_REPORT.md) 支持用 `-Inf` 屏蔽注意力中的键。完全遮蔽的列返回零权重和零梯度。有限偏置仍影响相对权重。运行 `julia --startup-file=no --project=dl benchmarks/attention_mask.jl` 可复核三个精度的 6,144 列高精度对照。
+
+### Batch Y 前后车间距与时距
+
+[A* 搜索](astar/OPTIMIZATION_REPORT.md)可同时约束前车和后车，按各自跟车速度计算所需间距。`edge_clearance` 与 `path_clearance` 会报告连续时间内的最小余量、出现时刻和是否满足约束。运行 `julia --startup-file=no benchmarks/astar_optimal.jl --stress` 可对照三点插值和短时域动作穷举。
+
+### Batch X 相对位置偏置与错位替换
+
+[Transformer](dl/OPTIMIZATION_REPORT.md) 可按注意力头学习键与查询的相对位置偏置，默认关闭。运行 `julia --startup-file=no --project=dl examples/relative_shift.jl` 可复核[五种位置方案、三组初始化](examples/RELATIVE_SHIFT_STUDY.md)。在长度 9、10、12 的合成错位替换中，旋转和旋转加偏置均为 100%，纯偏置 99.67%，正弦加法 13.86%，无位置信号 0%。全部 45,600 次测试的缓存与完整前缀生成序列一致。
+
+### Batch W PPO 训练与随机策略评估
+
+[ppo_update!](rl/OPTIMIZATION_REPORT.md) 支持有效帧筛选、多轮小批次、全局梯度范数裁剪和按整批 KL 提前停止。运行 `julia --startup-file=no --project=rl examples/gridworld_ppo.jl` 可复核三个初始化的网格世界实验。三组贪心策略均从 14 个起点走出最短路径，随机策略在 16 步内到达目标的概率为 99.95%–99.96%。
+
+### Batch V 多回合训练与交叉核验
+
+[强化学习](rl/OPTIMIZATION_REPORT.md)和[实验模块](exp/OPTIMIZATION_REPORT.md)共用 `shared/` 下的优势估计、策略计算和分布投影。多列回合独立递推，支持无效帧和时间截断。PPO 与 GRPO 的填充位置即使含有 NaN，梯度仍为零。
+
+```sh
+julia --startup-file=no --project=rl benchmarks/rollout_consistency.jl
+```
+
+### Batch U 策略损失与网格世界训练
+
+- [强化学习模块](rl/OPTIMIZATION_REPORT.md)统一逐样本权重、概率和回报的批次布局，修正大比率下的裁剪梯度、禁止动作熵和 C51 支撑点投影。DQN 支持单样本更新，目标网络同步先核对完整参数。
+- [网格训练](examples/gridworld_dqn.jl)中，表格 Q-learning、线性 Double DQN 和三个初始化的 Dueling Double DQN 都从 14 个非终止起点走出了最短路径。56 条转移均用于训练，这是一项可枚举的数值验收。
+
+```sh
+julia --startup-file=no --project=rl examples/gridworld_dqn.jl
+```
+
+### Batch T 自由终点与定时轨迹复用
+
+- [自由终点](traj/OPTIMIZATION_REPORT.md)可用 `PVA(p,NaN,a)` 指定位置和末加速度，或用 `PVA(p,NaN,NaN)` 只指定位置。使用默认 `SyncLimits` 同步时，可按共享时长求解自由末速度轨迹。
+- `solve_totg_timed` 复用已有可行轨迹时会检查起终状态、限值和积分结果。修改过的相位与原有节点不一致时，复用、重采样和极值查询都会拒绝该输入。
+- 两版 Julia 各验证了 100 万组自由终点和 1 万组恢复轨迹复用。可用 `julia --startup-file=no benchmarks/free_endpoint.jl --stress` 复测。
+
+### Batch S 最小代价路径核验
+
+[A*](astar/OPTIMIZATION_REPORT.md) 的 `search_path(...; optimal=true)` 在不合并相邻浮点状态的情况下，按累积代价搜索离散动作。`result.termination` 区分成功、预算用尽、搜索空间耗尽和起点问题。默认的快速搜索保留。3,000 个短时域场景中，最小代价模式与穷举一致，总扩展数约为默认方式的 3.13 倍。
+
+```sh
+julia --startup-file=no benchmarks/astar_optimal.jl --stress
+```
+
+### Batch R 旋转位置编码
+
+- [Transformer](dl/OPTIMIZATION_REPORT.md) 支持 `TransformerConfig(rotary=true, position_gain=0)`，在每个头内旋转查询和键。默认仍用正弦加法。旋转编码适用于完整前缀、分块缓存、批量贪心和束搜索。
+- [九组配对训练](examples/ROTARY_COPY_STUDY.md)使用长度 2–6 的输入训练。长度 7 和 8 上的平均整句复制准确率，正弦加法为 21.01%，纯旋转为 38.37%，两者并用为 34.79%。这是合成复制任务的结果。
+
+```sh
+julia --startup-file=no --project=dl benchmarks/transformer.jl --smoke --rotary
+julia --startup-file=no --project=dl examples/rotary_copy.jl
+```
+
+### Batch Q 离线轨迹评估与训练权重
+
+- [E2E 轨迹评估](e2e/OPTIMIZATION_REPORT.md)可用 `trajectory_errors(pred, target; valid)` 计算有效帧的平均、终点、沿轨和横轨误差。`multimodal_trajectory_metrics` 按整条轨迹选择候选，分别给出平均误差和终点误差的最优编号。
+- `fpo_loss` 按样本对齐向量权重，支持三维的逐时刻权重。GRPO 归一化在大数值和相邻浮点数下仍保留组内差异。
+- 旧 CARLA 实验入口优先归档仓库中的 `Manifest-v1.12.toml`。E2E 持续集成仅在导入时预编译所需依赖，保留现有锁文件。
+
+独立验证数值和分组权重时可执行以下命令。完整 E2E 测试仍由 `full_e2e` 套件执行。
+
+```sh
+julia --startup-file=no -e 'include("e2e/trajectory_metrics.jl"); include("e2e/test_trajectory_metrics.jl")'
+julia --startup-file=no --project=e2e -e 'using Statistics; include("e2e/flow_objectives.jl"); include("e2e/test_flow_objectives.jl")'
+```
+
+### Batch P 变长序列训练
+
+- [Transformer](dl/OPTIMIZATION_REPORT.md) 的 `seq2seq_batch` 把不同长度的源序列和目标序列组装成两张矩阵。使用内置输出层时，`supervised_loss` 只对有效位置执行词表投影。114/576 个目标位置有效的 CPU 对照中，前向和反向合计分配从 161 MB 降至 70 MB。无填充时没有稳定加速。
+- 填充列即使包含 NaN 也会收到零梯度。Float16 分数以 Float32 归一化和累加。非有限梯度会在优化器更新前被拒绝。
+- [变长复制实验](examples/VARIABLE_COPY_STUDY.md)中，训练长度为 2 到 5，三次初始化在同长度测试上的平均整句准确率约为 99.8%。对未见长度 6，加入源端结束标记后平均准确率从 5.99% 升至 22.72%，仍不能可靠外推。
+
+```sh
+julia --startup-file=no --project=dl benchmarks/sequence_loss.jl --smoke
+julia --startup-file=no --project=dl examples/variable_copy.jl
+```
+
+### Batch O 触限轨迹与跨版本回归
+
+- [触限运动](traj/OPTIMIZATION_REPORT.md)增加单侧和双侧加速度平台、速度平台的解析候选。最早的候选越界时，后续合法的 jerk 切换仍会参与比较。
+- 20,000 组已知可行输入中，相对 `c3363cd` 找回 592 组漏解，另有 2,395 组的轨迹时长缩短超过 1 微秒。两轮单线程 CPU 对照中，求解 1,024 组新旧时长匹配的输入分别加快约 77 和 83 倍。其他样本的差异和适用范围见轨迹报告。
+- Julia 1.10.12 与 1.12.6 均可执行标准库版并联踝联用测试和 80 万组触限压力测试。完整项目和带绘图的轨迹环境仍按 Julia 1.12 配置。
+
+```sh
+julia --startup-file=no benchmarks/plateau_trajectory.jl --stress
+julia --startup-file=no scripts/test_entry.jl ankle/test/planned_trajectory.jl
+```
+
+### Batch N 连续位置极值与电机加速度
+
+- [轨迹极值](traj/OPTIMIZATION_REPORT.md)可用 `position_extrema(segments, weights)` 求多轴位置线性组合的最小值、最大值、全局时刻和路段。独立的 256 位精度计算核对了 2,000 组轨迹。
+- [并联踝](ankle/README.md)沿连续轨迹检查挡块多边形的六个面。即使所有采样点合规，采样之间越界时 `plan.success` 也会返回 false。传动、逆解和电机导数检查仍限于采样点。
+- `motor_acceleration` 和批量分析均包含传动随姿态变化产生的加速度。调用者可设各电机的角速度和角加速度阈值。单线程 CPU 上 4,096 帧速度分析的两次对照分别比 `c3363cd` 快 20.31 和 22.08 倍。
+
+```sh
+julia --startup-file=no ankle/examples/planned_trajectory.jl
+julia --startup-file=no benchmarks/ankle.jl --smoke
+python3 scripts/check_all.py --only traj,position_extrema,ankle,planned_ankle --jobs 4 --output /tmp/juliafun-n
+```
 
 ### Batch M 多源束搜索与并联踝规划
 

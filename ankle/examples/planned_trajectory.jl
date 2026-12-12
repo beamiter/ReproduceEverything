@@ -13,6 +13,15 @@ println("Valid sampled frames ",count(result.frame_valid),"/",length(result.time
 println("Duration ",result.times[end]," s")
 println("Peak sampled ankle speed ",maximum(abs,result.velocities)," rad/s")
 println("Peak sampled motor speed ",maximum(abs,result.ankle.motor_velocities)," rad/s")
+println("Peak sampled motor acceleration ",maximum(abs,result.ankle.motor_accelerations)," rad/s²")
+println("Closest stop ",result.mechanical.worst)
+
+# A reversal can cross a stop between two otherwise legal phase boundaries.
+reversal=plan_ankle_trajectory([0.,0.221],reshape([0.,0.221],2,1);
+    initial_velocity=[0.,0.2],waypoint_velocities=reshape([0.,-0.2],2,1),dt=1.)
+@assert all(reversal.frame_valid) && !reversal.success
+@assert reversal.status==:mechanical_violation
+println("Inter-sample stop violation ",reversal.mechanical.worst)
 
 # Joint-space planning can succeed while the ankle geometry cannot close.
 # Preserve this failure as evidence instead of claiming a successful plan.

@@ -9,4 +9,5 @@ using JuliaFun
     include("test_vehicle.jl")
     include("test_learning.jl")
     include("test_repository.jl")
+    include("test_environments.jl")
 end

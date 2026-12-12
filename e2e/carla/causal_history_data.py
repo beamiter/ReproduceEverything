@@ -3,6 +3,7 @@ import argparse,collections,csv,json,math,pathlib,shutil,subprocess
 import numpy as np
 try:import tomllib as tomli
 except ImportError:import tomli
+from experiment_environment import julia_environment_files
 from identifiability_audit import Sources,teacher,tensor,input_hash,sha,write
 from sidecar import clipped_control
 from weather_pair_sidecar import weather_readback_difference
@@ -84,7 +85,7 @@ def freeze(base,root):
     write(root/'data-proof.json',dict(train_current=512,development_current=40,current_manifest_unchanged=True,actual_native_history=True,history_oldest_to_current=True,no_future_or_cross_episode=True,reset_padding='repeat first ready frame',padded_RGB_slots=padding_counts,unique_RGB_by_role={k:len(v) for k,v in image_sets.items()},episodes_by_role={k:len(v) for k,v in episode_sets.items()},train_DEV_RGB_overlap=0,train_DEV_episode_overlap=0,all_source_camera_weather_physics_equal=True,label_max_delta=label_delta,GT_input_fields=[],model_inputs=['real_rgb_tminus2','real_rgb_tminus1','real_rgb_t','measured_speed_current','navigation_current']))
     generated=[root/n for n in ('protocol.json','records.json','native-sources.json','data-proof.json','train-history.f32','development-history.f32','train.csv','development.csv','windows.toml')];inputs=list(source.files)+generated+[source.track(checkpoint)]
     paths=dict(checkpoint=str(checkpoint),root=str(root),train_count=512,development_count=40,input_paths=list(map(str,inputs)),input_sha256=list(map(sha,inputs)))
-    (root/'paths.toml').write_text('\n'.join(k+' = '+json.dumps(v) for k,v in paths.items())+'\n');sources=[f for folder,pattern in [(REPO/'e2e','*.jl'),(REPO/'e2e/carla','*.py')] for f in folder.glob(pattern)]+[REPO/'docs/CARLA_CAUSAL_HISTORY.md',REPO/'e2e/Project.toml',REPO/'e2e/Manifest.toml']
+    (root/'paths.toml').write_text('\n'.join(k+' = '+json.dumps(v) for k,v in paths.items())+'\n');sources=[f for folder,pattern in [(REPO/'e2e','*.jl'),(REPO/'e2e/carla','*.py')] for f in folder.glob(pattern)]+[REPO/'docs/CARLA_CAUSAL_HISTORY.md',*julia_environment_files(REPO/'e2e')]
     write(root/'contract.json',dict(base_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip(),inputs={str(f):sha(f) for f in inputs+[root/'paths.toml']},sources={str(f.relative_to(REPO)):sha(f) for f in sources},heldout=0,pushed=False,uploaded=False));(root/'contract.sha256').write_text(sha(root/'contract.json')+'\n')
     for f in sources:dst=root/'source'/f.relative_to(REPO);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,dst)
     print((root/'data-proof.json').read_text())

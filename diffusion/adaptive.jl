@@ -1,0 +1,242 @@
+# Dormand–Prince 5(4) coefficients and the quartic continuous extension.
+# Keep the fractions until conversion to the working precision. Order
+# conditions and both dense-output endpoints are checked in test_adaptive.jl.
+const _DP_C = [0//1, 1//5, 3//10, 4//5, 8//9, 1//1, 1//1]
+const _DP_A = Rational{Int64}[
+    0          0            0           0        0           0       0
+    1//5       0            0           0        0           0       0
+    3//40      9//40        0           0        0           0       0
+    44//45     -56//15      32//9       0        0           0       0
+    19372//6561 -25360//2187 64448//6561 -212//729 0          0       0
+    9017//3168 -355//33     46732//5247 49//176  -5103//18656 0      0
+    35//384    0            500//1113   125//192 -2187//6784 11//84 0
+]
+const _DP_E = [71//57600, 0//1, -71//16695, 71//1920, -17253//339200, 22//525, -1//40]
+const _DP_P = Rational{Int64}[
+    1 -8048581381//2820520608     8663915743//2820520608      -12715105075//11282082432
+    0 0                           0                            0
+    0 131558114200//32700410799  -68118460800//10900136933    87487479700//32700410799
+    0 -1754552775//470086768      14199869525//1410260304      -10690763975//1880347072
+    0 127303824393//49829197408  -318862633887//49829197408   701980252875//199316789632
+    0 -282668133//205662961       2019193451//616988883        -1453857185//822651844
+    0 40617522//29380423         -110615467//29380423         69997945//29380423
+]
+
+"""An adaptive solve could not reach its endpoint. Counts exclude unstarted trials."""
+struct FlowIntegrationError{T} <: Exception
+    reason::Symbol
+    time::T
+    accepted::Int
+    rejected::Int
+    evaluations::Int
+end
+
+function Base.showerror(io::IO, e::FlowIntegrationError)
+    print(io, "Flow integration stopped at t=", e.time, " (", e.reason,
+          ", accepted=", e.accepted, ", rejected=", e.rejected,
+          ", evaluations=", e.evaluations, ")")
+end
+
+function _flow_slope!(out, field, x, times, t, inplace)
+    fill!(times, t)
+    if inplace
+        fill!(out, oftype(t, NaN))
+        field(out, x, times)
+    else
+        y = field(x, times)
+        y isa AbstractMatrix && size(y) == size(x) ||
+            throw(DimensionMismatch("field output must match state shape"))
+        copyto!(out, y)
+    end
+    return all(isfinite, out)
+end
+
+# Coefficients in each row sum to c. Writing the stage around the first
+# slope avoids subtracting several large multiples of a constant velocity.
+function _dp_stage!(trial, x, k, step, row, a, c)
+    @inbounds for i in eachindex(x)
+        first = k[1][i]
+        slope = c[row] * first
+        for j in 2:row-1
+            slope = muladd(a[row,j], k[j][i]-first, slope)
+        end
+        trial[i] = muladd(step, slope, x[i])
+    end
+end
+
+function _dp_error(x, trial, k, step, e, atol, rtol)
+    worst = zero(step)
+    @inbounds for i in eachindex(x)
+        # The embedded difference coefficients sum to zero.
+        delta = zero(step)
+        for j in 3:7
+            delta = muladd(e[j], k[j][i]-k[1][i], delta)
+        end
+        err = abs(step * delta)
+        isfinite(err) || return oftype(step, Inf)
+        scale = atol + rtol * max(abs(x[i]), abs(trial[i]))
+        if !iszero(err)
+            worst = max(worst, err/scale)
+        end
+    end
+    return worst
+end
+
+function _dp_sample!(out, x, trial, k, t, stop, sample, p)
+    sample == t && return copyto!(out, x)
+    sample == stop && return copyto!(out, trial)
+    step = stop - t
+    u = (sample - t) / step
+    weight(j) = u^2 * (p[j,2] + u * (p[j,3] + u * p[j,4]))
+    weights = ntuple(weight, 7)
+    @inbounds for i in eachindex(x)
+        first = k[1][i]
+        v = u * first
+        for j in 3:7
+            v = muladd(weights[j], k[j][i]-first, v)
+        end
+        out[i] = muladd(step, v, x[i])
+    end
+    return out
+end
+
+function _flow_sampling(::Type{T}, tspan, saveat) where T
+    length(tspan) == 2 && all(t -> t isa Real && isfinite(t), tspan) ||
+        throw(ArgumentError("tspan must have two finite endpoints"))
+    t0, t1 = T.(tspan)
+    isfinite(t1 - t0) || throw(ArgumentError("time span must be finite in the working type"))
+    t0 == t1 && first(tspan) != last(tspan) &&
+        throw(ArgumentError("time span collapses in the working type"))
+    times = T[]
+    previous = t0
+    for t in saveat
+        t isa Real && isfinite(t) || throw(ArgumentError("save times must be finite"))
+        s = T(t)
+        (t1 >= t0 ? previous <= s <= t1 : t1 <= s <= previous) ||
+            throw(ArgumentError("save times must follow the integration interval in order"))
+        push!(times, s)
+        previous = s
+    end
+    return t0, t1, times
+end
+
+"""
+    adaptive_integrate_field(field, x0; tspan=(0,1), rtol=1e-5, atol=1e-7,
+        initial_step=nothing, max_step=nothing, max_steps=10_000,
+        saveat=(), inplace=false)
+
+Integrate a CPU batch with the embedded Dormand–Prince 5(4) pair. Each
+column follows the same time grid. Accept a step only if every component
+has estimated local error at most `atol + rtol*max(abs(old),abs(new))`.
+The estimate is local and does not bound the final global error.
+
+Use `field(x,times)` or, with `inplace=true`, `field(out,x,times)`.
+Only `out` may be modified. The field must be deterministic and defined
+at both endpoints. The output may reuse a scratch array. Computation uses
+a dense matrix with at least Float32 precision, selected from `x0`.
+
+The returned named tuple contains the final `state`, `time`, ordered
+`times` requested via `saveat`, a `saved[feature,batch,index]` array,
+`accepted`, `rejected`, `evaluations`, and `max_error_ratio` over accepted
+steps. Sampling uses a fourth-order continuous extension without additional
+field calls. Reverse intervals require descending save times. Step sizes
+are positive magnitudes in either direction. Both accepted and rejected
+trials count towards `max_steps`. Failure raises a `FlowIntegrationError`.
+"""
+function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
+        tspan=(0,1), rtol::Real=1e-5, atol::Real=1e-7,
+        initial_step::Union{Nothing,Real}=nothing,
+        max_step::Union{Nothing,Real}=nothing, max_steps::Integer=10_000,
+        saveat=(), inplace::Bool=false)
+    T = promote_type(Float32, float(eltype(x0)))
+    t, goal, times = _flow_sampling(T, tspan, saveat)
+    span = abs(goal-t)
+    cap = max_step === nothing ? span : T(max_step)
+    step = initial_step === nothing ? max(span/T(10), nextfloat(zero(T))) : T(initial_step)
+    (max_step === nothing || isfinite(cap) && cap > 0) &&
+        isfinite(step) && step > 0 || throw(ArgumentError("step sizes must be positive and finite"))
+    max_steps isa Bool && throw(ArgumentError("max_steps must be an integer count"))
+    0 < max_steps <= typemax(Int) || throw(ArgumentError("invalid trial budget"))
+    rel, abs_tol = T(rtol), T(atol)
+    all(v -> isfinite(v) && v >= 0, (rtol,atol,rel,abs_tol)) && max(rel,abs_tol) > 0 ||
+        throw(ArgumentError("need finite nonnegative tolerances, at least one positive"))
+    !isempty(x0) && all(isfinite,x0) || throw(ArgumentError("state must be nonempty and finite"))
+    x = Matrix{T}(x0)
+    all(isfinite,x) || throw(ArgumentError("initial state overflow"))
+    saved = Array{T}(undef, size(x)..., length(times))
+    idx = 1
+    while idx <= length(times) && times[idx] == t
+        copyto!(view(saved,:,:,idx), x)
+        idx += 1
+    end
+    accepted = rejected = evaluations = 0
+    max_error_ratio = zero(T)
+    t == goal && return (; state=x, time=t, times, saved, accepted, rejected, evaluations, max_error_ratio)
+
+    # Rejected trials retain k1 and leave x, t, saved and idx untouched.
+    # The final derivative of each accepted trial starts the next one.
+    a, c, e = T.(_DP_A), T.(_DP_C), T.(_DP_E)
+    p = isempty(times) ? nothing : T.(_DP_P)
+    direction = sign(goal-t)
+    time_correction = zero(T)
+    trial = similar(x)
+    k = let state = x
+        ntuple(_ -> similar(state), 7)
+    end
+    tmat = Matrix{T}(undef, 1, size(x,2))
+    evaluations += 1
+    _flow_slope!(k[1], field, x, tmat, t, inplace) ||
+        throw(FlowIntegrationError(:nonfinite, t, accepted, rejected, evaluations))
+    while t != goal
+        accepted + rejected < max_steps ||
+            throw(FlowIntegrationError(:budget, t, accepted, rejected, evaluations))
+        step = min(step, cap)
+        # Compensate repeated additions under a step cap. A trailing
+        # rounding residue must not consume an extra entire trial.
+        increment = direction * step - time_correction
+        slack = min(4eps(T)*span, sqrt(eps(T))*step)
+        candidate = t + increment
+        stop = abs(goal-t) - step <= slack || direction*(candidate-goal) >= 0 ? goal : candidate
+        h = stop - t
+        direction*h > 0 ||
+            throw(FlowIntegrationError(:stalled, t, accepted, rejected, evaluations))
+        finite = true
+        for row in 2:7
+            _dp_stage!(trial, x, k, h, row, a, c)
+            if !all(isfinite, trial)
+                finite = false
+                break
+            end
+            at = row >= 6 ? stop : muladd(c[row], h, t)
+            evaluations += 1
+            if !_flow_slope!(k[row], field, trial, tmat, at, inplace)
+                finite = false
+                break
+            end
+        end
+        ratio = finite ? _dp_error(x, trial, k, h, e, abs_tol, rel) : T(Inf)
+        if ratio <= one(T)
+            while idx <= length(times) && direction*(times[idx]-stop) <= 0
+                out = view(saved,:,:,idx)
+                _dp_sample!(out, x, trial, k, t, stop, times[idx], p)
+                all(isfinite, out) ||
+                    throw(FlowIntegrationError(:interpolation, t, accepted, rejected, evaluations))
+                idx += 1
+            end
+            accepted += 1
+            max_error_ratio = max(max_error_ratio, ratio)
+            x, trial = trial, x
+            k = (k[7], k[2], k[3], k[4], k[5], k[6], k[1])
+            time_correction = h - increment
+            t = stop
+        else
+            rejected += 1
+        end
+        factor = iszero(ratio) ? T(5) : clamp(T(0.9)*ratio^(-one(T)/5), T(0.2), T(5))
+        step = min(abs(h), step) * factor
+        if ratio > one(T) && !(zero(T) < step < abs(h))
+            throw(FlowIntegrationError(:stalled, t, accepted, rejected, evaluations))
+        end
+    end
+    return (; state=x, time=t, times, saved, accepted, rejected, evaluations, max_error_ratio)
+end

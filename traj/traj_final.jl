@@ -9,7 +9,7 @@ synchronization (TOPICO), evolved toward / past recent OTG practice:
   order reduction.
 * **TopiCo** (AIS-Bonn) — `b_sync_V/A/J` vs `b_sync_W`, partial targets,
   global accel bias, **interception** of dynamic waypoints.
-* Classical 7-phase bang-coast-bang, analytic ramps, jerk-only stops and Newton solves.
+* Analytic jerk switches and acceleration/speed plateaus with a seven-phase Newton fallback.
 
 ## Profile
 
@@ -64,6 +64,13 @@ export
     blocked_duration_intervals,
     safe_newton_root,
     endpoint_error,
+    position_extrema,
+    closest_approach,
+    JerkBasis,
+    jerk_dimension,
+    jerk_plan,
+    jerk_coordinates,
+    bounded_jerk_plan,
     peak_states,
     within_limits,
     limit_margins,
@@ -198,10 +205,14 @@ struct TrajectoryResult{T<:AbstractFloat}
     feasible::Bool
 end
 
-"""Absolute `(Δp, Δv, Δa)` between a solve's terminal knot and the requested goal."""
+"""
+Absolute `(Δp, Δv, Δa)` at the terminal knot. A free terminal velocity
+or acceleration (NaN in the goal) contributes zero for a finite result.
+"""
 function endpoint_error(tr::TrajectoryResult, sf::PVA)
     sN = tr.knots[end]
-    return (abs(sN.p - sf.p), abs(sN.v - sf.v), abs(sN.a - sf.a))
+    error(x, goal) = isnan(goal) && isfinite(x) ? zero(x) : abs(x-goal)
+    return abs(sN.p-sf.p), error(sN.v,sf.v), error(sN.a,sf.a)
 end
 
 """
@@ -322,7 +333,7 @@ function endpoint_within_tol(tr::TrajectoryResult, sf::PVA; atol::Real = 1e-6)
     atolT = float(atol)
     atolT >= 0 || throw(ArgumentError("atol must be nonnegative"))
     dp, dv, da = endpoint_error(tr, sf)
-    return dp <= atolT && dv <= atolT && da <= atolT
+    return all(isfinite,(dp,dv,da)) && dp <= atolT && dv <= atolT && da <= atolT
 end
 
 """
@@ -1115,8 +1126,12 @@ function _damped_solve!(δ::Vector{T}, A::Matrix{T}, ipiv::Vector{BlasInt},
     end
     if T <: BlasFloat && !istril(A) && !istriu(A)
         all(isfinite, A) || return false
-        LAPACK.getrf!(A, ipiv; check = false)[3] == 0 || return false
-        LAPACK.getrs!('N', A, ipiv, δ)
+        # Julia 1.10 allocates pivots itself. Newer versions accept the
+        # reusable buffer. In both cases solve with the pivots from getrf!.
+        _, pivots, info = applicable(LAPACK.getrf!, A, ipiv) ?
+            LAPACK.getrf!(A, ipiv; check=false) : LAPACK.getrf!(A; check=false)
+        iszero(info) || return false
+        LAPACK.getrs!('N', A, pivots, δ)
     else
         # Triangular systems / non-BLAS element types: the generic `\` path.
         try
@@ -1356,6 +1371,28 @@ function _solve_totg_bridge(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}) where {T}
     return best === nothing ? _two_stop_bridge(s0, sf, lim) : best
 end
 
+# Real roots of a*x² + b*x + c. Normalize before forming the discriminant
+# and obtain the smaller root via their product to avoid cancellation.
+# An absent root is represented by Inf, outside any finite search interval.
+function _quadratic_roots(a, b, c)
+    scale = max(abs(a), abs(b), abs(c))
+    inf = oftype(scale, Inf)
+    isfinite(scale) && scale > 0 || return inf, inf
+    a, b, c = a/scale, b/scale, c/scale
+    iszero(a) && return (iszero(b) ? inf : -c/b), inf
+    d = muladd(b, b, -4a*c)
+    d < 0 && return inf, inf
+    iszero(d) && return -b/(2a), inf
+    q = -(b + copysign(sqrt(d), b)) / 2
+    return minmax(q/a, c/q)
+end
+
+include("plateau.jl")
+include("profile_validation.jl")
+include("free_endpoint.jl")
+include("free_acceleration.jl")
+include("free_timed.jl")
+
 # For u = (jerk - jl)/(jh - jl) in [0,1] with fixed mass m and first
 # moment b, the least second moment fills one interval centered at b/m.
 # The greatest fills the complementary mass (1-u) into one interval.
@@ -1460,12 +1497,12 @@ end
 # is an interval. Its zeroth, first and second moments w, b, c must satisfy
 # w*c = b² + w⁴/12. Use w itself as the unknown. Subtracting two nearly
 # identical total durations to recover w loses short pulses.
-function _moving_extremum(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, polarities) where {T}
-    T in (Float32, Float64) || return nothing
+function _moving_extrema(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, polarities) where {T}
+    T in (Float32, Float64) || return nothing, false
     dp = Float64(sf.p) - Float64(s0.p)
     v0, vf, a0, af = Float64.((s0.v, sf.v, s0.a, sf.a))
     best = nothing
-    best_time = T(Inf)
+    best_time = first_time = T(Inf)
     for polarity in polarities
         outer, inner = polarity > 0 ? (lim.j_max, lim.j_min) : (lim.j_min, lim.j_max)
         j = Float64(outer)
@@ -1477,7 +1514,7 @@ function _moving_extremum(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, polarities) wh
         if 0 < t0 <= floatmax(T) && abs(p-dp) <= 1e-9 && abs(v-vf) <= 1e-9
             pr = Profile(T[t0], T[outer])
             tr = TrajectoryResult(pr, integrate_profile(s0, pr), 8, polarity, true)
-            _goal_met(tr.knots[end], sf, lim) && _solver_limits(tr, lim) && return tr
+            _goal_met(tr.knots[end], sf, lim) && _solver_limits(tr, lim) && return tr, true
         end
         # b = b0 + b1*w + k*w²/2
         # c = c0 + c1*w + k*b1*w² + k²*w³/3
@@ -1498,15 +1535,16 @@ function _moving_extremum(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, polarities) wh
             pr = Profile(times, T[outer, inner, outer])
             tr = TrajectoryResult(pr, integrate_profile(s0, pr), 8, polarity, true)
             tr = _polish_switches(tr, sf)
-            endpoint_within_tol(tr, sf; atol=1e-6) || continue
+            _goal_met(tr.knots[end], sf, lim) || continue
             duration = profile_duration(tr.profile)
-            duration < best_time || continue
+            first_time = min(first_time, duration)
+            duration < best_time && _solver_limits(tr, lim) || continue
             best_time, best = duration, tr
         end
     end
-    # If the first extremum crosses a bound, let the constrained solver
-    # consider plateaus instead of accepting a later unconstrained extremum.
-    return best !== nothing && _solver_limits(best, lim; tol=1e-6) ? best : nothing
+    # A bound can rule out the first two roots while the third is legal.
+    # Only a feasible first root can skip comparison with the plateau cases.
+    return best, best !== nothing && best_time == first_time
 end
 
 # First solve a stop with jerk bounds alone. Unlike the seven-phase Newton
@@ -1620,25 +1658,38 @@ function _constant_motion(s::PVA{T}, g::PVA{T}, lim::Limits{T}; duration=nothing
 end
 
 """
-    solve_totg(s0, sf, lim; cases=1:8, polarities=(+1,-1), brake=true)
+    solve_totg(s0, sf, lim; cases=1:8, polarities=(+1,-1), brake=true,
+               free_acceleration=false)
 
 Time-optimal (shortest feasible among enumerated cases) single-axis solve.
 
 * Forward motion with zero boundary accelerations uses a scalar peak-speed solve.
 * Fixed velocity or acceleration uses a constant-motion solution.
 * Other moving boundaries first try jerk-only extrema and check all other limits.
+* Active acceleration and velocity plateaus use separate analytic candidates.
 * Unbounded jerk in both directions triggers second-order reduction via [`solve_second_order`](@ref).
-* `NaN` in `sf.v` / `sf.a` marks a free DoF (TopiCo partial target).
+* `sf.v = NaN` leaves terminal velocity free. Prescribe `sf.a` or set
+  both derivatives to NaN for a position-only target. A specified speed
+  with unspecified acceleration retains the zero-acceleration default.
+* Set `free_acceleration=true` for a finite terminal speed and `sf.a=NaN`
+  to allow the fastest verified candidate to end at nonzero acceleration.
+  A prescribed acceleration is always honored. The opt-in solver promotes
+  Float16/32 input states, limits, and returned profiles to Float64.
 * `brake=true` prepends a Ruckig-style brake if `(s0.v, s0.a)` is infeasible.
 """
 function solve_totg(s0::PVA, sf::PVA, lim::Limits;
-                    cases = 1:8, polarities = (1, -1), brake::Bool = true)
-    T = promote_type(typeof(s0.p), typeof(sf.p), typeof(lim.v_max))
+                    cases = 1:8, polarities = (1, -1), brake::Bool = true,
+                    free_acceleration::Bool = false)
+    input_type = promote_type(typeof(s0.p), typeof(sf.p), typeof(lim.v_max))
+    free_a_only = free_acceleration && isnan(sf.a) && isfinite(sf.v)
+    T = free_a_only ? promote_type(Float64,input_type) : input_type
     s0T = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
     sf_raw = PVA{T}(T(sf.p), T(sf.v), T(sf.a))
 
-    if s0T == sf_raw && isfinite(s0T.p) && lim.v_min <= s0T.v <= lim.v_max &&
-       lim.a_min <= s0T.a <= lim.a_max
+    same_speed = isnan(sf_raw.v) || s0T.v == sf_raw.v
+    same_accel = isnan(sf_raw.a) ? (free_acceleration || isnan(sf_raw.v) || iszero(s0T.a)) : s0T.a == sf_raw.a
+    if same_speed && same_accel && s0T.p == sf_raw.p && isfinite(s0T.p) &&
+       lim.v_min <= s0T.v <= lim.v_max && lim.a_min <= s0T.a <= lim.a_max
         return TrajectoryResult(Profile(T[0], T[0]), [s0T, s0T], 8, 1, true)
     end
     if !_fixed_axis(lim) && is_second_order(lim) && isfinite(sf.v) && isfinite(sf.a)
@@ -1649,6 +1700,16 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
                                      T(lim.j_max), T(lim.j_min)))
 
     needs_brake = brake && feasibility_code(s0T.v, s0T.a, limT) != 0x00
+    partial = isnan(sf_raw.v) || (free_acceleration && isnan(sf_raw.a))
+    if needs_brake && partial && limT.v_min <= s0T.v <= limT.v_max &&
+       limT.a_min <= s0T.a <= limT.a_max
+        # A future speed excursion can be unavoidable even though the
+        # requested finite trajectory ends before it. Prefer a verified
+        # in-box arrival to an excursion during a longer recovery.
+        early = solve_totg(s0T, sf_raw, limT; cases, polarities, brake=false, free_acceleration)
+        early.feasible && _solver_limits(early, limT) &&
+            _command_reaches(early, sf_raw, limT) && return early
+    end
     if !needs_brake
         _cannot_move(s0T, sf_raw, limT) && return _no_motion(s0T)
         _fixed_axis(limT) && return _constant_motion(s0T, sf_raw, limT)
@@ -1662,7 +1723,11 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
 
     brake_pr = nothing
     if needs_brake
-        brake_pr, s0T = brake_to_feasible(s0T, limT)
+        initial = s0T
+        brake_pr, s0T = brake_to_feasible(initial,limT)
+        if free_a_only && !_fixed_axis(limT)
+            s0T = _pv_recovery_start(initial,brake_pr,s0T,limT)
+        end
         _cannot_move(s0T, sf_raw, limT) && return _no_motion(PVA{T}(s0.p, s0.v, s0.a))
         if _fixed_axis(limT)
             coast = _constant_motion(s0T, sf_raw, limT)
@@ -1678,14 +1743,22 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
 
     function solve_fixed(vf)
         sfT = PVA{T}(T(sf.p), T(vf), a_target)
+        later = nothing
         if 8 in cases
-            direct = if iszero(sfT.v) && iszero(sfT.a)
-                _jerk_only_stop(s0T, sfT, limT)
+            if iszero(sfT.v) && iszero(sfT.a)
+                direct = _jerk_only_stop(s0T, sfT, limT)
+                direct !== nothing && direct.polarity in polarities && return direct
             else
-                _moving_extremum(s0T, sfT, limT, polarities)
+                later, first_feasible = _moving_extrema(s0T, sfT, limT, polarities)
+                first_feasible && return later
             end
-            direct !== nothing && direct.polarity in polarities && return direct
         end
+        capped = _bounded_extremum(s0T, sfT, limT, cases, polarities)
+        if later !== nothing && (capped === nothing ||
+                profile_duration(later.profile) < profile_duration(capped.profile))
+            return later
+        end
+        capped !== nothing && return capped
         best = _solve_totg_newton(s0T, sfT, limT; cases = cases, polarities = polarities)
         if best === nothing || !best.feasible
             bridged = _solve_totg_bridge(s0T, sfT, limT)
@@ -1696,7 +1769,25 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
         return best
     end
 
-    best = if free_v
+    free = nothing
+    if free_a_only && T === Float64 &&
+       limT.v_min<=s0T.v<=limT.v_max && limT.a_min<=s0T.a<=limT.a_max
+        free = _free_acceleration(s0T,sf_raw,limT,polarities,cases)
+    elseif free_v && T in (Float32,Float64) &&
+       limT.v_min<=s0T.v<=limT.v_max && limT.a_min<=s0T.a<=limT.a_max
+        dir = sf_raw.p>=s0T.p ? 1 : -1
+        if free_a && dir in polarities
+            free = _position_only(s0T, sf_raw, limT, dir)
+        elseif !free_a
+            free = _free_velocity(s0T, sf_raw, limT, polarities)
+        end
+        if free !== nothing && (!(free.case in cases) || !(free.polarity in polarities))
+            free = nothing
+        end
+    end
+    best = if free!==nothing
+        free
+    elseif free_v
         cand = unique(T[
             zero(T),
             limT.v_max,
@@ -1729,7 +1820,12 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
     end
     best === nothing && (best = newton_solve_case(s0T, PVA{T}(T(sf.p), free_v ? zero(T) : T(sf.v), a_target), limT, 8, 1)[1])
 
-    if brake_pr !== nothing && profile_duration(brake_pr) > TIME_EPS && best !== nothing
+    if free_a_only && !needs_brake && best !== nothing && best.feasible &&
+       _pv_excursion(s0T,limT,profile_duration(best.profile))
+        return _no_motion(s0T)
+    end
+    if brake_pr !== nothing && profile_duration(brake_pr) > (free_a_only ? 0 : TIME_EPS) &&
+       best !== nothing
         times = vcat(brake_pr.times, best.profile.times)
         jerks = vcat(brake_pr.jerks, best.profile.jerks)
         tt, jj = simplify_segments(times, jerks; t_tol=0)
@@ -1737,6 +1833,10 @@ function solve_totg(s0::PVA, sf::PVA, lim::Limits;
         s_orig = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
         knots = integrate_profile(s_orig, pr)
         best = TrajectoryResult(pr, knots, best.case, best.polarity, best.feasible)
+        if free_a_only && best.feasible &&
+           !(_base_limits(best,limT) && _command_reaches(best,sf_raw,limT))
+            return _no_motion(s_orig)
+        end
     end
     return best
 end
@@ -1921,7 +2021,7 @@ function _timed_jerk(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, duration::T) where 
         pr = Profile(T.(times), T.(jerks))
         tr = TrajectoryResult(pr, integrate_profile(s0, pr), 8, jerks[1] < 0 ? -1 : 1, true)
         abs(profile_duration(pr) - duration) <= T(1e-6) * max(one(T), duration) &&
-            _goal_met(tr.knots[end], sf, lim) && _solver_limits(tr, lim) || return nothing
+            _command_reaches(tr, sf, lim) && _solver_limits(tr, lim) || return nothing
         return tr
     end
 
@@ -1956,14 +2056,14 @@ end
 
 """Duration obtained by re-solving with scaled V/A/J limits."""
 function _duration_at_scale(s0::PVA{T}, sf::PVA{T}, lim::Limits{T},
-                            σv::T, σa::T, σj::T) where {T}
+                            σv::T, σa::T, σj::T; free_acceleration=false) where {T}
     lim_s = scale_limits(finite_jerk_limits(lim), σv, σa, σj)
     # A scaled box that excludes a prescribed endpoint cannot work.
     for state in (s0, sf)
         (isnan(state.v) || lim_s.v_min <= state.v <= lim_s.v_max) || return typemax(T), nothing
         (isnan(state.a) || lim_s.a_min <= state.a <= lim_s.a_max) || return typemax(T), nothing
     end
-    tr = solve_totg(s0, sf, lim_s; brake = false)
+    tr = solve_totg(s0, sf, lim_s; brake=false, free_acceleration)
     tr.feasible || return typemax(T), tr
     return profile_duration(tr.profile), tr
 end
@@ -1977,7 +2077,8 @@ mildest scale reduction.
 function _timed_via_limits(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, T_target::T,
                            base::TrajectoryResult{T};
                            sync_v::Bool = true, sync_a::Bool = true,
-                           sync_j::Bool = true, n_bisect::Int = 28) where {T}
+                           sync_j::Bool = true, n_bisect::Int = 28,
+                           free_acceleration::Bool = false) where {T}
     # Candidate channel masks (prefer milder: V-only, then A, then J, then combos)
     masks = Tuple{Bool,Bool,Bool}[]
     sync_v && push!(masks, (true, false, false))
@@ -1996,7 +2097,8 @@ function _timed_via_limits(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, T_target::T,
         tr_hi = base
         # Ensure σ=lo can reach beyond T_target
         d_lo, _ = _duration_at_scale(s0, sf, lim,
-                                     uv ? lo : one(T), ua ? lo : one(T), uj ? lo : one(T))
+                                     uv ? lo : one(T), ua ? lo : one(T), uj ? lo : one(T);
+                                     free_acceleration)
         d_lo < T_target && continue  # cannot stretch enough on this channel
         tr_best = tr_hi
         σ_best = one(T)
@@ -2005,7 +2107,7 @@ function _timed_via_limits(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, T_target::T,
             σv = uv ? mid : one(T)
             σa = ua ? mid : one(T)
             σj = uj ? mid : one(T)
-            d, tr = _duration_at_scale(s0, sf, lim, σv, σa, σj)
+            d, tr = _duration_at_scale(s0, sf, lim, σv, σa, σj; free_acceleration)
             if tr === nothing || !tr.feasible
                 lo = mid  # too aggressive
                 continue
@@ -2042,7 +2144,7 @@ function _timed_via_limits(s0::PVA{T}, sf::PVA{T}, lim::Limits{T}, T_target::T,
             # short of the horizon; without a rest dwell that is not a timed solve.
             abs(dur - T_target) <= T(1e-6) * max(one(T), T_target) || continue
             _solver_limits(tr_final, lim; tol=1e-6) || continue
-            _goal_met(tr_final.knots[end], sf, lim) || continue
+            _command_reaches(tr_final, sf, lim) || continue
             score = abs(dur - T_target) + T(0.05) * (one(T) - σ_best)
             if score < best_score
                 best_score = score
@@ -2055,7 +2157,12 @@ end
 
 """
 Stretch a feasible profile so its duration equals `T_target` (≥ unconstrained
-optimum) while preserving the endpoint when possible.
+optimum) while preserving the endpoint when possible. A supplied feasible
+`base` must have the same initial and terminal conditions, consistent knots
+and legal commands. An initial recovery is allowed for a start outside the
+limits. An incompatible base raises `ArgumentError`, even at equal duration.
+For `PVA(p,v,NaN)`, pass `free_acceleration=true` to match position and
+velocity while choosing the final acceleration within its limits.
 
 * `SyncWait` — zero-jerk dwell (TopiCo `b_sync_W`); requires near-rest endpoint.
 * `SyncLimits` — solve fixed-time jerk moments when enabled, then try scaled V/A/J.
@@ -2066,10 +2173,11 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
                           base::Union{Nothing,TrajectoryResult} = nothing,
                           sync_mode::SyncMode = SyncLimits,
                           sync_v::Bool = true, sync_a::Bool = true,
-                          sync_j::Bool = true)
+                          sync_j::Bool = true, free_acceleration::Bool = false)
     isfinite(T_target) && T_target >= 0 || throw(ArgumentError("T_target must be finite and ≥ 0"))
-    tr = base === nothing ? solve_totg(s0, sf, lim) : base
+    tr = base === nothing ? solve_totg(s0,sf,lim;free_acceleration) : base
     tr.feasible || return tr
+    base === nothing || _check_timed_base(s0, sf, lim, tr)
     T0 = profile_duration(tr.profile)
     Tt = oftype(T0, T_target)
     isfinite(Tt) || throw(ArgumentError("T_target exceeds profile precision"))
@@ -2077,6 +2185,11 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
     # A small time difference need not be a small displacement. In
     # particular a fixed nonzero velocity cannot wait for even one tick.
     iszero(slack) && return tr
+    if free_acceleration && isnan(sf.a) && isfinite(sf.v) && typeof(T0) in (Float16,Float32)
+        # A caller can supply a narrow result from the legacy zero-acceleration
+        # solve. Keep equal-time reuse but recompute new commands in Float64.
+        return solve_totg_timed(s0,sf,lim,T_target;sync_mode,sync_v,sync_a,sync_j,free_acceleration)
+    end
     T = typeof(T0)
     s0T = PVA{T}(T(s0.p), T(s0.v), T(s0.a))
     sfT = PVA{T}(T(sf.p), T(sf.v), T(sf.a))
@@ -2089,6 +2202,16 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
         end
         extra = _constant_motion(last_state, sfT, limT; duration=slack)
         return _concat_results(s0T, tr, extra)
+    end
+    if sync_mode == SyncLimits && sync_j &&
+       (isnan(sfT.v) || (free_acceleration && isnan(sfT.a))) &&
+       !(iszero(T0) && iszero(s0T.v) && iszero(s0T.a))
+        if slack > 0 && feasibility_code(s0T.v,s0T.a,limT) != 0x00
+            recovered = _retime_free_suffix(tr,sfT,limT,Tt)
+            recovered !== nothing && return recovered
+        end
+        timed = _timed_free(s0T, sfT, limT, Tt)
+        timed !== nothing && return timed
     end
     if sync_mode == SyncLimits && sync_j && (slack < 0 || !_is_rest(sfT))
         timed = _timed_jerk(s0T, sfT, limT, Tt)
@@ -2125,7 +2248,7 @@ function solve_totg_timed(s0::PVA, sf::PVA, lim::Limits, T_target::Real;
     end
 
     if sync_mode == SyncLimits
-        timed = _timed_via_limits(s0T, sfT, limT, Tt, tr; sync_v, sync_a, sync_j)
+        timed = _timed_via_limits(s0T, sfT, limT, Tt, tr; sync_v, sync_a, sync_j, free_acceleration)
         timed !== nothing && return timed
         return TrajectoryResult(tr.profile, tr.knots, tr.case, tr.polarity, false)
     end
@@ -2157,13 +2280,16 @@ end
 
 # A SyncResult has one element type, even if callers mix Float32 and
 # Float64 axes. Promote before solving so no phase times are rounded back.
-function _axis_inputs(starts, goals, limits)
+function _axis_inputs(starts, goals, limits, free=nothing)
     n = length(starts)
     length(goals) == length(limits) == n || throw(ArgumentError("axis count mismatch"))
     n > 0 || throw(ArgumentError("need at least one axis"))
     T = typeof(starts[1].p)
     for i in 1:n
         T = promote_type(T, typeof(starts[i].p), typeof(goals[i].p), typeof(limits[i].v_max))
+        if free !== nothing && free[i] && isnan(goals[i].a) && isfinite(goals[i].v)
+            T = promote_type(Float64,T)
+        end
     end
     if starts isa Vector{PVA{T}} && goals isa Vector{PVA{T}} && limits isa Vector{Limits{T}}
         return starts, goals, limits
@@ -2186,13 +2312,14 @@ For rest-to-rest multi-DoF motion, positions stay on the straight line
 Stationary axes hold position. Falls back to time sync for moving boundaries.
 """
 function synchronize_phase(starts::Vector{<:PVA}, goals::Vector{<:PVA},
-                           limits::Vector{<:Limits})
+                           limits::Vector{<:Limits}; free_acceleration=false)
     starts, goals, limits = _axis_inputs(starts, goals, limits)
     n = length(starts)
     T = typeof(starts[1].p)
+    fa = _axis_flags(free_acceleration,n,"free_acceleration")
     # Require rest boundaries for true straight-line phase sync.
     if !(all(_is_rest, starts) && all(_is_rest, goals))
-        return synchronize_axes(starts, goals, limits; sync = true, sync_mode = SyncLimits)
+        return synchronize_axes(starts,goals,limits; sync=true, sync_mode=SyncLimits, free_acceleration=fa)
     end
     δ = T[goals[i].p - starts[i].p for i in 1:n]
     if all(iszero, δ)
@@ -2239,11 +2366,11 @@ function synchronize_phase(starts::Vector{<:PVA}, goals::Vector{<:PVA},
         else
             Profile(copy(trλ.profile.times), trλ.profile.jerks .* di)
         end
-        s0 = PVA{T}(T(starts[i].p), zero(T), zero(T))
+        s0 = starts[i]
         knots = integrate_profile(s0, pr)
         candidate = TrajectoryResult(pr, knots, trλ.case, trλ.polarity, true)
         ok = _solver_limits(candidate, limits[i]; tol=1e-6) &&
-             endpoint_within_tol(candidate, goals[i]; atol=1e-5)
+             _goal_met(last(candidate.knots), goals[i], limits[i])
         trajs[i] = TrajectoryResult(pr, knots, trλ.case, trλ.polarity, ok)
     end
     return SyncResult(trajs, all(tr -> tr.feasible, trajs) ? duration : T(NaN))
@@ -2453,8 +2580,9 @@ where [`solve_totg_timed`](@ref) with `SyncLimits` fails. Empty ⇒ no blockage
 detected on the grid.
 """
 function blocked_duration_intervals(s0::PVA, sf::PVA, lim::Limits;
-                                    T_max_factor::Real = 3.0, n_samples::Int = 48)
-    tr0 = solve_totg(s0, sf, lim)
+                                    T_max_factor::Real = 3.0, n_samples::Int = 48,
+                                    free_acceleration::Bool = false)
+    tr0 = solve_totg(s0,sf,lim; free_acceleration)
     !tr0.feasible && return [(0.0, Inf)]
     T0 = profile_duration(tr0.profile)
     T = typeof(T0)
@@ -2462,7 +2590,7 @@ function blocked_duration_intervals(s0::PVA, sf::PVA, lim::Limits;
     ts = range(T0, T_hi; length = n_samples)
     ok = falses(n_samples)
     for (i, Tt) in enumerate(ts)
-        tr = solve_totg_timed(s0, sf, lim, Tt; base = tr0, sync_mode = SyncLimits)
+        tr = solve_totg_timed(s0,sf,lim,Tt; base=tr0, sync_mode=SyncLimits, free_acceleration)
         ok[i] = tr.feasible && abs(profile_duration(tr.profile) - Tt) <= max(T(1e-3), T(0.05) * Tt)
         # Rest endpoints: dwell always works
         if _is_rest(tr0.knots[end])
@@ -2502,7 +2630,9 @@ Solve each axis with [`solve_totg`](@ref), then stretch faster axes to a
 shared duration. `SyncPhase` uses [`synchronize_phase`](@ref). For
 `SyncLimits`, if exact catch-up fails (blocked-duration style), the sync
 horizon is expanded until every axis succeeds or the retry budget is exhausted.
-Each keyword accepts a scalar or a vector of one value per axis.
+Each keyword accepts a scalar or a vector of one value per axis. In
+particular `free_acceleration` controls only unspecified terminal accelerations
+at prescribed terminal speeds. The `sync_a` flag controls limit scaling.
 Inactive axes retain their original profiles and still contribute to the horizon.
 Only active `SyncPhase` axes share the scalar path. Moving boundaries use
 `SyncLimits` as in `synchronize_phase`.
@@ -2510,9 +2640,11 @@ Only active `SyncPhase` axes share the scalar path. Moving boundaries use
 function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
                           limits::Vector{<:Limits}; sync = true,
                           sync_mode = SyncLimits,
-                          sync_v = true, sync_a = true, sync_j = true)
-    starts, goals, limits = _axis_inputs(starts, goals, limits)
+                          sync_v = true, sync_a = true, sync_j = true,
+                          free_acceleration = false)
     n = length(starts)
+    fa = _axis_flags(free_acceleration,n,"free_acceleration")
+    starts, goals, limits = _axis_inputs(starts,goals,limits,fa)
     active = _axis_flags(sync, n, "sync")
     sv = _axis_flags(sync_v, n, "sync_v")
     sa = _axis_flags(sync_a, n, "sync_a")
@@ -2522,7 +2654,7 @@ function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
         throw(ArgumentError("sync_mode must contain one SyncMode per axis"))
     modes = collect(modes)
 
-    opts = [solve_totg(starts[i], goals[i], limits[i]) for i in 1:n]
+    opts = [solve_totg(starts[i],goals[i],limits[i];free_acceleration=fa[i]) for i in 1:n]
     any(tr -> !tr.feasible, opts) && return SyncResult(opts, oftype(opts[1].profile.times[1], NaN))
     # Phase-synchronized axes share a scalar path. Other axes may use a
     # different synchronization mode or remain independent.
@@ -2544,7 +2676,7 @@ function synchronize_axes(starts::Vector{<:PVA}, goals::Vector{<:PVA},
         return [active[i] ? solve_totg_timed(
                     starts[i], goals[i], limits[i], horizon;
                     base=opts[i], sync_mode=modes[i], sync_v=sv[i],
-                    sync_a=sa[i], sync_j=sj[i]) : opts[i] for i in 1:n]
+                    sync_a=sa[i], sync_j=sj[i], free_acceleration=fa[i]) : opts[i] for i in 1:n]
     end
     trajs = try_at(T_sync)
     if any(tr -> !tr.feasible, trajs) &&
@@ -2630,7 +2762,12 @@ end
 
 """
     topico(state_start, waypoints, V_max, V_min, A_max, A_min, J_max, J_min;
-           a_global=zeros, sync=true, sync_mode=SyncLimits, ts_rollout=0.01)
+           a_global=zeros, sync=true, sync_mode=SyncLimits, ts_rollout=0.01,
+           free_acceleration=false)
+
+Set `free_acceleration` by axis or with an axes × waypoints matrix for
+targets with specified velocity and unspecified acceleration. The next
+segment starts at the actual acceleration reached by the previous one.
 
 Multi-waypoint, multi-axis driver. `state_start` is `(n × 3)` `[P V A]`.
 `waypoints` is `(n × 5 × W)` with columns `[P V A VP AP]`. At global
@@ -2665,6 +2802,7 @@ function topico(
     sync_mode::SyncMode = SyncLimits,
     ts_rollout::Real = 0.01,
     max_samples::Integer = typemax(Int),
+    free_acceleration = false,
     b_catch_up::Union{Nothing,AbstractMatrix} = nothing,
     b_sync_V::Union{Nothing,AbstractMatrix} = nothing,
     b_sync_A::Union{Nothing,AbstractMatrix} = nothing,
@@ -2678,6 +2816,14 @@ function topico(
     n_axes > 0 && n_wp > 0 || throw(ArgumentError("need at least one axis and waypoint"))
     size(waypoints, 2) == 5 || throw(ArgumentError("waypoints must have five columns"))
     size(state_start) == (n_axes, 3) || throw(ArgumentError("state_start shape"))
+    free = if free_acceleration isa AbstractMatrix
+        size(free_acceleration)==(n_axes,n_wp) ||
+            throw(ArgumentError("free_acceleration matrix must be axes × waypoints"))
+        flags = _axis_flags(vec(free_acceleration),n_axes*n_wp,"free_acceleration")
+        reshape(flags,n_axes,n_wp)
+    else
+        _axis_flags(free_acceleration,n_axes,"free_acceleration")
+    end
     for flags in (b_catch_up, b_sync_V, b_sync_A, b_sync_J, b_sync_W)
         flags === nothing && continue
         size(flags) == (n_axes, n_wp) || throw(ArgumentError("sync flag matrix shape"))
@@ -2691,6 +2837,15 @@ function topico(
     T = float(promote_type(eltype(state_start), eltype(waypoints), eltype(a_global),
                            eltype(V_max), eltype(V_min), eltype(A_max), eltype(A_min),
                            eltype(J_max), eltype(J_min)))
+    if any(free)
+        for w in 1:n_wp, i in 1:n_axes
+            enabled = free isa AbstractMatrix ? free[i,w] : free[i]
+            if enabled && isnan(waypoints[i,3,w]) && isfinite(waypoints[i,2,w])
+                T = promote_type(T,Float64)
+                break
+            end
+        end
+    end
     state, A_max_c, A_min_c = compensate_global(T.(state_start), T.(a_global), T.(A_max), T.(A_min))
     P = state[:, 1]
     V = state[:, 2]
@@ -2719,6 +2874,7 @@ function topico(
         sr = _waypoint_segment(
             starts, goals, lims, wp[:,4], wp[:,5];
             sync = do_sync, sync_mode = mode, sync_v = sv, sync_a = sa, sync_j = sj,
+            free_acceleration = free isa AbstractMatrix ? view(free,:,w) : free,
         )
         if isfinite(sr.duration)
             # A zero-jerk extension keeps the final acceleration. Velocity
@@ -2760,6 +2916,29 @@ function topico(
     return results, T_wp, samples
 end
 
+function _plan_dimensions(results)
+    isempty(results) && throw(ArgumentError("need at least one trajectory segment"))
+    n_axes = length(first(results).trajectories)
+    n_axes > 0 || throw(ArgumentError("need at least one axis"))
+    T = mapreduce(sr -> typeof(sr.duration), promote_type, results)
+    total = zero(T)
+    for sr in results
+        length(sr.trajectories) == n_axes || throw(DimensionMismatch("segment axis count mismatch"))
+        isfinite(sr.duration) && sr.duration >= 0 && all(tr -> tr.feasible, sr.trajectories) ||
+            throw(ArgumentError("cannot evaluate an infeasible segment"))
+        for tr in sr.trajectories
+            _check_knots(tr)
+        end
+        total += sr.duration
+        isfinite(total) || throw(ArgumentError("combined duration must remain finite"))
+    end
+    return n_axes, T
+end
+
+include("position_extrema.jl")
+include("closest_approach.jl")
+include("jerk_basis.jl")
+
 """
     sample_trajectory(segments; dt=0.01, max_samples=typemax(Int))
 
@@ -2770,18 +2949,7 @@ includes every phase boundary and counts shared endpoints only once.
 """
 function sample_trajectory(results::AbstractVector{<:SyncResult}; dt::Real=0.01,
                            max_samples::Integer=typemax(Int))
-    isempty(results) && throw(ArgumentError("need at least one trajectory segment"))
-    n_axes = length(first(results).trajectories)
-    n_axes > 0 || throw(ArgumentError("need at least one axis"))
-    T = mapreduce(sr -> typeof(sr.duration), promote_type, results)
-    total = zero(T)
-    for sr in results
-        length(sr.trajectories) == n_axes || throw(DimensionMismatch("segment axis count mismatch"))
-        isfinite(sr.duration) && sr.duration >= 0 && all(tr -> tr.feasible, sr.trajectories) ||
-            throw(ArgumentError("cannot sample an infeasible segment"))
-        total += sr.duration
-        isfinite(total) || throw(ArgumentError("combined duration must remain finite"))
-    end
+    n_axes, T = _plan_dimensions(results)
     dt isa Bool && throw(ArgumentError("dt must be a positive time interval"))
     spacing = T(dt)
     isfinite(spacing) && spacing > 0 || throw(ArgumentError("dt must be finite and positive"))

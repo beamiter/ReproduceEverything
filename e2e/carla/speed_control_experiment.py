@@ -1,5 +1,6 @@
 """Freeze/run the registered eight-reset longitudinal-only DEV intervention."""
 import argparse,copy,json,pathlib,shutil,signal,subprocess
+from experiment_environment import julia_environment_files
 from state_probe_experiment import REPO,digest,write_json,run
 from runtime import IMAGE
 from weather_contract import validate_weather_contract
@@ -44,7 +45,7 @@ def freeze(base,root):
         seeds=[e['seed'] for e in episodes],modes=[e['mode'] for e in episodes],sides=[e['side'] for e in episodes],
         conditions=[e['condition'] for e in episodes],input_paths=list(map(str,inputs)),input_sha256=list(map(digest,inputs)))
     (root/'paths.toml').write_text('\n'.join(k+' = '+json.dumps(v) for k,v in paths.items())+'\n')
-    sources=[f for folder,pattern in [(REPO/'e2e','*.jl'),(REPO/'e2e/carla','*.py')] for f in folder.glob(pattern)]+[REPO/'docs/CARLA_SPEED_CONTROL.md',REPO/'e2e/Project.toml',REPO/'e2e/Manifest.toml']
+    sources=[f for folder,pattern in [(REPO/'e2e','*.jl'),(REPO/'e2e/carla','*.py')] for f in folder.glob(pattern)]+[REPO/'docs/CARLA_SPEED_CONTROL.md',*julia_environment_files(REPO/'e2e')]
     contract=dict(base_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip(),
         episodes=episodes,evaluation=catalog['evaluation'],evaluation_kind='screen',allow_speed_governor=True,
         max_resets=8,max_preparation_ticks=32,max_main_steps=200,max_source_observations=1600,

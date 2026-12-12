@@ -1,6 +1,6 @@
 module ControlContractTests
 using Test,TOML
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "desired supervision and actuator responsibilities" begin
     @test static_contract_control((.4,.8,0.))==(.4,.6,0.)
@@ -68,7 +68,7 @@ end
 
 module WarmedControlContractTests
 using Test,TOML
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "declared warm controller history preserves label and action contracts" begin
     mktempdir() do dir

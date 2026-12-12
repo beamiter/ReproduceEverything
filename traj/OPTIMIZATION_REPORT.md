@@ -284,3 +284,455 @@ join only once. The planner rejects a nominal count above the budget or a
 nonrepresentable count before allocating sampled arrays. The optional
 [ankle adapter](../ankle/README.md) uses the same sampler with a default
 budget of 100,000 frames.
+
+## Batch N — continuous position extrema
+
+`position_extrema(tr)` checks a single-axis trajectory.
+`position_extrema(segments, weights)` checks a linear combination of positions
+over a TOPICO plan. A single `SyncResult` also works as the first argument.
+For a half-space `w⋅p ≤ b`, the smallest slack is `b - ex.p_max`. Divide by
+the norm of the nonzero weight vector for perpendicular distance.
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+p = Profile([1.], [2.])
+tr = TrajectoryResult(p, integrate_profile(PVA(0., 0.16, -1.), p), 0, 1, true)
+ex = position_extrema(tr)
+@assert isapprox(ex.t_max, 0.2) && isapprox(ex.t_min, 0.8)
+@assert isapprox(ex.p_max, 11/750) && isapprox(ex.p_min, -8/375)
+
+starts = [PVA(0.,0.,0.), PVA(0.,0.,0.)]
+goals = [PVA(1.,0.,0.), PVA(0.3,0.,0.)]
+limits = fill(Limits(1.,-1.,1.,-1.,2.,-2.), 2)
+segment = synchronize_axes(starts, goals, limits; sync_mode=SyncPhase)
+gap = position_extrema(segment, [1.,-1.])
+@assert isapprox(gap.p_max, 0.7)
+```
+
+For each segment the algorithm walks the common constant-jerk intervals.
+Short independent axes continue with zero jerk until the shared horizon.
+Projection commutes with integration, so the only possible interior extrema
+occur at zeros of a quadratic velocity. Scaling the coefficients and using
+the product of the roots retains small roots near the start. Tracking local
+phase durations also preserves a displacement when a pulse is shorter than
+the spacing between consecutive representable global timestamps.
+
+The reported `t_min` and `t_max` use time from the start of the plan.
+`segment_min` and `segment_max` identify the corresponding waypoints.
+Exact ties retain the earliest occurrence. Multiple events can have the same
+rounded time. Numerical extrema do not certify nonlinear constraints or
+provide an interval-arithmetic bound on floating-point error.
+
+The [independent audit](../benchmarks/position_extrema.jl) reconstructs
+motion from shifted cubic terms at jerk changes. It splits the time axis
+at acceleration zeros, bisects velocity on each monotone interval, and
+uses 256-bit arithmetic. On Julia 1.12.6 all 2,000 seeded examples passed.
+The largest absolute value discrepancy was 6.71e-15 or less. Evaluating
+the reference at the reported extremum times gave a maximum value discrepancy
+below 7.44e-31. The fixtures use one to four axes, dyadic phase lengths,
+short impulses, pauses and independent end times.
+
+```sh
+julia --startup-file=no --project=traj benchmarks/position_extrema.jl
+julia --startup-file=no ankle/examples/planned_trajectory.jl
+```
+
+## Batch O — acceleration and speed plateaus
+
+A moving profile can reach an acceleration bound without ever crossing zero
+acceleration. For instance, start at `PVA(0.,0.4,-0.4)` with speed limits
+±3, acceleration limits ±2 and jerk limits [−4,2]. The command below reaches
+its endpoint in 0.965 s. The earlier seven-phase Newton system pinned the
+middle acceleration to zero and instead returned a 2.5265 s bridge.
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+s = PVA(0.,0.4,-0.4)
+limits = Limits(3.,-3.,2.,-2.,2.,-4.)
+witness = Profile([0.03,0.415,0.12,0.4], [2.,-4.,0.,2.])
+g = last(integrate_profile(s,witness))
+tr = solve_totg(s,g,limits)
+@assert tr.feasible && within_limits(tr,limits; tol=1e-10)
+@assert isapprox(profile_duration(tr.profile),0.965; atol=1e-10)
+@assert all(k -> k.a < 0,tr.knots)
+```
+
+The solver first examines the unconstrained jerk switches. If the earliest
+solution crosses a bound, it keeps any later feasible roots for comparison
+with [plateau candidates](plateau.jl). The same endpoints can have three
+valid positive inner pulse widths, with only the third satisfying the
+acceleration box. The new tests exercise that case and its mirror image.
+
+- With **one acceleration plateau**, the other switching acceleration is
+  the unknown. Eliminate the hold time using the speed constraint. The
+  remaining position equation splits at the real roots of a quadratic
+  derivative factor. Bisection works separately on each monotone piece.
+  Reconstructing the hold from the position equation as well as speed
+  avoids division by a vanishing acceleration cap.
+- With **two plateaus**, the velocity requirement fixes the relative
+  lengths of the two holds. The remaining displacement is quadratic
+  in the extra duration.
+- For **cruise**, compute the two boundary ramps in opposite time directions
+  and use the remaining distance for the speed plateau.
+
+Each candidate is reintegrated from the actual start. Endpoint and
+continuous limit checks still apply. Newton and the rest bridge remain
+available when the analytic paths do not produce a verified result.
+The stand-alone planner now uses the LAPACK pivot interface available on
+the running Julia version. The full plotting project still targets Julia 1.12.
+
+### Reproduction
+
+```sh
+julia --startup-file=no --project=traj benchmarks/plateau_trajectory.jl
+julia --startup-file=no --project=traj benchmarks/plateau_trajectory.jl --stress
+OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --startup-file=no --project=traj benchmarks/plateau_trajectory.jl --compare
+```
+
+The [audit](../benchmarks/plateau_trajectory.jl) constructs endpoints from
+known bounded commands. It separately integrates every result and checks
+velocity extrema inside phases. The default run covers 20,000 samples.
+Use `--smoke` for 200. The `--compare` mode needs the Git object for c3363cd
+and Julia 1.12 for that version of the solver. The table uses Julia 1.12.6
+and seeds 9065 through 9068. A duration difference must exceed 1e-6 s to
+count as late or shorter.
+
+| Witness | Cases | c3363cd missing | c3363cd late | Current missing or late | Shorter than a valid baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One acceleration cap | 5,000 | 0 | 848 | 0 | 1,063 |
+| Two acceleration caps | 5,000 | 0 | 3 | 0 | 107 |
+| Cruise | 5,000 | 2 | 163 | 0 | 186 |
+| Six pulses | 5,000 | 590 | 1,039 | 0 | 1,039 |
+
+The first 256 successful duration matches per row were timed on one CPU
+thread after three warmups, alternating the order for 12 measurements.
+Two runs gave 213.97 and 369.47 ms for c3363cd, versus 2.78 and 4.47 ms
+for the new solver. Allocation per 1,024 solves fell from 146.14 MB to
+2.77 MB. These ratios depend on the workload and machine.
+
+The separate `--stress` run covers 800,000 problems, including one-sided
+bounds and switches close to the limit faces. It passed on both Julia
+1.10.12 and 1.12.6. The versions need not generate identical random inputs.
+An additional local comparison on 27,687 independently drawn boundary
+pairs found 973 improvements including newly solved inputs, plus seven
+duration increases above 1e-6 s. The largest increase was 0.000210 s on
+a roughly 11,679 s move. A 256-bit reintegration showed smaller terminal
+position and velocity errors in all seven cases. These experiments do not
+establish time optimality on arbitrary boundary conditions.
+
+## Batch T — free endpoint derivatives and verified profile reuse
+
+A target `PVA(p,NaN,a)` specifies position and acceleration only. Use
+`PVA(p,NaN,NaN)` to leave both derivatives free. A finite target speed with
+unspecified acceleration retains the earlier default of zero terminal
+acceleration in the general solver. A constrained axis with fixed acceleration
+still follows its prescribed acceleration. The endpoint audit assigns zero
+error to a free component only when the actual result is finite.
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+s = PVA(0.,0.,0.)
+goal = PVA(0.1,NaN,NaN)
+limits = Limits(3.,-3.,2.,-2.,1.,-1.)
+base = solve_totg(s,goal,limits)
+@assert base.feasible && endpoint_within_tol(base,goal)
+@assert isapprox(profile_duration(base.profile),cbrt(0.6))
+timed = solve_totg_timed(s,goal,limits,2.;base)
+@assert timed.feasible && within_limits(timed,limits;tol=1e-8)
+@assert endpoint_within_tol(timed,goal)
+@assert isapprox(profile_duration(timed.profile),2.)
+```
+
+### Shortest candidates
+
+The old solver sampled six terminal velocities and set a missing acceleration
+to zero. In the example above it took 1.4736 s. The new position-only
+solution reaches the target under constant jerk in 0.8434 s. With terminal
+acceleration fixed at zero it takes 0.9283 s.
+
+[Free-endpoint candidates](free_endpoint.jl) consider the first crossing
+during a jerk ramp or acceleration hold. When speed binds first, the
+remaining acceleration at the speed boundary determines the return ramp.
+If zero acceleration is forbidden, the smallest allowed acceleration can
+extend the motion. Prescribing terminal acceleration instead yields two
+jerk ramps, with optional plateau and speed-boundary candidates. The
+earlier search remains a fallback when no candidate passes validation.
+
+An in-box start may lead to an unavoidable future speed excursion. For a
+free-speed request the solver first checks whether the goal can be reached
+within bounds before such an excursion. A finite in-box motion does not
+guarantee that its terminal state admits a continued in-box motion.
+Use `feasibility_code` if continued motion matters.
+
+### Specified duration and reuse
+
+When the speed is free and jerk scaling is enabled, [timed motion](free_timed.jl)
+constructs profiles at both displacement extremes for the requested
+duration. Acceleration ramps use a common descending line whose intercept
+is adjusted to respect the speed limit. Where a speed plateau fits, the
+solver joins it to the necessary final ramp. It then combines commands on
+a shared time partition. Linear integration preserves the same convex
+combination of positions, velocities and accelerations. The resulting
+profile is reintegrated and checked. Such a combined profile has case 0,
+outside the original seven-phase case table. `SyncWait` still requires a
+physical hold.
+
+[Profile validation](profile_validation.jl) checks that supplied phase
+arrays and knots agree. A feasible `base` must match the requested initial
+state, constrained terminal components and limits even if its duration is
+unchanged. An allowed recovery must start with the expected braking commands
+and have a legal continuation. Stale data raises `ArgumentError`. Resampling
+and projected extrema also check knot integrity. The endpoint check bounds
+slack by the motion scale. For a tiny position-only target, half the required
+time reaches just one eighth of the requested displacement under saturated
+jerk. An absolute tolerance alone can accept such a short arrival.
+
+### Independent checks
+
+```sh
+julia --startup-file=no benchmarks/free_endpoint.jl
+julia --startup-file=no benchmarks/free_endpoint.jl --stress
+```
+
+The [audit](../benchmarks/free_endpoint.jl) reuses the bounded-motion
+fixtures with terminal derivatives hidden. The default workload covers
+6,000 initial/target pairs, each checked at both the solver's duration
+and the witness time. On the same Julia 1.12.6 cases before this change,
+911 had no accepted solution and 927 took longer than the known witness.
+After the change all passed, including the timed checks.
+
+The stress workload passed 1,000,000 pairs on each of Julia 1.10.12 and
+1.12.6. Each run also reused 10,000 solutions with potentially out-of-bounds
+initial states. The largest independently measured constrained endpoint
+error in the free-speed sweep was below 6.32e-14 on 1.10.12 and 3.56e-14
+on 1.12.6. The random streams can differ between versions. This is sampled
+coverage and does not prove global optimality.
+
+## Batch AH 指定末速度并放开末加速度
+
+`PVA(p,v,NaN)` 在通用求解器中继续沿用末加速度为零的默认约定。
+指定 `free_acceleration=true` 后，末速度仍要达到 v，但可以在限值内
+选择末加速度。显式给出的末加速度仍要满足。只指定位置和自由末速度
+的原有语义不变。
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+s = PVA(0.,0.,0.)
+goal = PVA(1/6,.5,NaN)
+lim = Limits(3.,-3.,2.,-2.,1.,-1.)
+legacy = solve_totg(s,goal,lim)
+r = solve_totg(s,goal,lim;free_acceleration=true)
+@assert r.feasible && within_limits(r,lim)
+@assert isapprox(profile_duration(r.profile),1.)
+@assert isapprox(last(r.knots).a,1.)
+timed = solve_totg_timed(s,goal,lim,2.;base=r,free_acceleration=true)
+@assert timed.feasible && isapprox(profile_duration(timed.profile),2.)
+@assert endpoint_within_tol(timed,goal)
+@show profile_duration(legacy.profile) last(timed.knots)
+waypoints = reshape([1/6,.5,NaN,0.,0., 1.,1.,0.,0.,0.],1,5,2)
+bounds = map(v->fill(v,1,2),(3.,-3.,2.,-2.,1.,-1.))
+segments,times,samples = topico(zeros(1,3),waypoints,bounds...;
+    free_acceleration=[true false],ts_rollout=.01)
+@assert times ≈ [1. 1.]
+@assert last(segments[1].trajectories[1].knots) == first(segments[2].trajectories[1].knots)
+@assert last(samples.A[1]) ≈ 0
+```
+
+本例从静止开始，保持单位正 jerk 一秒即达位置 1/6 和速度 0.5，
+末加速度为 1。此时速度已经是给定时间内能达到的最大值。保留末加速度
+为零的要求则需要约 2.554436 秒。指定两秒到达时，求得末加速度约为
+0.763242。路点例子的第一段以加速度 1 结束，第二段继承该状态并用
+一秒回到加速度 0。
+
+### 适用范围
+
+- `solve_totg`、`solve_totg_timed` 和 `blocked_duration_intervals`
+  接受单个开关。`synchronize_axes` 与 `synchronize_phase` 也支持每轴
+  开关。`topico` 还能传入「轴数 × 路点数」矩阵，单元可用布尔值或 0/1。
+  这项设置独立于允许缩放加速度限值的 `sync_a` 或 `b_sync_A`。
+- 解析分支使用 Float64。原始 Float16 和 Float32 目标启用本选项时
+  提升到 Float64，返回的轨迹也使用该精度。多轴结果统一提升。
+  相同时间复用已有的合法 `base` 时仍会返回原对象。
+- `SyncLimits` 开启 jerk 缩放时可直接解定时问题。`SyncWait` 仍然要求
+  末端能够静止等待。定时求解也要检查速度在请求时间内是否可达。
+- 轨迹满足终点约束不代表它之后可以保持所有限值。需要继续运行时
+  还应检查 `feasibility_code`。例如，速度到达上限时正加速度尚未
+  归零，继续积分可能立刻越界。
+- 关闭起始恢复的 `brake=false` 模式会拒绝必然在到达前发生的超速。
+  默认允许恢复时，起始恢复段本身可能超出原始范围。
+  对带恢复段的轨迹重新定时时，只替换核验过的恢复前缀之后的部分。
+  求后缀时只校正前缀末尾的舍入残差。拼接后从原始初态重新积分，
+  核对前缀、后缀限值、终点与总时长。用 `within_limits` 可单独核验整条轨迹。
+
+### 计算方法
+
+[候选求解器](free_acceleration.jl)分别检查两个方向。把当前方向的正、
+负 jerk 写作 J 和 K，初加速度为 a₀，峰值和末加速度为 b 和 c。
+两段斜坡、没有平台时，速度约束满足
+
+```text
+D = 1/J − 1/K
+C = 2(vf − v₀) + a₀²/J
+D b² + c²/K = C
+```
+
+当 C 为负，c 的绝对值大于 b 的绝对值，且 c 不能大于 b，因此 c 为负。
+改用 b 作自变量就能保持根式有效。其余情形在 c 上检查两个平方根分支。
+位移的驻点满足 `c(c−b) = 2K vf`，代入上式得到关于 c² 的二次方程。
+在驻点和分支边界处切开区间，再逐段找根。触及加速度上限或下限时，
+用速度方程消去平台时长。接近零的加速度会放大除法误差，因此同时
+求位置方程的根，先按两式的残差筛选，再比较不同候选的时长。
+两段平台和匀速巡航分别处理。所有候选都要重新积分并通过限值检查。
+
+[定时解](free_timed.jl)分别构造给定末速度下位移的两个极端。
+固定时长下，调节下降斜坡的截距可单调改变末速度。若中途碰到速度
+上限，则接入巡航和达到指定末速度所需的减速段。将两个极端的 jerk
+在共同时间分段上作凸组合，即可保持末速度并调节末位置。
+
+### 对照检查
+
+```sh
+julia --startup-file=no --project=traj benchmarks/free_acceleration.jl --stress
+julia --startup-file=no --project=traj benchmarks/free_endpoint.jl --stress
+```
+
+[独立检查](../benchmarks/free_acceleration.jl)先生成合法的分段 jerk，
+只把初态、目标位置、目标速度与限值交给求解器。重建时按每个常 jerk
+区间的多项式独立积分，同时检查速度在区间内部的极值。
+原来的末加速度零约定在前 3,000 组 Julia 1.12 输入中有 966 组没有
+返回合格轨迹，另有 667 组超过已知时长。这一比较反映了两种终点要求
+的区别。启用新选项后所有 3,000 组均通过。
+
+| 每版 Julia 的检查 | 1.10.12 | 1.12.6 |
+| --- | ---: | ---: |
+| 一般输入和指定时长各自通过 | 1,000,000 | 1,000,000 |
+| 最大位置或速度绝对误差 | 7.27e-12 以内 | 3.97e-11 以内 |
+| 速度上界证明达到最短时间的样本 | 100,000 | 100,000 |
+| 与理论最短时间最大绝对差 | 3.39e-15 以内 | 3.59e-15 以内 |
+| 恢复前缀与定时后缀核对 | 10,000 | 10,000 |
+| 3,000 组舍入输入中原时长必然越界 | 36 | 43 |
+| 舍入后其余通过的输入 | 2,964 | 2,957 |
+
+对舍入输入，使用精确有理数检查初始加速度以最大反向 jerk 回到零时
+必经的速度。原定时长较短时只计算到该时刻。直接将原浮点端点和限值
+舍入到 Float32 可能消除必要的速度余量。所有存在这种冲突的样本单独
+计数。两版随机输入可以不同。
+
+一般样本只说明时长不超过已知可行轨迹，无法单凭对照证明全局最短。
+另外 10 万组速度上界样本使用全程最快增速，末速度给出独立的时间下界。
+原有自由末速度检查也在两版 Julia 上各通过百万组和一万次恢复轨迹复用。
+
+## Batch AJ 连续最近距离和首次接触
+
+[`closest_approach`](closest_approach.jl) 在整条分段恒 jerk 轨迹上检查
+一个点与运动球体的距离。二维下就是点与圆。只给 `center` 时圆心固定，
+也可用 `velocity` 和 `acceleration` 给出零时刻的速度和恒定加速度。
+`radius` 非负，边界相切算接触。
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+function axis_motion(p,v)
+    commands = Profile([1.],[0.])
+    s = PVA(p,v,0.)
+    TrajectoryResult(commands,integrate_profile(s,commands),0,1,true)
+end
+line = SyncResult([axis_motion(-1.,3.),axis_motion(1.,0.)],1.)
+hit = closest_approach(line,[0.,0.];radius=1.)
+@assert hit.intersects && hit.distance == 1.
+@assert hit.first_contact.lower <= 1//3 <= hit.first_contact.upper
+@assert !closest_approach(line,[0.,0.];radius=prevfloat(1.)).intersects
+@show hit
+```
+
+这里的点在 1/3 秒恰好相切，首尾采样都在圆外。对于单轴
+`TrajectoryResult`，可以直接传标量中心和运动参数。对于多轴
+`SyncResult` 或一串路点结果，每一维对应一个轴。
+
+| 返回项 | 含义 |
+| --- | --- |
+| `lower_bound`、`distance` | 到中心的最小欧氏距离下界和上界，向外舍入到相同或相邻的 Float64 值 |
+| `time`、`segment` | 最近时刻的估计及其所在段，段号从 1 开始 |
+| `intersects` | 轨迹中是否有点的距离不超过半径 |
+| `first_contact` | 没有接触时为 `nothing`，否则为首次接触时刻的区间 `lower`、`upper` 及段号 `segment` |
+
+`depth` 默认为 56，允许 0 至 1,024，控制时间区间的细分深度。
+每个原始分段上的首次接触区间宽度至多是段长乘以 `2^(-depth)`，
+再计入 Float64 输出的向外舍入。最近时刻的估计精度取决于极值附近的
+曲率，尤其是在多个近似并列的极小值之间。不要把它当作首次接触时间。
+即使深度为零，是否接触仍通过多项式符号判断，代价是可能需要更多
+精确的距离阈值查询。
+
+### 数值方法和边界
+
+每段从给定初态开始。所有轴在共同的分段时刻切换，短轴以末加速度继续，
+在名义末尾由于时间舍入重合的正时长指令仍完整保留。积分按实际保留
+的时长累计，新段从各自的首个状态重新开始。调用方需确保段与段之间
+的状态衔接符合实际需求。计算前会检查每段轨迹的可行标记和节点一致性。
+
+线性相对运动的最近时刻由正交投影得到。其余曲线在每个共同区间内都是
+相对位置的三次式，距离平方为至多六次多项式。
+[实现](bernstein_distance.jl)将输入浮点数按其精确二进制值转为有理数，
+再把 Bernstein 系数写为共用分母的整数。控制值的最小值给出下界，
+实际端点给出上界。对半细分后若仍无法确定阈值，使用 Sturm 序列
+判断区间内是否存在根，因此也能识别不改变符号的切触。最后按正
+Float64 的有序表示进一步收紧距离界。超出 Float64 范围时上界为 Inf。
+
+这是给定指令和运动模型的离线几何核查。它不涵盖测量误差、目标预测误差、
+真实车身形状或执行偏差。精确有理数运算的成本高于普通浮点采样。
+
+### 独立对照
+
+```sh
+julia --startup-file=no --project=traj benchmarks/closest_approach.jl --stress
+```
+
+[压力测试](../benchmarks/closest_approach.jl)在两版 Julia 上各检查
+20,000 条直线、2,000 条单段曲线和 400 组两段多轴指令。
+直线用有理数投影对照。曲线采用独立的 256 位幂基多项式，
+递归找导数的根再划分单调区间。多段对照把每个 jerk 脉冲展开为
+两项延迟三次函数之差。三组检查都核对距离界、是否接触与进入时刻。
+
+| Julia | 多段区间数 | 有接触的方案 | 首次在第二段接触 | 多段最大归一化误差 |
+| --- | ---: | ---: | ---: | ---: |
+| 1.10.12 | 5,002 | 282 | 201 | 1.53e-16 以内 |
+| 1.12.6 | 5,051 | 285 | 200 | 1.70e-16 以内 |
+
+归一化误差为上界与参考值之差的绝对值除以 `1 + 参考值`。单段曲线
+在去除统一尺度因子后，两版最大归一化误差都低于 2e-16。
+
+## Batch AL 固定起终状态下的轨迹参数
+
+[`JerkBasis`](jerk_basis.jl) 在给定的分段时间上，把每个轴的 jerk 指令
+分成两部分。三项约束确定末位置、末速度和末加速度，其余自由参数可改变
+运动过程。输入网格至少需要三个正时长，允许不等间隔。计算使用 Float64。
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+grid = JerkBasis(4,4.)
+state = [PVA(0.,0.,0.)]
+coords = jerk_coordinates(grid,[1. -3. 3. -1.])
+box = [Limits(.6,-.6,3.,-3.,4.,-4.)]
+r = bounded_jerk_plan(grid,state,state,box,coords;tol=0)
+@assert isapprox(r.fraction,.9;atol=1e-12)
+@assert within_limits(only(r.segment.trajectories),only(box))
+```
+
+本例在切换时刻的最大速度绝对值只有 0.5，段内峰值达到 2/3。
+限速 0.6 时可保留 90% 的自由参数。各轴共享同一比例。
+`fraction` 为通过连续限值检查的比例，`upper_fraction` 记录未通过的
+上界。原提议可行时两者都是 1。
+
+`jerk_plan` 省略自由参数时给出该网格上 jerk 平方积分最小的轨迹。
+这个基准仍可能越界。如果原提议和默认基准都不可行，需通过
+`reference` 提供可行的参考参数。沿参考到提议之间插值只在该线段上找解。
+
+运行 `julia --startup-file=no --project=traj benchmarks/jerk_coordinates.jl --stress`
+可独立核对 10,000 组投影与 50,000 组限值调整。Julia 1.10.12 和
+1.12.6 上与 256 位参考的归一化 jerk 差异均小于 8e-14，保留比例
+与逐段解析计算的绝对差异均小于 2.1e-14。

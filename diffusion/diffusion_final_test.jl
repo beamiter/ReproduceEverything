@@ -576,4 +576,10 @@ end
               model.layers[i].b == saved.layers[i].b for i in eachindex(model.layers))
 end
 
+include("test_adaptive.jl")
+
+include("test_training_update.jl")
+
+include("test_flow_batch.jl")
+
 println("diffusion_final_test: all passed")

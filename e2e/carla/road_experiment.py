@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Road/map-disjoint curve experiment. No installation, upload or test-driven fitting."""
 import argparse,csv,hashlib,json,os,pathlib,shutil,signal,sys,subprocess
+from experiment_environment import archive_julia_environment
 from runtime import run_owned_command
 from build_road_stage import SPLITS,HISTORICAL_DEVELOPMENT_ROADS
 REPO=pathlib.Path(__file__).resolve().parents[2]
@@ -59,9 +60,7 @@ def main():
     archive=root/'environment/source'
     for path in source_paths:
         target=archive/path.relative_to(REPO);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
-    for name in ('Project.toml','Manifest.toml'):
-        path=REPO/'e2e'/name
-        if path.exists():shutil.copy2(path,root/'environment'/name)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     def command(action,role,out,extra=(),cases=None,seed=None):
         d=catalogs[role];ids=','.join(c['id'] for c in d['cases']) if cases is None else ','.join(cases)
         return [a.julia,'--startup-file=no','--project=e2e','e2e/run_carla_road.jl','--action',action,'--catalog',str(root/(role+'-catalog.json')),

@@ -1,0 +1,179 @@
+using Test, Random
+using .JuliaFunDiffusion
+
+@testset "Fixed integration retains a field's reusable output" begin
+    x = [1. 0.; -2. 3.]
+    baseline = copy(x)
+    scratch = similar(x)
+    fresh(y,t) = sin.(y) .+ t
+    reusable(y,t) = (scratch .= sin.(y) .+ t)
+    for method in (:euler,:midpoint,:heun,:rk4)
+        @test integrate_field(reusable,x;method,K=12) ==
+              integrate_field(fresh,x;method,K=12)
+        @test x == baseline
+        @test_throws DimensionMismatch integrate_field((y,t)->zeros(1,1),x;method)
+        @test_throws DimensionMismatch integrate_field((y,t)->1.,x;method)
+        @test only(integrate_field((y,t)->ones(Float16,1,1),zeros(Float16,1,1);method,K=8192)) == 1
+        @test only(integrate_field((y,t)->fill(typemax(Int),1,1),zeros(1,1);method,K=1)) ≈ Float64(typemax(Int))
+    end
+    z = zeros(1,1)
+    work = similar(z)
+    for method in (:heun,:rk4)
+        @test only(integrate_field((y,t)->(work .= t),z;K=1,method)) == .5
+        @test only(integrate_field((y,t)->fill(floatmax(Float64),1,1),z;K=1,method)) == floatmax(Float64)
+    end
+end
+
+@testset "Exact order conditions for 5(4) stages and continuous extension" begin
+    J = JuliaFunDiffusion
+    Q = Rational{BigInt}
+    A,c,e,p = Q.(J._DP_A),Q.(J._DP_C),Q.(J._DP_E),Q.(J._DP_P)
+    b = A[end,:]
+    @test vec(sum(A;dims=2)) == c
+    @test vec(sum(p;dims=2)) == b
+    @test p[:,1] == [1,0,0,0,0,0,0]
+    @test p * [1,2,3,4] == [0,0,0,0,0,0,1]
+    # Each pair is a stage elementary weight and its rooted-tree density.
+    ac = A*c
+    trees = (((one.(c),1),),
+             ((c,2),),
+             ((c.^2,3),(ac,6)),
+             ((c.^3,4),(c.*ac,8),(A*(c.^2),12),(A*ac,24)),
+             ((c.^4,5),(c.^2 .* ac,10),(ac.^2,20),(c.*(A*(c.^2)),15),
+              (c.*(A*ac),30),(A*(c.^3),20),(A*(c.*ac),40),
+              (A*(A*(c.^2)),60),(A*(A*ac),120)))
+    for (order,group) in enumerate(trees), (weights,density) in group
+        @test sum(b.*weights) == 1//density
+        if order<=4
+            @test sum((b-e).*weights) == 1//density
+            @test transpose(p)*weights == [(j==order ? 1 : 0)//density for j in 1:4]
+        end
+    end
+end
+
+@testset "Adaptive solve, reverse times, rejection and dense samples" begin
+    x = [1. 0.25; -3. 2.]
+    saved_x = copy(x)
+    opts = (;rtol=1e-9,atol=1e-12,initial_step=1)
+    grid = vcat(0., collect(range(0.,1.;length=301)),1.)
+    storage = similar(x)
+    calls = Ref(0)
+    function scratch(y,t)
+        calls[] += 1
+        @assert size(t)==(1,2) && t[1]==t[2] && 0<=t[1]<=1
+        return copyto!(storage,y)
+    end
+    r = @inferred adaptive_integrate_field(scratch,x;opts...,saveat=grid)
+    @test x == saved_x
+    @test r.accepted > 1 && r.rejected > 0 && 0 < r.max_error_ratio <= 1
+    @test calls[] == r.evaluations == 1+6*(r.accepted+r.rejected)
+    @test r.time == 1 && r.times == grid
+    @test size(r.saved) == (2,2,length(grid))
+    @test r.saved[:,:,1] == r.saved[:,:,2] == x
+    @test r.saved[:,:,end] == r.saved[:,:,end-1] == r.state
+    @test maximum(abs,r.saved .- reshape(exp.(grid),1,1,:).*x) < 5e-9
+    @test r.state ≈ exp(1)*x rtol=4e-10
+    # No derivative evaluations or controller changes are due to saveat.
+    plain = adaptive_integrate_field((y,t)->y,x;opts...)
+    @test plain.state == r.state && plain.evaluations == r.evaluations
+    @test size(plain.saved) == (2,2,0)
+    same = adaptive_integrate_field((out,y,t)->copyto!(out,y),x;opts...,saveat=grid,inplace=true)
+    @test same == r
+    back = adaptive_integrate_field((y,t)->y,r.state;opts...,saveat=reverse(grid),tspan=(1,0))
+    @test back.time == 0 && back.state ≈ x
+    @test maximum(abs,reverse(back.saved;dims=3)-r.saved)<7e-9
+    @test r.state == r.saved[:,:,end]
+    r.saved[1,1,end] += 1
+    @test r.state == plain.state && x == saved_x
+    zero_span = adaptive_integrate_field((y,t)->error("no calls"),x;tspan=(2,2),saveat=[2,2])
+    @test zero_span.state == x && zero_span.state !== x
+    @test zero_span.evaluations == zero_span.accepted == zero_span.rejected == 0
+    @test zero_span.saved[:,:,2] == x
+    # One active component forces the same step sequence in a padded batch.
+    scalar = adaptive_integrate_field((y,t)->y,ones(1,1);opts...)
+    batch = adaptive_integrate_field((y,t)->y,hcat(ones(1,1),zeros(1,1000));opts...)
+    @test scalar.accepted == batch.accepted && scalar.rejected == batch.rejected
+    for T in (Float32,Float64), n in (10,31,100,1003), tspan in ((0,1),(1,0))
+        capped = adaptive_integrate_field((y,t)->t,zeros(T,1,1);tspan,
+                                          initial_step=1/n,max_step=1/n,max_steps=n)
+        @test capped.time == last(tspan) && capped.accepted == n
+        @test capped.rejected == 0 && capped.evaluations == 1+6n
+    end
+    @test batch.state[1] == only(scalar.state) && all(iszero,batch.state[2:end])
+end
+
+@testset "Time dependence, precision and conditioning" begin
+    for T in (Float16,Float32,Float64)
+        x = T[0.2 0.5 0.8]
+        f(y,t) = cos.(t) .* y .* (1 .- y)
+        times = range(-.25,1.5;length=41)
+        r = adaptive_integrate_field(f,x;tspan=(-.25,1.5),saveat=times,
+                                      atol=1e-9,rtol=1e-7,max_step=.25)
+        @test eltype(r.state) === promote_type(Float32,T)
+        @test r.accepted >= 7
+        for (i,t) in enumerate(times)
+            truth = 1 ./ (1 .+ (1 ./ Float64.(x) .- 1).*exp(sin(-.25)-sin(t)))
+            @test r.saved[:,:,i] ≈ truth atol=6e-7
+        end
+    end
+    r = adaptive_integrate_field((x,t)->t,zeros(Int,1,3);initial_step=1.,saveat=[.25,.5,1.])
+    @test r.state ≈ fill(.5,1,3)
+    @test r.saved[1,1,:] ≈ [.03125,.125,.5]
+    @test r.accepted == 1 && r.evaluations == 7
+    setprecision(BigFloat,160) do
+        f(y,t) = 4 .* t.^3
+        r = adaptive_integrate_field(f,zeros(BigFloat,1,1);initial_step=1,rtol=big"1e-30",atol=0,
+                                     saveat=[.375,1])
+        @test r.state[1] ≈ 1 atol=big"1e-40"
+        @test r.saved[1,1,1] ≈ big".375"^4 atol=big"1e-40"
+    end
+    rng = MersenneTwister(46)
+    model = FlowVectorField(4,2;hidden_dim=8,time_emb_dim=6,n_hidden=1,rng)
+    z, a, b = randn(rng,Float32,4,3), randn(rng,Float32,2,3), randn(rng,Float32,2,3)
+    field = (x,t)->model(x,t,a,b)
+    result = adaptive_integrate_field(field,z;rtol=1e-6,atol=1e-7)
+    @test result.state ≈ rk4_integrate_field(field,z;K=128) rtol=2e-6
+    @test result.evaluations < 4*128
+end
+
+@testset "Adaptive failure is explicit and preserves its input" begin
+    x = ones(1,2)
+    f(y,t) = y
+    calls = Ref(0)
+    for kwargs in ((;rtol=Inf),(;atol=-1),(;atol=0,rtol=0),(;max_steps=0),(;max_steps=true),
+                   (;initial_step=0),(;max_step=-1),(;max_step=NaN),(;tspan=(1,NaN)),
+                   (;tspan=(1,)),(;saveat=[1.2]),(;saveat=[.2,.1]),
+                   (;tspan=(1,0),saveat=[.2,.5]),(;saveat=[NaN]))
+        @test_throws ArgumentError adaptive_integrate_field((x,t)->(calls[]+=1),x;kwargs...)
+    end
+    @test calls[] == 0
+    @test_throws ArgumentError adaptive_integrate_field(f,Float32[1 1];tspan=(1.,1+eps()))
+    @test_throws ArgumentError adaptive_integrate_field(f,zeros(3,0))
+    @test_throws ArgumentError adaptive_integrate_field(f,[1 Inf])
+    @test_throws DimensionMismatch adaptive_integrate_field((y,t)->zeros(2,1),x)
+    @test_throws DimensionMismatch adaptive_integrate_field((y,t)->t[1]==0 ? y : zeros(2,1),x)
+    function failure(field,x;kwargs...)
+        try
+            adaptive_integrate_field(field,x;kwargs...)
+            error("unexpected success")
+        catch e
+            @test e isa FlowIntegrationError
+            @test occursin("Flow integration stopped",sprint(showerror,e))
+            return e
+        end
+    end
+    denied = failure(f,x;initial_step=1.,atol=1e-13,rtol=0,max_steps=1)
+    @test denied.reason == :budget && denied.time == 0
+    @test denied.accepted == 0 && denied.rejected == 1 && denied.evaluations == 7
+    limit = failure((x,t)->zero(x),x;initial_step=.5,max_step=.25,max_steps=2)
+    @test limit.reason == :budget && limit.time == .5 && limit.accepted == 2
+    @test failure(f,x;tspan=(1e15,1e15+1),initial_step=.001).reason == :stalled
+    @test failure((x,t)->x.*NaN,x).reason == :nonfinite
+    @test failure((out,x,t)->(out[1]=0),x;inplace=true).reason == :nonfinite
+    # An overlong explicit trial briefly leaves the field's finite domain.
+    result = adaptive_integrate_field((y,t)->ifelse.(y .< 0,NaN,-20 .* y),x;
+                                     initial_step=1.,rtol=1e-6,atol=1e-12)
+    @test result.rejected > 0 && result.evaluations < 1+6*(result.accepted+result.rejected)
+    @test result.state ≈ exp(-20)*x atol=1e-12
+    @test x == ones(1,2)
+end

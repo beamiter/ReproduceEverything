@@ -107,3 +107,169 @@ julia --project=diffusion diffusion/diffusion_final_test.jl
 修复后完整模块回归通过，新增 10 项断言全部通过。Adam reset 的 benchmark
 smoke 输出一致性检查也通过。这一轮没有对任意用户 callable 引入自动微分，
 也没有改变现有默认 swish 模型的导数和优化器算法。
+
+## Batch AA 自适应采样与中间时刻输出
+
+[自适应积分](adaptive.jl)按整个 CPU 批次共享的时间网格求解。原来的
+`integrate_field` 和四种固定步长入口仍可直接使用。新入口可反向
+积分，允许在任意一组有序时刻取样，也可使用预分配的向量场输出缓冲区。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion
+field!(out,x,t) = copyto!(out,x)
+r = adaptive_integrate_field(field!, ones(2,3); inplace=true,
+    saveat=0:0.01:1, rtol=1e-8, atol=1e-10)
+@assert r.time == 1 && size(r.saved) == (2,3,101)
+@assert maximum(abs,r.state .- exp(1)) < 1e-8
+back = adaptive_integrate_field((x,t)->x,r.state; tspan=(1,0),
+    saveat=[1,.5,0], rtol=1e-8, atol=1e-10)
+@assert maximum(abs,back.state .- 1) < 1e-8
+@show r.accepted r.rejected r.evaluations r.max_error_ratio
+```
+
+- `field(x,t)` 接收状态矩阵和一行批次时间。允许重复使用上次返回的
+  缓冲区。指定 `inplace=true` 后使用 `field!(out,x,t)`，需写满
+  `out`，其余输入只读。相同输入的场值应相同，求值中不要重新抽噪声。
+- 一个 Dormand–Prince 5(4) 步为所有元素估计局部误差。每项都满足
+  `abs(error) ≤ atol + rtol * max(abs(old), abs(new))` 才前进。
+  被拒绝的试步保留原状态，缩短步长重试。初始步长默认是区间长度的
+  十分之一。`initial_step` 和 `max_step` 都以正数表示。
+- 首次计算导数后，完整试步各增加六次向量场求值。成功后复用末端导数，
+  重试时复用起点导数。非有限中间状态可以提前结束试步。
+  `max_steps` 同时计入接受与拒绝的试步。达到预算、无法向前推进、
+  初值导数非有限或插值溢出都会抛出 `FlowIntegrationError`，包含原因、
+  最后接受的时间与计数。输入矩阵保持原样。
+- `saved[:,:,i]` 与 `times[i]` 一一对应，使用四阶连续插值。请求更多
+  采样点不会改变步长控制或增加向量场调用。不指定 `saveat` 时第三维为零。
+- `max_error_ratio` 是已接受试步中的最大局部误差估计比值。
+  最终全局误差还受舍入、问题条件数和采样覆盖影响。若已知向量场有
+  很窄的变化区间，可用 `max_step` 限制步长。小于 Float32 分辨率的
+  容差不能保证增加有效位数。高精度对照应同时使用 Float64 状态和向量场。
+
+### 固定步长的修正
+
+以 `v(t)=t` 从零积分至一，正确结果为 0.5。原先向量场返回同一个
+缓冲区时，Heun 与 RK4 的后续求值会覆盖早期斜率。单步得到 1.0，
+十步得到 0.55。现在对仍需使用的斜率保留副本，两个例子都得到 0.5。
+大斜率求和溢出时先缩放再平均。Float16 初始状态提升到 Float32
+累加并返回，避免长时间步序列在半精度下停止前进。
+
+### 独立核查
+
+[测试](test_adaptive.jl)用有理数核对五阶主公式、四阶嵌入公式和四阶
+连续插值的所有相应阶条件，另外验证失败返回、逆向积分、批次误差控制、
+多精度与中间时刻。完整模块共 668 项检查。执行以下命令可复核
+[解析对照](../benchmarks/adaptive_flow.jl)。
+
+```sh
+julia --startup-file=no --project=diffusion benchmarks/adaptive_flow.jl --stress
+```
+
+一万批时变振荡方程用复指数公式独立核对。误差按每个复数状态的
+`abs(预测值 − 真值) / (1 + abs(真值))` 统计最大值。
+每批含 1 至 8 列，正向取 21 个采样点，反向从正向终点开始。
+
+| Julia | 终点 | 全部采样点 | 回到起点 |
+| --- | ---: | ---: | ---: |
+| 1.10.12 | 7.26e-9 | 2.30e-8 | 1.31e-8 |
+| 1.12.6 | 7.22e-9 | 4.38e-8 | 1.31e-8 |
+
+下表为峰值在 0.381、宽度 0.003 的单个脉冲。积分真值由反正切函数
+给出。Julia 1.12.6 的实测结果仅比较这个场景的函数调用次数与绝对误差。
+
+| 方法 | 步数或相对容差 | 求值次数 | 终点误差 |
+| --- | ---: | ---: | ---: |
+| RK4 | 64 步 | 256 | 4.44e-1 |
+| RK4 | 256 步 | 1,024 | 1.67e-2 |
+| RK4 | 1,024 步 | 4,096 | 5.36e-9 |
+| 自适应 | 1e-4 | 193 | 2.28e-4 |
+| 自适应 | 1e-6 | 391 | 2.05e-6 |
+| 自适应 | 1e-8 | 589 | 3.55e-8 |
+| 自适应 | 1e-10 | 1,423 | 5.17e-10 |
+
+随机初始化的条件网络另用 512 步 RK4 作参考。相对容差 1e-8 时，自适应
+方法调用 67 次，终点最大绝对差约 1.94e-10。这里只测数值积分。
+没有训练网络，也没有评估生成轨迹的质量。
+
+## Batch AB 可复现的训练更新与数值失败处理
+
+`rf_batch_sample`、`rf_eval_loss`、`rf_train_step!` 和 `rf_train!`
+现在都接受 `noise` 与 `times`。噪声矩阵与训练数据同形，先乘
+`sigma` 再使用。时间是 `1 × batch` 的行矩阵，每项都在 [0,1] 内。
+只传其中一项时，仍会抽取另一项。两项都传入时不消耗随机数。
+不指定时间时可用 `t_dist=:uniform` 或 `:logit_normal`，后者接受
+`logit_mean`、`logit_std`。多轮调用中，显式传入的矩阵每轮复用。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion, Random
+rng = MersenneTwister(51)
+net = FlowVectorField(4,1;hidden_dim=8,time_emb_dim=4,n_hidden=1,rng)
+opt, ema = init_adam(net), copy_flow_field(net)
+x1, a, b = randn(rng,Float32,4,8), randn(rng,Float32,1,8), randn(rng,Float32,1,8)
+noise = randn(rng,Float32,size(x1))
+times = rf_sample_times(8;dist=:logit_normal,rng)
+draws = (;noise,times,sigma=.75f0)
+before = rf_eval_loss(net,x1,a,b;draws...)
+saved = copy(rng)
+loss = rf_train_step!(net,x1,a,b;draws...,rng,opt,ema,ema_τ=.1f0,max_grad_norm=1.)
+@assert before == loss && opt.step == 1
+@assert rand(rng,4) == rand(saved,4)
+```
+
+[更新实现](training_update.jl)先对所有层反向传播，再决定是否更新。
+`max_grad_norm` 默认为 `nothing`。传正数时，对权重与偏置的整体
+L2 范数施加一次上限，平滑项的梯度也计入，裁剪后再更新 Adam。
+返回值始终是更新前的损失。单步和多轮入口均可指定 `ema`，使用
+当前步的候选在线参数更新移动平均。各层参数、Adam 缓冲区和 EMA
+必须有独立的可写浮点存储。
+
+### 失败行为
+
+- 数据、条件、模型和优化器中的无效数值，以及不匹配的形状、共用
+  写入缓冲区等问题会在抽样前报错。复位优化器时允许覆盖旧的异常
+  moment 值，但仍检查存储是否独立。
+- 旧版遇到非有限训练数据时可能写入 NaN 权重。早期层的二阶矩异常时，
+  旧版还会先更新最后一层并推进步数，再在求平方根时失败。
+- 新版先在目标精度中检查所有候选值，全部通过才写回原缓冲区并推进
+  步数。损失、梯度、候选权重、moment 或 EMA 发生不可表示的溢出，
+  当步的模型、优化器与 EMA 保持原样。已经完成的前几步不会回滚。
+  抽样后才出现的错误会消耗已抽取的随机数。可以保存显式输入进行重试。
+- 大数平方会先尝试恢复可表示的均方值和加权二阶矩。偏差修正后的
+  方差过大时，用更宽精度计算最终 Adam 更新。检查覆盖普通可写数组
+  上的数值失败，不包含用户自定义存储在写入过程中抛出的异常。
+
+### 验证
+
+[新增测试](test_training_update.jl)涵盖显式抽样、整网裁剪、SGD 和 Adam、
+混合精度、EMA、失败后重试和底层数组引用。Julia 1.10.12 和 1.12.6
+均通过全部 180 项。1.12 完整扩散模块共 848 项。
+
+两版 Julia 各自与修改前的实现进行八组对照。条件为 Float32 或 Float64、
+SGD 或 Adam、平滑权重 0 或 0.01。每组用相同种子连续更新 100 步，
+逐步比较损失、全部参数、EMA 和 Adam 状态，正常数值样本完全一致。
+候选缓冲区会增加内存分配。在输入轨迹 12 维、条件各 3 维、时间嵌入
+6 维、两个 32 单元隐层、批量 128 的本地 1.12 测量中，单步额外分配
+约 9–56 KB，具体数值随精度和优化器变化。
+
+## Batch AC 条件双峰分布训练
+
+[配对实验](../examples/CONDITIONAL_FLOW_STUDY.md)用同一组初始参数和逐批
+训练样本比较均匀时间与 logit-normal 时间，分量权重和位置分别受两个
+条件控制。三个种子的平均绝对分位误差分别为 0.037307 和 0.056571。
+均匀时间误差较低，logit-normal 的峰间样本比例更接近连续目标。
+自适应积分与 256 步 RK4 的平均逐点差异低于 3.4e-9，八步 Heun
+虽然平均分位误差接近，个别初值的输出却相差超过 1。
+
+```sh
+julia --startup-file=no --project=diffusion examples/conditional_flow.jl
+```
+
+## Batch AD 以最后一维为批次
+
+`rf_interpolate` 在多维数组上沿最后一维使用每个样本的时间。
+`rf_batch_sample` 和训练、评估入口可直接接收长度为 B 的向量，或
+只带前导单例维度的时间数组。交给模型的时间仍为 1 × B 行矩阵。
+固定步长算法移至 [shared/flow_steps.jl](../shared/flow_steps.jl)，
+与实验模块共用。参见[三个模块的输入和梯度核验](../docs/FLOW_SAMPLING.md)。

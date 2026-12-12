@@ -14,6 +14,8 @@ module JuliaFunDiffusion
 using Random: AbstractRNG, default_rng
 using Statistics: mean, std
 
+include(joinpath(@__DIR__, "..", "shared", "flow_steps.jl"))
+
 # Prefer the shared embedding module when present.
 const _EMBED_PATH = joinpath(@__DIR__, "..", "embedding", "embedding_final.jl")
 if isfile(_EMBED_PATH) && !isdefined(Main, :JuliaFunEmbedding)
@@ -34,6 +36,8 @@ export
     midpoint_integrate_field,
     rk4_integrate_field,
     integrate_field,
+    adaptive_integrate_field,
+    FlowIntegrationError,
     rf_batch_sample,
     rf_sample_times,
     DenseLayer,
@@ -106,12 +110,14 @@ function traj_unflatten(x_flat_norm, traj_mean, traj_std; D::Integer, T::Integer
     return reshape(flat, D, Tlen)
 end
 
-"""Straight-path rectified-flow interpolation `x_t = (1-t) z0 + t x1`."""
-function rf_interpolate(z0::AbstractArray, x1::AbstractArray, t::AbstractMatrix)
+"""
+Straight-path interpolation `x_t = (1-t) z0 + t x1`. The last state axis
+is the batch. Pass one time per example as a vector or singleton rows.
+"""
+function rf_interpolate(z0::AbstractArray, x1::AbstractArray, t::AbstractArray)
     size(z0) == size(x1) || throw(ArgumentError("z0 and x1 must share shape"))
-    size(t, 1) == 1 || throw(ArgumentError("t must have shape (1, B)"))
-    size(t, 2) == size(x1, 2) || throw(ArgumentError("t batch must match x1"))
-    return (1 .- t) .* z0 .+ t .* x1
+    grid = _flow_time_grid(t,size(x1);mismatch=ArgumentError)
+    return (1 .- grid) .* z0 .+ grid .* x1
 end
 
 rf_target_velocity(x1, z0) = x1 .- z0
@@ -154,6 +160,19 @@ function _add_smoothness_gradient!(gradient, path, D, Tlen, λ)
     return gradient
 end
 
+# A sum of squared residuals can overflow even when their mean fits.
+# Keep the usual reduction and its rounding for ordinary finite data.
+function _flow_mean_square(residual)
+    loss = mean(residual .^ 2)
+    if !isfinite(loss) && all(isfinite,residual)
+        scale = maximum(abs,residual)
+        iszero(scale) && return zero(loss)
+        scaled = mean((residual ./ scale) .^ 2)
+        return (scaled * scale) * scale
+    end
+    return loss
+end
+
 """
     flow_matching_objective(v_hat, x1, z0, t; D=nothing, T=nothing, λ_smooth=0)
 
@@ -164,16 +183,19 @@ function flow_matching_objective(
     v_hat::AbstractMatrix,
     x1::AbstractMatrix,
     z0::AbstractMatrix,
-    t::AbstractMatrix;
+    t::AbstractArray;
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
     λ_smooth::Real=0,
 )
     isfinite(λ_smooth) && λ_smooth >= 0 ||
         throw(ArgumentError("λ_smooth must be finite and non-negative"))
-    size(v_hat) == size(x1) == size(z0) || throw(ArgumentError("v_hat/x1/z0 shape mismatch"))
+    !isempty(x1) && size(v_hat) == size(x1) == size(z0) ||
+        throw(ArgumentError("v_hat/x1/z0 must have the same nonempty shape"))
+    _flow_time_grid(t,size(x1);mismatch=ArgumentError)
+    all(isfinite,t) || throw(ArgumentError("time must be finite"))
     v_star = rf_target_velocity(x1, z0)
-    loss = mean((v_hat .- v_star) .^ 2)
+    loss = _flow_mean_square(v_hat .- v_star)
     if λ_smooth > 0
         D === nothing && throw(ArgumentError("D required when λ_smooth > 0"))
         T === nothing && throw(ArgumentError("T required when λ_smooth > 0"))
@@ -186,54 +208,15 @@ end
 """
     integrate_field(field, x0; K=10, method=:euler)
 
-Integrate a vector field callable `field(x, tmat)` from noise toward data over
-`K` equal steps on `[0,1)`.  `method` is `:euler` (forward Euler), `:heun`
-(trapezoidal predictor–corrector), `:midpoint` (explicit RK2), or `:rk4`
-(classical fourth-order Runge–Kutta).
+Integrate a vector field callable `field(x, tmat)` over `K` equal steps from
+time zero to one. Methods are `:euler`, `:heun` (explicit trapezoidal rule),
+`:midpoint` (explicit RK2), and `:rk4` (classical fourth-order Runge–Kutta).
+The field receives a read-only state and a row of times. It may reuse its
+output storage. Float16 inputs are accumulated in Float32.
 """
 function integrate_field(field, x0::AbstractMatrix; K::Integer=10, method::Symbol=:euler)
-    K = Int(K)
-    K < 1 && throw(ArgumentError("K must be positive"))
-    method in (:euler, :heun, :midpoint, :rk4) ||
-        throw(ArgumentError("method must be :euler, :heun, :midpoint, or :rk4"))
-    x = copy(x0)
-    T = eltype(x)
-    dt = T(1) / K
-    B = size(x, 2)
-    for k in 0:(K - 1)
-        t0 = T(k) / K
-        tmat = fill(t0, 1, B)
-        k1 = field(x, tmat)
-        size(k1) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-        if method === :euler
-            x = x .+ dt .* k1
-        elseif method === :midpoint
-            half = dt / T(2)
-            mid = x .+ half .* k1
-            tmat_m = fill(t0 + half, 1, B)
-            k2 = field(mid, tmat_m)
-            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-            x = x .+ dt .* k2
-        elseif method === :heun
-            predictor = x .+ dt .* k1
-            tmat1 = fill(t0 + dt, 1, B)
-            k2 = field(predictor, tmat1)
-            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-            x = x .+ (dt / T(2)) .* (k1 .+ k2)
-        else  # :rk4
-            half = dt / T(2)
-            t_half = t0 + half
-            t_end = t0 + dt
-            k2 = field(x .+ half .* k1, fill(t_half, 1, B))
-            size(k2) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-            k3 = field(x .+ half .* k2, fill(t_half, 1, B))
-            size(k3) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-            k4 = field(x .+ dt .* k3, fill(t_end, 1, B))
-            size(k4) == size(x) || throw(DimensionMismatch("field output must match state shape"))
-            x = x .+ (dt / T(6)) .* (k1 .+ T(2) .* k2 .+ T(2) .* k3 .+ k4)
-        end
-    end
-    return x
+    matrix_field(x,t) = field(x,fill(t,1,size(x,2)))
+    return _integrate_fixed_flow(matrix_field,x0,K,method)
 end
 
 euler_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
@@ -247,6 +230,8 @@ midpoint_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
 
 rk4_integrate_field(field, x0::AbstractMatrix; K::Integer=10) =
     integrate_field(field, x0; K=K, method=:rk4)
+
+include("adaptive.jl")
 
 """
     rf_sample_times(B; T=Float32, dist=:uniform, logit_mean=0, logit_std=1, rng=…)
@@ -281,6 +266,8 @@ end
 """Sample `(z0, t)` for a rectified-flow batch; returns `(z0, t, xt)`.
 
 `t_dist` forwards to [`rf_sample_times`](@ref) (`:uniform` or `:logit_normal`).
+Supply `noise` (before scaling by sigma), `times` in [0,1], or both to
+replace those draws. Specifying both leaves the RNG untouched.
 """
 function rf_batch_sample(
     x1::AbstractMatrix;
@@ -289,21 +276,29 @@ function rf_batch_sample(
     t_dist::Symbol=:uniform,
     logit_mean::Real=0,
     logit_std::Real=1,
+    noise::Union{Nothing,AbstractMatrix}=nothing,
+    times::Union{Nothing,AbstractArray}=nothing,
 )
     isfinite(sigma) && sigma > 0 || throw(ArgumentError("sigma must be finite and positive"))
     T = float(eltype(x1))
     scale = T(sigma)
     isfinite(scale) && scale > 0 || throw(ArgumentError("sigma must be finite and positive in the data type"))
     B = size(x1, 2)
-    t = rf_sample_times(
-        B;
-        T = T,
-        dist = t_dist,
-        logit_mean = logit_mean,
-        logit_std = logit_std,
-        rng = rng,
-    )
-    z0 = scale .* randn(rng, T, size(x1)...)
+    if noise !== nothing
+        size(noise) == size(x1) && eltype(noise) <: Real && all(isfinite, noise) ||
+            throw(ArgumentError("noise must be finite and match the data shape"))
+    end
+    if times !== nothing
+        times = _flow_time_grid(times,size(x1);mismatch=ArgumentError)
+        all(x -> 0<=x<=1, times) || throw(ArgumentError("times must be in [0,1]"))
+    end
+    fixed_noise = noise === nothing ? nothing : scale .* T.(noise)
+    fixed_noise === nothing || all(isfinite, fixed_noise) ||
+        throw(ArgumentError("scaled noise must be finite in the data type"))
+    t = times === nothing ?
+        rf_sample_times(B; T, dist=t_dist, logit_mean, logit_std, rng) : T.(times)
+    z0 = fixed_noise === nothing ? scale .* randn(rng,T,size(x1)...) : fixed_noise
+    all(isfinite,z0) || throw(OverflowError("non-finite sampled noise"))
     xt = rf_interpolate(z0, x1, t)
     return z0, t, xt
 end
@@ -358,7 +353,8 @@ function FlowVectorField(
     traj_dim < 1 && throw(ArgumentError("traj_dim must be positive"))
     cond_dim < 1 && throw(ArgumentError("cond_dim must be positive"))
     n_hidden < 1 && throw(ArgumentError("n_hidden must be positive"))
-    iseven(time_emb_dim) || throw(ArgumentError("time_emb_dim must be even"))
+    time_emb_dim >= 2 && iseven(time_emb_dim) ||
+        throw(ArgumentError("time_emb_dim must be positive and even"))
     input_dim = traj_dim + time_emb_dim + 2 * cond_dim
     layers = DenseLayer[]
     push!(layers, DenseLayer(input_dim, hidden_dim, swish; rng=rng, T=T))
@@ -423,12 +419,12 @@ function _adam_parameters(;
     return b1, b2, epsilon
 end
 
-# `_adam_update!` runs in each layer's weight type. In Float16, ε = 1f-8 rounds
+# The optimizer works in each parameter type. In Float16, ε = 1f-8 rounds
 # to zero, so a zero gradient entry makes m̂ / (√v̂ + ε) = 0/0, and β2 = 0.9999
 # rounds to one, so v̂ = 0/0: either way one step silently writes NaN weights.
 function _check_adam_precision(model::FlowVectorField, β1, β2, ε)
-    for (i, layer) in enumerate(model.layers)
-        T = eltype(layer.W)
+    for (i, layer) in enumerate(model.layers), parameter in (layer.W,layer.b)
+        T = eltype(parameter)
         T <: AbstractFloat || continue
         0 <= T(β1) < 1 && 0 <= T(β2) < 1 || throw(ArgumentError(
             "Adam decay rates must remain below one in the $T weights of layer $i"))
@@ -473,6 +469,7 @@ function init_adam!(model::FlowVectorField, opt::Union{Nothing,RFAdam} = nothing
     # Check every state array before resetting any moments. Do not allocate an
     # entire fresh optimizer merely to recover its scalar hyperparameters.
     _check_adam_shapes(model, opt)
+    _flow_buffers(model,opt,nothing)
     for i in eachindex(opt.layers)
         opt.layers[i].mW .= 0
         opt.layers[i].vW .= 0
@@ -486,30 +483,7 @@ function init_adam!(model::FlowVectorField, opt::Union{Nothing,RFAdam} = nothing
     return opt
 end
 
-function _adam_update!(
-    layer::DenseLayer,
-    st::AdamLayerState,
-    gW,
-    gb,
-    lr,
-    β1::Float32,
-    β2::Float32,
-    ε::Float32,
-    step::Int,
-)
-    T = eltype(layer.W)
-    b1 = T(β1); b2 = T(β2); epsT = T(ε); lrT = T(lr)
-    st.mW .= b1 .* st.mW .+ (1 - b1) .* gW
-    st.vW .= b2 .* st.vW .+ (1 - b2) .* (gW .^ 2)
-    st.mb .= b1 .* st.mb .+ (1 - b1) .* gb
-    st.vb .= b2 .* st.vb .+ (1 - b2) .* (gb .^ 2)
-    # Bias correction
-    corr1 = 1 - b1^step
-    corr2 = 1 - b2^step
-    layer.W .-= lrT .* (st.mW ./ corr1) ./ (sqrt.(st.vW ./ corr2) .+ epsT)
-    layer.b .-= lrT .* (st.mb ./ corr1) ./ (sqrt.(st.vb ./ corr2) .+ epsT)
-    return nothing
-end
+include("training_update.jl")
 
 """
     rf_train_step!(model, x1, x0, xf; lr=1e-3, opt=nothing, …)
@@ -517,7 +491,12 @@ end
 One optimizer step on `‖vθ - (x1 - z0)‖²` (+ optional smoothness).  Manual
 backprop through `DenseLayer` with identity, swish, or tanh activations — no Flux/Zygote.
 Other callable activations remain available for inference and are rejected before training updates.  Pass `opt::RFAdam`
-for Adam, or omit for plain SGD.  Returns the scalar loss before the update.
+for Adam, or omit for plain SGD. Returns the scalar loss before the update.
+Optional `max_grad_norm` bounds the global L2 norm before optimizer moments.
+All candidate weights, moments and optional EMA values must be finite in
+their destination types before any are copied back. A numerical failure
+after sampling may advance the RNG. For replay, supply `noise` and `times`
+as in [`rf_batch_sample`](@ref).
 """
 function rf_train_step!(
     model::FlowVectorField,
@@ -526,6 +505,14 @@ function rf_train_step!(
     xf::AbstractMatrix;
     lr::Real=1f-3,
     sigma::Real=1,
+    t_dist::Symbol=:uniform,
+    logit_mean::Real=0,
+    logit_std::Real=1,
+    noise::Union{Nothing,AbstractMatrix}=nothing,
+    times::Union{Nothing,AbstractArray}=nothing,
+    max_grad_norm::Union{Nothing,Real}=nothing,
+    ema::Union{Nothing,FlowVectorField}=nothing,
+    ema_τ::Real=0.01,
     λ_smooth::Real=0,
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
@@ -533,9 +520,9 @@ function rf_train_step!(
     rng::AbstractRNG=default_rng(),
 )
     isfinite(lr) && lr > 0 || throw(ArgumentError("lr must be finite and positive"))
-    isfinite(λ_smooth) && λ_smooth >= 0 ||
-        throw(ArgumentError("λ_smooth must be finite and non-negative"))
-    size(x1, 2) > 0 || throw(ArgumentError("training requires a nonempty batch"))
+    _check_training_batch(model,x1,x0,xf,D,T,λ_smooth)
+    max_grad_norm === nothing || (isfinite(max_grad_norm) && max_grad_norm > 0) ||
+        throw(ArgumentError("max_grad_norm must be finite and positive"))
     # Validate all activations before the reverse pass can mutate later layers.
     # Arbitrary callables are valid for inference but need their own derivative.
     all(layer -> layer.σ in (identity, swish, tanh), model.layers) ||
@@ -545,14 +532,8 @@ function rf_train_step!(
         isfinite(rate) && rate > 0 ||
             throw(ArgumentError("lr must be finite and positive in every parameter type"))
     end
-    if opt !== nothing
-        _check_adam_shapes(model, opt)
-        _adam_parameters(; β1=opt.β1, β2=opt.β2, ε=opt.ε)
-        _check_adam_precision(model, opt.β1, opt.β2, opt.ε)
-        0 <= opt.step < typemax(Int) ||
-            throw(ArgumentError("Adam step must allow a nonnegative, nonoverflowing next step"))
-    end
-    z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
+    _check_flow_optimizer(model, opt, ema, ema_τ)
+    z0, t, xt = rf_batch_sample(x1; sigma, rng, t_dist, logit_mean, logit_std, noise, times)
     t_emb = sinusoidal_time_embedding(t, model.time_emb_dim)
     h0 = vcat(xt, t_emb, x0, xf)
 
@@ -562,6 +543,7 @@ function rf_train_step!(
     h = h0
     for layer in model.layers
         z = layer.W * h .+ layer.b
+        all(isfinite,z) || throw(OverflowError("non-finite flow activation"))
         push!(preacts, z)
         h = layer.σ.(z)
         push!(acts, h)
@@ -569,41 +551,28 @@ function rf_train_step!(
     v_hat = h
     v_star = rf_target_velocity(x1, z0)
     diff = v_hat .- v_star
-    loss = mean(diff .^ 2)
+    loss = _flow_mean_square(diff)
 
     # Differentiate the same objective that is reported to the caller.
     # This contribution must be accumulated before the optimizer updates.
     n = length(diff)
     δ = (eltype(diff)(2) / n) .* diff
     if λ_smooth > 0
-        D === nothing && throw(ArgumentError("D required when λ_smooth > 0"))
-        T === nothing && throw(ArgumentError("T required when λ_smooth > 0"))
         path = z0 .+ v_hat
         loss = loss + path_smoothness(path, D, T; λ=λ_smooth)
         _add_smoothness_gradient!(δ, path, Int(D), Int(T), λ_smooth)
     end
 
-    if opt !== nothing
-        opt.step += 1
-    end
-
-    # Backward through layers (last → first).
-    for i in length(model.layers):-1:1
+    isfinite(loss) || throw(OverflowError("non-finite flow loss"))
+    gradients = Vector{Tuple{Matrix,Vector}}(undef,length(model.layers))
+    for i in reverse(eachindex(model.layers))
         layer = model.layers[i]
-        z = preacts[i]
-        x_in = acts[i]
-        δz = δ .* _act_deriv.(Ref(layer.σ), z)
-        gW = δz * x_in'
-        gb = vec(sum(δz; dims=2))
-        δ = layer.W' * δz
-        if opt === nothing
-            layer.W .-= eltype(layer.W)(lr) .* gW
-            layer.b .-= eltype(layer.b)(lr) .* gb
-        else
-            _adam_update!(layer, opt.layers[i], gW, gb, lr, opt.β1, opt.β2, opt.ε, opt.step)
-        end
+        δz = δ .* _act_deriv.(Ref(layer.σ), preacts[i])
+        gradients[i] = (δz * acts[i]', vec(sum(δz;dims=2)))
+        i > 1 && (δ = layer.W' * δz)
     end
-
+    _clip_flow_gradients!(gradients, max_grad_norm)
+    _apply_flow_gradients!(model, gradients, lr, opt, ema, ema_τ)
     return loss
 end
 
@@ -611,7 +580,7 @@ end
     rf_train!(model, x1, x0, xf; epochs=50, lr=1e-3, opt=nothing, …)
 
 Repeated `rf_train_step!`.  Returns the vector of per-step losses.  Optional
-`patience` stops early when the trailing mean no longer improves.  Pass
+`patience` stops after that many consecutive losses without improvement.  Pass
 `opt::RFAdam` for Adam (see [`init_adam`](@ref)).  Optional `ema` receives a
 Polyak update with rate `ema_τ` after each step.
 """
@@ -623,6 +592,12 @@ function rf_train!(
     epochs::Integer=50,
     lr::Real=1f-3,
     sigma::Real=1,
+    t_dist::Symbol=:uniform,
+    logit_mean::Real=0,
+    logit_std::Real=1,
+    noise::Union{Nothing,AbstractMatrix}=nothing,
+    times::Union{Nothing,AbstractArray}=nothing,
+    max_grad_norm::Union{Nothing,Real}=nothing,
     λ_smooth::Real=0,
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
@@ -636,24 +611,20 @@ function rf_train!(
     patience = Int(patience)
     epochs < 1 && throw(ArgumentError("epochs must be positive"))
     patience < 0 && throw(ArgumentError("patience must be non-negative"))
-    if ema !== nothing
-        (0 < ema_τ <= 1 && isfinite(ema_τ)) || throw(ArgumentError("ema_τ must be in (0, 1]"))
-        # An incompatible EMA must fail before the online model takes a step.
-        _check_flow_shapes(ema, model)
+    S = promote_type(float(eltype(x1)), eltype(x0), eltype(xf))
+    for layer in model.layers
+        S = promote_type(S, eltype(layer.W), eltype(layer.b))
     end
-    losses = Vector{float(eltype(x1))}(undef, 0)
-    best = typemax(eltype(x1))
+    losses = S[]
+    best = Inf
     stall = 0
     for e in 1:epochs
         ℓ = rf_train_step!(
             model, x1, x0, xf;
-            lr=lr, sigma=sigma, λ_smooth=λ_smooth, D=D, T=T,
-            opt=opt, rng=rng,
+            lr, sigma, λ_smooth, D, T, opt, rng, ema, ema_τ, max_grad_norm,
+            t_dist, logit_mean, logit_std, noise, times,
         )
         push!(losses, ℓ)
-        if ema !== nothing
-            polyak_update!(ema, model, ema_τ)
-        end
         if patience > 0
             if ℓ + eps(typeof(ℓ)) < best
                 best = ℓ
@@ -679,12 +650,18 @@ function rf_eval_loss(
     x0::AbstractMatrix,
     xf::AbstractMatrix;
     sigma::Real=1,
+    t_dist::Symbol=:uniform,
+    logit_mean::Real=0,
+    logit_std::Real=1,
+    noise::Union{Nothing,AbstractMatrix}=nothing,
+    times::Union{Nothing,AbstractArray}=nothing,
     λ_smooth::Real=0,
     D::Union{Nothing,Integer}=nothing,
     T::Union{Nothing,Integer}=nothing,
     rng::AbstractRNG=default_rng(),
 )
-    z0, t, xt = rf_batch_sample(x1; sigma=sigma, rng=rng)
+    _check_training_batch(model,x1,x0,xf,D,T,λ_smooth)
+    z0, t, xt = rf_batch_sample(x1; sigma, rng, t_dist, logit_mean, logit_std, noise, times)
     v_hat = model(xt, t, x0, xf)
     return flow_matching_objective(v_hat, x1, z0, t; D=D, T=T, λ_smooth=λ_smooth)
 end

@@ -1,6 +1,6 @@
 module CameraNormalizationTests
 using Test,Random,Flux,Serialization
-include("e2e_final.jl");using .JuliaFunE2E
+include("load_runtime.jl");using .JuliaFunE2E
 @testset "camera normalization keeps the public boundary and train/infer transform" begin
     Random.seed!(79);pixels=.2f0.+.6f0.*rand(Float32,64,40,3,4);copy_pixels=copy(pixels)
     normalized=normalize_camera_contrast(pixels)

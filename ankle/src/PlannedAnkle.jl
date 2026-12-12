@@ -14,7 +14,25 @@ else
     include(joinpath(@__DIR__, "..", "..", "traj", "traj_final.jl"))
 end
 
-export plan_ankle_trajectory
+export plan_ankle_trajectory, mechanical_margins
+
+"""
+    mechanical_margins(segments)
+
+Evaluate all six faces of the fitted G1 stop polygon over a TOPICO pitch/roll
+plan. Each face reports its minimum signed perpendicular margin in radians,
+the segment and the global time of that extremum. Negative margins are
+violations. This check concerns only the piecewise-cubic joint positions.
+"""
+function mechanical_margins(segments::AbstractVector{<:JuliaFunTraj.SyncResult})
+    faces=map(ParallelAnkle.MECHANICAL_STOPS) do f
+        extrema=JuliaFunTraj.position_extrema(segments,[f.a,f.b])
+        margin=(f.bound-extrema.p_max)/hypot(f.a,f.b)
+        (face=f.face,margin=margin,time=extrema.t_max,segment=extrema.segment_max)
+    end
+    worst=argmin(f -> f.margin,faces)
+    return (valid=worst.margin>=0,worst=worst,faces=faces)
+end
 
 function _finite_matrix(input, shape, name)
     input isa AbstractArray && size(input)==shape || throw(ArgumentError("$name must have shape $shape"))
@@ -38,10 +56,11 @@ has length 2; waypoint positions, velocities and accelerations have shape
 segments. The default values are numerical example settings, not hardware
 ratings. `ankle_options` forwards a NamedTuple to `analyze_trajectory`.
 
-Only `success=true` means all planning and sampled ankle checks passed.
+Only `success=true` means planning, continuous mechanical stops and sampled
+ankle checks all passed.
 Planning failure returns empty sample arrays and `ankle=nothing`. An ankle
 failure retains the sampled plan and diagnostics with `success=false`.
-Neither outcome proves feasibility between samples or hardware suitability.
+The stop polygon check does not establish continuous IK or motor feasibility.
 """
 function plan_ankle_trajectory(initial::AbstractVector, waypoints::AbstractMatrix;
         initial_velocity=zeros(2), initial_acceleration=zeros(2),
@@ -67,8 +86,10 @@ function plan_ankle_trajectory(initial::AbstractVector, waypoints::AbstractMatri
     isfinite(spacing) && spacing>0 || throw(ArgumentError("dt must remain finite and positive in Float64"))
     !(max_samples isa Bool) && 1 <= max_samples <= typemax(Int) ||
         throw(ArgumentError("max_samples must be a positive platform integer"))
-    :ankle_velocities in keys(ankle_options) &&
-        throw(ArgumentError("ankle_velocities are supplied by the planner"))
+    for key in (:ankle_velocities,:ankle_accelerations)
+        key in keys(ankle_options) &&
+            throw(ArgumentError("$key are supplied by the planner"))
+    end
     n=size(q,2)
     state=hcat(q0,v0,a0)
     targets=zeros(2,5,n)
@@ -89,7 +110,7 @@ function plan_ankle_trajectory(initial::AbstractVector, waypoints::AbstractMatri
                                   limits[i].a_min==limits[i].a_max) ? 0 : 1e-7),
                          1:2),segments)
     empty_samples=(times=Float64[],positions=zeros(2,0),velocities=zeros(2,0),
-                   accelerations=zeros(2,0),frame_valid=falses(0),ankle=nothing)
+                   accelerations=zeros(2,0),frame_valid=falses(0),ankle=nothing,mechanical=nothing)
     if failed!==nothing
         return merge((success=false,status=:planning_failed,segments=segments,
                       waypoint_durations=durations,
@@ -111,13 +132,23 @@ function plan_ankle_trajectory(initial::AbstractVector, waypoints::AbstractMatri
                       failure=(stage=:rollout,segment=nothing,frame=nothing,
                                message="rollout lacks a finite increasing shared grid")),empty_samples)
     end
+    mechanical=mechanical_margins(segments)
     ankle=ParallelAnkle.analyze_trajectory(geometry,times,positions;
-                                         ankle_velocities=velocities,ankle_options...)
+        ankle_velocities=velocities,ankle_accelerations=accelerations,ankle_options...)
     frame_valid=copy(ankle.valid)
     bad=findfirst(!,frame_valid)
-    failure=bad===nothing ? nothing :
+    # Preserve the existing sampled failure and its frame when available.
+    # A purely inter-sample violation has a time and segment, never a frame.
+    status=:ok
+    failure=if bad!==nothing
+        status=:ankle_invalid
         (stage=:ankle,segment=nothing,frame=bad,message=ankle.diagnostics[bad].message)
-    return (success=bad===nothing,status=bad===nothing ? :ok : :ankle_invalid,
+    elseif !mechanical.valid
+        status=:mechanical_violation
+        (stage=:mechanical,segment=mechanical.worst.segment,frame=nothing,
+         message="continuous trajectory exceeds the measured G1 stop polygon")
+    end
+    return (success=status==:ok,status=status,mechanical=mechanical,
             segments=segments,waypoint_durations=durations,failure=failure,
             times=times,positions=positions,velocities=velocities,accelerations=accelerations,
             frame_valid=frame_valid,ankle=ankle)

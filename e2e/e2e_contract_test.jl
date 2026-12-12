@@ -1,6 +1,6 @@
 module E2EContractTests
 using Test, Flux, Random
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 
 @testset "Driving inference contracts" begin

@@ -569,6 +569,10 @@ end
             loss, v_pred, v_target = flow_matching_loss(fm, enc, gt; rng = rng())
             @test isfinite(loss) && loss >= 0
             @test size(v_pred) == size(v_target) == (2, 5, B)
+            draw = sample_optimal_transport(normalize_xy(gt);rng=rng())
+            replay = flow_matching_loss(fm,enc,gt;times=draw[3],noise=draw[4])
+            @test replay[1] == loss && replay[2] == v_pred && replay[3] == v_target
+            @test_throws DimensionMismatch sample_posterior(fm,enc,B;x0=x_noise[:,:,1])
             @test grad_is_finite(
                 m -> first(flow_matching_loss(m, m.encoder(batch), gt; rng = rng())),
                 fm,
@@ -971,6 +975,9 @@ end
         act = randn(rng(), Float32, 2, 2) .* 0.1f0
         wloss = world_matching_loss(wm, z0, z1, act; rng = rng())
         @test isfinite(wloss) && wloss >= 0
+        latent_draw = sample_optimal_transport(z1;rng=rng())
+        @test world_matching_loss(wm,z0,z1,act;times=latent_draw[3],noise=latent_draw[4]) == wloss
+        @test_throws DimensionMismatch sample_next_latent(wm,z0,act;x0=z0[:,:,1])
         @test grad_is_finite(m -> world_matching_loss(m, z0, z1, act; rng = rng()), wm)
         nxt = sample_next_latent(wm, z0, act; n_steps = 2, method = :heun, rng = rng())
         @test size(nxt) == size(z0) && all(isfinite, nxt)
@@ -1016,3 +1023,7 @@ end
         @test follow_steer < lane_steer
     end
 end
+
+include("test_trajectory_metrics.jl")
+include("test_flow_objectives.jl")
+include("test_transport.jl")

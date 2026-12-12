@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Finite supervision-contract diagnosis and dual-target comparison; no publication."""
 import argparse,csv,hashlib,json,os,pathlib,shutil,signal,subprocess,sys,copy
+from experiment_environment import archive_julia_environment
 from runtime import run_owned_command,IMAGE
 from control_diagnostics import analyze_diagnosis,audit_dataset
 REPO=pathlib.Path(__file__).resolve().parents[2]
@@ -43,7 +44,7 @@ def main():
     raw=(json.dumps(plan,sort_keys=True,indent=2)+'\n').encode();(root/'contract.json').write_bytes(raw);(root/'contract.sha256').write_text(hashlib.sha256(raw).hexdigest()+'\n')
     for q in sources:
         target=root/'environment/source'/q.relative_to(REPO);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(q,target)
-    for name in ('Project.toml','Manifest.toml'):shutil.copy2(REPO/'e2e'/name,root/'environment'/name)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     env=dict(os.environ,OPENBLAS_NUM_THREADS='1',JULIA_NUM_THREADS='1');stages=[]
     def run(name,argv,live=False):
         if shutil.disk_usage(root).free<40*1024**3:raise RuntimeError('40GiB free disk floor')

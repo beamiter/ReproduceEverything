@@ -6,6 +6,11 @@ using NNlib: gelu, logsoftmax, relu
 using Random
 using Statistics: mean
 
+include(joinpath(@__DIR__, "..", "shared", "flow_steps.jl"))
+include(joinpath(@__DIR__, "..", "shared", "returns.jl"))
+include(joinpath(@__DIR__, "..", "shared", "policy_terms.jl"))
+include(joinpath(@__DIR__, "..", "shared", "categorical_projection.jl"))
+
 export ClassificationConfig,
     SimpleCNN,
     ConvMixer,
@@ -525,72 +530,47 @@ function ddim_step(noisy_images, predicted_noise, noise_rates, signal_rates, nex
     return predicted_images, next_noisy_images
 end
 
-function flow_matching_pair(rng::AbstractRNG, target; times = nothing)
-    batch_size = size(target, ndims(target))
-    if times === nothing
-        time_shape = ntuple(index -> index == ndims(target) ? batch_size : 1, ndims(target))
-        times = rand(rng, eltype(target), time_shape)
+"""
+    flow_matching_pair(rng, target; times=nothing, noise=nothing)
+
+Draw a straight flow from Gaussian noise. The final target axis is the batch.
+Time vectors or singleton rows apply one time per example. A full-rank grid
+can also vary along a feature axis if its size is one or the matching target
+size. Explicit noise must have the target shape. Supplying both inputs leaves
+the RNG untouched.
+"""
+function flow_matching_pair(rng::AbstractRNG, target; times=nothing, noise=nothing)
+    ndims(target) > 0 && !isempty(target) || throw(ArgumentError("expected a nonempty flow batch"))
+    T = float(eltype(target))
+    T <: AbstractFloat || throw(ArgumentError("flow targets must have real elements"))
+    batch = size(target, ndims(target))
+    if times !== nothing
+        times = _flow_time_grid(times,size(target);dense=true)
+        all(t -> 0 <= t <= 1, times) || throw(ArgumentError("times must be in [0,1]"))
     end
-    size(times, ndims(times)) == batch_size || throw(DimensionMismatch(
-        "times must match target batch size",
-    ))
-    all(value -> isfinite(value) && 0 <= value <= 1, times) || throw(ArgumentError(
-        "times must be in [0, 1]",
-    ))
-    noise = randn(rng, eltype(target), size(target))
-    interpolated = times .* target .+ (1 .- times) .* noise
-    return (input = interpolated, times = times, target_velocity = target .- noise, noise = noise)
+    if noise !== nothing
+        noise isa AbstractArray{<:Real} && size(noise) == size(target) ||
+            throw(DimensionMismatch("noise must match the target shape"))
+        all(isfinite,noise) || throw(ArgumentError("noise must be finite"))
+    end
+    if times === nothing
+        shape = ntuple(i -> i == ndims(target) ? batch : 1, ndims(target))
+        times = rand(rng,T,shape)
+    end
+    z = noise === nothing ? randn(rng,T,size(target)) : noise
+    interpolated = times .* target .+ (1 .- times) .* z
+    return (input=interpolated, times=times, target_velocity=target .- z, noise=z)
 end
 
-function integrate_flow(velocity, initial_state; steps::Integer = 50, method::Symbol = :heun)
-    steps = _positive_integer("steps", steps)
-    method in (:euler, :heun, :midpoint, :rk4) ||
-        throw(ArgumentError("method must be :euler, :heun, :midpoint, or :rk4"))
-    state = copy(initial_state)
-    T = eltype(initial_state)
-    step_size = one(T) / steps
-    for index in 0:(steps-1)
-        time = index * step_size
-        first_slope = velocity(state, time)
-        size(first_slope) == size(state) || throw(DimensionMismatch(
-            "velocity must match state shape",
-        ))
-        if method === :euler
-            state = state .+ step_size .* first_slope
-        elseif method === :midpoint
-            half = step_size / 2
-            mid = state .+ half .* first_slope
-            mid_slope = velocity(mid, time + half)
-            size(mid_slope) == size(state) || throw(DimensionMismatch(
-                "velocity must match state shape",
-            ))
-            state = state .+ step_size .* mid_slope
-        elseif method === :heun
-            predictor = state .+ step_size .* first_slope
-            second_slope = velocity(predictor, time + step_size)
-            size(second_slope) == size(state) || throw(DimensionMismatch(
-                "velocity must match state shape",
-            ))
-            state = state .+ (step_size / 2) .* (first_slope .+ second_slope)
-        else  # :rk4
-            half = step_size / 2
-            k2 = velocity(state .+ half .* first_slope, time + half)
-            size(k2) == size(state) || throw(DimensionMismatch(
-                "velocity must match state shape",
-            ))
-            k3 = velocity(state .+ half .* k2, time + half)
-            size(k3) == size(state) || throw(DimensionMismatch(
-                "velocity must match state shape",
-            ))
-            k4 = velocity(state .+ step_size .* k3, time + step_size)
-            size(k4) == size(state) || throw(DimensionMismatch(
-                "velocity must match state shape",
-            ))
-            state = state .+ (step_size / T(6)) .*
-                (first_slope .+ T(2) .* k2 .+ T(2) .* k3 .+ k4)
-        end
-    end
-    return state
+"""
+    integrate_flow(velocity, initial_state; steps=50, method=:heun)
+
+Use a scalar time and a velocity with the same shape as the state.
+The callable may reuse its output buffer. Float16 states accumulate
+in Float32. Euler, midpoint, Heun and classical RK4 are supported.
+"""
+function integrate_flow(velocity, initial_state; steps::Integer=50, method::Symbol=:heun)
+    return _integrate_fixed_flow(velocity,initial_state,steps,method)
 end
 
 # -----------------------------------------------------------------------------
@@ -648,173 +628,109 @@ function normalize_masked(values, mask; epsilon::Real = 1.0f-8)
 end
 
 """
-    generalized_advantages(rewards, values, next_values, terminated;
-                           valid=trues(size(rewards)), truncated=falses(size(rewards)), ...)
+    generalized_advantages(rewards, values, next_values, terminated; valid, truncated, ...)
 
-Compute GAE independently down each time-major batch column. Termination suppresses
-bootstrap and the advantage trace. Truncation retains the supplied next-state
-bootstrap but stops the trace before the following episode. Invalid entries reset
-the trace and return zero advantages and returns, ignoring their stored data.
+Use independent time-major columns for vector or matrix rollouts. Termination
+removes the bootstrap and cuts the trace. Truncation bootstraps but stops
+the trace. Invalid slots reset the trace and return zero. When requested,
+normalization covers all valid entries without altering the critic targets.
 """
-function generalized_advantages(
-    rewards,
-    values,
-    next_values,
-    terminated;
-    valid = trues(size(rewards)),
-    truncated = falses(size(rewards)),
-    discount::Real = 0.99,
-    lambda::Real = 0.95,
-    normalize::Bool = true,
-)
-    size(rewards) == size(values) == size(next_values) == size(terminated) == size(valid) == size(truncated) ||
-        throw(DimensionMismatch("GAE inputs must have equal shapes"))
-    for (name, flags) in (("terminated", terminated), ("truncated", truncated), ("valid", valid))
-        all(value -> value == 0 || value == 1, flags) ||
-            throw(ArgumentError("$name must contain only boolean flags or 0/1"))
-    end
-    discount = _probability("discount", discount)
-    lambda = _probability("lambda", lambda)
-    matrix_shape = ndims(rewards) == 1 ? (length(rewards), 1) : size(rewards)
-    length(matrix_shape) == 2 || throw(DimensionMismatch("GAE inputs must be vectors or matrices"))
-    rewards_matrix = reshape(rewards, matrix_shape)
-    values_matrix = reshape(values, matrix_shape)
-    next_matrix = reshape(next_values, matrix_shape)
-    terminated_matrix = reshape(terminated, matrix_shape)
-    valid_matrix = reshape(valid, matrix_shape)
-    truncated_matrix = reshape(truncated, matrix_shape)
-    advantages = zeros(Float64, matrix_shape)
-    returns = zeros(Float32, matrix_shape)
-    trace_discount = Float64(discount) * Float64(lambda)
-    for batch in axes(advantages, 2)
-        running = 0.0
-        for step in reverse(axes(advantages, 1))
-            if iszero(valid_matrix[step, batch])
-                running = 0.0
-                continue
-            end
-            terminal = !iszero(terminated_matrix[step, batch])
-            cutoff = terminal || !iszero(truncated_matrix[step, batch])
-            value = Float64(values_matrix[step, batch])
-            reward = Float64(rewards_matrix[step, batch])
-            bootstrap = 0.0
-            if !terminal && !iszero(discount)
-                bootstrap = Float64(discount) * Float64(next_matrix[step, batch])
-            end
-            trace = cutoff || iszero(trace_discount) ? 0.0 : trace_discount * running
-            # Build the value target directly. Subtracting a large critic value
-            # and adding it back can erase even an exactly representable reward.
-            target = reward + (bootstrap + trace)
-            running = target - value
-            advantages[step, batch] = running
-            returns[step, batch] = target
-        end
-    end
-    if normalize && any(!iszero, valid_matrix)
-        advantages = normalize_masked(advantages, valid_matrix)
-    end
-    return reshape(Float32.(advantages), size(rewards)), reshape(returns, size(rewards))
+function generalized_advantages(rewards, values, next_values, terminated;
+        valid=trues(size(rewards)),truncated=nothing,discount::Real=0.99,
+        lambda::Real=0.95,normalize::Bool=true)
+    cutoff = truncated === nothing ? falses(size(rewards)) : truncated
+    γ = _probability("discount",discount)
+    λ = _probability("lambda",lambda)
+    return _rollout_gae(rewards,values,next_values,terminated,valid,cutoff,γ,λ,normalize,false)
 end
 
-function _selected_logprobs(logits, actions_onehot)
-    size(logits) == size(actions_onehot) || throw(DimensionMismatch(
-        "one-hot actions must match logits",
-    ))
-    all(value -> isfinite(value) && 0 <= value <= 1, actions_onehot) || throw(ArgumentError(
-        "one-hot actions must contain values in [0, 1]",
-    ))
-    column_sums = vec(sum(actions_onehot; dims = 1))
-    all(total -> isapprox(total, 0; atol = 1.0f-5) || isapprox(total, 1; atol = 1.0f-5), column_sums) ||
-        throw(ArgumentError("each action column must be one-hot or a masked zero column"))
-    return sum(logsoftmax(logits; dims = 1) .* actions_onehot; dims = 1)
+# Mask before normalization and products, so an unused NaN never enters
+# the softmax or its pullback.
+function _active_values(x,active,label)
+    valid = ifelse.(active,x,zero(eltype(x)))
+    all(isfinite,valid) || throw(ArgumentError("non-finite active $label"))
+    return valid
+end
+
+function _selected_and_all(logits,actions,active)
+    safe = ifelse.(active,logits,zero(eltype(logits)))
+    onehot = _active_values(actions,active,"action")
+    all(x -> 0<=x<=1,onehot) ||
+        throw(ArgumentError("one-hot actions must contain values in [0,1]"))
+    sums = sum(onehot;dims=1)
+    all(isapprox.(sums,active;atol=1e-5)) ||
+        throw(ArgumentError("each active action column must sum to one"))
+    logp = _categorical_logprobs(safe)
+    selected = sum(_masked_log_product(onehot,logp);dims=1)
+    all(isfinite,selected) || throw(ArgumentError("selected action is masked"))
+    return selected,logp
 end
 
 function ppo_objective(
-    logits,
-    actions_onehot,
-    old_logprobs,
-    advantages,
-    values,
-    old_values,
-    returns,
-    mask;
-    clip_ratio::Real = 0.2,
-    value_clip::Real = 0.2,
-    value_coefficient::Real = 0.5,
-    entropy_coefficient::Real = 0.01,
+    logits, actions_onehot, old_logprobs, advantages, values, old_values, returns, mask;
+    clip_ratio::Real = 0.2, value_clip::Real = 0.2,
+    value_coefficient::Real = 0.5, entropy_coefficient::Real = 0.01,
 )
-    selected = _selected_logprobs(logits, actions_onehot)
-    expected_shape = size(selected)
-    all(size(array) == expected_shape for array in (
-        old_logprobs,
-        advantages,
-        values,
-        old_values,
-        returns,
-        mask,
-    )) || throw(DimensionMismatch("PPO tensors must match selected log-probability shape"))
-    clip_ratio = _probability("clip_ratio", clip_ratio; open_lower = true)
-    value_clip = _probability("value_clip", value_clip)
-    value_coefficient >= 0 && isfinite(value_coefficient) || throw(ArgumentError(
-        "value_coefficient must be finite and nonnegative",
-    ))
-    entropy_coefficient >= 0 && isfinite(entropy_coefficient) || throw(ArgumentError(
-        "entropy_coefficient must be finite and nonnegative",
-    ))
-    log_ratio = selected .- old_logprobs
-    ratio = exp.(clamp.(log_ratio, -20, 20))
-    surrogate = min.(
-        ratio .* advantages,
-        clamp.(ratio, 1 - clip_ratio, 1 + clip_ratio) .* advantages,
-    )
-    policy_loss = -_masked_mean(surrogate, mask)
-    clipped_values = old_values .+ clamp.(values .- old_values, -value_clip, value_clip)
-    value_losses = max.((values .- returns) .^ 2, (clipped_values .- returns) .^ 2)
-    value_loss = 0.5f0 * _masked_mean(value_losses, mask)
-    all_logprobs = logsoftmax(logits; dims = 1)
-    entropy_values = -sum(exp.(all_logprobs) .* all_logprobs; dims = 1)
-    entropy = _masked_mean(entropy_values, mask)
-    approximate_kl = _masked_mean(ratio .- log_ratio .- 1, mask)
-    clip_fraction = _masked_mean(Float32.(abs.(ratio .- 1) .> clip_ratio), mask)
-    loss = policy_loss + value_coefficient * value_loss - entropy_coefficient * entropy
-    return (; loss, policy_loss, value_loss, entropy, approximate_kl, clip_fraction)
+    size(logits)==size(actions_onehot) ||
+        throw(DimensionMismatch("one-hot actions must match logits"))
+    shape = (1,Base.tail(size(logits))...)
+    all(size(x)==shape for x in (old_logprobs,advantages,values,old_values,returns,mask)) ||
+        throw(DimensionMismatch("PPO tensors must match selected log-probability shape"))
+    clip = Float64(_probability("clip_ratio",clip_ratio;open_lower=true))
+    bound = Float64(_probability("value_clip",value_clip))
+    value_coefficient >= 0 && isfinite(value_coefficient) ||
+        throw(ArgumentError("value_coefficient must be finite and nonnegative"))
+    entropy_coefficient >= 0 && isfinite(entropy_coefficient) ||
+        throw(ArgumentError("entropy_coefficient must be finite and nonnegative"))
+    _mask_total(mask)
+    active = .!iszero.(mask)
+    selected,logp = _selected_and_all(logits,actions_onehot,active)
+    old = _active_values(old_logprobs,active,"old log probability")
+    adv = _active_values(advantages,active,"advantage")
+    log_ratio = Float64.(selected) .- Float64.(old)
+    terms = _surrogate_term.(log_ratio,Float64.(adv),clip)
+    policy_loss = -_masked_mean(terms,mask)
+
+    current = Float64.(_active_values(values,active,"value"))
+    prior = Float64.(_active_values(old_values,active,"old value"))
+    target = Float64.(_active_values(returns,active,"return"))
+    clipped_values = prior .+ clamp.(current .- prior,-bound,bound)
+    value_losses = max.((current .- target).^2,(clipped_values .- target).^2)
+    value_loss = 0.5*_masked_mean(value_losses,mask)
+    entropy = _masked_mean(-sum(_masked_log_product(exp.(logp),logp);dims=1),mask)
+    approximate_kl = _masked_mean(_kl_term.(log_ratio),mask)
+    low = clip<1 ? log1p(-clip) : -Inf
+    outside = (log_ratio .< low) .| (log_ratio .> log1p(clip))
+    clip_fraction = _masked_mean(Float32.(outside),mask)
+    loss = policy_loss + (iszero(value_coefficient) ? zero(value_loss) : value_coefficient*value_loss) -
+           entropy_coefficient*entropy
+    return (;loss,policy_loss,value_loss,entropy,approximate_kl,clip_fraction)
 end
 
-function group_advantages(rewards; epsilon::Real = 1.0f-8)
+function group_advantages(rewards; epsilon::Real=1f-8)
     isempty(rewards) && throw(ArgumentError("group rewards cannot be empty"))
-    _check_finite("group rewards", rewards)
-    epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
-    centered = rewards .- mean(rewards)
-    scale = sqrt(mean(abs2, centered))
-    return scale <= epsilon ? zero.(rewards) : centered ./ scale
+    _check_finite("group rewards",rewards)
+    return normalize_masked(rewards,trues(size(rewards));epsilon)
 end
 
 function grpo_objective(
-    new_logprobs,
-    old_logprobs,
-    reference_logprobs,
-    advantages,
-    mask;
-    clip_ratio::Real = 0.2,
-    kl_coefficient::Real = 0.04,
+    new_logprobs,old_logprobs,reference_logprobs,advantages,mask;
+    clip_ratio::Real=0.2,kl_coefficient::Real=0.04,
 )
-    size(new_logprobs) == size(old_logprobs) == size(reference_logprobs) ==
-        size(advantages) == size(mask) || throw(DimensionMismatch(
-        "GRPO inputs must have equal shapes",
-    ))
-    clip_ratio = _probability("clip_ratio", clip_ratio; open_lower = true)
-    kl_coefficient >= 0 && isfinite(kl_coefficient) || throw(ArgumentError(
-        "kl_coefficient must be finite and nonnegative",
-    ))
-    log_ratio = new_logprobs .- old_logprobs
-    ratio = exp.(clamp.(log_ratio, -20, 20))
-    surrogate = min.(
-        ratio .* advantages,
-        clamp.(ratio, 1 - clip_ratio, 1 + clip_ratio) .* advantages,
-    )
-    reference_ratio = reference_logprobs .- new_logprobs
-    kl = exp.(clamp.(reference_ratio, -20, 20)) .- reference_ratio .- 1
-    return -_masked_mean(surrogate, mask) + kl_coefficient * _masked_mean(kl, mask)
+    size(new_logprobs)==size(old_logprobs)==size(reference_logprobs)==size(advantages)==size(mask) ||
+        throw(DimensionMismatch("GRPO inputs must have equal shapes"))
+    clip = Float64(_probability("clip_ratio",clip_ratio;open_lower=true))
+    kl_coefficient>=0 && isfinite(kl_coefficient) ||
+        throw(ArgumentError("kl_coefficient must be finite and nonnegative"))
+    _mask_total(mask)
+    active = .!iszero.(mask)
+    new = Float64.(_active_values(new_logprobs,active,"log probability"))
+    old = Float64.(_active_values(old_logprobs,active,"old log probability"))
+    adv = Float64.(_active_values(advantages,active,"advantage"))
+    policy = -_masked_mean(_surrogate_term.(new .- old,adv,clip),mask)
+    iszero(kl_coefficient) && return policy
+    ref = Float64.(_active_values(reference_logprobs,active,"reference log probability"))
+    return policy + kl_coefficient*_masked_mean(_kl_term.(ref .- new),mask)
 end
 
 function sample_categorical(rng::AbstractRNG, probabilities::AbstractVector{<:Real})
@@ -1077,53 +993,8 @@ function update_priorities!(replay::PrioritizedNStepReplay, leaf_indices, errors
     return replay
 end
 
-function c51_projection(next_distribution, rewards, terminated, support; bootstrap_discounts)
-    atoms, batch_size = size(next_distribution)
-    atoms >= 2 || throw(ArgumentError("C51 requires at least two atoms"))
-    length(rewards) == length(terminated) == length(bootstrap_discounts) == batch_size ||
-        throw(DimensionMismatch("C51 batch inputs must have equal lengths"))
-    length(support) == atoms || throw(DimensionMismatch("support must match atom count"))
-    support_values = Float32.(support)
-    all(isfinite, support_values) || throw(ArgumentError("support must be finite in Float32"))
-    minimum_value, maximum_value = first(support_values), last(support_values)
-    # Use the end-to-end spacing: the first gap alone carries the Float32 rounding
-    # of two atoms, which then scales with the atom index in `location`.
-    spacing = (maximum_value - minimum_value) / (atoms - 1)
-    # Each stored atom is rounded by up to half an ulp of the largest magnitude, so
-    # gaps of a uniform support differ by a few such ulps; a fixed 1e-6 tolerance
-    # rejected common supports such as range(-20, 20; length = 51).
-    tolerance = max(1.0f-6, 4 * eps(maximum(abs, support_values)))
-    spacing > 0 && all(gap -> gap > 0 && abs(gap - spacing) <= tolerance, diff(support_values)) ||
-        throw(ArgumentError("support must be strictly increasing and uniformly spaced"))
-    all(value -> isfinite(value) && value >= 0, next_distribution) || throw(ArgumentError(
-        "next distribution must be finite and nonnegative",
-    ))
-    all(value -> isfinite(value) && 0 <= value <= 1, bootstrap_discounts) || throw(ArgumentError(
-        "bootstrap discounts must be finite and in [0, 1]",
-    ))
-    _check_finite("rewards", rewards)
-    all(isapprox.(vec(sum(next_distribution; dims = 1)), 1; atol = 1.0f-4)) ||
-        throw(ArgumentError("each distribution must sum to one"))
-    projected = zeros(promote_type(eltype(next_distribution), Float32), atoms, batch_size)
-    for batch in 1:batch_size, atom in 1:atoms
-        discount = terminated[batch] ? 0.0f0 : Float32(bootstrap_discounts[batch])
-        transformed = clamp(
-            Float32(rewards[batch]) + discount * support_values[atom],
-            minimum_value,
-            maximum_value,
-        )
-        location = (transformed - minimum_value) / spacing
-        lower = clamp(floor(Int, location) + 1, 1, atoms)
-        upper = clamp(ceil(Int, location) + 1, 1, atoms)
-        probability = next_distribution[atom, batch]
-        if lower == upper
-            projected[lower, batch] += probability
-        else
-            projected[lower, batch] += probability * (upper - 1 - location)
-            projected[upper, batch] += probability * (location - lower + 1)
-        end
-    end
-    return projected
+function c51_projection(next_distribution::AbstractMatrix, rewards, terminated, support; bootstrap_discounts)
+    return _project_distribution(next_distribution,rewards,terminated,support,bootstrap_discounts)
 end
 
 function rainbow_objective(probabilities, actions, target_distributions; weights = nothing)

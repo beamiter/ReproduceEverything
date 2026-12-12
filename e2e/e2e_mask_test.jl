@@ -1,7 +1,7 @@
 module E2EMaskTests
 
 using Test, Flux, Random, LinearAlgebra
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 const E2E = JuliaFunE2E
 const RNG = MersenneTwister(20261021)

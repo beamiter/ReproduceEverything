@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Finite camera repeatability audit; diagnostic profiles never replace evaluation defaults."""
 import argparse,hashlib,json,os,pathlib,shutil,signal,subprocess,sys,copy
+from experiment_environment import archive_julia_environment
 from runtime import IMAGE,run_owned_command
 from camera_metrics import planned_runs
 REPO=pathlib.Path(__file__).resolve().parents[2]
@@ -33,7 +34,7 @@ def main():
     (root/'contract.json').write_bytes(raw);(root/'contract.sha256').write_text(hashlib.sha256(raw).hexdigest()+'\n')
     for q in sources:
         target=root/'environment/source'/q.relative_to(REPO);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(q,target)
-    for n in ('Project.toml','Manifest.toml'):shutil.copy2(REPO/'e2e'/n,root/'environment'/n)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     stages=[];env=dict(os.environ,OPENBLAS_NUM_THREADS='1',JULIA_NUM_THREADS='1')
     def run(name,argv):
         if shutil.disk_usage(root).free<40*1024**3:raise RuntimeError('40GiB disk floor')

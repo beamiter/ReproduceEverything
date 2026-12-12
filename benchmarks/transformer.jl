@@ -1,7 +1,7 @@
 # Bounded CPU greedy and beam decoding comparison for the Flux seq2seq Transformer; no
 # training or saved data required.
 # Run: julia --startup-file=no --project=dl benchmarks/transformer.jl
-# Quick path/semantics check: append --smoke (tiny model, one measurement).
+# Add --smoke for a tiny model or --rotary for rotary-only attention.
 # Retain the Batch H last-position reference and compare the two public
 # inference modes at fixed output lengths. Results are local observations.
 using Random, Statistics, Flux
@@ -47,8 +47,9 @@ uncached_greedy(model, src, n) = greedy_decode(model, src; max_new_tokens=n, use
 beam(model, src, n, cached) =
     beam_search_decode(model, src; max_new_tokens=n, beam_size=4, use_cache=cached)
 
-all(==("--smoke"), ARGS) || throw(ArgumentError("only --smoke is supported"))
+all(x -> x in ("--smoke","--rotary"), ARGS) || throw(ArgumentError("use --smoke or --rotary"))
 const SMOKE = "--smoke" in ARGS
+const ROTARY = "--rotary" in ARGS
 const VOCAB = SMOKE ? 64 : 16_000
 const D_MODEL = SMOKE ? 16 : 256
 const HEADS = SMOKE ? 2 : 8
@@ -69,6 +70,8 @@ config = TransformerConfig(
     max_len = NEW_TOKENS,
     dropout = 0.0,
     attention_dropout = 0.0,
+    rotary = ROTARY,
+    position_gain = ROTARY ? 0 : 1,
 )
 model = Seq2SeqTransformer(src_vocab_size = VOCAB, tgt_vocab_size = VOCAB, config = config)
 # Suppress EOS so every run decodes exactly NEW_TOKENS tokens (fixed workload).
@@ -106,7 +109,7 @@ println("Julia=", VERSION, " threads=", Threads.nthreads(),
         " blas_threads=", BLAS.get_num_threads(), " vocab=", VOCAB,
         " d_model=", D_MODEL, " heads=", HEADS, " layers=", LAYERS, " d_ff=", 4D_MODEL,
         " source_length=", SOURCE_LENGTH, " new_tokens=", NEW_TOKENS, " seed=", SEED,
-        " warmups=", WARMUPS, " repeats=", REPEATS, " statistic=median")
+        " rotary=", ROTARY, " warmups=", WARMUPS, " repeats=", REPEATS, " statistic=median")
 println("greedy_tokens_equal=true per_step_logits_rtol=1e-5 max_abs_logit_difference=",
         max_abs_difference)
 println("cached_greedy_tokens_equal=true cache_max_abs_logit_difference=", cache_difference,

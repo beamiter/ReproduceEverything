@@ -5,13 +5,14 @@ using LinearAlgebra: BLAS
 include(joinpath(@__DIR__, "..", "dl", "transformer_final.jl"))
 using .JuliaFunTransformers
 
-function compare_batch(smoke)
+function compare_batch(smoke,rotary)
     seed = 204
     Random.seed!(seed)
     vocab, width, layers, source_len, tokens, batch = smoke ?
         (64, 16, 2, 6, 6, 4) : (16_000, 256, 4, 32, 24, 8)
     config = TransformerConfig(d_model=width, n_heads=smoke ? 2 : 8, n_layers=layers,
-                               max_len=max(tokens, source_len), dropout=0.)
+                               max_len=max(tokens, source_len), dropout=0.,
+                               rotary=rotary, position_gain=rotary ? 0 : 1)
     model = Seq2SeqTransformer(src_vocab_size=vocab, tgt_vocab_size=vocab, config=config)
     # Keep work equal by suppressing early EOS. Ragged EOS is tested separately.
     model.output_projection.bias[model.eos_id] = -1f6
@@ -40,7 +41,7 @@ function compare_batch(smoke)
     println("Julia=", VERSION, " threads=", Threads.nthreads(), " blas_threads=", BLAS.get_num_threads(),
             " seed=", seed, " batch=", batch, " vocab=", vocab, " width=", width,
             " layers=", layers, " heads=", config.n_heads, " source_length=", source_len,
-            " generated=", tokens, " warmups=", warmups, " repeats=", repeats)
+            " generated=", tokens, " rotary=",rotary, " warmups=", warmups, " repeats=", repeats)
     println("all_sequences_equal=true max_abs_logit_difference=", worst)
     smoke && return  # A tiny single trial is dominated by compilation and scheduling.
     for _ in 1:warmups
@@ -64,5 +65,5 @@ function compare_batch(smoke)
             " batch_bytes=", batch_bytes)
 end
 
-isempty(ARGS) || ARGS == ["--smoke"] || error("only --smoke is supported")
-compare_batch(!isempty(ARGS))
+all(x -> x in ("--smoke","--rotary"), ARGS) || error("use --smoke or --rotary")
+compare_batch("--smoke" in ARGS,"--rotary" in ARGS)

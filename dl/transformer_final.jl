@@ -13,6 +13,7 @@ export TransformerConfig,
     causal_mask,
     key_padding_mask,
     combine_masks,
+    seq2seq_batch,
     teacher_forcing_inputs,
     sequence_crossentropy,
     supervised_loss,
@@ -37,6 +38,10 @@ The implementation uses pre-layer normalization, GELU feed-forward blocks,
 sinusoidal positions, and independent attention/residual dropout.
 `position_gain` scales the fixed encoder and decoder position tables once
 at construction. Its default of 1 keeps the original encoding.
+`rotary=true` rotates projected queries and keys at each position. Set
+`position_gain=0` to omit the additive table.
+`relative_bias_radius=r` adds trainable head-specific logits indexed by
+key minus query position, clipped to [-r,r]. Zero disables the bias.
 """
 struct TransformerConfig
     d_model::Int
@@ -47,6 +52,8 @@ struct TransformerConfig
     dropout::Float32
     attention_dropout::Float32
     position_gain::Float32
+    rotary::Bool
+    relative_bias_radius::Int
 
     function TransformerConfig(
         d_model::Int,
@@ -57,12 +64,18 @@ struct TransformerConfig
         dropout::Real,
         attention_dropout::Real,
         position_gain::Real = 1.0,
+        rotary::Bool = false,
+        relative_bias_radius::Int = 0,
     )
         d_model > 0 || throw(ArgumentError("d_model must be positive"))
         n_heads > 0 || throw(ArgumentError("n_heads must be positive"))
         d_model % n_heads == 0 ||
             throw(ArgumentError("d_model ($d_model) must be divisible by n_heads ($n_heads)"))
         n_layers > 0 || throw(ArgumentError("n_layers must be positive"))
+        rotary && isodd(d_model ÷ n_heads) &&
+            throw(ArgumentError("rotary attention needs an even head dimension"))
+        0 <= relative_bias_radius <= (typemax(Int)-1)÷2 ||
+            throw(ArgumentError("relative_bias_radius must allow 2r+1 position buckets"))
         d_ff > 0 || throw(ArgumentError("d_ff must be positive"))
         max_len > 0 || throw(ArgumentError("max_len must be positive"))
         0 <= dropout < 1 || throw(ArgumentError("dropout must be in [0, 1)"))
@@ -70,7 +83,7 @@ struct TransformerConfig
         gain = Float32(position_gain)
         isfinite(gain) && gain >= 0 && position_gain >= 0 ||
             throw(ArgumentError("position_gain must be finite and nonnegative in Float32"))
-        new(d_model, n_heads, n_layers, d_ff, max_len, Float32(dropout), Float32(attention_dropout), gain)
+        new(d_model, n_heads, n_layers, d_ff, max_len, Float32(dropout), Float32(attention_dropout), gain, rotary, relative_bias_radius)
     end
 end
 
@@ -83,8 +96,10 @@ function TransformerConfig(;
     dropout::Real = 0.1,
     attention_dropout::Real = dropout,
     position_gain::Real = 1.0,
+    rotary::Bool = false,
+    relative_bias_radius::Int = 0,
 )
-    return TransformerConfig(d_model, n_heads, n_layers, d_ff, max_len, dropout, attention_dropout, position_gain)
+    return TransformerConfig(d_model, n_heads, n_layers, d_ff, max_len, dropout, attention_dropout, position_gain, rotary, relative_bias_radius)
 end
 
 struct SinusoidalPositionEncoding{A<:AbstractMatrix}
@@ -193,7 +208,9 @@ function combine_masks(masks...)
     return result
 end
 
-struct MultiHeadAttentionBlock{Q,K,V,O,D}
+include("rotary.jl")
+
+struct MultiHeadAttentionBlock{Q,K,V,O,D,R,B}
     query_projection::Q
     key_projection::K
     value_projection::V
@@ -201,14 +218,31 @@ struct MultiHeadAttentionBlock{Q,K,V,O,D}
     attention_dropout::D
     n_heads::Int
     head_dim::Int
+    rotation::R
+    relative_bias::B
 end
 
-function MultiHeadAttentionBlock(d_model::Int, n_heads::Int; attention_dropout::Real = 0.0)
+# The original projection-injection constructor remains usable.
+MultiHeadAttentionBlock(q,k,v,o,dropout,n_heads::Int,head_dim::Int) =
+    MultiHeadAttentionBlock(q,k,v,o,dropout,n_heads,head_dim,nothing,nothing)
+MultiHeadAttentionBlock(q,k,v,o,dropout,n_heads::Int,head_dim::Int,rotation) =
+    MultiHeadAttentionBlock(q,k,v,o,dropout,n_heads,head_dim,rotation,nothing)
+
+function MultiHeadAttentionBlock(d_model::Int, n_heads::Int;
+                                 attention_dropout::Real = 0.0, rotation=nothing,
+                                 relative_bias_radius::Int=0)
     d_model > 0 || throw(ArgumentError("d_model must be positive"))
     n_heads > 0 || throw(ArgumentError("n_heads must be positive"))
     d_model % n_heads == 0 ||
         throw(ArgumentError("d_model ($d_model) must be divisible by n_heads ($n_heads)"))
     0 <= attention_dropout < 1 || throw(ArgumentError("attention_dropout must be in [0, 1)"))
+    if rotation !== nothing
+        rotation isa SinusoidalPositionEncoding && size(rotation.table,1)==d_model÷n_heads &&
+            iseven(d_model÷n_heads) || throw(ArgumentError("rotary table must match an even head dimension"))
+    end
+    0 <= relative_bias_radius <= (typemax(Int)-1)÷2 ||
+        throw(ArgumentError("relative_bias_radius must allow 2r+1 position buckets"))
+    bias = iszero(relative_bias_radius) ? nothing : zeros(Float32,2relative_bias_radius+1,n_heads)
     return MultiHeadAttentionBlock(
         Flux.Dense(d_model, d_model),
         Flux.Dense(d_model, d_model),
@@ -217,6 +251,8 @@ function MultiHeadAttentionBlock(d_model::Int, n_heads::Int; attention_dropout::
         Flux.Dropout(attention_dropout),
         n_heads,
         d_model ÷ n_heads,
+        rotation,
+        bias,
     )
 end
 
@@ -273,10 +309,42 @@ function _mask_for_scores(mask, key_length::Int, query_length::Int, n_heads::Int
     throw(DimensionMismatch("attention mask must have 2, 3, or 4 dimensions"))
 end
 
+# Preserve small differences when both terms have a large common offset.
+# Quarter scaling leaves room for a sum and a subtraction. TwoSum recovers
+# the low part of each sum, which we add after subtracting the shared peak.
+function _additive_logits(::Type{S}, scores, shaped, blocked, inactive) where S
+    raw = ifelse.(blocked, zero(S), S.(scores) .+ S.(shaped))
+    cutoff = inv(sqrt(eps(S)))
+    any(x -> abs(x) > cutoff, raw) || return raw
+    a = ifelse.(blocked, zero(S), S.(scores) ./ S(4))
+    b = ifelse.(blocked, zero(S), S.(shaped) ./ S(4))
+    all(isfinite, a) && all(isfinite, b) || return raw
+    high = a .+ b
+    part = high .- a
+    low = (a .- (high .- part)) .+ (b .- part)
+    peak = maximum(ifelse.(blocked, -floatmax(S), high); dims=1)
+    center = ifelse.(inactive, zero(S), peak)
+    return ((high .- center) .+ low) .* S(4)
+end
+
+# Additive masks can use -Inf as a hard block. The softmax of a column of
+# -Inf is undefined. Give those columns a finite input and remove their
+# output before dropout so the softmax pullback is finite too.
+function _additive_attention_weights(scores, shaped)
+    T = promote_type(eltype(scores), eltype(shaped))
+    S = T === Float16 ? Float32 : T
+    blocked = shaped .== -Inf
+    inactive = all(blocked; dims=1)
+    biased = _additive_logits(S, scores, shaped, blocked, inactive)
+    logits = ifelse.(inactive, zero(S), ifelse.(blocked, S(-Inf), biased))
+    weights = softmax(logits; dims=1)
+    return ifelse.(blocked, zero(T), T.(weights))
+end
+
 function _attention_weights(scores, mask, n_heads::Int, batch_size::Int)
     mask === nothing && return softmax(scores; dims=1)
     shaped = _mask_for_scores(mask, size(scores, 1), size(scores, 2), n_heads, batch_size)
-    eltype(shaped) <: Bool || return softmax(scores .+ shaped; dims=1)
+    eltype(shaped) <: Bool || return _additive_attention_weights(scores, shaped)
     # A finite sentinel alone gives uniform attention to a fully blocked
     # query. Explicitly zero the blocked keys and normalize only active ones.
     masked = ifelse.(shaped, -floatmax(eltype(scores)), scores)
@@ -298,20 +366,40 @@ function (attention::MultiHeadAttentionBlock)(query, key, value; mask = nothing)
     all(size(tensor, 3) == size(query, 3) for tensor in (key, value)) ||
         throw(DimensionMismatch("query, key, and value batch sizes must match"))
 
-    k = _split_heads(attention.key_projection(key), attention.n_heads, attention.head_dim)
+    k = _key_heads(attention, key)
     v = _split_heads(attention.value_projection(value), attention.n_heads, attention.head_dim)
 
     return _attend_projected(attention, query, permutedims(k, (2, 1, 3)), v, mask)
 end
 
-function _attend_projected(attention, query, transposed_keys, v, mask)
+_relative_scores(scores,::Nothing,offset) = scores
+
+# A single learned table per attention block, shared across examples.
+# The cache always starts at key position zero. Chunked queries start at
+# the current prefix length, including in source cross-attention.
+function _relative_scores(scores,bias::AbstractMatrix,offset::Int)
+    keys,queries,heads,batch = size(scores)
+    isodd(size(bias,1)) && size(bias,2)==heads ||
+        throw(DimensionMismatch("relative bias must have shape (2r+1, heads)"))
+    0 <= offset <= typemax(Int)-queries || throw(ArgumentError("invalid query offset"))
+    radius = size(bias,1) ÷ 2
+    k = reshape(Base.OneTo(keys),keys,1)
+    q = reshape((offset+1):(offset+queries),1,queries)
+    buckets = clamp.(k .- q,-radius,radius) .+ (radius+1)
+    indices = Flux.get_device(scores)(buckets)
+    return scores .+ reshape(bias[indices,:],keys,queries,heads,1)
+end
+
+function _attend_projected(attention, query, transposed_keys, v, mask, offset=0)
     batch_size = size(query, 3)
     query_length = size(query, 2)
     key_length = size(v, 2)
     q = _split_heads(attention.query_projection(query), attention.n_heads, attention.head_dim)
+    q = _rotary_heads(q, attention.rotation, offset)
     scale = sqrt(convert(eltype(q), attention.head_dim))
     scores = batched_mul(transposed_keys, q) ./ scale
     scores = reshape(scores, key_length, query_length, attention.n_heads, batch_size)
+    scores = _relative_scores(scores, attention.relative_bias, offset)
     weights = _attention_weights(scores, mask, attention.n_heads, batch_size)
     weights = attention.attention_dropout(weights)
     weights = reshape(weights, key_length, query_length, attention.n_heads * batch_size)
@@ -337,12 +425,14 @@ struct EncoderLayer{A,F,N1,N2,D}
     residual_dropout::D
 end
 
-function EncoderLayer(config::TransformerConfig)
+function EncoderLayer(config::TransformerConfig, rotation=_rotary_table(config))
     return EncoderLayer(
         MultiHeadAttentionBlock(
             config.d_model,
             config.n_heads;
             attention_dropout = config.attention_dropout,
+            rotation,
+            relative_bias_radius = config.relative_bias_radius,
         ),
         _feed_forward(config.d_model, config.d_ff, config.dropout),
         Flux.LayerNorm(config.d_model),
@@ -372,11 +462,13 @@ struct DecoderLayer{S,C,F,N1,N2,N3,D}
     residual_dropout::D
 end
 
-function DecoderLayer(config::TransformerConfig)
+function DecoderLayer(config::TransformerConfig, rotation=_rotary_table(config))
     attention() = MultiHeadAttentionBlock(
         config.d_model,
         config.n_heads;
         attention_dropout = config.attention_dropout,
+        rotation,
+        relative_bias_radius = config.relative_bias_radius,
     )
     return DecoderLayer(
         attention(),
@@ -416,9 +508,10 @@ struct TransformerEncoder{E,L,N}
 end
 
 function TransformerEncoder(vocab_size::Int, config::TransformerConfig)
+    rotation = _rotary_table(config)
     return TransformerEncoder(
         TokenEmbedding(vocab_size, config),
-        [EncoderLayer(config) for _ = 1:config.n_layers],
+        [EncoderLayer(config, rotation) for _ = 1:config.n_layers],
         Flux.LayerNorm(config.d_model),
     )
 end
@@ -441,9 +534,10 @@ struct TransformerDecoder{E,L,N}
 end
 
 function TransformerDecoder(vocab_size::Int, config::TransformerConfig)
+    rotation = _rotary_table(config)
     return TransformerDecoder(
         TokenEmbedding(vocab_size, config),
-        [DecoderLayer(config) for _ = 1:config.n_layers],
+        [DecoderLayer(config, rotation) for _ = 1:config.n_layers],
         Flux.LayerNorm(config.d_model),
     )
 end
@@ -518,7 +612,7 @@ function _target_mask(model::Seq2SeqTransformer, target)
     )
 end
 
-function (model::Seq2SeqTransformer)(src, target_input)
+function _decoder_hidden(model::Seq2SeqTransformer, src, target_input)
     src = _token_matrix(src, "source tokens")
     target_input = _token_matrix(target_input, "target-input tokens")
     size(src, 2) == size(target_input, 2) ||
@@ -526,13 +620,16 @@ function (model::Seq2SeqTransformer)(src, target_input)
 
     source_mask = _source_mask(model, src)
     memory = model.encoder(src; mask = source_mask)
-    decoded = model.decoder(
+    return model.decoder(
         target_input,
         memory;
         self_mask = _target_mask(model, target_input),
         memory_mask = source_mask,
     )
-    return model.output_projection(decoded)
+end
+
+function (model::Seq2SeqTransformer)(src, target_input)
+    return model.output_projection(_decoder_hidden(model, src, target_input))
 end
 
 struct TransformerClassifier{E,H}
@@ -577,57 +674,11 @@ function teacher_forcing_inputs(targets, bos_id::Integer)
     return size(targets, 1) == 1 ? bos_row : vcat(bos_row, targets[1:(end-1), :])
 end
 
-"""
-Padding-aware token cross entropy for logits shaped `(vocab, sequence, batch)`.
-"""
-function sequence_crossentropy(logits, targets; pad_id::Integer, label_smoothing::Real = 0.0)
-    ndims(logits) == 3 ||
-        throw(DimensionMismatch("logits must have shape (vocabulary, sequence, batch)"))
-    targets = _token_matrix(targets, "loss targets")
-    size(logits, 2) == size(targets, 1) ||
-        throw(DimensionMismatch("logit and target sequence lengths must match"))
-    size(logits, 3) == size(targets, 2) ||
-        throw(DimensionMismatch("logit and target batch sizes must match"))
-    1 <= pad_id <= size(logits, 1) || throw(ArgumentError("pad_id must be in the logit vocabulary"))
-    0 <= label_smoothing < 1 || throw(ArgumentError("label_smoothing must be in [0, 1)"))
-
-    flat_targets = vec(targets)
-    valid = flat_targets .!= pad_id
-    valid_count = count(valid)
-    valid_count > 0 || throw(ArgumentError("targets contain only padding"))
-
-    log_probabilities = logsoftmax(reshape(logits, size(logits, 1), :); dims = 1)
-    indices = CartesianIndex.(flat_targets, Base.OneTo(length(flat_targets)))
-    negative_log_likelihood = .-log_probabilities[indices]
-
-    smoothing = convert(eltype(logits), label_smoothing)
-    losses = if iszero(label_smoothing)
-        negative_log_likelihood
-    else
-        uniform_loss = vec(-sum(log_probabilities; dims = 1) ./ size(logits, 1))
-        (one(smoothing) - smoothing) .* negative_log_likelihood .+ smoothing .* uniform_loss
-    end
-    return sum(losses .* valid) / valid_count
-end
-
-function supervised_loss(model::Seq2SeqTransformer, src, targets; label_smoothing::Real = 0.0)
-    targets = _token_matrix(targets, "supervised targets")
-    inputs = teacher_forcing_inputs(targets, model.bos_id)
-    logits = model(src, inputs)
-    return sequence_crossentropy(
-        logits,
-        targets;
-        pad_id = model.tgt_pad_id,
-        label_smoothing = label_smoothing,
-    )
-end
+include("sequence_batch.jl")
+include("sequence_loss.jl")
 
 function token_accuracy(logits, targets; pad_id::Integer)
-    targets = _token_matrix(targets, "accuracy targets")
-    size(logits, 2) == size(targets, 1) ||
-        throw(DimensionMismatch("logit and target sequence lengths must match"))
-    size(logits, 3) == size(targets, 2) ||
-        throw(DimensionMismatch("logit and target batch sizes must match"))
+    targets = _sequence_targets(logits, targets, pad_id, "accuracy targets")
     predictions = dropdims(argmax(logits; dims = 1); dims = 1)
     predictions = getindex.(predictions, 1)
     valid = targets .!= pad_id
@@ -645,11 +696,7 @@ targets.  Positions under target padding are ignored, as in
 [`token_accuracy`](@ref), so the result does not depend on batch padding.
 """
 function token_f1(logits, targets; pad_id::Integer)
-    targets = _token_matrix(targets, "f1 targets")
-    size(logits, 2) == size(targets, 1) ||
-        throw(DimensionMismatch("logit and target sequence lengths must match"))
-    size(logits, 3) == size(targets, 2) ||
-        throw(DimensionMismatch("logit and target batch sizes must match"))
+    targets = _sequence_targets(logits, targets, pad_id, "f1 targets")
     predictions = dropdims(argmax(logits; dims = 1); dims = 1)
     predictions = getindex.(predictions, 1)
     target_valid = targets .!= pad_id
@@ -674,11 +721,7 @@ Fraction of batch sequences whose every non-pad token matches `argmax` of the
 logits (stricter than [`token_accuracy`](@ref)).
 """
 function sequence_exact_match(logits, targets; pad_id::Integer)
-    targets = _token_matrix(targets, "exact-match targets")
-    size(logits, 2) == size(targets, 1) ||
-        throw(DimensionMismatch("logit and target sequence lengths must match"))
-    size(logits, 3) == size(targets, 2) ||
-        throw(DimensionMismatch("logit and target batch sizes must match"))
+    targets = _sequence_targets(logits, targets, pad_id, "exact-match targets")
     predictions = dropdims(argmax(logits; dims = 1); dims = 1)
     predictions = getindex.(predictions, 1)
     B = size(targets, 2)
@@ -732,6 +775,8 @@ function train_step!(
         supervised_loss(current_model, src, targets; label_smoothing = label_smoothing)
     end
     isfinite(loss) || throw(ErrorException("training produced a non-finite loss"))
+    all(g -> all(isfinite, g), Flux.trainables(gradients[1])) ||
+        throw(ErrorException("training produced a non-finite gradient"))
     Flux.update!(optimizer_state, model, gradients[1])
     return loss
 end

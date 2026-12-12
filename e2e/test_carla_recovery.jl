@@ -1,6 +1,6 @@
 module CarlaRecoveryTests
 using Test,Flux,Random
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "single-road recovery isolation and metadata" begin
     camera=CarlaFrame(10,1.,zeros(Float32,64,40,3),3f0,0,0,(.6f0,.6f0,0f0))

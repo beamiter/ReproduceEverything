@@ -36,9 +36,10 @@ end
         @test_throws ArgumentError forward_kinematics(g,m;tolerance)
         @test_throws ArgumentError transmission(g,q,m;tolerance)
     end
-    for iterations in (-1,1.5)
+    for iterations in (-1,1.5,true)
         @test_throws ArgumentError forward_kinematics(g,m;iterations)
     end
 end
 
 include("trajectory.jl")
+include("acceleration.jl")

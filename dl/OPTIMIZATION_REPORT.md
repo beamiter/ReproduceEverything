@@ -57,7 +57,7 @@ Regression tests cover Boolean masks with 2, 3 and 4 dimensions, independence fr
 blocked values, zero value gradients, and a mixture of blocked and active queries.
 The tests fail 10 of 11 assertions against the saved preceding implementation.
 This change covers Boolean masks used by the model's padding and causal helpers.
-User-supplied additive masks retain their existing arithmetic semantics.
+For numeric masks with hard blocks, see Batch Z below.
 
 ## Batch K — incremental decoding
 
@@ -283,3 +283,200 @@ was 1.35e-6. The allocation figures are cumulative bytes. The separate
 `--smoke` mode checks agreement without timing. Additional tests exercise
 early termination, retention of evicted EOS results, multiple parents,
 branch reordering, sparse vocabulary support and exact ties.
+
+## Batch P — variable-length batches and stable supervised training
+
+`seq2seq_batch` packs lists of unpadded integer sequences into CPU matrices.
+Inputs and targets are separate vocabularies. The source has at least one
+content token per sample. The target may be empty. Raw targets exclude PAD,
+BOS and EOS. The helper appends target EOS once. A source marker is optional
+and must be a separate valid ID in the source vocabulary. Reserved tokens,
+invalid IDs, empty batches, model capacity overflow and truncation are errors.
+
+```julia
+include("dl/transformer_final.jl")
+using .JuliaFunTransformers
+using Flux
+config = TransformerConfig(d_model=16, n_heads=2, n_layers=1, d_ff=32,
+                           dropout=0, max_len=8)
+model = Seq2SeqTransformer(src_vocab_size=12, tgt_vocab_size=10, config=config)
+batch = seq2seq_batch(model, [[4,5,6],[8]], [[6,5,4],[8]]; source_eos_id=3)
+@assert batch.source_lengths == [4,2]
+@assert batch.targets == [6 8; 5 3; 4 1; 3 1]
+optimizer = Flux.setup(Flux.Adam(0.001f0),model)
+loss = train_step!(model,optimizer,batch.source,batch.targets)
+@assert isfinite(loss)
+```
+
+Set `pad_to=(source_rows,target_rows)` to use fixed widths. Without this
+option, each side uses its longest sequence. For teacher forcing, supply the
+returned targets unchanged. `supervised_loss` prepends BOS internally.
+
+### Masking and gradients
+
+The cross-entropy calculation now selects non-padding columns before
+`logsoftmax`. A masked column of NaN or negative infinities could previously
+leave a finite loss but produce a NaN gradient. Omitted positions now receive
+zero gradients. With a Dense output layer, `supervised_loss` selects the
+corresponding decoder states **before** projecting to the vocabulary. The
+ordinary model forward pass still returns full logits. Custom projections
+still receive the original three-dimensional hidden states.
+
+Float16 scores are normalized and reduced in Float32. A batch of 65,536
+valid labels with four equal scores used to return a NaN loss and zero
+gradients. Its loss now agrees with log(4) within 4e-6 relative error.
+For finite scores whose differences or sums overflow, a scaled fallback
+separates the log partition from weighted score gaps. A test with a finite
+forward pass and an infinite derivative verifies that `train_step!` rejects
+the update before changing weights or Adam state.
+
+### CPU measurements
+
+Run `julia --startup-file=no --project=dl benchmarks/sequence_loss.jl`
+or add `--smoke` for a numerical check. The benchmark compares a dense
+projection and masked reduction with the compact path using identical
+weights, data and 0.1 label smoothing. It verifies losses and every trainable
+gradient, then alternates ten forward/backward measurements, excluding
+optimizer work. Julia 1.12.6, Flux 0.16.10, one Julia thread and one BLAS
+thread, vocabulary 8,192, width 48, batch 12, source length 24, target
+width 48. Two separate runs produced the following medians.
+
+| Active targets | Dense ms | Compact ms | Dense MB | Compact MB |
+| --- | ---: | ---: | ---: | ---: |
+| 576/576 | 139.03, 241.87 | 116.16, 364.20 | 160.86 | 160.88 |
+| 312/576 | 172.36, 252.04 | 133.93, 214.90 | 160.86 | 109.06 |
+| 114/576 | 224.96, 236.90 | 69.05, 84.75 | 160.86 | 70.01 |
+
+Maximum absolute gradient discrepancy was below 1.87e-8. The most padded
+case ran 2.80–3.26 times faster. The unpadded path saves no vocabulary
+columns and had inconsistent timings under shared host load. No GPU
+performance claim follows from these measurements.
+
+The [variable-length copy study](../examples/VARIABLE_COPY_STUDY.md)
+compares a source marker against padding alone at equal update budgets. It
+reports the matched-length and unseen-length results separately. The
+default model and generation options remain unchanged.
+
+## Batch R — rotary position encoding
+
+The default `TransformerConfig()` still adds the sinusoidal table at gain 1.
+Set `rotary=true` to rotate the projected query and key pairs in each
+attention head. Set `position_gain=0` as well to omit the additive signal.
+Rotation requires an even head width. The feature adds no trainable weights.
+
+```julia
+include("dl/transformer_final.jl")
+using .JuliaFunTransformers
+config = TransformerConfig(d_model=32, n_heads=4, n_layers=1, d_ff=64,
+                           max_len=12, dropout=0., rotary=true, position_gain=0)
+model = Seq2SeqTransformer(src_vocab_size=16, tgt_vocab_size=16, config=config)
+src = [4 5; 6 7; 3 8; 1 3]
+prefix = [2 2; 4 5; 6 7]
+cache = init_decode_cache(model,src)
+decode_step!(cache,prefix[1:1,:])
+scores = decode_step!(cache,prefix[2:3,:])
+@assert isapprox(scores,model(src,prefix)[:,end,:]; atol=3e-6,rtol=1e-5)
+```
+
+Pair k (zero-based) rotates through angle
+`position × 10000^(-2k / head_dim)`. Queries and keys use the positions
+of their respective sequences. Their dot product depends on the difference
+of the two rotation angles. Values are unchanged. Each stack shares a frozen
+head-width table between layers.
+
+Cross-attention keys rotate once when the cache is built. Appending a chunk
+rotates only the new self-attention keys, with the old prefix length as
+offset. Self- and cross-attention queries use the same target offset.
+Resetting the cache starts at zero. Copied beam prefixes already contain
+rotated keys and must not be rotated a second time.
+
+The [tests](test_rotary.jl) compare an independent relative-angle formula,
+orthogonality and its gradient, single-token and multi-token appends, prefix
+copies and resets, greedy and beam outputs, and an Adam update. To check
+the existing inference benchmarks with rotary-only positions, use the
+following commands. Omit `--rotary` to retain the default encoding.
+
+```sh
+julia --startup-file=no --project=dl benchmarks/transformer.jl --smoke --rotary
+julia --startup-file=no --project=dl benchmarks/batch_decode.jl --smoke --rotary
+julia --startup-file=no --project=dl benchmarks/beam_decode.jl --smoke --rotary
+```
+
+The [three-seed study](../examples/ROTARY_COPY_STUDY.md) compared
+sinusoidal, rotary and combined positions at equal parameter counts.
+Mean exact generation for unseen lengths 7 and 8 was 21.01%, 38.37%
+and 34.79% respectively. All three configurations solved the held-out
+combinations of lengths 2–6. Results concern this specific copy task.
+
+## Batch X — learned relative attention bias
+
+Set `relative_bias_radius=r` to add an independent learned table of
+`(2r+1) × n_heads` logits to each attention block. The default zero
+disables the feature. A table starts at zero, preserving the initial
+scores and all shared parameter initializations.
+
+```julia
+include("dl/transformer_final.jl")
+using .JuliaFunTransformers
+cfg = TransformerConfig(d_model=48, n_heads=4, n_layers=1, d_ff=96,
+                        max_len=14, dropout=0., position_gain=0,
+                        relative_bias_radius=4)
+model = Seq2SeqTransformer(src_vocab_size=11, tgt_vocab_size=12, config=cfg)
+@assert parameter_count(model) == 49416
+```
+
+A head adds its entry at `clamp(key - query, -r, r) + r + 1` after scaling
+the dot product and before masking. Cached queries include the previous
+target prefix length for both self-attention and cross-attention. Keys
+retain their original sequence indices. The bias does not modify cached
+keys or values. Rotation and additive positions remain separate options.
+
+The [tests](test_relative.jl) check the offset sign, gradient accumulation
+in shared buckets, parameter updates and agreement of batched, cached,
+chunked and beam decoding. In the [shifted substitution study](../examples/RELATIVE_SHIFT_STUDY.md),
+pure relative bias solved 6,889 of 6,912 unseen-length cases. Both rotary
+variants reached 6,912 on this particular task. All 45,600 held-out
+generations matched the full-prefix sequences.
+
+## Batch Z — hard blocks in additive attention masks
+
+For numeric attention masks, finite entries adjust the logit and `-Inf`
+blocks a key. Use the same orientation as Boolean masks. Rows are keys,
+columns are queries. A 3-D mask adds a batch axis. A 4-D mask provides
+head and batch axes in that order. Singleton axes broadcast as in the
+existing padding masks. `combine_masks` continues to accept Booleans only.
+
+The previous additive path passed a column of negative infinities to
+softmax. Its output and both input derivatives were NaN. Now each fully
+blocked column gets a finite input before normalization and zero weights
+afterwards. A fully blocked head contributes zero before output projection.
+The projection bias still applies. Finite offsets remain active, including
+a common large negative offset. The unmasked and Boolean paths are unchanged.
+
+For Float16, accumulation uses Float32 and the weights convert back to
+Float16. If a combined score exceeds `1/sqrt(eps)` in magnitude, the
+finite-input calculation scales both terms by a quarter, recovers the
+addition residual with TwoSum, and centers each column before restoring
+scale. This also handles finite inputs whose sum exceeds the output
+range. The numerical checks assume finite input scores and masks containing
+finite values or negative infinity.
+
+The first 64 [regression checks](test_additive.jl) failed 60 times on
+the previous implementation. The full set of 79 now passes, including
+learned relative bias, mixed blocked heads and both derivatives under
+broadcasting. For an independent CPU check run the following script.
+
+```sh
+julia --startup-file=no --project=dl benchmarks/attention_mask.jl
+```
+
+It normalizes only the visible keys in 2,304-bit arithmetic. The derivative
+reference uses the softmax Jacobian with the high-precision probabilities
+rounded to Float64. Maximum absolute errors on 2,048 columns per type were
+as follows on Julia 1.12.6.
+
+| Type | Weight | Score gradient | Mask gradient |
+| --- | ---: | ---: | ---: |
+| Float16 | 2.44e-4 | 2.45e-4 | 2.45e-4 |
+| Float32 | 1.23e-7 | 1.86e-7 | 1.86e-7 |
+| Float64 | 2.23e-16 | 3.82e-16 | 3.82e-16 |

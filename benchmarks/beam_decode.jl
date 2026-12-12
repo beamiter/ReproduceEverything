@@ -66,8 +66,9 @@ function measure_beams(serial::F, batched::G) where {F,G}
 end
 
 function main()
-    isempty(ARGS) || ARGS == ["--smoke"] || throw(ArgumentError("only --smoke is supported"))
-    smoke = !isempty(ARGS)
+    all(x -> x in ("--smoke","--rotary"), ARGS) || throw(ArgumentError("use --smoke or --rotary"))
+    smoke = "--smoke" in ARGS
+    rotary = "--rotary" in ARGS
     Threads.nthreads() == 1 || throw(ArgumentError("run with JULIA_NUM_THREADS=1"))
     BLAS.set_num_threads(1)
     vocab = smoke ? 64 : 16_000
@@ -77,14 +78,15 @@ function main()
     Random.seed!(seed)
     config = TransformerConfig(d_model=d_model,n_heads=heads,n_layers=layers,
                                d_ff=4d_model,max_len=max(source_length,tokens),
-                               dropout=0.0,attention_dropout=0.0)
+                               dropout=0.0,attention_dropout=0.0,rotary=rotary,
+                               position_gain=rotary ? 0 : 1)
     model = Seq2SeqTransformer(src_vocab_size=vocab,tgt_vocab_size=vocab,config=config)
     model.output_projection.bias[model.eos_id] = -1f6
     source = rand(MersenneTwister(seed+1),4:vocab,source_length,sources)
     println("Julia=",VERSION," threads=",Threads.nthreads()," blas_threads=",BLAS.get_num_threads(),
             " vocab=",vocab," d_model=",d_model," heads=",heads," layers=",layers," d_ff=",4d_model,
             " sources=",sources," source_length=",source_length," generated_tokens=",tokens,
-            " beam_size=4 length_penalty=0.6 seed=",seed," use_cache=true")
+            " beam_size=4 length_penalty=0.6 seed=",seed," rotary=",rotary," use_cache=true")
     serial = () -> serial_beams(model,source,tokens)
     batched = () -> batch_beams(model,source,tokens)
     # Correctness must pass on exactly the measured model and inputs first.

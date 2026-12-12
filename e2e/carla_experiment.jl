@@ -2,6 +2,7 @@
 # Small real-CARLA collection -> full-CNN training -> held-out image ablations.
 # Run inside the owned runtime.py server lifetime. No synthetic data fallback.
 include("run_carla.jl")
+include("experiment_environment.jl")
 
 function carla_experiment(args=ARGS)
     if "--help" in args
@@ -23,11 +24,7 @@ function carla_experiment(args=ARGS)
     common=["--client-path",client,"--port",carla_option(args,"--port","25200"),"--timeout","20","--exclusive","--map","Town01",
         "--lateral-jitter","0.35","--yaw-jitter","4"]
     mkpath(root)
-    environment=joinpath(root,"environment");mkpath(environment)
-    for name in ("Project.toml","Manifest.toml")
-        source=joinpath(@__DIR__,name)
-        isfile(source) && cp(source,joinpath(environment,name))
-    end
+    archive_carla_environment(@__DIR__,joinpath(root,"environment"))
     open(joinpath(root,"contract.toml"),"w") do io
         TOML.print(io,Dict("backend"=>"carla","map"=>"Town01","dt"=>0.05,"max_steps"=>600,
             "target_odometry_m"=>60,"train_spawns"=>sets[1],"validation_spawns"=>sets[2],"test_spawns"=>sets[3],

@@ -6,6 +6,10 @@ using NNlib: logsoftmax, logsigmoid, softmax
 using Random
 using Statistics: mean
 
+include(joinpath(@__DIR__, "..", "shared", "returns.jl"))
+include(joinpath(@__DIR__, "..", "shared", "policy_terms.jl"))
+include(joinpath(@__DIR__, "..", "shared", "categorical_projection.jl"))
+
 export GridWorld,
     reset!,
     step!,
@@ -57,6 +61,7 @@ export GridWorld,
     reinforce_loss,
     actor_critic_loss,
     ppo_loss,
+    ppo_update!,
     retrace_targets,
     acer_loss,
     OUNoise,
@@ -80,7 +85,8 @@ function _probability(name::AbstractString, value::Real; closed_upper::Bool = tr
 end
 
 function _positive_integer(name::AbstractString, value::Integer)
-    value > 0 || throw(ArgumentError("$name must be positive"))
+    !(value isa Bool) && 1 <= value <= typemax(Int) ||
+        throw(ArgumentError("$name must be a positive platform integer"))
     return Int(value)
 end
 
@@ -137,9 +143,12 @@ end
 
 function step!(environment::GridWorld, action::Integer)
     1 <= action <= length(GRID_ACTIONS) || throw(BoundsError(GRID_ACTIONS, action))
+    action isa Bool && throw(ArgumentError("action must be a non-Boolean integer"))
     movement = GRID_ACTIONS[action]
-    row = clamp(environment.position[1] + movement[1], 1, environment.size[1])
-    column = clamp(environment.position[2] + movement[2], 1, environment.size[2])
+    # Check the requested direction before adding one at typemax(Int).
+    advance(x,d,bound) = d>0 ? (x<bound ? x+1 : x) : max(1,x+d)
+    row = advance(environment.position[1],movement[1],environment.size[1])
+    column = advance(environment.position[2],movement[2],environment.size[2])
     environment.position = (row, column)
     if environment.position == environment.goal
         return environment.position, environment.goal_reward, true
@@ -189,38 +198,45 @@ function select_action(agent::TabularAgent, state; explore::Bool = true)
     return rand(agent.rng, ties)
 end
 
-function q_learning_update!(agent::TabularAgent, state, action::Integer, reward::Real, next_state, terminated::Bool)
-    values = q_values!(agent, state)
-    checkbounds(values, action)
-    target = Float32(reward)
-    if !terminated
-        target += agent.discount * maximum(q_values!(agent, next_state))
+# Both tabular methods use the same bounded interpolation. Keep the signed
+# TD error in Float64 because two finite Float32 endpoints can be farther
+# apart than the Float32 range. Validate before inserting or mutating rows.
+function _tabular_update!(agent::TabularAgent{S}, state::S, action, reward,
+                          next_state, next_action, terminated) where {S}
+    action isa Bool && throw(ArgumentError("action must be a non-Boolean integer"))
+    checkbounds(1:agent.n_actions, action)
+    target = Float64(_finite_float32("reward",reward))
+    current = get(agent.q,state,nothing)
+    old = current === nothing ? 0.0 : Float64(current[action])
+    isfinite(old) || throw(ArgumentError("current Q value must be finite"))
+    bootstrap = !terminated && !iszero(agent.discount)
+    if bootstrap
+        next_state isa S || throw(ArgumentError("invalid next state type"))
+        if next_action !== nothing
+            next_action isa Bool && throw(ArgumentError("next action must be a non-Boolean integer"))
+            checkbounds(1:agent.n_actions,next_action)
+        end
+        row = get(agent.q,next_state,nothing)
+        if row !== nothing
+            value = next_action === nothing ? maximum(row) : row[next_action]
+            target += Float64(agent.discount)*value
+        end
     end
-    td_error = target - values[action]
-    values[action] += agent.learning_rate * td_error
-    return td_error
+    alpha = Float64(agent.learning_rate)
+    updated = _finite_float32("updated Q value",(1-alpha)*old+alpha*target)
+    bootstrap && q_values!(agent,next_state)
+    q_values!(agent,state)[action] = updated
+    return target-old
 end
 
-function sarsa_update!(
-    agent::TabularAgent,
-    state,
-    action::Integer,
-    reward::Real,
-    next_state,
-    next_action::Integer,
-    terminated::Bool,
-)
-    values = q_values!(agent, state)
-    checkbounds(values, action)
-    target = Float32(reward)
-    if !terminated
-        next_values = q_values!(agent, next_state)
-        checkbounds(next_values, next_action)
-        target += agent.discount * next_values[next_action]
-    end
-    td_error = target - values[action]
-    values[action] += agent.learning_rate * td_error
-    return td_error
+function q_learning_update!(agent::TabularAgent, state, action::Integer, reward::Real,
+                            next_state, terminated::Bool)
+    return _tabular_update!(agent,state,action,reward,next_state,nothing,terminated)
+end
+
+function sarsa_update!(agent::TabularAgent, state, action::Integer, reward::Real,
+                       next_state, next_action::Integer, terminated::Bool)
+    return _tabular_update!(agent,state,action,reward,next_state,next_action,terminated)
 end
 
 struct Transition{S}
@@ -240,7 +256,7 @@ function Transition(
     terminated::Bool;
     n_steps::Integer = 1,
 ) where {S}
-    action > 0 || throw(ArgumentError("action must be positive"))
+    _positive_integer("action", action)
     reward_value = _finite_float32("reward", reward)
     n_steps = _positive_integer("n_steps", n_steps)
     return Transition{S}(state, Int(action), reward_value, next_state, terminated, n_steps)
@@ -649,22 +665,41 @@ function (model::ActorCriticNetwork)(states)
 end
 
 function hard_update!(target, source)
-    Flux.loadmodel!(target, source)
+    # Flux traverses and writes leaves in order. Use a staged copy so a
+    # mismatch in a late layer cannot leave the live model partly updated.
+    staged = deepcopy(target)
+    Flux.loadmodel!(staged, source)
+    all(p -> all(isfinite,p), Flux.trainables(staged)) ||
+        throw(ArgumentError("source parameters must be finite in the target precision"))
+    Flux.loadmodel!(target, staged)
     return target
 end
 
 function polyak_update!(target, source, tau::Real)
     0 < tau <= 1 || throw(ArgumentError("tau must be in (0, 1]"))
-    target_parameters = Flux.trainables(target)
-    source_parameters = Flux.trainables(source)
+    target_parameters = Flux.trainables(target; path=true)
+    source_parameters = Flux.trainables(source; path=true)
     length(target_parameters) == length(source_parameters) || throw(DimensionMismatch(
         "target and source models have different parameter counts",
     ))
-    for (target_parameter, source_parameter) in zip(target_parameters, source_parameters)
-        size(target_parameter) == size(source_parameter) || throw(DimensionMismatch(
+    # Stage before mutating. Source and target may even reference the same
+    # two arrays in a different order.
+    updates = map(target_parameters,source_parameters) do (key,dest),(other,src)
+        key == other || throw(DimensionMismatch("target and source parameter paths differ"))
+        size(dest) == size(src) || throw(DimensionMismatch(
             "target and source parameter shapes differ",
         ))
-        target_parameter .= (1 - tau) .* target_parameter .+ tau .* source_parameter
+        result = similar(dest)
+        if isone(tau)
+            copyto!(result,src)
+        else
+            result .= (1-tau) .* dest .+ tau .* src
+        end
+        all(isfinite,result) || throw(ArgumentError("non-finite Polyak update"))
+        result
+    end
+    for ((_,dest),result) in zip(target_parameters,updates)
+        copyto!(dest,result)
     end
     return target
 end
@@ -736,7 +771,7 @@ function gather_actions(values::AbstractMatrix, actions)
     return values[indices]
 end
 
-function _huber_mean(losses, normalized_weights)
+function _nonnegative_mean(losses, normalized_weights)
     isempty(losses) && return mean(losses)
     # Ordinary reductions can overflow even when their mean is finite. Scale
     # only near that range, keeping small-loss gradients away from reciprocals
@@ -781,7 +816,7 @@ function huber_loss(errors; delta::Real = 1.0, weights = nothing)
         scaled = converted ./ largest
         scaled ./ sum(scaled)
     end
-    return _huber_mean(losses, normalized_weights)
+    return _nonnegative_mean(losses, normalized_weights)
 end
 
 function dqn_targets(
@@ -871,19 +906,45 @@ function DQNConfig(; discount::Real = 0.99, double_q::Bool = true, huber_delta::
     return DQNConfig(discount, double_q, stored_delta)
 end
 
+# Exactly one feature column per transition, even for a singleton batch.
+_state_vector(x::AbstractArray) = vec(x)
+_state_vector(x) = _batch_vector(x)
+
 function _transition_batch(transitions)
     flat = _batch_vector(transitions)
     isempty(flat) && throw(ArgumentError("transition batch cannot be empty"))
-    states = reduce(hcat, (transition.state for transition in flat))
-    next_states = reduce(hcat, (transition.next_state for transition in flat))
+    states = stack(_state_vector(t.state) for t in flat)
+    size(states,1)>0 || throw(ArgumentError("states must contain features"))
     return (
+        transitions = flat,
         states = states,
-        actions = [transition.action for transition in flat],
-        rewards = Float32[transition.reward for transition in flat],
-        next_states = next_states,
-        terminated = Float32[transition.terminated for transition in flat],
-        n_steps = Int[transition.n_steps for transition in flat],
+        actions = [t.action for t in flat],
+        rewards = Float32[_finite_float32("rewards",t.reward) for t in flat],
+        terminated = Bool[t.terminated for t in flat],
+        n_steps = Int[_positive_integer("n_steps",t.n_steps) for t in flat],
     )
+end
+
+# Completely omit terminal inputs before either forward pass. A sentinel
+# next state can otherwise throw in the model or affect other predictions
+# through a batch-dependent layer, even if its bootstrap is masked later.
+function _transition_targets(batch,online_model,target_model,config)
+    targets = copy(batch.rewards)
+    iszero(config.discount) && return targets
+    active = findall(!,batch.terminated)
+    isempty(active) && return targets
+    inputs = stack(_state_vector(batch.transitions[i].next_state) for i in active)
+    size(inputs,1)==size(batch.states,1) || throw(DimensionMismatch(
+        "current and nonterminal next states must have the same feature count"))
+    target_next = target_model(inputs)
+    online_next = config.double_q ? online_model(inputs) : nothing
+    bootstrapped = dqn_targets(
+        batch.rewards[active],batch.terminated[active],target_next;
+        online_next_values=online_next,discount=config.discount,n_steps=batch.n_steps[active],
+    )
+    targets[active] .= bootstrapped
+    all(isfinite,targets) || throw(ArgumentError("targets must remain finite in Float32"))
+    return targets
 end
 
 function dqn_update!(
@@ -898,20 +959,13 @@ function dqn_update!(
     batch_weights = weights === nothing ? nothing : _batch_vector(weights)
     batch_weights === nothing || length(batch_weights) == length(batch.actions) ||
         throw(DimensionMismatch("weights must match transition batch"))
-    target_next = target_model(batch.next_states)
-    online_next = config.double_q ? online_model(batch.next_states) : nothing
-    targets = dqn_targets(
-        batch.rewards,
-        batch.terminated,
-        target_next;
-        online_next_values = online_next,
-        discount = config.discount,
-        n_steps = batch.n_steps,
-    )
+    targets = _transition_targets(batch,online_model,target_model,config)
     loss, gradients = Flux.withgradient(online_model) do model
         first(dqn_loss(model(batch.states), batch.actions, targets; weights = batch_weights, delta = config.huber_delta))
     end
     isfinite(loss) || throw(ErrorException("DQN update produced a non-finite loss"))
+    all(g -> all(isfinite,g), Flux.trainables(gradients[1])) ||
+        throw(ErrorException("DQN update produced a non-finite gradient"))
     Flux.update!(optimizer_state, online_model, gradients[1])
     _, errors = dqn_loss(online_model(batch.states), batch.actions, targets; weights = batch_weights, delta = config.huber_delta)
     return loss, errors
@@ -927,6 +981,13 @@ function c51_expected_values(probabilities, support)
     return dropdims(sum(probabilities .* reshape(support, :, 1, 1); dims = 1); dims = 1)
 end
 
+"""
+    c51_projection(next_probabilities, rewards, terminated, support; discount=0.99, n_steps=...)
+
+Project onto an increasing, uniformly spaced support using the actual
+adjacent representable atoms. Terminal and zero-discount transitions are
+unit point masses at the clipped reward. Their successor columns are unused.
+"""
 function c51_projection(
     next_probabilities::AbstractMatrix,
     rewards,
@@ -935,54 +996,11 @@ function c51_projection(
     discount::Real = 0.99,
     n_steps = ones(Int, length(rewards)),
 )
-    n_atoms, batch_size = size(next_probabilities)
-    n_atoms >= 2 || throw(ArgumentError("C51 requires at least two atoms"))
-    length(support) == n_atoms || throw(DimensionMismatch("support must match atom count"))
-    length(rewards) == batch_size || throw(DimensionMismatch("rewards must match batch size"))
-    length(terminated) == batch_size || throw(DimensionMismatch("terminated must match batch size"))
-    length(n_steps) == batch_size || throw(DimensionMismatch("n_steps must match batch size"))
-    all(>(0), n_steps) || throw(ArgumentError("n_steps entries must be positive"))
-    discount = _probability("discount", discount)
-    support_values = Float64.(support)
-    all(isfinite, support_values) || throw(ArgumentError("support must remain finite in Float64"))
-    all(diff(support_values) .> 0) || throw(ArgumentError("support must be strictly increasing"))
-    # Scale by an exact power of two before subtracting support endpoints.
-    # Even finite, evenly spaced atoms can span more than floatmax(Float32).
-    _, exponent = frexp(maximum(abs, support_values))
-    scaled_support = ldexp.(support_values, -exponent)
-    delta = scaled_support[2] - scaled_support[1]
-    all(isapprox.(diff(scaled_support), delta; rtol = 1.0e-5, atol = 0)) ||
-        throw(ArgumentError("support must be uniformly spaced"))
-    all(isapprox.(vec(sum(next_probabilities; dims = 1)), 1; atol = 1.0f-4)) ||
-        throw(ArgumentError("each next distribution must sum to one"))
-    all(value -> isfinite(value) && value >= 0, next_probabilities) || throw(ArgumentError(
-        "next probabilities must be finite and nonnegative",
-    ))
-    reward_values = Float64.(rewards)
-    all(isfinite, reward_values) || throw(ArgumentError("rewards must remain finite in Float64"))
-    terminal = _episode_flags("terminated", terminated)
-
-    projected = zeros(promote_type(eltype(next_probabilities), Float32), n_atoms, batch_size)
-    lower_bound, upper_bound = first(support_values), last(support_values)
-    for batch in 1:batch_size, atom in 1:n_atoms
-        transformed = reward_values[batch]
-        if !terminal[batch] && discount != 0
-            transformed += Float64(discount)^n_steps[batch] * support_values[atom]
-        end
-        transformed = clamp(transformed, lower_bound, upper_bound)
-        location = clamp((ldexp(transformed, -exponent) - first(scaled_support)) / delta,
-                         0.0, Float64(n_atoms - 1))
-        lower = clamp(floor(Int, location) + 1, 1, n_atoms)
-        upper = clamp(ceil(Int, location) + 1, 1, n_atoms)
-        mass = next_probabilities[atom, batch]
-        if lower == upper
-            projected[lower, batch] += mass
-        else
-            projected[lower, batch] += mass * (upper - 1 - location)
-            projected[upper, batch] += mass * (location - (lower - 1))
-        end
-    end
-    return projected
+    length(n_steps) == length(rewards) || throw(DimensionMismatch("n_steps must match batch size"))
+    all(n -> n isa Integer && !(n isa Bool) && n>0, n_steps) ||
+        throw(ArgumentError("n_steps entries must be positive non-Boolean integers"))
+    γ = Float64(_probability("discount",discount))
+    return _project_distribution(next_probabilities,rewards,terminated,support,γ .^ n_steps)
 end
 
 function c51_loss(logits, actions, target_distributions)
@@ -990,9 +1008,17 @@ function c51_loss(logits, actions, target_distributions)
     size(target_distributions) == (size(logits, 1), size(logits, 3)) ||
         throw(DimensionMismatch("target distributions must have shape (atoms, batch)"))
     length(actions) == size(logits, 3) || throw(DimensionMismatch("actions must match batch size"))
-    log_probabilities = logsoftmax(logits; dims = 1)
-    selected = reduce(hcat, (log_probabilities[:, actions[batch], batch] for batch in axes(logits, 3)))
-    return -sum(target_distributions .* selected) / size(logits, 3)
+    batch = size(logits,3)
+    batch > 0 || throw(ArgumentError("C51 needs a nonempty batch"))
+    ids = _batch_vector(actions)
+    all(i -> i isa Integer && !(i isa Bool),ids) || throw(ArgumentError("actions must be integer indices"))
+    all(i -> 1 <= i <= size(logits,2),ids) || throw(BoundsError(logits,actions))
+    all(x -> isfinite(x) && x>=0,target_distributions) &&
+        all(isapprox.(vec(sum(target_distributions;dims=1)),1;atol=1f-4)) ||
+        throw(ArgumentError("C51 targets must be normalized nonnegative distributions"))
+    selected = logits[:,CartesianIndex.(ids,Base.OneTo(batch))]
+    logp = _categorical_logprobs(selected)
+    return -sum(_masked_log_product(target_distributions,logp))/batch
 end
 
 function discounted_returns(
@@ -1097,149 +1123,39 @@ function normalize_advantages(advantages; epsilon::Real = 1.0f-8)
     return centered ./ scale
 end
 
-function generalized_advantages(
-    rewards,
-    values,
-    next_values,
-    terminated;
-    truncated = nothing,
-    discount::Real = 0.99,
-    lambda::Real = 0.95,
-    normalize::Bool = true,
-)
-    length(rewards) == length(values) == length(next_values) == length(terminated) ||
-        throw(DimensionMismatch("GAE inputs must have equal lengths"))
-    reward_values = map(value -> _finite_float32("rewards", value), rewards)
-    state_values = map(value -> _finite_float32("values", value), values)
-    terminal = _episode_flags("terminated", terminated)
-    trunc_flags = if truncated === nothing
-        falses(length(terminated))
-    else
-        length(truncated) == length(terminated) ||
-            throw(DimensionMismatch("truncated must match rewards"))
-        _episode_flags("truncated", truncated)
-    end
-    discount = _probability("discount", discount)
-    lambda = _probability("lambda", lambda)
-    advantages = zeros(Float32, length(rewards))
-    running = 0.0f0
-    for index in reverse(eachindex(rewards))
-        # True episode end: no value bootstrap.  Time-limit truncation still
-        # bootstraps `next_values` but cuts the GAE eligibility trace.
-        next_value = terminal[index] || iszero(discount) ? 0.0f0 :
-                     _finite_float32("nonterminal next_values", next_values[index])
-        delta = reward_values[index] + discount * next_value - state_values[index]
-        continuation = terminal[index] || trunc_flags[index] || iszero(discount) || iszero(lambda) ?
-                       0.0f0 : discount * lambda * running
-        running = delta + continuation
-        isfinite(running) || throw(ArgumentError("advantages must remain finite in Float32"))
-        advantages[index] = running
-    end
-    returns = advantages .+ state_values
-    all(isfinite, returns) || throw(ArgumentError("returns must remain finite in Float32"))
-    return normalize ? normalize_advantages(advantages) : advantages, returns
+"""
+    generalized_advantages(rewards, values, next_values, terminated; valid, truncated, ...)
+
+Use independent time-major columns for vector or matrix rollouts. Termination
+removes the bootstrap and cuts the trace. Truncation bootstraps but stops
+the trace. Invalid slots reset the trace and return zero. When requested,
+normalization covers all valid entries without altering the critic targets.
+"""
+function generalized_advantages(rewards, values, next_values, terminated;
+        valid=trues(size(rewards)),truncated=nothing,discount::Real=0.99,
+        lambda::Real=0.95,normalize::Bool=true)
+    cutoff = truncated === nothing ? falses(size(rewards)) : truncated
+    γ = _probability("discount",discount)
+    λ = _probability("lambda",lambda)
+    return _rollout_gae(rewards,values,next_values,terminated,valid,cutoff,γ,λ,normalize,true)
 end
 
-"""
-Fraction of target variance explained by predictions:
-
-`1 - Var(y - ŷ) / Var(y)`.
-
-Returns `0` when `y` is (near-)constant so the ratio is undefined.
-"""
-function explained_variance(y_true, y_pred; epsilon::Real = 1.0f-8)
-    length(y_true) == length(y_pred) || throw(DimensionMismatch("y_true and y_pred length mismatch"))
-    isempty(y_true) && throw(ArgumentError("y_true cannot be empty"))
-    epsilon > 0 || throw(ArgumentError("epsilon must be positive"))
-    all(isfinite, y_true) || throw(ArgumentError("y_true must be finite"))
-    all(isfinite, y_pred) || throw(ArgumentError("y_pred must be finite"))
-    y = Float32.(y_true)
-    residual = y .- Float32.(y_pred)
-    y_var = mean(abs2, y .- mean(y))
-    if !isfinite(y_var) || y_var <= Float32(epsilon)
-        return 0.0f0
-    end
-    return Float32(1) - mean(abs2, residual .- mean(residual)) / y_var
-end
-
-"""
-    approximate_kl(new_logprobs, old_logprobs) -> Float32
-
-Schulman estimator `E[r − log r − 1]` with `r = exp(new − old)`.  Non-negative
-for finite log-probs; used by PPO early-stopping diagnostics.
-"""
-function approximate_kl(new_logprobs, old_logprobs)
-    length(new_logprobs) == length(old_logprobs) ||
-        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
-    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
-    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
-    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
-    log_ratio = Float32.(new_logprobs) .- Float32.(old_logprobs)
-    ratio = exp.(log_ratio)
-    return mean(ratio .- log_ratio .- Float32(1))
-end
-
-"""
-    policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio=0.2) -> Float32
-
-Fraction of samples whose importance ratio `|r − 1|` exceeds `clip_ratio`.
-"""
-function policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio::Real = 0.2)
-    length(new_logprobs) == length(old_logprobs) ||
-        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
-    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
-    clip_ratio > 0 || throw(ArgumentError("clip_ratio must be positive"))
-    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
-    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
-    ratio = exp.(Float32.(new_logprobs) .- Float32.(old_logprobs))
-    return mean(abs.(ratio .- Float32(1)) .> Float32(clip_ratio))
-end
-
-"""
-    importance_sampling_ratio(new_logprobs, old_logprobs) -> Vector{Float32}
-
-Per-sample PPO importance ratio `r = exp(new − old)`.  Shared building block
-for [`approximate_kl`](@ref) / [`policy_clip_fraction`](@ref).
-"""
-function importance_sampling_ratio(new_logprobs, old_logprobs)
-    length(new_logprobs) == length(old_logprobs) ||
-        throw(DimensionMismatch("new_logprobs and old_logprobs length mismatch"))
-    isempty(new_logprobs) && throw(ArgumentError("logprobs cannot be empty"))
-    all(isfinite, new_logprobs) || throw(ArgumentError("new_logprobs must be finite"))
-    all(isfinite, old_logprobs) || throw(ArgumentError("old_logprobs must be finite"))
-    return exp.(Float32.(new_logprobs) .- Float32.(old_logprobs))
-end
-
-"""
-    clipped_importance_ratio(new_logprobs, old_logprobs; clip_ratio=0.2) -> Vector{Float32}
-
-PPO surrogate ratio `clamp(r, 1−ε, 1+ε)` with `r = exp(new − old)`.
-"""
-function clipped_importance_ratio(
-    new_logprobs,
-    old_logprobs;
-    clip_ratio::Real = 0.2,
-)
-    clip_ratio > 0 && isfinite(clip_ratio) ||
-        throw(ArgumentError("clip_ratio must be finite and positive"))
-    ratio = importance_sampling_ratio(new_logprobs, old_logprobs)
-    ε = Float32(clip_ratio)
-    return clamp.(ratio, Float32(1) - ε, Float32(1) + ε)
-end
+include("policy_math.jl")
 
 function action_logprobs(logits::AbstractMatrix, actions)
-    return gather_actions(logsoftmax(logits; dims = 1), actions)
+    return gather_actions(_categorical_logprobs(logits), actions)
 end
 
 function categorical_entropy(logits::AbstractMatrix)
-    log_probabilities = logsoftmax(logits; dims = 1)
-    return vec(-sum(exp.(log_probabilities) .* log_probabilities; dims = 1))
+    log_probabilities = _categorical_logprobs(logits)
+    return vec(-sum(_masked_log_product(exp.(log_probabilities),log_probabilities);dims=1))
 end
 
 function reinforce_loss(logits, actions, returns; entropy_coefficient::Real = 0.0)
-    length(returns) == size(logits, 2) || throw(DimensionMismatch("returns must match batch size"))
-    entropy_coefficient >= 0 || throw(ArgumentError("entropy_coefficient must be nonnegative"))
-    return -mean(action_logprobs(logits, actions) .* returns) -
+    returns = _policy_batch("returns",returns,size(logits,2))
+    isfinite(entropy_coefficient) && entropy_coefficient >= 0 ||
+        throw(ArgumentError("entropy_coefficient must be finite and nonnegative"))
+    return -mean(_masked_log_product(returns,action_logprobs(logits, actions))) -
            entropy_coefficient * mean(categorical_entropy(logits))
 end
 
@@ -1261,10 +1177,14 @@ function actor_critic_loss(
     entropy_coefficient >= 0 && isfinite(entropy_coefficient) || throw(ArgumentError(
         "entropy_coefficient must be finite and nonnegative",
     ))
-    policy = -mean(action_logprobs(logits, actions) .* advantages)
-    value = 0.5f0 * mean(abs2, values .- returns)
+    values = _policy_batch("values",values,batch_size)
+    returns = _policy_batch("returns",returns,batch_size)
+    advantages = _policy_batch("advantages",advantages,batch_size)
+    policy = -mean(_masked_log_product(advantages,action_logprobs(logits, actions)))
+    value = 0.5 * mean(abs2, Float64.(values) .- Float64.(returns))
     entropy = mean(categorical_entropy(logits))
-    total = policy + value_coefficient * value - entropy_coefficient * entropy
+    total = policy + (iszero(value_coefficient) ? zero(value) : value_coefficient * value) -
+            entropy_coefficient * entropy
     return (loss = total, policy_loss = policy, value_loss = value, entropy = entropy)
 end
 
@@ -1290,8 +1210,8 @@ function ppo_loss(
         returns,
         advantages,
     )) || throw(DimensionMismatch("PPO inputs must match batch size"))
-    clip_ratio > 0 || throw(ArgumentError("clip_ratio must be positive"))
-    value_clip >= 0 || throw(ArgumentError("value_clip must be nonnegative"))
+    _clip_threshold(clip_ratio)
+    value_clip >= 0 && isfinite(value_clip) || throw(ArgumentError("value_clip must be finite and nonnegative"))
     value_coefficient >= 0 && isfinite(value_coefficient) || throw(ArgumentError(
         "value_coefficient must be finite and nonnegative",
     ))
@@ -1299,20 +1219,20 @@ function ppo_loss(
         "entropy_coefficient must be finite and nonnegative",
     ))
 
+    new_values = _policy_batch("new_values",new_values,batch_size)
+    old_values = _policy_batch("old_values",old_values,batch_size)
+    returns = _policy_batch("returns",returns,batch_size)
     new_logprobs = action_logprobs(new_logits, actions)
-    log_ratio = new_logprobs .- old_logprobs
-    ratio = exp.(log_ratio)
-    surrogate = min.(
-        ratio .* advantages,
-        clamp.(ratio, 1 - clip_ratio, 1 + clip_ratio) .* advantages,
-    )
+    surrogate = _policy_surrogate(new_logprobs,old_logprobs,advantages,clip_ratio)
     policy = -mean(surrogate)
-    clipped_values = old_values .+ clamp.(new_values .- old_values, -value_clip, value_clip)
-    value = 0.5f0 * mean(max.((new_values .- returns) .^ 2, (clipped_values .- returns) .^ 2))
+    new_values, old_values, returns = Float64.(new_values), Float64.(old_values), Float64.(returns)
+    clipped_values = old_values .+ clamp.(new_values .- old_values, -float(value_clip), float(value_clip))
+    value = 0.5 * mean(max.((new_values .- returns) .^ 2, (clipped_values .- returns) .^ 2))
     entropy = mean(categorical_entropy(new_logits))
     kl = approximate_kl(new_logprobs, old_logprobs)
     clip_frac = policy_clip_fraction(new_logprobs, old_logprobs; clip_ratio = clip_ratio)
-    total = policy + value_coefficient * value - entropy_coefficient * entropy
+    total = policy + (iszero(value_coefficient) ? zero(value) : value_coefficient * value) -
+            entropy_coefficient * entropy
     return (
         loss = total,
         policy_loss = policy,
@@ -1415,7 +1335,8 @@ function acer_loss(
     all(isapprox.(vec(sum(behavior_probabilities; dims = 1)), 1; atol = 1.0f-4)) ||
         throw(ArgumentError("each behavior distribution must sum to one"))
 
-    log_probabilities = logsoftmax(logits; dims = 1)
+    retrace_returns = _policy_batch("retrace_returns",retrace_returns,batch_size)
+    log_probabilities = _categorical_logprobs(logits)
     probabilities = exp.(log_probabilities)
     selected_logprobs = gather_actions(log_probabilities, actions)
     selected_probabilities = gather_actions(probabilities, actions)
@@ -1428,13 +1349,13 @@ function acer_loss(
     # differentiating them too scales the main term by (1 + log π(a)), which
     # reverses the update for actions with π(a) < 1/e.
     main_weights = Flux.Zygote.dropgrad(min.(Float32(truncation), ratios) .* advantages)
-    actor_main = -mean(main_weights .* selected_logprobs)
+    actor_main = -mean(_masked_log_product(main_weights,selected_logprobs))
 
     all_ratios = probabilities ./ behavior_probabilities
     correction_weights = max.(0.0f0, 1.0f0 .- truncation ./ all_ratios)
     action_advantages = q_values .- reshape(state_values, 1, :)
     correction_coefficients = Flux.Zygote.dropgrad(correction_weights .* probabilities .* action_advantages)
-    actor_correction = -mean(sum(correction_coefficients .* log_probabilities; dims = 1))
+    actor_correction = -mean(sum(_masked_log_product(correction_coefficients,log_probabilities); dims = 1))
     critic = 0.5f0 * mean(abs2, gather_actions(q_values, actions) .- retrace_returns)
     entropy = mean(categorical_entropy(logits))
     trust = if average_logits === nothing
@@ -1443,11 +1364,12 @@ function acer_loss(
         size(average_logits) == size(logits) || throw(DimensionMismatch(
             "average logits must match actor logits",
         ))
-        average_logprobabilities = logsoftmax(average_logits; dims = 1)
+        average_logprobabilities = _categorical_logprobs(average_logits)
         average_probabilities = exp.(average_logprobabilities)
-        mean(sum(average_probabilities .* (average_logprobabilities .- log_probabilities); dims = 1))
+        mean(sum(_masked_log_product(average_probabilities,average_logprobabilities .- log_probabilities); dims = 1))
     end
-    actor = actor_main + actor_correction + trust_coefficient * trust - entropy_coefficient * entropy
+    penalty = iszero(trust_coefficient) ? zero(trust) : trust_coefficient*trust
+    actor = actor_main + actor_correction + penalty - entropy_coefficient * entropy
     return (loss = actor + critic, actor_loss = actor, critic_loss = critic, entropy = entropy, trust_kl = trust)
 end
 
@@ -1604,11 +1526,13 @@ function dpo_loss(
     first(lengths) > 0 || throw(ArgumentError("DPO inputs cannot be empty"))
     beta > 0 && isfinite(beta) || throw(ArgumentError("beta must be finite and positive"))
     label_smoothing = _probability("label_smoothing", label_smoothing; closed_upper = false)
-    logits = beta .* (
-        (policy_chosen_logprobs .- policy_rejected_logprobs) .-
-        (reference_chosen_logprobs .- reference_rejected_logprobs)
+    chosen, rejected, ref_chosen, ref_rejected = map(
+        p -> Float64.(_policy_batch("preference log probabilities",p,first(lengths))),
+        (policy_chosen_logprobs,policy_rejected_logprobs,reference_chosen_logprobs,reference_rejected_logprobs),
     )
+    logits = _preference_margin.(chosen,rejected,ref_chosen,ref_rejected,Float64(beta))
     positive = -logsigmoid.(logits)
+    iszero(label_smoothing) && return mean(positive)
     negative = -logsigmoid.(-logits)
     return mean((1 - label_smoothing) .* positive .+ label_smoothing .* negative)
 end
@@ -1627,17 +1551,13 @@ function grpo_loss(
 )
     length(new_logprobs) == length(old_logprobs) == length(reference_logprobs) ==
         length(advantages) || throw(DimensionMismatch("GRPO inputs must have equal lengths"))
-    clip_ratio > 0 || throw(ArgumentError("clip_ratio must be positive"))
-    kl_coefficient >= 0 || throw(ArgumentError("kl_coefficient must be nonnegative"))
-    log_ratio = new_logprobs .- old_logprobs
-    ratio = exp.(log_ratio)
-    surrogate = min.(
-        ratio .* advantages,
-        clamp.(ratio, 1 - clip_ratio, 1 + clip_ratio) .* advantages,
-    )
-    reference_ratio = reference_logprobs .- new_logprobs
-    kl = exp.(reference_ratio) .- reference_ratio .- 1
-    return -mean(surrogate) + kl_coefficient * mean(kl)
+    isfinite(kl_coefficient) && kl_coefficient >= 0 ||
+        throw(ArgumentError("kl_coefficient must be finite and nonnegative"))
+    policy = -mean(_policy_surrogate(new_logprobs,old_logprobs,advantages,clip_ratio))
+    iszero(kl_coefficient) && return policy
+    return policy + kl_coefficient*approximate_kl(reference_logprobs,new_logprobs)
 end
+
+include("ppo_update.jl")
 
 end # module

@@ -514,16 +514,13 @@ end
         s0 = PVA(0.0, 0.0, 0.0)
         sf = PVA(1.5, 0.2, 0.3)
         tr = solve_totg(s0, sf, lim)
-        if tr.feasible
-            assert_reaches(tr, sf; atol = 5e-3)
-            t, p, v, a, j = sample_profile(s0, tr.profile; dt = 0.01)
-            path = joinpath(PLOT_DIR, "totg_nonzero_af.png")
-            save_pva_plot(path, t, p, v, a, j; title_prefix = "Nonzero terminal accel",
-                          lim = lim)
-            @test isfile(path)
-        else
-            @test_broken tr.feasible  # document remaining hard cases
-        end
+        assert_reaches(tr, sf; atol = 1e-6)
+        @test within_limits(tr,lim;tol=1e-6)
+        t, p, v, a, j = sample_profile(s0, tr.profile; dt = 0.01)
+        path = joinpath(PLOT_DIR, "totg_nonzero_af.png")
+        save_pva_plot(path, t, p, v, a, j; title_prefix = "Nonzero terminal accel",
+                      lim = lim)
+        @test isfile(path)
     end
 
     @testset "timed stretch" begin
@@ -828,6 +825,12 @@ end
     include("test_timing.jl")
     include("test_brake.jl")
     include("test_evaluation.jl")
+    include("test_position_extrema.jl")
+    include("test_closest_approach.jl")
+    include("test_jerk_basis.jl")
+    include("test_plateau.jl")
+    include("test_free_endpoint.jl")
+    include("test_free_acceleration.jl")
     include("test_fixed_limits.jl")
 
     @testset "closed-form rest-to-rest" begin

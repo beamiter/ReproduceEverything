@@ -878,3 +878,558 @@ Across the 23 suites the latest reported counts sum to 16,536, counting
 each suite once. Source examples, independent trajectory audits, notebook
 execution and inventory checks also passed. These are local CPU results.
 Remote Actions, live CARLA, GPU training and physical hardware were not tested.
+
+## Batch N — continuous position checks and ankle acceleration (2026-12-12)
+
+185. **Projected positions.** The [trajectory module](traj/OPTIMIZATION_REPORT.md)
+     computes global extrema for a single axis or a weighted combination of
+     positions across waypoints. It considers the roots of projected velocity
+     within each constant-jerk interval and includes independent continuations.
+     A test with eight pulses shorter than the time resolution after a long
+     coast would miss an excursion of 2 with a grid of rounded timestamps.
+     Sweeping local phase lengths retains the motion. A separate 256-bit
+     reference passed all 2,000 seeded cases.
+186. **Continuous stop polygon.** The [ankle planner](ankle/README.md)
+     checks the six linear faces of the measured polygon over the joint plan.
+     In the roll reversal example all coarse samples pass, but the trajectory
+     exceeds the stop by 0.00287 rad at 0.35 s. Both coarse and fine runs
+     now report failure with the same continuous margin. Nonlinear linkage
+     and motor checks still apply to the sampled frames only.
+187. **Motor acceleration.** Twice differentiating the two rod equations
+     gives per-frame accelerations on the selected inverse branch. Tests cover
+     curvature at constant joint velocity, separate A/B rate and acceleration
+     bounds, overflow and restarting after a rejected sample. An independent
+     five-point inverse-kinematics check over 4,096 poses gave a maximum
+     absolute discrepancy below 1.60e-9 rad/s².
+188. **Trajectory throughput.** The linkage analysis reuses each frame's
+     geometry and evaluates two diagonal constraint rows directly. Two
+     [alternating comparisons](benchmarks/ankle.jl) with c3363cd on a single
+     CPU thread gave 20.31× and 22.08× speedups for the original velocity
+     analysis, with about 1.31 MB allocated per 4,096 frames instead of
+     126.79 MB. These measurements cover smooth valid motion.
+
+**Local checks.** The ten selected suites on Julia 1.12.6 and Python 3.10
+passed, including 7,048 trajectory, 999 ankle and 917 planned ankle checks.
+The trajectory and ankle documentation examples ran independently. The
+offline matrix now includes a separate projected-position audit.
+
+## Batch O — bounded motion and regression reports (2026-12-12)
+
+189. **Active limits.** The [planner](traj/plateau.jl) constructs moves
+     with one or two acceleration plateaus and moves with a speed plateau.
+     A constant-sign acceleration example now takes 0.965 s, down from
+     2.5265 s. The initial implementation amplified roundoff at a nearly
+     zero acceleration cap. Recovering the hold time from the position
+     equation also handles a zero cap. Interior limit checks and endpoint
+     integration apply to each candidate.
+190. **Multiple roots.** For the same boundary states, the first two
+     jerk-only motions may exceed the acceleration limit while a third
+     stays inside it. Later legal roots now compete with plateau solutions.
+     The [audit](benchmarks/plateau_trajectory.jl) compares against known
+     feasible commands. Two 1,024-case timing comparisons with c3363cd
+     measured approximately 77× and 83× speedups on the matched subset.
+     The [report](traj/OPTIMIZATION_REPORT.md) includes inputs, selection,
+     numeric tolerances, exceptions in a separate boundary-state sweep,
+     and the limits of the timing claim.
+191. **Julia 1.10 compatibility.** On 1.10.12 the LAPACK wrapper creates
+     its own pivot vector. On 1.12.6 the solver reuses its preallocated
+     vector. The regression entry supports both the tuple and named
+     test counts. CI now runs the standard-library-only planned ankle
+     integration on both Julia versions.
+192. **Counted regression results.** Final reports include test totals for
+     successful Julia and Python suites. Audits and examples are listed
+     independently. The [report reader](scripts/check_report.py) can combine
+     archived runs using the latest selection for each suite. It reports
+     missing counts and retains failed or interrupted retests. Reading the
+     three archived Batch M reports reproduced the previous 16,536 total.
+
+**Local checks.** The independent 800,000-case stress audit passed on Julia
+1.10.12 and 1.12.6. The selected 11-suite runs on each version passed.
+The Julia 1.12 trajectory suite passed 7,146 checks. The report reader
+and offline runner passed all 31 Python tests. The remote workflows for
+the preceding commit c3363cd completed successfully. Their results apply
+to that commit only.
+
+## Batch P — variable-length training and padding gradients (2026-12-12)
+
+193. **Masking in the backward pass.** The [loss](dl/sequence_loss.jl)
+     discards padded columns before normalization. A non-finite padding
+     column had produced NaN gradients despite finite loss. Half-precision
+     logits use a Float32 reduction. The optimizer checks gradients before
+     updating, including a finite-loss fixture with an infinite derivative.
+194. **Compact vocabulary projection.** The built-in Dense layer scores
+     only active hidden columns during supervised training. The original
+     public forward shape and custom projection behavior remain intact.
+     The [benchmark](benchmarks/sequence_loss.jl) verifies every gradient
+     before measuring. At 114 active targets out of 576 the two runs were
+     2.80–3.26 times faster and allocated about 70 MB versus 161 MB.
+     The unpadded workload showed no consistent speedup.
+195. **Variable-length sequences.** The new
+     [batch helper](dl/sequence_batch.jl) separates source and target token
+     rules and lengths. A [paired study](examples/VARIABLE_COPY_STUDY.md)
+     tested an explicit source marker with three initializations and 600
+     Adam updates per model. Matched-length exact accuracy changed by one
+     result in 1,110. Exact copying at a new length improved from 5.99% to
+     22.72% on average. That still leaves most longer outputs incorrect.
+     Cached and full-prefix decoding agreed on all 5,292 test generations.
+
+**Local validation.** The preceding 25-suite CPU run passed, including all
+972 E2E checks. Incorporating the subsequent motion and learning retests once
+per suite gives 17,482 checks, including 1,178 Transformer tests. This is a
+combined result. The six-arm study and timing observations are separate.
+
+## Batch Q — trajectory evaluation and E2E training objectives (2026-12-12)
+
+196. **Trajectory metrics.** [Masked errors](e2e/trajectory_metrics.jl)
+     use only the observed frames, including the last valid endpoint.
+     Integer coordinate deltas no longer wrap before conversion. Means use a
+     wider accumulator, with a high-precision fallback for extreme differences.
+     The multimodal report selects one entire trajectory for each metric and
+     also reports the ADE of the FDE winner. A randomized independent check
+     compares every mode across 150 masked examples.
+197. **Flow objectives.** Vector, row and column weights now refer to the
+     batch dimension. A two-example FPO loss changed from 20.5 to the correct
+     0.5, with exactly zero velocity gradient on the ignored example.
+     [GRPO normalization](e2e/flow_objectives.jl) scales within each rollout
+     group to avoid overflow. A 256-bit reference over 5,000 Float32 and
+     5,000 Float64 groups found absolute discrepancies below 6.4e-7 and
+     1.26e-15 respectively for the three normalized modes.
+198. **Experiment archives.** Twelve older entry points now record the
+     versioned Julia 1.12 manifest when present. Offline tests compare bytes,
+     handle the legacy layout and reject missing inputs or existing snapshots.
+     No CARLA server, saved policy or historical experiment was changed.
+199. **CI margin.** On c3363cd the E2E job used 1,496 of 1,500 seconds.
+     The workflow now allows 35 minutes and defers precompilation to imports.
+     The [E2E report](e2e/OPTIMIZATION_REPORT.md) records both orders of a
+     local cold-cache comparison. The pinned dependencies remain unchanged.
+
+**Local checks.** The integrated E2E suite passed all 1,900 checks. The
+Python offline suite passed 252. The 31 runner and report tests passed
+under both Python 3.10 and 3.12. Across 25 suites, combining the original
+full matrix and the latest local retest for each suite gives 18,419 checks.
+The new workflow configuration has been checked locally only.
+
+## Batch R — rotary attention and longer sequences (2026-12-12)
+
+200. **Rotary positions.** Optional per-head query and key rotations apply
+     in encoder self-attention, decoder self-attention and cross-attention.
+     The cache stores already rotated keys. Appends rotate only the new
+     positions. Each stack reuses one fixed table. The default model keeps
+     the previous sinusoidal encoding and trainable parameter count.
+201. **Controlled extrapolation study.** Nine models shared their training
+     order and matched all trainable arrays within each seed. Mean exact
+     copying at unseen lengths 7 and 8 rose from 21.01% with additive
+     positions to 38.37% with rotary-only positions. The combination reached
+     34.79%. The [full results](examples/ROTARY_COPY_STUDY.md) include all
+     seeds. Test generations matched across cached and full-prefix decoding
+     in 19,899 comparisons. The task still exposes a large gap at length 8.
+
+**Local checks.** The Transformer suite passed 1,310 checks. All six quick
+inference comparisons (three scripts in two configurations), the original
+copy example, repository syntax and inventory passed. An initial orthogonality
+test compared the norm of 192 Float32 errors with a single-component budget.
+The final check bounds both maximum component error and relative norm.
+
+## Batch S — optional uniform-cost longitudinal search (2026-12-12)
+
+202. **Minimum-cost search.** `search_path(...; optimal=true)` uses a
+     uniform-cost queue and keys the exact floating state including incoming
+     jerk. It keeps the original discrete actions, goal definitions and
+     expansion budget. Default weighted search remains available with the
+     same paths, costs and counters in the five existing benchmark cases.
+203. **Termination.** Search results now distinguish a reached goal,
+     exhausted queue, depleted budget, invalid initial state and initial
+     predicate rejection. A zero time tolerance accepts an exact horizon.
+     A floating step that cannot advance time cannot generate a successor.
+204. **Independent enumeration.** [The audit](benchmarks/astar_optimal.jl)
+     checks all legal action sequences in short scenarios. All 3,000 cases
+     matched the reference with minimum-cost search. It found 130 solutions
+     that the default search missed, plus 532 with lower costs. The sample
+     deliberately varies grid resolution and heuristic inflation. Expansion
+     count rose from 66,724 to 208,579. The 30,000-case stress runs passed
+     on Julia 1.10.12 and 1.12.6.
+
+**Local checks.** All 711 A* tests passed with the existing plots. The
+independent enumeration is the 26th suite in the offline matrix.
+
+## Batch T — partial endpoint motion and profile reuse (2026-12-12)
+
+205. **First position arrival.** The [partial solver](traj/free_endpoint.jl)
+     considers jerk switches, acceleration holds and speed faces for a free
+     terminal velocity. A position-only request at an already matching
+     in-box start now takes zero time. An in-box arrival before an inevitable
+     future speed excursion can avoid a longer out-of-bounds recovery.
+206. **Fixed-time arrival.** The [timed solver](traj/free_timed.jl)
+     constructs opposite displacement profiles for the same duration and
+     interpolates their commands. It checks the actual constrained endpoint
+     and continuous derivative bounds after integration. A scaled endpoint
+     tolerance rejects a tiny request at half the necessary time.
+207. **Reuse checks.** [Validation](traj/profile_validation.jl) rejects
+     mismatched bases, edited commands, stale knots and incompatible limits.
+     A verified recovery prefix is still permitted. Endpoint errors omit
+     unconstrained derivatives only if the achieved values are finite.
+208. **Near-zero acceleration caps.** Multiple estimates of the same hold
+     now compete on their speed and position residuals before the solver
+     compares distinct moves by duration. On the 1.10.12 stress inputs
+     the largest endpoint error dropped from 1.87e-8 to below 6.32e-14.
+
+**Local checks.** A fresh clone with the cumulative Batch S patch passed
+all 26 suites and 18,607 counted tests after offline instantiation. Adding
+the [partial-motion audit](benchmarks/free_endpoint.jl) and replacing the
+retested suites yields 27 suites with 18,922 checks, including 7,455 in
+trajectory planning. Each Julia version passed 1,000,000 partial-motion
+cases at both the returned and witness duration plus 10,000 reuse checks.
+
+## Batch U — policy batches and deterministic control (2026-12-12)
+
+209. **Policy objectives.** Scalar observations now align before batch
+     arithmetic. PPO and GRPO clip the applicable log-ratio tail before
+     exponentiation. Tests cover saturated gradients, cancellation of DPO
+     margins, small KL terms, masked logits and the large-value critic.
+210. **DQN and C51.** Singleton transitions keep a feature column. Unused
+     next states do not enter either network. The C51 projection uses actual
+     neighboring atoms and preserves identity on 21-, 51-, 101- and 501-atom
+     Float32 and Float64 supports.
+211. **State updates.** Tabular transitions and Q values check their
+     arithmetic before mutation. DQN rejects non-finite gradients. Target
+     synchronization stages all writes before modifying the live arrays.
+212. **Enumerated training task.** The [GridWorld example](examples/gridworld_dqn.jl)
+     checks every transition of a 4×4 domain. Tabular Q-learning, linear
+     Double DQN and all three dueling network seeds attained a shortest path
+     from all 14 nonterminal starts. The [RL report](rl/OPTIMIZATION_REPORT.md)
+     also gives their Q-value errors. These are in-sample measurements.
+
+**Local checks.** All 642 RL tests passed. The first 82 new policy tests
+failed 49 assertions on the old implementation. A subsequent single-sample
+gradient check exposed a missing batch dimension, corrected before the final
+run. The updated local 28-suite selection, counting each suite once after
+retests, passed 19,178 checks.
+
+## Batch V — shared rollout calculations (2026-12-12)
+
+213. **Time-major GAE.** The two learning modules now share a recurrence
+     for vectors and matrices of independent rollouts. Terminal, truncated
+     and padded rows retain distinct bootstrap semantics. Targets and
+     critic values are carried separately to prevent a large baseline
+     from erasing a small return.
+214. **Masked policy objectives.** The Lux experiment path applies its
+     mask before the softmax, log-ratio operations and critic residuals.
+     The previous objective could be finite while its padded gradient was
+     NaN. Both modules use the same scalar clipping, entropy terms and
+     categorical projection, preserving their separate public signatures.
+215. **Cross-check.** The [independent audit](benchmarks/rollout_consistency.jl)
+     compared 4,000 GAE cases with a 256-bit recursion, 2,000 C51 batches
+     with mass and expectation identities, and 50 policy batches with valid
+     columns explicitly gathered. Masked and compact gradients agreed to
+     within 5.56e-17, and directional finite differences passed.
+
+**Local checks.** Both module suites passed, including 658 RL and 233
+experiment checks. The offline matrix now runs 29 suites. Combining the
+Batch S clean run and the subsequent retests once per suite gives 19,226
+checks, excluding the separate training examples and numerical audits.
+
+## Batch W — PPO updates and sampled control (2026-12-12)
+
+216. **Bounded PPO training.** [ppo_update!](rl/ppo_update.jl) filters
+     invalid observations, shuffles a fixed rollout each epoch and retains
+     the final partial minibatch. A single norm bound applies across the
+     network. The full-rollout KL can stop further epochs. Tests check
+     actual parameter deltas against a reference gradient and verify that
+     an already stale rollout cannot consume a shuffle or an optimizer step.
+217. **Sampled control.** The [PPO example](examples/gridworld_ppo.jl)
+     trains using environment transitions. It evaluates the greedy policy
+     at every nonterminal state and computes the stochastic policy's value
+     by solving a finite Markov model. All three initializations yielded
+     shortest greedy routes from each start. The stochastic policies had
+     99.95–99.96% goal probability by 16 steps on this training grid.
+218. **Runner headroom.** Two complete E2E runs took 907 and 962 seconds,
+     exceeding the old local default. This suite now gets 1,800 seconds.
+     Other defaults remain 900 seconds. Explicit limits still apply to all
+     selected commands. Reports include the resolved limits.
+
+**Local checks.** All 700 RL tests passed. Python 3.10 and 3.12 each passed
+32 runner checks. The 30-suite combined report has 19,272 counted checks.
+
+## Batch X — learned offsets and shifted sequence generation (2026-12-12)
+
+219. **Relative attention.** Each encoder, decoder and cross-attention
+     block can learn its own per-head bias for clipped key-minus-query
+     offsets. A zero radius preserves the previous model. Tests check
+     repeated-bucket gradients, zero initialization, Adam updates, cached
+     chunk offsets, greedy decoding and independent beam prefixes.
+220. **Controlled comparison.** The [shifted substitution experiment](examples/RELATIVE_SHIFT_STUDY.md)
+     trained five configurations with three initializations each before
+     evaluating the held-out sequences. On lengths 9, 10 and 12 the exact
+     generation rates were 0% without positions, 13.86% with additive
+     sinusoids, 100% with rotation, 99.67% with learned bias, and 100% with
+     both. All 45,600 cached test outputs matched full-prefix decoding.
+     This fixed one-token shift leaves the two rotary variants tied.
+221. **Reproduction.** A fresh checkout plus the Batch W patch reproduced
+     the same Git tree after offline instantiation and a full run of all
+     30 suites. It passed 19,272 counted checks, including the 1,900 E2E
+     checks in 1,002 seconds. Retesting the four affected suites after
+     Batch X brings the merged count to 19,333.
+
+## Batch Y — continuous traffic clearance (2026-12-12)
+
+222. **Two-sided constraints.** [GapConstraint](astar/clearance.jl)
+     combines a fixed distance with a time headway on the positive part
+     of the follower's velocity. The solver checks the start and every
+     candidate edge. The path audit reports the limiting edge, time,
+     signed margin and feasibility for each requested actor.
+223. **Continuous minima.** Two quadratic minima suffice even when the
+     follower reverses. The audit includes stored and integrated states.
+     Exact binary rational comparisons recover the earlier minimum in
+     ties and the correct time when large offsets hide small differences.
+224. **Independent validation.** On Julia 1.10 and 1.12 the
+     [interpolation oracle](benchmarks/astar_clearance.jl) checked
+     20,000 edges per version. Each also compared 60,000 short searches
+     with exhaustive enumeration, half with front and rear constraints.
+     All uniform-cost results agreed. All five default search benchmarks
+     retained identical paths, costs and counters.
+
+**Local checks.** The A* suite passed 811 checks, including 100 new ones.
+The merged 30-suite report contains 19,436 counted checks.
+
+## Batch Z — additive attention masking (2026-12-12)
+
+225. **Hard blocks.** A column of `-Inf` biases previously produced NaN
+     weights and gradients. Blocked columns now have finite softmax inputs
+     and zero contributions. The tests cover seven mask shapes, broadcasting
+     gradients and learned relative bias in the attention layer.
+226. **Extreme finite scores.** Accumulation promotes half precision.
+     Large logits use scaled sums with an explicit rounding residual.
+     A [2,304-bit check](benchmarks/attention_mask.jl) compared weights
+     and derivatives for 6,144 columns across Float16, Float32 and Float64.
+     All three maximum errors were below eight machine epsilons per type.
+
+**Local checks.** The 1,448 DL checks and the copy-training example passed.
+The merged 30-suite report contains 19,517 counted checks.
+
+## Batch AA — adaptive field integration (2026-12-12)
+
+227. **Reusable field outputs.** Heun and RK4 previously overwrote earlier
+     slopes when a callable returned its scratch array repeatedly. For
+     velocity equal to time, a single step gave 1 instead of 0.5. Fixed
+     samplers now preserve the slopes they need, handle overflow when
+     averaging large finite slopes and accumulate Float16 inputs in Float32.
+228. **Adaptive CPU sampler.** [Dormand–Prince 5(4)](diffusion/adaptive.jl)
+     controls error per element, reuses endpoint derivatives, retries
+     rejected steps and supports both integration directions. The quartic
+     continuous extension returns requested samples without extra field
+     calls. Tests verify the order conditions using exact fractions.
+229. **Analytic checks.** On each of Julia 1.10 and 1.12, the
+     [flow audit](benchmarks/adaptive_flow.jl) verified 10,000 batches of
+     oscillators. Maximum normalized errors across endpoints, intermediate
+     samples and round trips were below 4.4e-8. A smaller audit runs in
+     the offline matrix and the diffusion CI job.
+
+**Local checks.** The module passed 668 checks, including 293 new ones.
+Both Python versions passed the 32 runner checks. The merged report has
+31 suites and 19,813 counted checks.
+
+## Batch AB — reproducible and checked flow updates (2026-12-12)
+
+230. **Controlled sampling.** Training and evaluation accept a caller's
+     unscaled noise and time matrices. Uniform and logit-normal schedules
+     can share source noise independently of time draws. The same explicit
+     inputs reproduce the pre-update loss without consuming random numbers.
+231. **Complete gradients and candidate validation.** The new
+     [update path](diffusion/training_update.jl) can bound a single
+     whole-network gradient norm. It checks parameters, optimizer moments
+     and EMA candidates in destination precision before writing. Tests
+     include a failure at the last bias and overflow in a narrower EMA.
+232. **Compatibility.** On Julia 1.10 and 1.12, eight seeded runs of
+     100 steps each matched the earlier implementation's ordinary updates
+     exactly. The candidate buffers added about 9–56 KB per step on the
+     small 1.12 test model.
+
+**Local checks.** The 180 additional checks passed on both Julia versions.
+The 1.12 diffusion suite passed all 848 checks. The merged 31-suite report
+now has 19,995 counted checks.
+
+## Batch AC — conditional flow generation (2026-12-12)
+
+233. **Paired study.** The [conditional mixture experiment](examples/CONDITIONAL_FLOW_STUDY.md)
+     trained two time distributions with identical initial models and
+     shared conditions, data and source noise in each of three pairs.
+     Uniform sampling had lower mean absolute quantile error on all
+     three pairs, averaging 0.037307 versus 0.056571. Logit-normal time
+     sampling came closer to the small target mass between the two modes.
+234. **Independent reference.** The analytic conditional velocity transported
+     the normal quantiles to the mixture quantiles with maximum absolute
+     error below 1.02e-11. For the learned fields the adaptive solution
+     and 256-step RK4 differed by less than 3.4e-9 on average in each
+     group. A low distribution error with a coarse solver can conceal
+     large pointwise changes in the generated outputs.
+
+**Local checks.** The six training runs and 30 evaluations completed on
+CPU. The core and inventory retests passed. The merged 31-suite report
+has 19,996 counted checks, separate from this longer study.
+
+## Batch AD — aligned flow batches across modules (2026-12-13)
+
+235. **Time axes.** The experiment module previously broadcast a length-B
+     vector over features, turning a 1 × 3 target into a 3 × 3 state. All
+     three [flow interfaces](docs/FLOW_SAMPLING.md) now align the times
+     with the final axis. Explicit noise and times reproduce both trajectory
+     and world model losses.
+236. **Stage semantics.** Diffusion and experiments share the fixed-step
+     implementation. The E2E solver preserves its Float32 time-vector API
+     and source archive boundaries. Each solver checks the complete state
+     shape and retains intermediate slopes when a field reuses its output.
+237. **Cross-check.** The new [consistency audit](benchmarks/flow_consistency.jl)
+     checked 20,000 batches of ranks one to five, three input derivatives
+     and the state Jacobians for all four fixed methods. A new run of all
+     six Batch AC trainings and 30 evaluations reproduced the entire
+     earlier log byte for byte.
+
+**Local checks.** The E2E suite passed 2,025 checks in 26 minutes 20 seconds.
+The experiment suite passed 336 and diffusion passed 889. The merged report
+has 32 suites and 20,270 counted checks. The prior Batch AA patch separately
+reproduced all 31 of its suites and 19,813 checks in a clean checkout.
+
+## Batch AE — reproducible offline reports (2026-12-13)
+
+238. **Input inventory.** The serial and parallel runners record relative
+     paths and SHA-256 values for sources, environment files and selected
+     fixtures. Finishing each run includes another inventory to detect
+     input changes. Log hashes are recorded as suites exit, including for
+     examples that have no assertion totals.
+239. **Report verification.** [The report reader](docs/OFFLINE_REGRESSION.md)
+     can require matching input sets, compare them with the current checkout,
+     and check coverage against the current suite list. Replaced logs are
+     excluded from counts. Legacy reports remain readable with an explicit
+     unrecorded status. Fully superseded reports no longer affect verification.
+
+**Local checks.** Python 3.10 and 3.12 passed 41 tests each. Two independent
+locations produced matching input inventories. Six retained logs verified
+against the checkout, with 1,013 counted checks in that selection.
+
+## Batch AF — Julia 1.12 learning environments (2026-12-13)
+
+240. **Reproducible resolution.** Two independent checkouts differed in
+     five dependency manifests. Versioned manifests now preserve the
+     original training resolution for DL, RL and experiments, plus the
+     clean initialization of embedding and diffusion. Existing project
+     files and fallback manifests remain unchanged.
+241. **Comparison.** A second offline installation in a checkout containing
+     only repository files matched all 480 recorded inputs. The collector
+     lists byte-identical fallback manifests separately. A fallback with
+     different contents still affects the input identifier.
+242. **Replays.** The DQN and PPO grid examples and the full 15-model
+     shifted sequence study reproduced byte-identical logs across the two
+     [dependency sets](docs/OFFLINE_REGRESSION.md). The seven versioned
+     manifests passed 35 structural checks on both Julia versions.
+
+**Local checks.** Julia 1.10.12 and 1.12.6 each passed 756 core checks.
+Python 3.10 and 3.12 each passed 42 runner checks. The verified selection
+across the two locations passed all five suites and 989 counted checks.
+
+## Batch AG — reachability bounds for optimal search (2026-12-13)
+
+243. **Optional guidance.** With `optimal=true`, positive `lookahead`
+     propagates optimistic position and velocity intervals. Distances
+     between successive intervals lower-bound travel cost. Dead branches
+     can be excluded before queue insertion. A cheaper route can reopen
+     a previously expanded state.
+244. **Discrete reference.** On Julia 1.12, 60,000 cases including 30,000
+     with traffic matched exhaustive search. Expansions fell from 3,516,261
+     to 453,827. The [decimal-step audit](benchmarks/astar_lookahead.jl)
+     checked 50,000 more scenarios and over ten million states. Julia 1.10
+     passed both stress tests independently.
+245. **Timing.** The [four reachable scenarios](benchmarks/astar_guidance.jl)
+     ran 7.72–24.19 times faster in a local single-thread Julia 1.12 run.
+     The weighted default retained bit-identical results on the earlier
+     five search benchmarks. Timings depend on the horizon and constraints.
+
+**Local checks.** All 877 A* tests passed. Six targeted suites with
+1,679 counted checks passed input and log verification. The decimal-step
+audit is included in the 33-suite matrix and the A* CI job.
+
+## Batch AH — fixed speed with free final acceleration (2026-12-13)
+
+246. **Boundary option.** For `PVA(p,v,NaN)`, the new
+     [free-acceleration solver](traj/free_acceleration.jl) considers
+     ramps, acceleration holds and speed-limited cruises. An explicit
+     option keeps the default zero-acceleration convention available.
+     An example from rest now reaches position 1/6 and speed 0.5 in one
+     second, compared with 2.554436 seconds at zero final acceleration.
+247. **Timing and synchronization.** Fixed-duration bounds at the requested
+     speed support axis and waypoint selection. Reusing a recovery keeps
+     the original braking commands, constructs the rest from the recovered
+     state and reintegrates from the original start. Lower-precision inputs
+     on the new path promote to Float64.
+248. **Validation.** Each of Julia 1.10 and 1.12 passed one million
+     [feasible targets and timed reconstructions](benchmarks/free_acceleration.jl),
+     100,000 cases with independent lower bounds on time, and 10,000
+     recoveries. Exact rational checks identified rounded inputs where the
+     specified horizon would necessarily violate a speed bound.
+249. **Regression evidence.** A fresh checkout of the earlier Batch AE
+     tree passed all 32 suites and 20,279 counted checks with matching
+     input inventories and log hashes. Full E2E took 33 minutes 13 seconds.
+
+**Local checks.** All 211 new cases passed on Julia 1.10 and 1.12. The
+1.12 trajectory suite passed 7,666 checks. Eleven affected suites passed
+9,388 checks with verified logs. The new audit is in the 34-suite matrix.
+
+## Batch AI — E2E regression runtime (2026-12-13)
+
+250. **Scoped module reuse.** Aggregate tests can share one compiled model
+     module. The visual renderer fixture has its own module and the original
+     context is restored after each group. Direct invocations remain
+     independent. The driver reports start, duration, allocation and
+     compilation information for every file.
+251. **Timing and controls.** The new driver passed the same 2,041 checks
+     in isolated, shared and low-optimization runs. The two default compiler
+     runs had identical non-timing output. One metric differed by one Float32
+     step with `-O0`, so [fast E2E](docs/OFFLINE_REGRESSION.md) is opt-in.
+     Local E2E now gets 40 minutes, and its CI job gets 45 minutes.
+
+**Local checks.** Both Python versions passed 44 runner tests. The final
+six-suite fast selection passed 3,101 checks with verified inputs and logs.
+
+## Batch AJ — continuous approach to a moving ball (2026-12-13)
+
+252. **Distance and contact.** [Closest approach](traj/closest_approach.jl)
+     handles asynchronous jerk switches and accelerating centers. It returns
+     outward-rounded distance bounds, an estimated nearest time and a
+     bracket for the first closed-ball contact. Exact root counts resolve
+     tangency even away from all subdivision points.
+253. **Independent checks.** On Julia 1.10 and 1.12, a
+     [power-polynomial reference](benchmarks/closest_approach.jl) and
+     rational projections verified 20,000 lines, 2,000 cubics and 400
+     two-segment plans per version. Tests cover a sixth-order contact and
+     a circle whose previous representable radius removes the contact.
+
+**Local checks.** All 156 new assertions passed on both versions. Seven
+affected suites passed 9,551 checks with matching input and log records.
+The offline matrix now has 35 suites.
+
+## Batch AK — offline motion lab (2026-12-13)
+
+254. **Interactive example.** The [motion lab](examples/MOTION_LAB.md)
+     exports one standalone HTML file with trajectory commands, discrete
+     samples and continuous contact results. The time cursor links the
+     motion diagram and distance graph. A CSV export uses the chosen
+     radius and interval.
+255. **Coverage.** The Julia test verifies the displayed trajectory formula,
+     timing, contact decisions and export behavior. A separate local browser
+     check exercised all 744 combinations and desktop and touch controls.
+     It observed 69 misses in these four constructed examples, with no
+     external requests. The source inventory includes the HTML template.
+
+**Local checks.** Both Python versions passed 45 runner checks. Five
+targeted suites passed 914 checks with verified inputs and logs. The
+36-suite matrix includes both the continuous audit and the offline example.
+
+## Batch AL — trajectories with fixed endpoints (2026-12-13)
+
+256. **Time-weighted jerk coordinates.** A compact QR factorization separates
+     three terminal conditions per axis from the free coefficients. The
+     unmodified endpoints are checked after reconstruction.
+257. **Continuous limits.** The bounded planner interpolates from a feasible
+     reference using one fraction for all axes. It checks interior velocity
+     extrema as well as knot values. On Julia 1.10 and 1.12, 113 checks,
+     10,000 projection comparisons and 50,000 fraction comparisons passed.
+     See the [trajectory guide](traj/OPTIMIZATION_REPORT.md).

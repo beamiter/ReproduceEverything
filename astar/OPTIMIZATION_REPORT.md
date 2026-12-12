@@ -176,3 +176,235 @@ BigFloat 精度。测试包含反向运动、1e200 时刻的多项式抵消以�
 量级项消去后仅剩 0.25 的内部间距，并与 8192 位独立参考值比较。
 连续路径直接取边最小值，单点路径使用相同相对位移。空路径保留 Inf 最小
 间距和可行的约定，gap/atol 参数仍须合法；单点非有限状态会一致拒绝。
+
+## Batch S 最小代价核验
+
+默认加权 A* 只保留每个格子的一个代表，侧重搜索速度。`optimal=true`
+启用一致代价搜索，直接以浮点状态 `(t, s, v, a, j)` 为键并按已付代价出队。
+保留进入当前节点的 jerk，供边约束辨别历史不同的两个状态。该模式要求
+时间和距离权重非负。节点和边谓词必须由传入状态确定。目标判据仍沿用
+`GoalHorizon`、`GoalDistance`、`GoalExact`，其中最后一个仍按目标格匹配。
+
+对于这些离散动作和确定性约束，非负边代价保证首次出队的目标具有最小代价。
+这不涵盖任意连续控制。该模式不会把相邻浮点状态合并，长时域可能消耗
+更多内存和扩展预算。`max_expansions` 对两种模式都有效。
+
+```julia
+include("astar/astar_final.jl")
+using .JuliaFunAStar
+start = Node(0,0,0,0,0)
+goal = Node(1,0.5,1,1,1)
+lim = SearchLimits(t_step=1.,t_max=1.,s_max=20.,v_max=3.,v_cruise=2.,
+                   a_min=-1.,a_max=1.,a_num=3,s_step=10.,v_step=10.,a_step=10.)
+fast = search_path(start,goal;lim,goal_mode=GoalDistance)
+exact = search_path(start,goal;lim,goal_mode=GoalDistance,optimal=true)
+@assert fast.termination == :exhausted
+@assert exact.termination == :goal && isapprox(exact.g_cost,2.9)
+```
+
+粗网格在这个例子中把原地等待和一步到达的候选合并。等待更便宜，
+却无法再前进。另一条两步的时域目标，默认代价为 14，最小代价为 12.5。
+可使用 `result.termination` 区分以下结果。
+
+| 值 | 说明 |
+| --- | --- |
+| `:goal` | 已达到目标，`found=true` |
+| `:budget` | 达到扩展上限，尚有未展开的状态 |
+| `:exhausted` | 按当前搜索方式已无可展开状态 |
+| `:invalid_start` | 起点非有限或越界 |
+| `:rejected_start` | 起点被自定义谓词拒绝 |
+| `:unknown` | 兼容旧版五参数构造的失败结果，未记录原因 |
+
+[穷举脚本](../benchmarks/astar_optimal.jl)独立生成二至六步的动作序列，
+手算运动方程、目标和边代价，再核对两种搜索模式返回的每条路径。
+Julia 1.12.6 默认审计结果如下。样本刻意包含很粗的格子和变化的启发式权重，
+不能直接推断常规设置的漏解率。
+
+| 模式 | 样本 | 穷举可达 | 默认未找到 | 默认代价更高 | 默认扩展数 | 最小代价扩展数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GoalDistance | 1,000 | 684 | 50 | 163 | 19,896 | 64,940 |
+| GoalHorizon | 1,000 | 1,000 | 1 | 255 | 5,778 | 11,470 |
+| GoalExact | 1,000 | 702 | 79 | 114 | 41,050 | 132,169 |
+
+最小代价模式的可达性和代价与穷举全部一致，总代价绝对容差为 1e-10。
+总扩展数约为默认方式的 3.13 倍。Julia 1.10.12 与 1.12.6 各自增加到
+30,000 个场景后仍全部吻合。原有五个基准场景的默认路径、代价及计数
+与旧版保持一致。
+
+```sh
+julia --startup-file=no benchmarks/astar_optimal.jl
+julia --startup-file=no benchmarks/astar_optimal.jl --stress
+julia --startup-file=no --project=astar benchmarks/astar_search.jl
+```
+
+## Batch Y 前后车连续间距与跟车时距
+
+[`GapConstraint`](clearance.jl) 为每个目标指定固定前后关系。`side=:front`
+表示目标在前，跟车速度取自车速度。`side=:rear` 表示目标在后，跟车
+速度取目标速度。两种情形统一用下面的有符号余量。跟车速度为负时只保留
+固定距离要求。
+
+```text
+余量 = 前车位置 − 后车位置 − gap − headway × max(跟车速度, 0)
+```
+
+`search_path` 的 `traffic` 参数接受单个约束、元组或向量。搜索会检查
+起点和每一条候选边，按 `margin ≥ −atol` 判定，原有两个谓词仍有效。
+起点即使已经到达目标也要通过检查，违反任一约束会返回 `:rejected_start`。
+默认空元组保留原行为。每个约束对整条路径生效，目标在给定时间坐标上
+保持恒加速度，速度过零时仍按该模型运动。
+
+```julia
+include("astar/astar_final.jl")
+using .JuliaFunAStar
+start = Node(0,0,4,0,0)
+goal = Node(4,16,4,0,0)
+lim = SearchLimits(t_step=0.5,t_max=4.,a_min=-2.,a_max=2.,a_num=5,
+                   v_max=8.,v_cruise=4.)
+front = GapConstraint(LonActor(9,3); gap=2,headway=1)
+back = GapConstraint(LonActor(-8,4); side=:rear,gap=2,headway=0.5)
+r = search_path(start,goal;lim,traffic=(front,back),optimal=true)
+@assert r.found && path_kinematics_consistent(r.path,lim)
+@assert all(c->path_clearance(r.path,c).feasible,(front,back))
+@show r.g_cost r.generated r.expanded
+@show path_clearance(r.path,front) path_clearance(r.path,back)
+```
+
+在这个四秒的时域目标里，前车约束最小余量为 2 米，发生在第 2 条边的
+1 秒处。后车约束最小余量为 0 米，发生在第 8 条边的 4 秒处。这里使用
+默认的 `GoalHorizon`，终点无需匹配 `goal` 的位置和速度。
+
+### 怎样找到采样点之间的最小值
+
+把不含时距项的余量记为二次式 `q(t)`，跟车速度为一次式 `v(t)`。
+时距为非负数 `h` 时，实际余量等于 `min(q(t), q(t) - h*v(t))`。
+分别求两个二次式在该区间上的最小值就能得到整体最小值。只需端点和
+落在区间内的开口向上的顶点。比如一秒内余量为 `0.2 - t + t²`，
+首尾都是 0.2 米，0.5 秒时已经降到 −0.05 米。
+
+`edge_clearance` 同时比较从起点按后继加速度积分出的终点，以及两个
+存储节点。返回 `margin`、绝对时间 `time`、候选来源 `source` 与
+`feasible`。来源有 `:start`、`:stored_end`、`:integrated_end` 和
+`:interior`。`path_clearance` 还返回从 1 开始的边号 `edge`，并列时取
+最早一次。单点路径的边号为 0，空路径没有可报告的最小值，会抛出异常。
+检查外部路径时仍应调用 `path_kinematics_consistent`。这里仅处理纵向
+点模型。车长、横向占据、换道和变换跟车顺序需要另行建模。
+
+普通计算使用相对位置。当数值接近判定阈值、算术溢出或不同时间的最小值
+几乎相等时，使用二进制输入的精确有理数重算。即使输出余量舍入到零，
+`feasible` 仍可区分严格零容差下的微小负值。搜索仅需判定可行性，
+无需在远离阈值时为比较候选时刻而做精确运算。
+
+### 独立核对
+
+[对照算法](../benchmarks/astar_clearance.jl)改用两个物体的绝对坐标，
+在跟车速度过零处切段，每段取首、中、尾三点插值后求极值。
+运行 `julia --startup-file=no benchmarks/astar_optimal.jl --stress`
+可同时核对边的最小余量和三种目标下的搜索。
+
+| Julia | 有理数对照边数 | 端点都合格但内部越界 | 余量最大绝对误差 | 时刻最大绝对误差 | 额外极端样本中可表示的最小值 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.10.12 | 20,000 | 76 | 5.69e-14 以内 | 1.78e-15 以内 | 5,449/10,000 |
+| 1.12.6 | 20,000 | 80 | 5.69e-14 以内 | 1.78e-15 以内 | 5,390/10,000 |
+
+极端样本的二进制指数从 −1,050 到 1,020。这里只对参考最小值转换到
+Float64 后仍有限的样本比较数值和判定。两版 Julia 的随机序列不同。
+各版另跑 30,000 个无间距约束和 30,000 个双向约束场景，
+`optimal=true` 均与动作序列穷举的可达性和最小代价一致。
+
+以下为 Julia 1.12.6 默认审计中的双向约束部分。仍使用 Batch S 的粗网格
+混合分布，因此默认模式会漏解或得到较高代价。所有返回的路径都经过
+独立的间距检查。未启用 `traffic` 的五个既有搜索基准仍逐位一致。
+
+| 目标 | 场景 | 穷举可达 | 默认未找到 | 默认代价更高 |
+| --- | ---: | ---: | ---: | ---: |
+| GoalDistance | 1,000 | 424 | 38 | 83 |
+| GoalHorizon | 1,000 | 738 | 25 | 143 |
+| GoalExact | 1,000 | 358 | 33 | 63 |
+
+## Batch AG 最小代价搜索的可达范围前瞻
+
+搜索同时支持三种设置。
+
+| 参数 | 存储与优先级 | 适用情况 |
+| --- | --- | --- |
+| 默认 | 加权 A*，每格一个代表 | 侧重速度，接受格子合并造成的漏解或较高代价 |
+| `optimal=true` | 不合并不同的浮点状态，按已付代价排列 | 一致代价参考 |
+| `optimal=true, lookahead=8` | 保留完整状态，以已付代价和可证的剩余代价下界排序 | 需要最小离散代价，同时希望减少无效扩展 |
+
+`lookahead` 是向前估计的步数，默认 0。这里的最小代价仅针对给定的
+离散动作、非负代价和确定性的状态与边约束。两种最小代价模式均保留
+`max_expansions` 和原有三种终点语义。`GoalExact` 仍按格子匹配，
+相同最小代价下可能返回不同的路径。
+
+```julia
+include("astar/astar_final.jl")
+using .JuliaFunAStar
+lim = SearchLimits(t_step=1.,t_max=1.,s_max=20.,v_max=3.,v_cruise=2.,
+                   a_min=-1.,a_max=1.,a_num=3,s_step=10.,v_step=10.,a_step=10.)
+start = Node(0,0,0,0,0)
+goal = Node(1,.5,1,1,1)
+opts = (;lim,optimal=true,goal_mode=GoalDistance,max_expansions=1)
+@assert search_path(start,goal;opts...).termination == :budget
+r = search_path(start,goal;opts...,lookahead=1)
+@assert r.found && r.path == [start,goal] && r.expanded == 1
+```
+
+原地等待的第一步更便宜，但到达时已经没有下一步可用。前瞻在入队前排除
+这条分支。若尚未扩展起点就能排除所有可达终点，返回 `:exhausted`。
+
+### 为什么可以排除分支
+
+[前瞻计算](lookahead.jl)以当前状态为起点，用加速度上下限和速度范围
+包住下一层的位置与速度，逐层重复。运算顺序与邻居生成器一致，包括速度
+截到边界的步骤。计算时放宽 jerk、动作离散化、交通约束和用户谓词。
+真实后继只能落在这个范围内。若整个时域内没有一个范围能碰到目标，
+当前分支就不可能成功。只查看了部分时域时，会继续保留可能有解的分支。
+
+相邻两个位置区间的最小距离是实际位移绝对值的下界，重叠时取零。
+加上时间步代价，逐步累计到最早可能的终点或前瞻深度。加速度、换向、
+jerk 的惩罚非负，省略它们仍给出下界。到达实际目标时剩余下界为零。
+保留更低代价重新打开状态的能力，避免依赖浮点估计在每条边上都严格单调。
+优先队列弹出的第一个目标因此具有最低的可达离散代价。
+
+### 核验和耗时
+
+```sh
+julia --startup-file=no benchmarks/astar_optimal.jl --stress
+julia --startup-file=no benchmarks/astar_lookahead.jl --stress
+julia --startup-file=no benchmarks/astar_guidance.jl
+```
+
+[六万组动作穷举](../benchmarks/astar_optimal.jl)每种目标各取 20,000 个
+场景，其中一半带前后车约束。前瞻深度 8 和一致代价搜索的可达性、
+代价均与穷举相符。两种最小代价方法的返回代价逐例完全相等。
+Julia 1.12.6 的节点扩展总数如下。
+
+| 目标 | 无前瞻 | 前瞻 8 步 | 减少 |
+| --- | ---: | ---: | ---: |
+| 距离 | 1,088,490 | 100,166 | 90.80% |
+| 时域 | 213,286 | 112,880 | 47.08% |
+| 目标格 | 2,214,485 | 240,781 | 89.13% |
+| 合计 | 3,516,261 | 453,827 | 87.09% |
+
+Julia 1.10.12 对应总数从 3,508,586 降到 453,703。
+[另外五万组检查](../benchmarks/astar_lookahead.jl)使用小数步长、
+偏移时间、大位置坐标和多种代价量级。在 Julia 1.12.6 枚举的
+10,060,840 个状态中，判定不可达的 6,791,126 个状态都没有可达终点。
+3,228,016 条两端都有估计值的边通过了单调性核对。
+1.10.12 也通过了所有五万组，两版的随机输入可能不同。
+
+[耗时基准](../benchmarks/astar_guidance.jl)固定五秒时域，每步半秒，
+五种加速度，交错测量两种搜索各九次。下表是 Julia 1.12.6 单线程的
+本机中位数，单位为毫秒。
+
+| 场景 | 无前瞻 | 前瞻 8 步 | 比值 |
+| --- | ---: | ---: | ---: |
+| 时域终点 | 1.430 | 0.096 | 14.96× |
+| 指定距离 | 36.165 | 1.495 | 24.19× |
+| 指定目标格 | 26.412 | 1.209 | 21.85× |
+| 前后车约束 | 12.876 | 1.668 | 7.72× |
+
+还有一个可快速证明不可达的极端场景，扩展数从 72,091 减到 6，
+未计入上表。前瞻本身也要计算。范围过宽、目标很近或约束主要来自用户
+谓词时，额外计算未必能换来更短耗时。

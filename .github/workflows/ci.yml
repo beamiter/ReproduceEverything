@@ -92,6 +92,23 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
           GKSwstype: '100'
         run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.test }}
+      - name: Check adaptive integration against analytic flows
+        if: matrix.module == 'diffusion'
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: julia --startup-file=no --project=diffusion benchmarks/adaptive_flow.jl
+      - name: Compare optimal search with exhaustive enumeration
+        if: matrix.module == 'astar'
+        run: |
+          julia --startup-file=no --project=astar benchmarks/astar_optimal.jl
+          julia --startup-file=no --project=astar benchmarks/astar_lookahead.jl
+      - name: Verify tabular and Double DQN updates against shortest paths
+        if: matrix.module == 'rl'
+        env:
+          JULIA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: julia --startup-file=no --project=rl examples/gridworld_dqn.jl --smoke
       - name: Audit interception and timed profiles against feasible trajectories
         if: matrix.module == 'traj'
         env:
@@ -100,7 +117,13 @@ jobs:
         run: |
           julia --startup-file=no --project=traj benchmarks/intercept.jl
           julia --startup-file=no --project=traj benchmarks/timed_trajectory.jl
-          julia --startup-file=no --project=traj ankle/test/planned_trajectory.jl
+          julia --startup-file=no --project=traj benchmarks/position_extrema.jl
+          julia --startup-file=no --project=traj benchmarks/closest_approach.jl
+          julia --startup-file=no --project=traj examples/test_motion_lab.jl
+          julia --startup-file=no --project=traj benchmarks/plateau_trajectory.jl
+          julia --startup-file=no --project=traj benchmarks/free_endpoint.jl
+          julia --startup-file=no --project=traj benchmarks/free_acceleration.jl
+          julia --startup-file=no --project=traj benchmarks/jerk_coordinates.jl
       - name: Compare cached and full-prefix Transformer inference
         if: matrix.module == 'dl'
         env:
@@ -113,7 +136,8 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # A cold installation plus the CPU contracts took 24m56s on c3363cd.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -125,7 +149,9 @@ jobs:
           # and let GitHub's LRU eviction bound cache storage instead.
           delete-old-caches: 'false'
       - name: Instantiate the E2E environment
-        run: julia --startup-file=no --project=e2e -e 'using Pkg; Pkg.instantiate()'
+        # The headless suite loads its dependencies on demand. Avoid
+        # precompiling the separate visualization stack on this runner.
+        run: julia --startup-file=no --project=e2e -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
@@ -155,5 +181,6 @@ jobs:
           version: ${{ matrix.julia-version }}
       - name: Verify parallel ankle kinematics and notebook execution
         run: |
-          julia --startup-file=no ankle/test/runtests.jl
+          julia --startup-file=no scripts/test_entry.jl ankle/test/runtests.jl
+          julia --startup-file=no scripts/test_entry.jl ankle/test/planned_trajectory.jl
           julia --startup-file=no ankle/parallel_ankle.jl

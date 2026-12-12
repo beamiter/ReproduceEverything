@@ -23,14 +23,32 @@ SPEC.loader.exec_module(runner)
 class RunnerTests(unittest.TestCase):
     def test_new_module_commands_use_selected_julia(self):
         rows = dict(runner.commands('/selected/julia'))
-        for name in ('intercept', 'timed_trajectory', 'transformer_copy',
-                     'ankle', 'planned_ankle', 'ankle_notebook', 'desktop_visual', 'waterlily'):
+        for name in ('intercept', 'timed_trajectory', 'position_extrema', 'closest_approach', 'plateau_trajectory',
+                     'astar_optimal', 'astar_lookahead', 'free_endpoint', 'free_acceleration', 'transformer_copy', 'gridworld_dqn', 'gridworld_ppo',
+                     'rollout_consistency', 'adaptive_flow', 'flow_consistency',
+                     'ankle', 'planned_ankle', 'ankle_notebook', 'desktop_visual', 'waterlily', 'motion_lab'):
             self.assertEqual(rows[name][0], '/selected/julia')
+        self.assertEqual(pathlib.Path(rows['motion_lab'][-1]), runner.ROOT / 'examples/test_motion_lab.jl')
+        self.assertEqual(rows['motion_lab'][2], '--project=' + str(runner.ROOT / 'traj'))
         self.assertEqual(rows['planned_ankle'][2], '--project=traj')
         self.assertEqual(pathlib.Path(rows['planned_ankle'][-1]),
                          runner.ROOT / 'ankle/test/planned_trajectory.jl')
         self.assertEqual(rows['transformer_copy'][2:], ['--project=dl', 'examples/transformer_copy.jl'])
+        self.assertEqual(rows['gridworld_dqn'][2:], ['--project=rl', 'examples/gridworld_dqn.jl'])
+        self.assertEqual(rows['gridworld_ppo'][2:], ['--project=rl', 'examples/gridworld_ppo.jl'])
+        self.assertEqual(rows['rollout_consistency'][2:], ['--project=rl', 'benchmarks/rollout_consistency.jl'])
         self.assertEqual(rows['timed_trajectory'][-1], 'benchmarks/timed_trajectory.jl')
+        self.assertEqual(rows['closest_approach'][2:], ['--project=traj', 'benchmarks/closest_approach.jl'])
+        self.assertEqual(rows['position_extrema'][2:], ['--project=traj', 'benchmarks/position_extrema.jl'])
+        self.assertEqual(rows['plateau_trajectory'][2:], ['--project=traj', 'benchmarks/plateau_trajectory.jl'])
+        self.assertEqual(rows['flow_consistency'][2:], ['--project=e2e', 'benchmarks/flow_consistency.jl'])
+        self.assertEqual(rows['adaptive_flow'][2:], ['--project=diffusion', 'benchmarks/adaptive_flow.jl'])
+        self.assertEqual(rows['astar_lookahead'][2:], ['--project=astar', 'benchmarks/astar_lookahead.jl'])
+        self.assertEqual(rows['astar_optimal'][2:], ['--project=astar', 'benchmarks/astar_optimal.jl'])
+        self.assertEqual(rows['free_acceleration'][2:], ['--project=traj', 'benchmarks/free_acceleration.jl'])
+        self.assertEqual(rows['free_endpoint'][2:], ['--project=traj', 'benchmarks/free_endpoint.jl'])
+        for name in ('ankle', 'desktop_visual'):
+            self.assertEqual(pathlib.Path(rows[name][2]), runner.ROOT / 'scripts/test_entry.jl')
         self.assertEqual(rows['intercept'][-1], 'benchmarks/intercept.jl')
         self.assertIn('--threads=2', rows['waterlily'])
         self.assertIn('Pkg.test(; allow_reresolve=false, julia_args=["--threads=2"])', rows['waterlily'][-1])
@@ -97,6 +115,36 @@ class RunnerTests(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     runner.main(['--timeout', timeout, '--output', str(output)])
                 self.assertFalse(output.exists())
+
+    def test_fast_e2e_only_changes_the_selected_julia_flags(self):
+        normal = dict(runner.commands('julia'))
+        fast = dict(runner.commands('julia', fast_e2e=True))
+        self.assertEqual([k for k in fast if fast[k] != normal[k]], ['full_e2e'])
+        self.assertNotIn('-O0', normal['full_e2e'])
+        self.assertEqual(fast['full_e2e'].count('-O0'), 1)
+        fast['full_e2e'].remove('-O0')
+        self.assertEqual(fast, normal)
+        with tempfile.TemporaryDirectory() as folder, patch.object(runner, 'run_matrix', return_value=0) as run:
+            runner.main(['--only', 'full_e2e,flow_consistency', '--fast-e2e',
+                         '--julia', 'julia', '--output', str(pathlib.Path(folder) / 'run')])
+            selected = dict(run.call_args.args[0])
+            expected = dict(runner.commands('julia', fast_e2e=True))
+            self.assertEqual(selected, {k: expected[k] for k in ('full_e2e', 'flow_consistency')})
+
+    def test_e2e_default_and_explicit_limits_in_both_modes(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                rows = [(name, [sys.executable, '-c', 'pass']) for name in ('core', 'full_e2e')]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(runner.run_matrix(rows, root/'default', {}, None,
+                                                      full_run=False, jobs=jobs), 0)
+                    self.assertEqual(runner.run_matrix(rows, root/'override', {}, 5,
+                                                      full_run=False, jobs=jobs), 0)
+                default = json.loads((root/'default/summary.json').read_text())
+                explicit = json.loads((root/'override/summary.json').read_text())
+                self.assertEqual(default['timeout_seconds'], {'core': 900, 'full_e2e': 2400})
+                self.assertEqual(explicit['timeout_seconds'], {'core': 5, 'full_e2e': 5})
 
     def test_existing_output_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:

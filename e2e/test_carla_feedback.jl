@@ -1,6 +1,6 @@
 module FeedbackScheduleTests
 using Test,Random
-include("e2e_final.jl");using .JuliaFunE2E
+include("load_runtime.jl");using .JuliaFunE2E
 @testset "fixed feedback drivers never hide teacher or recorded controls" begin
     @test feedback_driver(:teacher_pulse,30)===:recorded
     @test feedback_driver(:teacher_pulse,31)===:teacher

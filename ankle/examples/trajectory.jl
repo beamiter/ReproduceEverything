@@ -6,11 +6,14 @@ g=g1_geometry()
 times=collect(0.0:0.02:1.0)
 angles=hcat(([0.12sin(2t),0.08cos(3t)] for t in times)...)
 velocities=hcat(([0.24cos(2t),-0.24sin(3t)] for t in times)...)
-result=analyze_trajectory(g,times,angles;ankle_velocities=velocities,max_motor_step=0.1)
+accelerations=hcat(([-0.48sin(2t),-0.72cos(3t)] for t in times)...)
+result=analyze_trajectory(g,times,angles;ankle_velocities=velocities,
+                          ankle_accelerations=accelerations,max_motor_step=0.1)
 @assert all(result.valid)
 @assert maximum(abs,result.rod_errors) < 1e-12
 println("Valid samples ",count(result.valid),"/",length(times))
 println("Peak sampled motor speed ",maximum(abs,result.motor_velocities)," rad/s")
+println("Peak sampled motor acceleration ",maximum(abs,result.motor_accelerations)," rad/s²")
 
 # A geometric failure interrupts seed continuation. The following frame uses
 # the original seed and explicitly records :restart.

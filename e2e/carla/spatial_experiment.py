@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Train-road curve capability and a single fixed feature gate; no retained runs."""
 import argparse,csv,copy,hashlib,json,os,pathlib,shutil,signal,subprocess,sys
+from experiment_environment import archive_julia_environment
 from runtime import run_owned_command,IMAGE
 REPO=pathlib.Path(__file__).resolve().parents[2]
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -45,7 +46,7 @@ def main():
     (root/'contract.json').write_bytes(raw);(root/'contract.sha256').write_text(hashlib.sha256(raw).hexdigest()+'\n')
     for q in sources:
         target=root/'environment/source'/q.relative_to(REPO);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(q,target)
-    for name in ('Project.toml','Manifest.toml'):shutil.copy2(REPO/'e2e'/name,root/'environment'/name)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     env=dict(os.environ,OPENBLAS_NUM_THREADS='1',JULIA_NUM_THREADS='1');stages=[]
     def run(name,argv,live=False):
         if shutil.disk_usage(root).free<40*1024**3:raise RuntimeError('40GiB free disk floor')

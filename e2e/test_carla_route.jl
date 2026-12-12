@@ -1,6 +1,6 @@
 module CarlaRouteTests
 using Test,Random,Flux
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 @testset "route policy boundary and interventions" begin
     @test fieldnames(RouteObservation)==(:image,:speed,:command)

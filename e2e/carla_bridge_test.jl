@@ -1,6 +1,6 @@
 module CarlaBridgeTests
 using Test,Flux,Random,TOML
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 
 function frame_buffer(;header="FRAME 100 5.0 2 1 3.0 0 0 0.1 0.2 0.0 6",payload=UInt8[255,0,0,0,255,0])

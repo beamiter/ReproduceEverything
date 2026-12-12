@@ -18,6 +18,9 @@ export
     GoalDistance,
     GoalExact,
     LonActor,
+    GapConstraint,
+    edge_clearance,
+    path_clearance,
     quantize,
     neighbor_nodes,
     edge_cost,
@@ -125,7 +128,7 @@ function SearchLimits(;
     )
 end
 
-"""Continuous kinematic sample; equality / hashing use the search lattice."""
+"""Continuous kinematic sample. The default search uses separate lattice keys."""
 struct Node{T<:AbstractFloat}
     t::T
     s::T
@@ -231,6 +234,7 @@ function _neighbor_nodes!(
     t, s, v, a = current.t, current.s, current.v, current.a
     dt = lim.t_step
     t_next = t + dt
+    isfinite(t_next) && t_next > t || return neighbors
     # Successors come from floating-point arithmetic, so a step that lands
     # exactly on a bound (the t_max layer after repeated `t + dt`, braking to
     # v_min = 0, a jerk of exactly j_max) can overshoot it by a few ulps.
@@ -243,6 +247,7 @@ function _neighbor_nodes!(
         v_next = v + a_next * dt
         s_next = s + v * dt + T(0.5) * a_next * dt * dt
         j_next = (a_next - a) / dt
+        all(isfinite, (v_next, s_next, j_next)) || continue
         # Roundoff comes from the local arithmetic and the bound being
         # compared, with a small local allowance for accumulated updates.
         # Unselected accelerations and the horizon cannot relax a bound.
@@ -300,7 +305,7 @@ function reach_goal(
     t_tol=0.1,
 )
     if mode == GoalHorizon
-        return abs(current.t - lim.t_max) < t_tol || current.s >= lim.s_max
+        return current.t == lim.t_max || abs(current.t - lim.t_max) < t_tol || current.s >= lim.s_max
     elseif mode == GoalDistance
         target_s = isfinite(goal.s) ? goal.s : lim.s_max
         return current.s >= target_s
@@ -324,7 +329,14 @@ struct SearchResult{T<:AbstractFloat}
     expanded::Int
     generated::Int
     found::Bool
+    termination::Symbol
 end
+
+# Preserve construction of legacy results whose failure reason was not recorded.
+SearchResult{T}(path,cost,expanded,generated,found) where {T<:AbstractFloat} =
+    SearchResult{T}(path,cost,expanded,generated,found,found ? :goal : :unknown)
+SearchResult(path::Vector{Node{T}},cost::T,expanded::Int,generated::Int,found::Bool) where {T} =
+    SearchResult{T}(path,cost,expanded,generated,found)
 
 """
 Constant-acceleration longitudinal traffic actor (lead / other vehicle).
@@ -499,6 +511,9 @@ function edge_yield_gap_ok(start::Node, stop::Node, actor::LonActor;
     return edge_min_gap_to(start, stop, actor) >= gap - atol
 end
 
+include("clearance.jl")
+include("lookahead.jl")
+
 # Search-lattice bins.  Unlike `quantize`, time counts steps from the start:
 # with an off-lattice start time, absolute `round(t / t_step)` can tie-to-even
 # two consecutive layers into one bin (t_step = 0.25: t = 0.375 and 0.625 both
@@ -587,10 +602,12 @@ end
 
 """
     search_path(start, goal; lim=SearchLimits(), max_expansions=200_000,
-                feasible=nothing, edge_feasible=nothing)
+                feasible=nothing, edge_feasible=nothing, traffic=(), optimal=false, lookahead=0)
 
 A* on the longitudinal lattice.  Returns a `SearchResult`; `found=false` and an
 empty path when the open set is exhausted or the expansion budget is hit.
+`termination` records `:goal`, `:budget`, `:exhausted`, `:invalid_start`, or
+`:rejected_start` (a start excluded by the node predicate).
 
 Optional `feasible(node)::Bool` rejects neighbors (and the start, if it fails)
 — used for yield / traffic gap constraints.
@@ -600,6 +617,24 @@ Positions at or beyond s_max remain valid distance-terminal states.
 Optional `edge_feasible(current, successor)::Bool` rejects an entire edge after
 the successor passes `feasible`, before lattice insertion. It is not called for
 a zero-edge start that already meets the goal.
+
+Pass a `GapConstraint` or a tuple or vector of them as `traffic` to enforce
+continuous distances to front and rear actors. Every constraint must hold
+at the start and along each accepted edge, in addition to both predicates.
+Use `path_clearance(path, constraint)` to audit a result.
+
+The default weighted A* keeps one representative per lattice bin. Set
+`optimal=true` to retain distinct floating-point states without bin merging.
+Its default `lookahead=0` performs uniform-cost search. A positive depth
+bounds the remaining time and distance cost using optimistic reachable
+intervals for that many steps. A box missing all possible terminal states
+before the horizon can be discarded. The estimate ignores traffic and
+callbacks and does not use `heuristic_alpha`.
+
+For nonnegative edge weights and deterministic predicates
+the first goal removed from the queue has minimum cost over the generated
+discrete actions. The goal test itself is unchanged, including the bin match
+of `GoalExact`. This can expand far more states and still obeys the budget.
 """
 function search_path(
     start::Node,
@@ -610,7 +645,33 @@ function search_path(
     t_tol=0.1,
     feasible=nothing,
     edge_feasible=nothing,
+    traffic=(),
+    optimal::Bool=false,
+    lookahead::Integer=0,
 )
+    !(lookahead isa Bool) && 0 <= lookahead <= typemax(Int) ||
+        throw(ArgumentError("lookahead must be a nonnegative number of layers"))
+    optimal || iszero(lookahead) || throw(ArgumentError("lookahead requires optimal=true"))
+    if optimal && (lim.s_weight < 0 || lim.t_weight < 0)
+        throw(ArgumentError("optimal search requires nonnegative time and distance weights"))
+    end
+    if goal_mode == GoalExact && !all(isfinite, (goal.t, goal.s, goal.v, goal.a))
+        throw(ArgumentError("GoalExact requires finite t, s, v and a coordinates"))
+    end
+    if goal_mode == GoalHorizon && !(t_tol isa Real && isfinite(t_tol) && t_tol >= 0)
+        throw(ArgumentError("t_tol must be finite and nonnegative"))
+    end
+    return _search_path(start, goal, lim, max_expansions, goal_mode, t_tol, feasible,
+                        edge_feasible, _traffic_rules(traffic), Int(lookahead), Val(optimal))
+end
+
+# Jerk is not needed by the kinematic update, but an edge predicate can
+# distinguish two incoming jerks at otherwise identical states.
+_search_key(n, t0, lim, ::Val{true}) = (n.t, n.s, n.v, n.a, n.j)
+_search_key(n, t0, lim, ::Val{false}) = _search_bins(n, t0, lim)
+
+function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
+                      feasible, edge_feasible, traffic, lookahead, strategy::Val{optimal}) where {optimal}
     max_expansions = Int(max_expansions)
     max_expansions < 1 && throw(ArgumentError("max_expansions must be positive"))
     T = promote_type(typeof(start.t), typeof(goal.t), typeof(lim.t_step))
@@ -643,11 +704,11 @@ function search_path(
         limT.a_min <= start.a <= limT.a_max &&
         limT.j_min <= start.j <= limT.j_max
     if !valid_start
-        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
+        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false, :invalid_start)
     end
 
-    if feasible !== nothing && !feasible(start)
-        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false)
+    if (feasible !== nothing && !feasible(start)) || !_traffic_feasible(traffic, start, start)
+        return SearchResult{T}(Node{T}[], typemax(T), 0, 0, false, :rejected_start)
     end
 
     # Heuristic target with the same fallbacks as the goal test: a non-finite
@@ -659,17 +720,28 @@ function search_path(
         goal.v, goal.a, goal.j,
     )
 
-    # Each distinct (t,s,v,a) lattice bin gets a dense id on first sight, so a
+    guided = optimal && lookahead > 0
+    first_cost = if guided
+        bound = _lookahead_priority(start,h_goal,limT,goal_mode,t_tol,zero(T),lookahead)
+        bound === nothing &&
+            return SearchResult{T}(Node{T}[],typemax(T),0,1,false,:exhausted)
+        bound
+    else
+        optimal ? zero(T) : heuristic(start, h_goal, limT)
+    end
+
+    # Each distinct search key gets a dense id on first sight, so a
     # generated neighbor costs one hash probe; g / parent / closed and the heap
     # positions live in arrays indexed by id.
     t0 = start.t
-    ids = Dict{NTuple{4,Int},Int}(_search_bins(start, t0, limT) => 1)
+    key = _search_key(start, t0, limT, strategy)
+    ids = Dict{typeof(key),Int}(key => 1)
     nodes = Node{T}[start]
     g_costs = T[zero(T)]
     parent = Int[0]
     closed = Bool[false]
     open_set = _OpenHeap{T}(Int[], T[], Int[0])
-    _heap_push!(open_set, 1, heuristic(start, h_goal, limT))
+    _heap_push!(open_set, 1, first_cost)
     buffer = Node{T}[]
 
     expanded = 0
@@ -686,10 +758,12 @@ function search_path(
                 id = parent[id]
             end
             return SearchResult{T}(
-                reverse!(path), g_costs[current_id], expanded, generated, true,
+                reverse!(path), g_costs[current_id], expanded, generated, true, :goal,
             )
         end
-        expanded >= max_expansions && break
+        if expanded >= max_expansions
+            return SearchResult{T}(Node{T}[], typemax(T), expanded, generated, false, :budget)
+        end
         closed[current_id] = true
         expanded += 1
         g_current = g_costs[current_id]
@@ -697,31 +771,50 @@ function search_path(
         for neighbor in _neighbor_nodes!(buffer, current, limT)
             feasible !== nothing && !feasible(neighbor) && continue
             edge_feasible !== nothing && !edge_feasible(current, neighbor) && continue
+            _traffic_feasible(traffic, current, neighbor) || continue
             new_id = length(nodes) + 1
-            id = get!(ids, _search_bins(neighbor, t0, limT), new_id)
-            id != new_id && closed[id] && continue
+            next_key = _search_key(neighbor, t0, limT, strategy)
+            id = get!(ids, next_key, new_id)
+            id != new_id && closed[id] && !guided && continue
             tentative = g_current + edge_cost(current, neighbor, limT)
+            optimal && !isfinite(tentative) && throw(OverflowError("non-finite path cost"))
+            id != new_id && !(tentative < g_costs[id]) && continue
+            priority = if guided
+                bound = _lookahead_priority(neighbor,h_goal,limT,goal_mode,t_tol,tentative,lookahead)
+                if bound === nothing
+                    id == new_id && delete!(ids,next_key)
+                    continue
+                end
+                bound
+            elseif optimal
+                tentative
+            else
+                tentative + heuristic(neighbor, h_goal, limT)
+            end
             if id == new_id
                 push!(nodes, neighbor)
                 push!(g_costs, tentative)
                 push!(parent, current_id)
                 push!(closed, false)
                 push!(open_set.pos, 0)
-                _heap_push!(open_set, id, tentative + heuristic(neighbor, h_goal, limT))
                 generated += 1
-            elseif tentative < g_costs[id]
-                # Open bin reached more cheaply: adopt this node as its
-                # representative and requeue it.
+            else
+                # A cheaper route can reopen a guided state. This only
+                # needs admissibility, even if roundoff affects consistency.
                 nodes[id] = neighbor
                 g_costs[id] = tentative
                 parent[id] = current_id
-                _heap_delete!(open_set, id)
-                _heap_push!(open_set, id, tentative + heuristic(neighbor, h_goal, limT))
+                if closed[id]
+                    closed[id] = false
+                else
+                    _heap_delete!(open_set, id)
+                end
             end
+            _heap_push!(open_set, id, priority)
         end
     end
 
-    return SearchResult{T}(Node{T}[], typemax(T), expanded, generated, false)
+    return SearchResult{T}(Node{T}[], typemax(T), expanded, generated, false, :exhausted)
 end
 
 """

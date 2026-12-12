@@ -558,3 +558,33 @@ end
     @test adv == zeros(Float32, 3, 2)
     @test ret == zeros(Float32, 3, 2)
 end
+
+include(joinpath(@__DIR__, "..", "shared", "test_returns.jl"))
+
+@testset "Padded policy objectives and distributional backups" begin
+    scores = Float32[1 NaN; 0 NaN; -Inf NaN]
+    actions = Float32[1 NaN; 0 NaN; 0 NaN]
+    valid = Bool[1 0]
+    old = Float32[-0.4 NaN]
+    weights = Float32[1 NaN]
+    values = Float32[0.2 NaN]
+    masked = ppo_objective(scores,actions,old,weights,values,values,weights,valid)
+    compact = ppo_objective(scores[:,1:1],actions[:,1:1],old[:,1:1],weights[:,1:1],
+                            values[:,1:1],values[:,1:1],weights[:,1:1],valid[:,1:1])
+    @test all(isfinite,masked)
+    @test masked == compact
+    @test_throws ArgumentError ppo_objective(scores,zeros(Float32,3,2),old,weights,values,values,
+                                              weights,valid)
+    @test_throws ArgumentError ppo_objective(scores,actions,old,weights,values,values,weights,trues(1,2))
+    @test grpo_objective(old,old,old,weights,valid)==-1
+    @test grpo_objective([-1000.],[-1000.],[0.],[1.],[1.];kl_coefficient=0)==-1
+    @test group_advantages([1e25,nextfloat(1e25)]) ≈ [-1.,1.]
+    @test group_advantages(Float32[-2f38,2f38]) ≈ [-1.,1.]
+    z = collect(range(-10f0,10f0;length=501))
+    identity = Matrix{Float32}(I,501,501)
+    @test c51_projection(identity,zeros(501),falses(501),z;bootstrap_discounts=ones(501)) == identity
+    @test c51_projection(fill(NaN32,3,1),[0.5],[true],[-1,0,1];bootstrap_discounts=[NaN]) ==
+          reshape(Float32[0,0.5,0.5],3,1)
+    @test_throws ArgumentError c51_projection(fill(1/3,3,1),[0.5],[0.2],[-1,0,1];bootstrap_discounts=[0.5])
+end
+include("test_flow_batch.jl")

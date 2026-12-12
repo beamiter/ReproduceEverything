@@ -22,7 +22,7 @@ function init_decode_cache(model::Seq2SeqTransformer, src;
     memory = model.encoder(src; mask=source_mask)
     layers = map(model.decoder.layers) do layer
         cross = layer.cross_attention
-        key = _split_heads(cross.key_projection(memory), cross.n_heads, cross.head_dim)
+        key = _key_heads(cross, memory)
         value = _split_heads(cross.value_projection(memory), cross.n_heads, cross.head_dim)
         attn = layer.self_attention
         dims = (attn.head_dim, max_len, attn.n_heads * batch)
@@ -125,17 +125,16 @@ function _advance_cache!(cache, input)
     for (layer, kv) in zip(model.decoder.layers, cache.layers)
         attn = layer.self_attention
         norm = layer.self_attention_norm(x)
-        @views kv.self_key[:, positions, :] .= _split_heads(
-            attn.key_projection(norm), attn.n_heads, attn.head_dim)
+        @views kv.self_key[:, positions, :] .= _key_heads(attn, norm, cache.position)
         @views kv.self_value[:, positions, :] .= _split_heads(
             attn.value_projection(norm), attn.n_heads, attn.head_dim)
         # The unused tail may contain a discarded beam. Never attend to it.
         keys = @view kv.self_key[:, 1:stop, :]
         values = @view kv.self_value[:, 1:stop, :]
-        update = _attend_projected(attn, norm, batched_transpose(keys), values, mask)
+        update = _attend_projected(attn, norm, batched_transpose(keys), values, mask, cache.position)
         x = x + layer.residual_dropout(update)
         update = _attend_projected(layer.cross_attention, layer.cross_attention_norm(x),
-                                   batched_transpose(kv.key), kv.value, cache.source_mask)
+                                   batched_transpose(kv.key), kv.value, cache.source_mask, cache.position)
         x = x + layer.residual_dropout(update)
         x = x + layer.residual_dropout(layer.feed_forward(layer.feed_forward_norm(x)))
     end

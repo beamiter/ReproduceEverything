@@ -1,6 +1,6 @@
 module OfflinePolicyTests
 using Test, Random, Flux, Statistics
-include("e2e_final.jl")
+include("load_runtime.jl")
 using .JuliaFunE2E
 
 @testset "Geometry policy training and inference" begin

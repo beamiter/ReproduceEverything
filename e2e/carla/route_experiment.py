@@ -4,6 +4,7 @@ Requires the already installed official wheel, Docker GPU runtime and cached ima
 Does not install, pull, upload or modify the host configuration.
 """
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,sys,signal
+from experiment_environment import archive_julia_environment
 from runtime import run_owned_command
 
 REPO=pathlib.Path(__file__).resolve().parents[2]
@@ -74,10 +75,7 @@ def main():
     raw=(json.dumps(contract,indent=2,sort_keys=True)+'\n').encode()
     (root/'frozen-contract.json').write_bytes(raw)
     (root/'frozen-contract.sha256').write_text(hashlib.sha256(raw).hexdigest()+'\n')
-    environment=root/'environment';environment.mkdir()
-    for name in ('Project.toml','Manifest.toml'):
-        source=REPO/'e2e'/name
-        if source.exists():shutil.copy2(source,environment/name)
+    archive_julia_environment(REPO/'e2e',root/'environment')
     for role,town,seed in roles[:2]:
         extra=['--rounds',str(a.rounds if role=='train' else 1)]
         run('collect-'+role,julia('collect',role,town,seed,root/role,extra),town)

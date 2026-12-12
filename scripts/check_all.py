@@ -2,10 +2,12 @@
 """Run current module suites and CARLA contracts offline, without a simulator."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -17,7 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 _TERMINATION_GRACE_SECONDS = 5
 
 
-def commands(julia):
+def commands(julia, *, fast_e2e=False):
     wrap = str(ROOT / 'scripts/test_entry.jl')
     entries = [
         ('core', 'core', 'core/test/runtests.jl'),
@@ -25,6 +27,7 @@ def commands(julia):
         ('embedding', 'embedding', 'embedding/embedding_final_test.jl'),
         ('diffusion', 'diffusion', 'diffusion/diffusion_final_test.jl'),
         ('traj', 'traj', 'traj/traj_final_test.jl'),
+        ('motion_lab', 'traj', 'examples/test_motion_lab.jl'),
         ('rl', 'rl', 'rl/rl_final_test.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
@@ -34,20 +37,45 @@ def commands(julia):
     rows = [
         (name, [julia, '--startup-file=no']
          + (['--compiled-modules=existing'] if name == 'bicycle' else [])
+         + (['-O0'] if name == 'full_e2e' and fast_e2e else [])
          + ['--project=' + str(ROOT / project), wrap, str(ROOT / script)])
         for name, project, script in entries
     ]
     rows += [
+        ('flow_consistency', [julia, '--startup-file=no', '--project=e2e',
+                              'benchmarks/flow_consistency.jl']),
+        ('adaptive_flow', [julia, '--startup-file=no', '--project=diffusion',
+                           'benchmarks/adaptive_flow.jl']),
+        ('astar_optimal', [julia, '--startup-file=no', '--project=astar',
+                           'benchmarks/astar_optimal.jl']),
+        ('astar_lookahead', [julia, '--startup-file=no', '--project=astar',
+                             'benchmarks/astar_lookahead.jl']),
         ('transformer_copy', [julia, '--startup-file=no', '--project=dl',
                               'examples/transformer_copy.jl']),
+        ('gridworld_dqn', [julia, '--startup-file=no', '--project=rl',
+                           'examples/gridworld_dqn.jl']),
+        ('gridworld_ppo', [julia, '--startup-file=no', '--project=rl',
+                           'examples/gridworld_ppo.jl']),
+        ('rollout_consistency', [julia, '--startup-file=no', '--project=rl',
+                                 'benchmarks/rollout_consistency.jl']),
         ('timed_trajectory', [julia, '--startup-file=no', '--project=traj',
                               'benchmarks/timed_trajectory.jl']),
+        ('position_extrema', [julia, '--startup-file=no', '--project=traj',
+                              'benchmarks/position_extrema.jl']),
+        ('closest_approach', [julia, '--startup-file=no', '--project=traj',
+                              'benchmarks/closest_approach.jl']),
+        ('plateau_trajectory', [julia, '--startup-file=no', '--project=traj',
+                               'benchmarks/plateau_trajectory.jl']),
+        ('free_endpoint', [julia, '--startup-file=no', '--project=traj',
+                           'benchmarks/free_endpoint.jl']),
+        ('free_acceleration', [julia, '--startup-file=no', '--project=traj',
+                              'benchmarks/free_acceleration.jl']),
         ('intercept', [julia, '--startup-file=no', '--project=traj', 'benchmarks/intercept.jl']),
-        ('ankle', [julia, '--startup-file=no', 'ankle/test/runtests.jl']),
+        ('ankle', [julia, '--startup-file=no', wrap, str(ROOT / 'ankle/test/runtests.jl')]),
         ('planned_ankle', [julia, '--startup-file=no', '--project=traj', wrap,
                            str(ROOT / 'ankle/test/planned_trajectory.jl')]),
         ('ankle_notebook', [julia, '--startup-file=no', 'ankle/parallel_ankle.jl']),
-        ('desktop_visual', [julia, '--startup-file=no', 'desktop_visual/test/runtests.jl']),
+        ('desktop_visual', [julia, '--startup-file=no', wrap, str(ROOT / 'desktop_visual/test/runtests.jl')]),
         ('waterlily', [julia, '--startup-file=no', '--threads=2', '--project=waterlily',
                        '-e', 'using Pkg; Pkg.test(; allow_reresolve=false, julia_args=["--threads=2"])']),
         ('waterlily_lifecycle', [sys.executable, 'waterlily/test/test_no_consumer.py']),
@@ -89,6 +117,206 @@ def atomic_json(path, value):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+# Content identifiers are deliberately independent of checkout paths, Git
+# metadata and mtimes so a copied report can be compared to a clean replay.
+INPUT_PROFILE = 'juliafun-offline-v1'
+_INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot',
+                             '__pycache__', '.cuda-toolkit', 'artifacts'))
+_INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md',
+                             'e2e/carla/baseline_config.json', 'examples/motion_lab.html'))
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def input_id(files):
+    data = json.dumps([INPUT_PROFILE, files], sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(data.encode('ascii')).hexdigest()
+
+
+def _source_file(relative, name):
+    return (name.endswith(('.jl', '.py', '.xml')) or relative in _INPUT_FIXTURES
+            or name in ('Project.toml', 'JuliaProject.toml')
+            or re.fullmatch(r'(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml', name)
+            or (relative.startswith('e2e/carla/scenarios/') and name.endswith('.json'))
+            or (relative.startswith('e2e/carla/') and name.startswith('requirements')
+                and name.endswith('.txt')))
+
+
+def source_snapshot(root):
+    def fail(error):
+        raise error
+
+    files = {}
+    try:
+        for directory, children, names in os.walk(root, onerror=fail):
+            children[:] = [d for d in children if d not in _INPUT_EXCLUDES]
+            for name in names:
+                path = pathlib.Path(directory) / name
+                relative = path.relative_to(root).as_posix()
+                if _source_file(relative, name):
+                    if path.is_symlink() or not path.is_file():
+                        raise OSError('input is not a regular file')
+                    files[relative] = file_sha256(path)
+    except OSError as error:
+        # Fingerprinting must not prevent suites from collecting their logs.
+        return dict(profile=INPUT_PROFILE, error=type(error).__name__)
+    # A local Julia environment can retain a fallback Manifest.toml
+    # alongside the tracked version-specific file. Deduplicate only when
+    # the two files in this exact directory have identical bytes.
+    duplicates = []
+    for name in tuple(files):
+        path = pathlib.PurePosixPath(name)
+        if re.fullmatch(r'Manifest-v\d+\.\d+\.toml', path.name):
+            fallback = str(path.with_name('Manifest.toml'))
+            if files.get(fallback) == files[name]:
+                duplicates.append(fallback)
+                del files[fallback]
+    return dict(profile=INPUT_PROFILE, files=files, sha256=input_id(files),
+                duplicate_manifests=sorted(duplicates))
+
+
+def changed_files(first, second):
+    return sorted(key for key in first.keys() | second.keys()
+                  if first.get(key) != second.get(key))
+
+
+def record_log(row):
+    """Record each log once, as soon as the suite has exited."""
+    try:
+        row['log_sha256'] = file_sha256(pathlib.Path(row['log']))
+    except OSError:
+        row['log_sha256'] = None
+
+
+def log_status(path, row):
+    if 'log_sha256' not in row:
+        return 'unrecorded'
+    expected = row['log_sha256']
+    if expected is None:
+        return 'missing'
+    if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+        return 'invalid'
+    try:
+        actual = file_sha256(path)
+    except OSError:
+        return 'missing'
+    return 'verified' if actual == expected else 'changed'
+
+
+def finish_report(report):
+    start = report['inputs']
+    end = source_snapshot(ROOT)
+    start['final_sha256'] = end.get('sha256')
+    if 'files' in start and 'files' in end:
+        start['changed'] = changed_files(start['files'], end['files'])
+    for row in report['results']:
+        if 'log_sha256' not in row:
+            record_log(row)
+        row['log_status'] = log_status(pathlib.Path(row['log']), row)
+        if row['status'] == 'passed' and row['log_status'] != 'verified':
+            row.update(status='log_error', error='log ' + row['log_status'] + ' after exit')
+            if report['status'] == 'passed':
+                report['status'] = 'failed'
+    add_test_counts(report)
+
+
+_JULIA_TOTALS = re.compile(
+    r'JULIAFUN_TEST_TOTALS passed=([0-9]+) failed=0 errors=0 broken=([0-9]+)')
+_PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
+_PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
+_COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
+_PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle'}
+_JULIA_SUITES = {name for name, command in commands('julia')
+                 if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
+
+
+def _python_counts(lines):
+    # Test helpers may print CLI errors as part of their own assertions.
+    # Only the final complete unittest footer describes the suite.
+    previous = current = ''
+    for line in lines:
+        if line.strip():
+            previous, current = current, line.strip()
+    ran, ok = _PYTHON_TOTALS.fullmatch(previous), _PYTHON_OK.fullmatch(current)
+    if not ran or not ok:
+        return None
+    extra = {}
+    if ok[1]:
+        for item in ok[1].split(', '):
+            name, _, value = item.partition('=')
+            if name not in ('skipped', 'expected failures') or name in extra or not value.isdecimal():
+                return None
+            extra[name] = int(value)
+    passed = int(ran[1]) - sum(extra.values())
+    if passed >= 0:
+        return passed, 0, extra.get('skipped', 0), extra.get('expected failures', 0)
+
+
+def _julia_counts(lines, name):
+    # Pkg.test() prints a table per top-level testset. Older standalone
+    # ankle and SDK runs use the same format. Prefer the wrapper's single
+    # machine-readable total to avoid counting nested testsets twice.
+    marker = None
+    total = 0
+    complete = True
+    for line in lines:
+        if line.startswith('JULIAFUN_TEST_TOTALS'):
+            match = _JULIA_TOTALS.fullmatch(line.strip())
+            if not match or marker is not None:
+                return None
+            marker = int(match[1]), int(match[2]), 0, 0
+        elif name in ('waterlily', 'ankle', 'desktop_visual') and line.startswith('Test Summary:'):
+            if line.split('|')[-1].split() != ['Pass', 'Total', 'Time']:
+                complete = False
+                continue
+            row = next(lines, '').rpartition('|')[-1].split()
+            if len(row) < 3 or not row[0].isdecimal() or row[0] != row[1]:
+                complete = False
+                continue
+            total += int(row[0])
+    if marker is not None:
+        return marker
+    if complete and total:
+        return total, 0, 0, 0
+
+
+def add_test_counts(report):
+    """Count only successful test suites, separately from example and audit exits."""
+    total = dict.fromkeys(_COUNT_FIELDS, 0)
+    counted, unavailable, other = [], [], []
+    rows = {r['suite']: r for r in report['results']}
+    for name in report['selected']:
+        row = rows.get(name)
+        if row is not None:
+            row.pop('test_counts', None)
+        if name not in _PYTHON_SUITES and name not in _JULIA_SUITES:
+            other.append(name)
+            continue
+        values = None
+        if (row is not None and row['status'] == 'passed' and row['exit'] == 0
+                and row.get('log_status') not in ('changed', 'missing', 'invalid')):
+            try:
+                with open(row['log'], encoding='utf-8', errors='replace') as lines:
+                    values = (_python_counts(lines) if name in _PYTHON_SUITES
+                              else _julia_counts(lines, name))
+            except (OSError, ValueError):
+                pass
+        if values is None:
+            unavailable.append(name)
+            continue
+        row['test_counts'] = dict(zip(_COUNT_FIELDS, values))
+        counted.append(name)
+        for field, value in row['test_counts'].items():
+            total[field] += value
+    report['test_counts'] = dict(total, counted=counted, unavailable=unavailable, other=other)
 
 
 def stop_process(child, grace_seconds=5):
@@ -146,7 +374,7 @@ def run_suite(name, command, out, env, timeout):
     return result
 
 
-def run_parallel(rows, out, env, timeout, report, summary, jobs):
+def run_parallel(rows, out, env, limits, report, summary, jobs):
     """Own all children on the main thread, including during cancellation."""
     active = {}
     stopping = {}
@@ -159,8 +387,13 @@ def run_parallel(rows, out, env, timeout, report, summary, jobs):
         nonlocal cancelled
         cancelled = True
 
-    def save():
+    def save(*, final=False):
         report['results'] = [results[i] for i in sorted(results)]
+        for index, row in results.items():
+            if index not in active and index not in stopping and 'log_sha256' not in row:
+                record_log(row)
+        if final:
+            finish_report(report)
         atomic_json(summary, report)
 
     handlers = {}
@@ -209,6 +442,7 @@ def run_parallel(rows, out, env, timeout, report, summary, jobs):
             for index, (child, start) in list(active.items()):
                 exit_code = child.poll()
                 elapsed = time.monotonic() - start
+                timeout = limits[results[index]['suite']]
                 if exit_code is None and elapsed < timeout:
                     continue
                 result = results[index]
@@ -279,7 +513,7 @@ def run_parallel(rows, out, env, timeout, report, summary, jobs):
         if cancelled:
             report.update(status='interrupted', complete=False)
         try:
-            save()
+            save(final=True)
         finally:
             for signum, handler in handlers.items():
                 signal.signal(signum, handler)
@@ -297,14 +531,24 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1):
         excluded['examples/bicycle_demo.jl'] = (
             'interactive plotting application, not a headless automated test; '
             'numerical bicycle suite included')
+    # The full neural and CARLA contracts can take over 30 minutes even
+    # with an existing depot. An explicit CLI limit applies to every suite.
+    limits = {name: (timeout if timeout is not None else
+                     (2400 if name == 'full_e2e' else 900)) for name, _ in rows}
     report = dict(schema=1, results=[], complete=False, full_run=full_run,
+                  timeout_seconds=limits,
                   selected=[name for name, _ in rows], status='running', simulation=0,
-                  excluded=excluded)
+                  excluded=excluded, inputs=source_snapshot(ROOT),
+                  python_version='.'.join(map(str, sys.version_info[:3])))
+    if 'full_e2e' in names:
+        report['e2e_settings'] = dict(
+            optimization='-O0' if '-O0' in dict(rows)['full_e2e'] else 'default',
+            isolated=env.get('JULIAFUN_E2E_ISOLATED') == '1')
     summary = out / 'summary.json'
     atomic_json(summary, report)
     if jobs > 1:
         report['jobs'] = jobs
-        return run_parallel(rows, out, env, timeout, report, summary, jobs)
+        return run_parallel(rows, out, env, limits, report, summary, jobs)
     try:
         for name, command in rows:
             print('starting ' + name, flush=True)
@@ -313,7 +557,8 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1):
             suite_env = env
             if name in ('astar', 'traj'):
                 suite_env = dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
-            result = run_suite(name, command, out, suite_env, timeout)
+            result = run_suite(name, command, out, suite_env, limits[name])
+            record_log(result)
             report['results'].append(result)
             print(name, result['status'], 'exit', result['exit'], 'seconds',
                   round(result['seconds'], 2), flush=True)
@@ -328,6 +573,7 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1):
     except KeyboardInterrupt:
         report['status'] = 'interrupted'
     finally:
+        finish_report(report)
         atomic_json(summary, report)
     if report['status'] == 'interrupted':
         return 130
@@ -357,13 +603,15 @@ def main(argv=None):
                         help='existing Julia executable (default: JULIA or PATH)')
     parser.add_argument('--output', help='new directory for logs and summary.json')
     parser.add_argument('--only', help='comma-separated affected suites; default: full matrix')
-    parser.add_argument('--timeout', type=positive_seconds, default=900,
-                        help='per-suite time limit in seconds (default: 900)')
+    parser.add_argument('--timeout', type=positive_seconds,
+                        help='override every suite limit in seconds (default 900, full_e2e 2400)')
     parser.add_argument('--jobs', type=positive_jobs, default=1,
                         help='maximum concurrent suites (default: 1)')
+    parser.add_argument('--fast-e2e', action='store_true',
+                        help='use Julia -O0 for full_e2e only, keeping all tests')
     parser.add_argument('--list', action='store_true', help='list suite names without running tests')
     args = parser.parse_args(argv)
-    rows = commands(args.julia)
+    rows = commands(args.julia, fast_e2e=args.fast_e2e)
     try:
         selected = select_commands(rows, args.only)
     except ValueError as error:
