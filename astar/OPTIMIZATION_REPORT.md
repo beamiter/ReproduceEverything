@@ -26,11 +26,20 @@ astar/
 | --- | --- | --- |
 | **依赖边界** | Pluto + Plots + PlutoUI + 内嵌 Manifest | 核心仅 `DataStructures`；测试侧加 `Plots` |
 | **副作用** | include 即 `@show` / `@time` / 画图 / `@bind` | `include` 无副作用；显式 `search_path`；图只在测试写出 |
-| **`Node` 相等** | `==(a,b) = hash(a)==hash(b)` | 连续场相等；开闭集用 `SearchKey` 按 `(t,s,v,a)` 格子 |
-| **哈希缺 `a`** | 同 `(t,s,v)` 不同加速度合并 | 格子键含加速度 bin |
+| **`Node` 相等** | `==(a,b) = hash(a)==hash(b)` | 逐字段比较，哈希包含加速度 |
 | **邻居类型** | `neighbors = []` → `Any[]` | `Vector{Node{T}}` |
 | **输入契约** | 常量硬编码、几乎不检查 | `SearchLimits` 校验步长、箱体、`a_num`、`v_cruise` |
 | **扩展预算** | 无上限，坏极限下可能跑飞 | `max_expansions` 默认 200_000 |
+
+### 节点比较与搜索去重
+
+- 比较两个 `Node` 时，`==` 逐项比较 `(t,s,v,a,j)`。正负零相等，`NaN` 与自身不等。
+- 用 `Node` 作 `Dict` 的键或 `Set` 的元素时，`isequal` 和 `hash` 都作用于这五个字段。
+  其余字段相同时，`+0.0` 与 `-0.0` 对应两个键，同一字段上的两个 `NaN` 对应一个键。
+- [旧版基准实现](../benchmarks/astar_search.jl)用 `SearchKey` 按 `quantize` 得到的
+  `(t,s,v,a)` 格子去重，时间取绝对时刻。`GoalExact` 也用 `quantize` 判断到达。
+- 当前 `search_path` 用元组作为内部状态键。默认模式按格子去重，时间按距起点的
+  步数计算。`optimal=true` 直接用浮点 `(t,s,v,a)`，传入 `edge_feasible` 时再加上 `j`。
 
 ## 使用
 

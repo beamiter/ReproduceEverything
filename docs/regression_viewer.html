@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>离线回归报告 · ReproduceEverything</title>
+<style>
+:root{--ink:#172b32;--soft:#536972;--paper:#f4f6f5;--line:#d8e0df;--green:#006954;--accent:#bce7cc;--red:#a73326}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+header{color:white;background:#102e34;padding:24px 0 30px}
+main,.top{width:min(1100px,92%);margin:auto}
+.top,.tools,.brand,.numbers,.files,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{justify-content:flex-start;letter-spacing:.04em;font-weight:600;color:var(--accent);font-size:14px}
+.brand svg{width:28px;height:28px}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,35px);line-height:1.2;margin-top:18px}
+h2{font-size:18px}small,.muted,footer{color:var(--soft);font-size:13px}
+button,input,select{font:inherit;color:inherit;border-radius:7px;padding:9px 13px;background:white;border:1px solid #bdcacb;min-width:0}
+button,summary,select{cursor:pointer}button:hover,summary:hover{filter:brightness(.93)}
+:focus-visible{outline:3px solid #d38b1a;outline-offset:3px}
+header button{color:#143636;border-color:transparent;font-weight:600;background:var(--accent)}
+#save{background:transparent;color:white;border-color:#7f9d9c}
+main{padding:22px 0}
+section{border:1px solid var(--line);background:white;border-radius:12px;margin-bottom:18px;padding:22px}
+.intro{max-width:780px;margin:6vh auto;padding:clamp(20px,4vw,44px)}
+.intro h2{font-size:24px}.intro p{margin:10px 0}
+pre,code,.mono{font:14px/1.55 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+pre{background:var(--paper);border-radius:8px;padding:16px;color:#184e49}
+#error,.warning{padding:12px;background:#fff1e5;border:1px solid #f1c896;color:#7a3419;border-radius:8px;margin:0 0 16px}
+.files{font-size:13px;color:var(--soft);margin-bottom:14px;overflow-wrap:anywhere}
+.numbers{align-items:stretch;display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-bottom:16px}
+.numbers>div{padding:0 24px;border-left:1px solid var(--line)}
+.numbers>div:first-child{padding:0 24px 0 0;border:0}
+strong{font-size:clamp(26px,3vw,36px);display:block;line-height:1.45;letter-spacing:-.02em}
+.ok{color:var(--green)}.warn{color:var(--red)}
+.numbers span{font-size:13px;color:var(--soft)}
+#strip{display:flex;gap:3px;margin:12px 0 6px}
+#strip button{background:#14826c;border:0;flex:1;padding:0;height:20px;border-radius:3px}
+#strip .issue{background:repeating-linear-gradient(120deg,#912d24,#912d24 4px,#d57849 4px,#d57849 8px)}
+#strip .absent{background:#d1d9dc}
+#difference{background:#e8f2ef;padding:12px 15px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
+#difference p{margin:3px 0}
+#difference button,#compare{font-size:13px;padding:4px 9px}
+.delta{font-size:13px;color:#115b72;margin-left:7px}
+details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;overflow-wrap:anywhere}
+details p{font-size:14px;margin-top:8px}summary{font-weight:600}
+.tools{margin-bottom:14px}.tools button,.tools select,.tools input{font-size:14px;padding:7px 10px}
+#list{border-top:1px solid var(--line)}
+.row{width:100%;display:grid;grid-template-columns:minmax(0,2fr) 1fr 1.3fr 1fr 60px;gap:12px;align-items:center;text-align:left;padding:12px 8px;border:0;border-radius:0;border-bottom:1px solid #e8eeed}
+.row span{min-width:0;overflow-wrap:anywhere}.row span:first-child{font-weight:600}
+.labels{font-size:13px;color:var(--soft);padding-block:8px}
+.row[aria-expanded=true]{background:#f0f7f5}
+.row progress{width:50%;vertical-align:middle;height:6px;accent-color:#168570;margin-left:9px;border:0;border-radius:6px}
+.row progress::-webkit-progress-bar{background:#e6eeed}.row progress::-webkit-progress-value{background:#168570}
+.detail{background:#f0f7f5;padding:6px 16px 14px;font-size:13px;overflow-wrap:anywhere}
+.detail code{display:block;font-size:12px}
+footer{padding:4px 0 14px}
+@media(max-width:740px){
+  section{padding:15px}.numbers{grid-template-columns:1fr 1fr;gap:12px}
+  .numbers>div,.numbers>div:first-child{border:0;padding:0}
+  .numbers>div:last-child{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px}
+  #strip{gap:2px}.row{grid-template-columns:minmax(0,1.6fr) 1fr 1fr;gap:5px;font-size:13px;padding:10px 0}
+  .row span:first-child{grid-column:1/-1}.row .source,.row progress,.labels{display:none}
+  .row span:nth-child(3)::before{content:"断言 "}.row span:nth-child(4)::before{content:"日志 "}
+  .controls{width:100%;gap:8px}input{flex:1 1 100%;width:100%}
+  .top{align-items:flex-start;gap:20px}#strip button{height:27px}
+}
+</style>
+<header>
+  <div class="top">
+    <div>
+      <div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3.5" d="M3 9h14l-5-5M25 19H11l5 5M3 9v8M25 19v-8"/></svg>ReproduceEverything</div>
+      <h1>离线回归报告</h1>
+    </div>
+    <div class="controls"><button id="save" hidden>保存离线副本</button><button id="open">打开 JSON 报告</button></div>
+    <input type="file" id="file" hidden accept=".json,application/json">
+  </div>
+</header>
+<main>
+  <p id="error" role="alert" hidden></p>
+  <section id="welcome" class="intro">
+    <h2>查看本地测试结果</h2>
+    <p>在仓库根目录汇总已有的回归目录，再用上方按钮打开生成的 report.json。可将多个结果目录按从旧到新的顺序写在命令末尾。</p>
+    <pre>python3 scripts/check_report.py --current --json /tmp/reproduce-portable &gt; report.json</pre>
+    <p>打开后可按套件名或状态筛选，展开每行查看日志摘要。还可打开另一份汇总进行对照，或将报告和查看器保存成一个 HTML 文件。</p>
+    <p class="muted">页面只在本机读取文件。分享前请检查报告中的本地路径。</p>
+  </section>
+  <div id="dashboard" hidden>
+    <div class="files">
+      <span id="origin"></span><span id="scope"></span>
+      <button id="compare">打开对照报告</button>
+      <input type="file" id="second" hidden accept=".json,application/json">
+    </div>
+    <section>
+      <div class="numbers">
+        <div>执行结果<strong id="outcome"></strong><span id="total"></span></div>
+        <div>通过的断言<strong id="count"></strong><span id="note"></span></div>
+        <div>源码与日志<strong id="verified"></strong><span id="logs"></span></div>
+      </div>
+      <div id="strip" aria-label="每格代表一个套件"></div>
+      <p class="muted">绿色代表通过且日志已核验，斜纹代表待检查，灰色代表未选入。选择色块可定位套件。</p>
+      <div id="difference" hidden>
+        <div class="tools"><b id="deltaTitle"></b><button id="clear">移除对照</button></div>
+        <p id="deltaText"></p>
+        <p class="muted" id="deltaNote"></p>
+        <button id="changes">只看有变化的套件</button>
+      </div>
+      <details><summary id="coverage"></summary><div id="meta"></div></details>
+    </section>
+    <p class="warning" id="warning" hidden></p>
+    <section>
+      <div class="tools">
+        <h2 id="title">套件</h2>
+        <div class="controls">
+          <input id="query" type="search" aria-label="搜索套件" placeholder="搜索套件名">
+          <select id="filter" aria-label="筛选套件">
+            <option value="all">全部套件</option><option value="issues">待检查</option>
+            <option value="counted">有断言统计</option><option value="other">示例与审计</option>
+            <option value="absent">未选入</option>
+            <option value="changes" id="changedOption" hidden>有变化</option>
+          </select>
+          <button id="reset">重置</button>
+        </div>
+      </div>
+      <div class="row labels"><span>套件名称</span><span>执行结果</span><span>通过的断言</span><span>日志核验</span><span>来源</span></div>
+      <div id="list"></div>
+    </section>
+  </div>
+  <footer>页面展示汇总时记录的核验状态。要重新检查本地源码和日志，请再次运行 check_report.py --current。离线副本包含当前报告和对照报告中的路径，分享前请检查。</footer>
+</main>
+<script id="baseline" type="application/json"></script>
+<script id="snapshot" type="application/json"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const initial = document.documentElement.cloneNode(true);
+const labels = new Map(Object.entries({
+  passed:'通过', failed:'失败', running:'运行中', error:'错误', not_run:'未运行',
+  interrupted:'中断', timeout:'超时', incomplete:'未完成', absent:'未选入',
+  verified:'已核验', changed:'已变化', missing:'缺失', invalid:'无效', unrecorded:'未记录',
+  unavailable:'不可用', matched:'一致', different:'有差异', mixed:'来源不一致', stable:'稳定'
+}));
+const label = key => labels.get(key) || key;
+const number = n => n.toLocaleString('zh-CN');
+const node = (type, text, cls='') => {
+  const el = document.createElement(type);
+  el.textContent = text;
+  el.className = cls;
+  return el;
+};
+let report, rows, maximum, baseline;
+let previous = new Map();
+const signed = n => (n > 0 ? '+' : '') + number(n);
+const summary = r => [r.status,r.log_status,r.test_counts?.passed,r.test_counts?.broken,
+  r.test_counts?.skipped,r.test_counts?.expected_failures].join('|');
+const changed = r => {
+  const ref = previous.get(r.suite);
+  return ref ? summary(ref) !== summary(r) : r.status !== 'absent';
+};
+function compare(d, name) {
+  if (d) validate(d);
+  baseline = d;
+  previous = new Map((d?.results || []).map(r => [r.suite,r]));
+  $('difference').hidden = $('changedOption').hidden = !d;
+  rows = report.results.concat(report.coverage.missing.map(suite => ({suite,status:'absent'})));
+  if (d) {
+    const all = new Set(rows.map(r => r.suite));
+    for (const suite of previous.keys()) if (!all.has(suite)) rows.push({suite,status:'absent'});
+    const same = report.results.length === previous.size && report.results.every(r => previous.has(r.suite));
+    const total = rows.filter(changed).length;
+    const checks = report.test_counts.passed - d.test_counts.passed;
+    const canCompare = same && !report.test_counts.unavailable.length && !d.test_counts.unavailable.length &&
+      report.test_counts.counted.length === d.test_counts.counted.length &&
+      report.test_counts.counted.every(s => d.test_counts.counted.includes(s));
+    $('deltaTitle').textContent = '对照 · ' + name;
+    $('deltaText').textContent = total + ' 个套件的选取、执行结果、断言统计或日志核验状态有变化。' +
+      (canCompare ? '通过断言总数变化 ' + signed(checks) + '。' : '两份报告的统计范围不同或计数不完整。');
+    $('deltaNote').textContent = '对照报告选中 ' + d.results.length + ' 个套件，执行结果为' +
+      label(d.status) + '，' + (d.verification.verified ? '源码与日志已核验。' : '源码或日志需复核。') +
+      '展开行可查看对照值。对照不比较文件内容和运行时间。';
+  }
+  $('strip').replaceChildren(...rows.map(r => {
+    const cell = node('button', '', r.status === 'absent' ? 'absent' : hasIssue(r) ? 'issue' : '');
+    cell.title = r.suite + ' · ' + label(r.status);
+    cell.setAttribute('aria-label', cell.title);
+    cell.onclick = () => {
+      $('query').value = r.suite;
+      $('filter').value = 'all';
+      draw(r.suite);
+      $('list').querySelector('button')?.focus();
+    };
+    return cell;
+  }));
+  reset();
+}
+$('changes').onclick = () => {
+  $('query').value = '';
+  $('filter').value = 'changes';
+  draw();
+};
+$('clear').onclick = () => compare(null);
+function validate(d) {
+  const t = d?.test_counts, c = d?.coverage, v = d?.verification;
+  const validCounts = obj => ['passed','broken','expected_failures','skipped'].every(
+    k => Number.isSafeInteger(obj?.[k]) && obj[k]>=0);
+  if (!Array.isArray(d?.results) || !Array.isArray(d.sources) ||
+      !d.sources.every(p => typeof p === 'string') ||
+      ![t?.counted,t?.other,t?.unavailable,c?.missing,c?.unexpected,v?.sources].every(Array.isArray) ||
+      typeof v?.verified !== 'boolean' || typeof v.current !== 'boolean' ||
+      typeof c?.complete !== 'boolean' || typeof d.status !== 'string' ||
+      !validCounts(t) || !v.sources.every(s => s && Number.isInteger(s.source)) ||
+      ![...c.unexpected,...t.counted,...t.other,...t.unavailable].every(k => typeof k === 'string') ||
+      new Set(d.results.map(r => r?.suite)).size !== d.results.length ||
+      (d.shards && !Array.isArray(d.shards.indices)) ||
+      !d.results.every(r => typeof r?.suite === 'string' && typeof r.status === 'string' &&
+        typeof r.log_status === 'string' && (!r.test_counts || validCounts(r.test_counts)) && Number.isInteger(r.source) && r.source > 0 &&
+        r.source <= d.sources.length) || !c.missing.every(name => typeof name === 'string'))
+    throw Error('请选择 check_report.py --json 生成的汇总文件。原始 summary.json 需要先汇总。');
+}
+const hasIssue = r => r.status !== 'passed' || r.log_status !== 'verified' ||
+  report.test_counts.unavailable.includes(r.suite);
+function render(d, name) {
+  validate(d);
+  const v = d.verification, t = d.test_counts, c = d.coverage;
+  const selected = d.results.length - c.unexpected.length;
+  const completed = d.results.filter(r => r.status === 'passed').length;
+  const verified = d.results.filter(r => r.log_status === 'verified').length;
+  const alerts = [];
+  if (!v.verified) alerts.push('源码或日志未通过完整核验');
+  if (t.unavailable.length) alerts.push('缺少断言统计的套件有 ' + t.unavailable.join('、'));
+  if (c.unexpected.length) alerts.push('矩阵外的套件有 ' + c.unexpected.join('、'));
+  if (d.shards && !d.shards.complete) alerts.push('分片缺失、重复或计划不一致');
+  const meta = document.createDocumentFragment();
+  const line = text => meta.append(node('p', text));
+  line('源码比对结果为' + label(v.inputs) + '。' +
+    (v.current ? '已对照汇总时的检出目录。' : '只在各来源之间比对。'));
+  line('记录的 broken 项共 ' + t.broken + '，跳过 ' + t.skipped + '，预期失败 ' + t.expected_failures + '。');
+  if (c.missing.length) line('未选入的套件有 ' + c.missing.join('、'));
+  if (d.shards) line('分片编号为 ' + d.shards.indices.join('、') + '，计划共 ' + d.shards.count +
+    ' 片，' + (d.shards.complete ? '已集齐。' : '请核对分片。'));
+  d.sources.forEach((path, i) => {
+    const source = v.sources.find(x => x.source === i+1);
+    line('[' + (i+1) + '] ' + path + ' · ' + (source ? label(source.status) : '已被后续来源覆盖'));
+    if (source?.sha256) meta.append(node('code', 'SHA-256  ' + source.sha256));
+    if (source?.different_files?.length) line('差异文件包括 ' + source.different_files.join('、'));
+    if (source?.changed_during_run?.length) line('运行时有变动的文件包括 ' + source.changed_during_run.join('、'));
+  });
+  report = d;
+  maximum = d.results.reduce((value,r) => Math.max(value,r.test_counts?.passed || 0),1);
+  compare(null);
+  $('meta').replaceChildren(meta);
+  $('origin').textContent = name;
+  $('scope').textContent = (d.merged ? '合并报告' : d.full_run ? '完整运行' : '子集运行') +
+    ' · ' + d.sources.length + ' 份来源';
+  $('outcome').textContent = label(d.status);
+  $('outcome').className = d.status === 'passed' ? 'ok' : 'warn';
+  $('total').textContent = completed + ' / ' + d.results.length + ' 个选中套件通过';
+  $('count').textContent = number(t.passed);
+  $('note').textContent = t.counted.length + ' 个套件计入，另有 ' + t.other.length + ' 个示例或审计';
+  $('verified').textContent = v.verified ? '已核验' : '待复核';
+  $('verified').className = v.verified ? 'ok' : 'warn';
+  $('logs').textContent = verified + ' / ' + d.results.length + ' 份日志已核验';
+  $('coverage').textContent = '已选入 ' + selected + ' / ' + (selected + c.missing.length) +
+    ' 个套件 · 查看来源与计数';
+  $('warning').textContent = alerts.join('。');
+  $('warning').hidden = !alerts.length;
+  $('welcome').hidden = $('error').hidden = true;
+  $('dashboard').hidden = $('save').hidden = false;
+}
+function draw(first) {
+  const search = $('query').value.trim().toLowerCase(), filter = $('filter').value;
+  const visible = rows.filter(r => {
+    if (!r.suite.toLowerCase().includes(search)) return false;
+    if (filter === 'changes') return changed(r);
+    if (filter === 'absent') return r.status === 'absent';
+    if (filter === 'all') return true;
+    if (filter === 'issues') return r.status !== 'absent' && hasIssue(r);
+    return report.test_counts[filter].includes(r.suite);
+  });
+  if (first) visible.sort((a,b) => Number(b.suite === first) - Number(a.suite === first));
+  $('title').textContent = '套件 · ' + visible.length;
+  $('list').replaceChildren();
+  if (!visible.length) $('list').append(node('p','没有符合条件的套件。','muted'));
+  for (const r of visible) {
+    const btn = node('button','','row');
+    const missing = r.status === 'absent', n = r.test_counts?.passed;
+    const count = node('span', n == null ?
+      (report.test_counts.unavailable.includes(r.suite) ? '不可用' : '—') : number(n));
+    const ref = previous.get(r.suite);
+    if (baseline && changed(r)) {
+      const old = ref?.test_counts?.passed;
+      const delta = !ref ? '新选入' : missing ? '未选入' : n != null && old != null && n !== old ?
+        signed(n-old) : '有变化';
+      count.append(node('span',delta,'delta'));
+    } else if (n != null) {
+      const bar = document.createElement('progress');
+      bar.max = maximum;
+      bar.value = n;
+      bar.setAttribute('aria-hidden','true');
+      count.append(bar);
+    }
+    btn.append(node('span',r.suite,'mono'),node('span',label(r.status),
+      missing ? 'muted' : r.status === 'passed' ? 'ok' : 'warn'), count,
+      node('span',missing ? '—' : label(r.log_status),missing ? 'muted' : r.log_status === 'verified' ? 'ok' : 'warn'),
+      node('span',missing ? '—' : '[' + r.source + ']','source'));
+    const detail = node('div','','detail');
+    if (missing) detail.textContent = '本次报告未包含该套件。';
+    else {
+      detail.append(node('p','来源 [' + r.source + '] · 退出码 ' + (r.exit ?? '—')));
+      detail.append(node('code',r.log || '未记录日志路径'));
+      if (r.log_sha256) detail.append(node('code','SHA-256  ' + r.log_sha256));
+      if (r.e2e_settings) detail.append(node('p','E2E 编译设置为 ' + r.e2e_settings.optimization +
+        (r.e2e_settings.isolated ? '，独立进程。' : '，复用进程。')));
+      if (n != null) detail.append(node('p','broken ' + r.test_counts.broken + ' · 跳过 ' +
+        r.test_counts.skipped + ' · 预期失败 ' + r.test_counts.expected_failures));
+    }
+    if (baseline) {
+      const before = ref ? label(ref.status) + ' · 日志' + label(ref.log_status) +
+        ' · 通过断言 ' + (ref.test_counts?.passed ?? '—') +
+        (ref.test_counts ? ' · broken ' + ref.test_counts.broken + ' · 跳过 ' +
+          ref.test_counts.skipped + ' · 预期失败 ' + ref.test_counts.expected_failures : '') : '未选入';
+      detail.append(node('p','对照报告 · ' + before));
+    }
+    detail.hidden = first !== r.suite;
+    btn.setAttribute('aria-expanded', String(!detail.hidden));
+    btn.onclick = () => {
+      detail.hidden = !detail.hidden;
+      btn.setAttribute('aria-expanded', String(!detail.hidden));
+    };
+    $('list').append(btn, detail);
+  }
+}
+function reset() {
+  $('query').value = '';
+  $('filter').value = 'all';
+  draw();
+}
+function load(text, name, second=false) {
+  try {
+    if (second) compare(JSON.parse(text), name);
+    else render(JSON.parse(text),name);
+    $('error').hidden = true;
+  }
+  catch (e) {
+    $('error').textContent = '无法打开报告。' + (e.message.startsWith('请选择') ? e.message : '请检查 JSON 文件格式。');
+    $('error').hidden = false;
+  }
+}
+$('reset').onclick = reset;
+$('query').oninput = $('filter').onchange = () => draw();
+$('open').onclick = () => $('file').click();
+$('compare').onclick = () => $('second').click();
+$('file').onchange = $('second').onchange = async e => {
+  const input = e.target, file = input.files[0];
+  if (!file) return;
+  input.value = '';
+  try { load(await file.text(),file.name,input.id === 'second'); }
+  catch { $('error').textContent = '文件读取失败。'; $('error').hidden = false; }
+};
+$('save').onclick = () => {
+  const copy = initial.cloneNode(true);
+  for (const [id,d] of [['snapshot',report],['baseline',baseline]]) {
+    copy.querySelector('#'+id).removeAttribute('data-name');
+    copy.querySelector('#'+id).textContent = d ? JSON.stringify(d).replaceAll('<','\\u003c') : '';
+  }
+  const blob = new Blob(['<!doctype html>\n',copy.outerHTML], {type:'text/html;charset=utf-8'});
+  const link = node('a','');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'regression-report.html';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+};
+if ($('snapshot').textContent.trim()) load($('snapshot').textContent,$('snapshot').dataset.name || '已嵌入的本地报告');
+if (report && $('baseline').textContent.trim()) load($('baseline').textContent,$('baseline').dataset.name || '已嵌入的对照报告',true);
+</script>
+</html>

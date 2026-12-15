@@ -48,7 +48,11 @@ julia --startup-file=no --project=core examples/test_drive_lab.jl
 | 转向偏差 | `bias_deg` 用度，正值向左 | `error_m = hypot(x_m - biased_x_m, y_m - biased_y_m)` |
 | 转向偏差 | 同上 | `residual_m = hypot(predicted_x_m - biased_x_m, predicted_y_m - biased_y_m)` |
 
-可选的[浏览器测试](check_drive_lab.py)用 Firefox 在离线页面切换三种场景、五档步长和六档偏差，核对全部 33 份下载，并根据指令独立重建轨迹。仅运行此测试需要额外安装 Playwright 和浏览器。输出目录应为新路径。
+可选的[浏览器测试](check_drive_lab.py)用 Firefox 在离线页面切换三种场景、五档步长和六档偏差，核对 33 份 CSV 的列名、顺序、每行字段数和总行数。测试逐行核对时间与所选参数，根据指令独立重建欧拉或偏转位姿，并复算上表的位置误差和预测残差。
+
+对转向偏差模式，测试还会重建原始位姿，并给全部八段转角分别施加 `+1e-6 rad` 和 `−1e-6 rad` 的统一扰动。两次推演的位姿之差除以 `2e-6 rad`，得到中心差分灵敏度。将 `bias_deg` 从度换算为弧度后，逐点复算一阶预测，核对 `predicted_x_m`、`predicted_y_m`（米）和 `predicted_heading_rad`（弧度），各分量的绝对容差分别为 `5e-8 m`、`5e-8 m` 和 `5e-8 rad`。
+
+仅运行此测试需要额外安装 Playwright 和浏览器。输出目录应为新路径。
 
 ```sh
 python3 -m pip install playwright

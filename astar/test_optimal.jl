@@ -1,6 +1,28 @@
 using Test
 using .JuliaFunAStar
 
+@testset "Node keys follow floating-point dictionary equality" begin
+    p = Node(0., 0., 1., 0., 0.)
+    m = Node(0., 0., 1., 0., -0.)
+    @test p == m
+    @test !isequal(p, m)
+    nodes = Dict(p => :positive, m => :negative)
+    @test length(nodes) == 2
+    @test nodes[p] == :positive && nodes[m] == :negative
+
+    f = Node(0f0, 0f0, 1f0, 0f0, 0f0)
+    @test isequal(p, f)
+    @test hash(p) == hash(f)
+    @test nodes[f] == :positive
+
+    a = Node(0., 0., NaN, 0., 0.)
+    b = Node(0., 0., -NaN, 0., 0.)
+    @test a != b
+    @test isequal(a, b)
+    @test hash(a) == hash(b)
+    @test haskey(Dict(a => 1), b)
+end
+
 @testset "Uniform cost search retains continuous states and cost ordering" begin
     start = Node(0,0,0,0,0)
     goal = Node(1,0.5,1,1,1)

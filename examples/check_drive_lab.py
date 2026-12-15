@@ -9,21 +9,21 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 
-def reference(rows, steering):
+def reference(rows, steering, offset=None):
     """Rebuild poses from longitudinal commands without using displayed positions."""
     poses = [(0., 0., 0.)]
     for i, (a, b) in enumerate(zip(rows, rows[1:])):
         if steering:
             x, y, heading = poses[-1]
-            delta = float(a['steer_rad']) + math.radians(float(a['bias_deg']))
+            bias = math.radians(float(a['bias_deg'])) if offset is None else offset
+            delta = float(a['steer_rad']) + bias
             curvature = math.tan(delta) / 2.7
             distance = float(b['distance_m']) - float(a['distance_m'])
             turn = curvature * distance
-            if curvature:
-                dx = (math.sin(heading + turn) - math.sin(heading)) / curvature
-                dy = (math.cos(heading) - math.cos(heading + turn)) / curvature
-            else:
-                dx, dy = distance * math.cos(heading), distance * math.sin(heading)
+            # A chord avoids subtracting almost equal sines on straight sections.
+            chord = 2 * math.sin(turn/2) / curvature if curvature else distance
+            dx = chord * math.cos(heading + turn/2)
+            dy = chord * math.sin(heading + turn/2)
         else:
             stride = round(40 * float(a['step_s']))
             start = i - i % stride
@@ -35,9 +35,32 @@ def reference(rows, steering):
     return poses
 
 
+def check_predictions(test, rows):
+    """Check every exported first-order pose by centred differences in radians."""
+    h = 1e-6
+    baseline = reference(rows, True, 0.)
+    left, right = reference(rows, True, h), reference(rows, True, -h)
+    for row, pose, plus, minus in zip(rows, baseline, left, right):
+        offset = math.radians(float(row['bias_deg']))
+        for key, x, p, m in zip(('x_m', 'y_m', 'heading_rad'), pose, plus, minus):
+            test.assertAlmostEqual(float(row[key]), x, delta=1e-10)
+            predicted = x + offset * (p - m) / (2*h)
+            test.assertAlmostEqual(float(row['predicted_' + key]), predicted, delta=5e-8)
+
+
 class DriveLabCheck(unittest.TestCase):
-    def check_csv(self, page, rows, steering, choice):
+    def check_csv(self, page, reader, steering, choice):
+        columns = ['scene', 'bias_deg' if steering else 'step_s', 't_s', 'distance_m',
+                   'speed_m_s', 'acceleration_m_s2', 'steer_rad']
+        for prefix in (('', 'biased_', 'predicted_') if steering else ('', 'euler_')):
+            columns.extend(prefix + k for k in ('x_m', 'y_m', 'heading_rad'))
+        columns += ['error_m', 'residual_m'] if steering else ['error_m']
+        self.assertEqual(reader.fieldnames, columns)
+        rows = list(reader)
         self.assertEqual(len(rows), 321)
+        self.assertTrue(all(None not in row and None not in row.values() for row in rows))
+        if steering:
+            check_predictions(self, rows)
         prefix = 'biased_' if steering else 'euler_'
         errors = []
         for i, (row, pose) in enumerate(zip(rows, reference(rows, steering))):
@@ -78,7 +101,7 @@ class DriveLabCheck(unittest.TestCase):
                             page.locator('#download').click()
                         download = event.value
                         with download.path().open(encoding='utf-8-sig', newline='') as file:
-                            self.check_csv(page, list(csv.DictReader(file)), steering,
+                            self.check_csv(page, csv.DictReader(file), steering,
                                            float(button.text_content()))
                         if output:
                             download.save_as(output / Path(download.suggested_filename).name)

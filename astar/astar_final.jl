@@ -163,7 +163,10 @@ function Base.:(==)(a::Node, b::Node)
     return a.t == b.t && a.s == b.s && a.v == b.v && a.a == b.a && a.j == b.j
 end
 
-Base.hash(n::Node, h::UInt) = hash((n.t, n.s, n.v, n.a, n.j), h)
+# Dictionaries follow Julia's floating-point rules for signed zero and NaN.
+_node_fields(n::Node) = (n.t, n.s, n.v, n.a, n.j)
+Base.isequal(a::Node, b::Node) = isequal(_node_fields(a), _node_fields(b))
+Base.hash(n::Node, h::UInt) = hash(_node_fields(n), h)
 
 """Limits-aware discrete key: equal (and hashed) by its `(t,s,v,a)` lattice bins."""
 struct SearchKey{T<:AbstractFloat}

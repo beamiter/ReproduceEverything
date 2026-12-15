@@ -1495,3 +1495,13 @@ targeted suites passed 914 checks with verified inputs and logs. The
      selection by matrix order or measured durations. The [manual workflow](.github/workflows/portable.yml)
      distributes portable checks across two jobs, then verifies complete shard
      coverage, source fingerprints and log digests on a fresh runner.
+269. **Cross-checks.** The [offline report viewer](docs/regression_viewer.html)
+     filters results, compares two summaries and saves a self-contained copy.
+     Its checks covered partial runs, superseded sources, edited logs, missing
+     counts and incomplete shards. [Drive lab CSV checks](examples/check_drive_lab.py)
+     now verify the complete column order and all three predicted coordinates
+     with a centred steering perturbation of one microradian.
+270. **Dictionary keys.** [A* nodes](astar/astar_final.jl) use the same
+     five-field tuple for dictionary equality and hashing. Signed zeros are
+     distinct dictionary keys and NaNs at the same position compare equal
+     under `isequal`. Numeric equality and the search's state keys are unchanged.
