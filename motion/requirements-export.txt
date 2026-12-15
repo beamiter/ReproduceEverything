@@ -1,0 +1,4 @@
+# Only for the one-time conversion of trusted upstream WYS checkpoints.
+numpy>=1.26.4
+torch>=2.6
+safetensors>=0.4

@@ -43,6 +43,7 @@ def commands(julia, *, fast_e2e=False):
         ('motion_lab', 'traj', 'examples/test_motion_lab.jl'),
         ('drive_lab', 'core', 'examples/test_drive_lab.jl'),
         ('rl', 'rl', 'rl/rl_final_test.jl'),
+        ('motion', 'motion', 'motion/test/runtests.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
         ('bicycle', 'bicycle', 'bicycle/bicycle_final_test.jl'),
@@ -163,7 +164,7 @@ def _source_file(relative, name):
             or name in ('Project.toml', 'JuliaProject.toml')
             or re.fullmatch(r'(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml', name)
             or (relative.startswith('e2e/carla/scenarios/') and name.endswith('.json'))
-            or (relative.startswith('e2e/carla/') and name.startswith('requirements')
+            or (relative.startswith(('e2e/carla/', 'motion/')) and name.startswith('requirements')
                 and name.endswith('.txt')))
 
 

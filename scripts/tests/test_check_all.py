@@ -26,8 +26,13 @@ class RunnerTests(unittest.TestCase):
         for name in ('intercept', 'timed_trajectory', 'position_extrema', 'closest_approach', 'plateau_trajectory',
                      'astar_optimal', 'astar_lookahead', 'free_endpoint', 'free_acceleration', 'transformer_copy', 'gridworld_dqn', 'gridworld_ppo',
                      'rollout_consistency', 'adaptive_flow', 'flow_consistency',
-                     'ankle', 'planned_ankle', 'ankle_notebook', 'desktop_visual', 'waterlily', 'motion_lab'):
+                     'ankle', 'planned_ankle', 'ankle_notebook', 'desktop_visual', 'waterlily', 'motion', 'motion_lab'):
             self.assertEqual(rows[name][0], '/selected/julia')
+        self.assertEqual(rows['motion'][2:], [
+            '--project=' + str(runner.ROOT / 'motion'),
+            str(runner.ROOT / 'scripts/test_entry.jl'),
+            str(runner.ROOT / 'motion/test/runtests.jl'),
+        ])
         self.assertEqual(pathlib.Path(rows['motion_lab'][-1]), runner.ROOT / 'examples/test_motion_lab.jl')
         self.assertEqual(rows['motion_lab'][2], '--project=' + str(runner.ROOT / 'traj'))
         self.assertEqual(rows['drive_lab'], ['/selected/julia', '--startup-file=no',
@@ -59,6 +64,10 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('--threads=2', rows['waterlily'])
         self.assertIn('Pkg.test(; allow_reresolve=false, julia_args=["--threads=2"])', rows['waterlily'][-1])
         self.assertEqual(rows['waterlily_lifecycle'][0], sys.executable)
+
+    def test_motion_requirements_are_fingerprinted(self):
+        for name in ('requirements-export.txt', 'requirements-mujoco.txt'):
+            self.assertTrue(runner._source_file('motion/' + name, name))
 
     def test_main_preserves_depot_and_passes_selected_julia_to_children(self):
         for depot in (None, '/explicit/depot'):
@@ -475,7 +484,10 @@ class ParallelRunnerTests(unittest.TestCase):
                 if not cancelled_at and all((root / str(i)).exists() for i in range(2)):
                     cancelled_at.append(time.monotonic())
                     os.kill(os.getpid(), signal.SIGTERM)
+            # This measures child cleanup. Hash only the fixture tree so
+            # rescanning a large network checkout cannot dominate the timer.
             with contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(runner, 'ROOT', root), \
                     patch.object(runner, '_TERMINATION_GRACE_SECONDS', 0.4), \
                     patch.object(runner, 'atomic_json', side_effect=save):
                 code = runner.run_matrix(rows, root / 'run', dict(os.environ), 5,

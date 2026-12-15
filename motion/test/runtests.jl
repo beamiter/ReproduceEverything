@@ -1,0 +1,11 @@
+using Test
+
+@testset "MotionControl" verbose=true begin
+    @testset "SuperMimic" begin
+        include("supermimic/runtests.jl")
+    end
+    @testset "Watch Your Step" begin
+        include("watch_your_step/runtests.jl")
+    end
+    include("terrain_grounded_imagination/runtests.jl")
+end

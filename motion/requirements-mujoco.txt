@@ -1,0 +1,3 @@
+# Python 3.12, for the headless G1 rollout and offline numerical checks.
+mujoco==3.3.7
+numpy==1.26.4

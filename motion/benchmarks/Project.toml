@@ -1,0 +1,26 @@
+[deps]
+Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
+JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Lux = "b2108857-7c20-44ae-9111-449ecde12c47"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
+MotionControl = "1b863b2e-08e7-4a02-b9d3-84786b059adb"
+
+[compat]
+Enzyme = "0.13"
+JSON3 = "1.14.3"
+LinearAlgebra = "1.12.0"
+Lux = "1.31.4"
+Random = "1.11.0"
+Reactant = "0.2.266"
+SHA = "0.7"
+Statistics = "1.11.1"
+Zygote = "0.7"
+julia = "1.12"
+
+[sources]
+MotionControl = {path = ".."}

@@ -83,6 +83,8 @@ jobs:
             test: traj_final_test.jl
           - module: rl
             test: rl_final_test.jl
+          - module: motion
+            test: test/runtests.jl
           - module: dl
             test: transformer_final_test.jl
           - module: exp

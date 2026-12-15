@@ -1,6 +1,6 @@
 @testset "Versioned project manifests" begin
     root = normpath(joinpath(@__DIR__,"..",".."))
-    for project in ("dl","rl","exp","diffusion","embedding","bicycle","e2e","astar","traj")
+    for project in ("dl","rl","exp","diffusion","embedding","bicycle","e2e","astar","traj","motion","motion/benchmarks")
         @testset "$project" begin
             directory = joinpath(root, project)
             requested = TOML.parsefile(joinpath(directory,"Project.toml"))["deps"]

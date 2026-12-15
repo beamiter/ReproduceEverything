@@ -10,7 +10,7 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 38 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+完整矩阵包含 39 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
 运行其中 23 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
@@ -84,7 +84,7 @@ python3 scripts/check_report.py --current --require-shards /tmp/part-1 /tmp/part
 Julia depot 和 Python 环境。核心包直接由项目目录加载，不必初始化仓库根环境。
 
 ```sh
-for project in astar traj embedding diffusion rl dl exp e2e bicycle waterlily
+for project in astar traj embedding diffusion rl motion dl exp e2e bicycle waterlily
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)' || break
 done
@@ -96,6 +96,16 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 保留独立项目即可让两套检查加载各自的版本。首次运行可能需要较长时间
 编译，尤其是并行运行多个学习模块时。大规模测试前可先运行
 `--only astar,traj` 核对绘图环境。
+
+## G1 运控回归
+
+`motion` 运行 [MotionControl](../motion/README.md) 的三组 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。真实机器人模型和 MuJoCo 仅用于另行运行的仿真。轨迹插值示例仍使用 `motion_lab` 套件。
+
+```sh
+julia --startup-file=no --project=motion -e 'using Pkg; Pkg.instantiate()'
+python3 scripts/check_all.py --only motion --output /tmp/re-motion-check
+python3 scripts/check_report.py --current /tmp/re-motion-check
+```
 
 ## 失败或中断后复测
 
@@ -165,7 +175,7 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
   Manifest。计入本地存在但被 Git 忽略的锁文件。相同的提交在不同机器上
   可能解析出不同的依赖版本，因此要在初始化环境后比较。
 - 踝关节验证配置、`docs/NOTEBOOKS.md`、CARLA 基线配置、
-  场景 JSON、Python 依赖清单和车辆与轨迹两个离线示例的 HTML 模板。
+  场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
   artifacts 目录。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
