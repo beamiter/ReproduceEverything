@@ -26,37 +26,43 @@ function capture(stream, name)
     write(joinpath(directory, name), vcat(bytes, payload))
 end
 
-write(joinpath(directory, "ready"), "ready")
-try
-    stream = accept(listener)
-    if mode == "hello-timeout"
-        sleep(10)
-    elseif mode == "malformed"
-        bytes = hello()
-        bytes[1] = 0xff
-        write(stream, bytes)
-    elseif mode == "short-hello"
-        write(stream, hello()[1:20])
-    elseif mode == "backpressure"
-        write(stream, hello())
-        sleep(10)
-    elseif mode == "limits"
-        write(stream, hello(8000, 2160; dimension=2, payload=16))
-        capture(stream, "capture1")
-    elseif mode == "reconnect"
-        write(stream, hello())
-        capture(stream, "capture1")
-        close(stream)
-        write(joinpath(directory, "disconnected"), "yes")
+# Compile the handler before publishing readiness. Otherwise the first
+# accept and reply can spend the client's 100 ms handshake budget in JIT.
+function serve(listener, directory, mode)
+    write(joinpath(directory, "ready"), "ready")
+    try
         stream = accept(listener)
-        write(stream, hello(1280, 720))
-        capture(stream, "capture2")
-    else
-        write(stream, hello())
-        capture(stream, "capture1")
-        capture(stream, "capture2")
+        if mode == "hello-timeout"
+            sleep(10)
+        elseif mode == "malformed"
+            bytes = hello()
+            bytes[1] = 0xff
+            write(stream, bytes)
+        elseif mode == "short-hello"
+            write(stream, hello()[1:20])
+        elseif mode == "backpressure"
+            write(stream, hello())
+            sleep(10)
+        elseif mode == "limits"
+            write(stream, hello(8000, 2160; dimension=2, payload=16))
+            capture(stream, "capture1")
+        elseif mode == "reconnect"
+            write(stream, hello())
+            capture(stream, "capture1")
+            close(stream)
+            write(joinpath(directory, "disconnected"), "yes")
+            stream = accept(listener)
+            write(stream, hello(1280, 720))
+            capture(stream, "capture2")
+        else
+            write(stream, hello())
+            capture(stream, "capture1")
+            capture(stream, "capture2")
+        end
+        close(stream)
+    finally
+        close(listener)
     end
-    close(stream)
-finally
-    close(listener)
 end
+
+serve(listener, directory, mode)

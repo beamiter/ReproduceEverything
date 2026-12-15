@@ -13,7 +13,9 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 完整矩阵包含 38 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
 运行其中 23 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
-DesktopVisual 测试会启动本地 Unix 域套接字服务。
+DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
+才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
+若该项失败，可用 `--only desktop_visual` 在独立目录中复测，并保留原始日志。
 
 ```sh
 python3 scripts/check_all.py --profile portable --list
