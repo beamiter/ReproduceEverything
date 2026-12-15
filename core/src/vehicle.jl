@@ -1,6 +1,7 @@
 module VehicleHelpers
 
-export bicycle_velocity, bicycle_step, bicycle_rollout, ellipse_value, ellipse_gradient
+export bicycle_velocity, bicycle_step, bicycle_step_jacobian, bicycle_rollout
+export ellipse_value, ellipse_gradient
 
 _valid_scalar(x) = x isa Real && !(x isa Bool) && isfinite(x)
 
@@ -29,7 +30,8 @@ end
 function _bicycle_motion(θ, δ, d, ref, L, lr)
     s, c = sincos(θ)
     if ref === :rear
-        return c, s, _scaled_product(d, tan(δ), L)
+        gain = tan(δ)
+        return c, s, _scaled_product(d, gain, L), gain, one(c)
     elseif ref === :front
         sb, cb = sincos(δ)
         gain = sb
@@ -41,7 +43,7 @@ function _bicycle_motion(θ, δ, d, ref, L, lr)
         gain = slope * cb
     end
     # Rotate separately to retain the steering offset even for large θ.
-    return c * cb - s * sb, s * cb + c * sb, _scaled_product(d, gain, L)
+    return c * cb - s * sb, s * cb + c * sb, _scaled_product(d, gain, L), gain, cb
 end
 
 """
@@ -55,7 +57,7 @@ or `:front` as the point whose position and speed are represented.
 function bicycle_velocity(θ, δ, v; ref=:rear, L=2.7, lr=1.5)
     _check_bicycle(ref, L, lr)
     all(_valid_scalar, (θ, δ, v)) || throw(ArgumentError("state values must be finite reals"))
-    c, s, ω = _bicycle_motion(θ, δ, v, ref, L, lr)
+    c, s, ω, _, _ = _bicycle_motion(θ, δ, v, ref, L, lr)
     return v * c, v * s, ω
 end
 
@@ -87,14 +89,19 @@ function _initial_pose(T, state, ref, L, lr)
     return pose
 end
 
-function _bicycle_step((x, y, θ), δ, v, dt, ref, L, lr)
+function _step_inputs(state, δ, v, dt, ref, L, lr)
+    T = float(_control_type(_pose_type(state, ref, L, lr), δ, v, dt))
+    pose = _initial_pose(T, state, ref, L, lr)
+    return pose, T(δ), T(v), T(dt), ref, T(L), T(lr)
+end
+
+function _bicycle_arc((x, y, θ), δ, v, dt, ref, L, lr)
     d = v * dt
     isfinite(δ) && isfinite(d) || throw(ArgumentError("steering or travel distance overflows"))
     if iszero(d)
         iszero(v) || iszero(dt) || throw(ArgumentError("travel distance underflows"))
-        return x, y, θ
     end
-    c, s, turn = _bicycle_motion(θ, δ, d, ref, L, lr)
+    c, s, turn, gain, cb = _bicycle_motion(θ, δ, d, ref, L, lr)
     isfinite(turn) || throw(ArgumentError("heading change overflows"))
 
     # Integrate the circular arc in the midpoint direction. sin(h)/h tends
@@ -102,9 +109,11 @@ function _bicycle_step((x, y, θ), δ, v, dt, ref, L, lr)
     h = turn / 2
     sh, ch = sincos(h)
     chord = iszero(h) ? d : _scaled_product(d, sh, h)
-    next = (x + chord * (c * ch - s * sh), y + chord * (s * ch + c * sh), θ + turn)
+    cm, sm = c * ch - s * sh, s * ch + c * sh
+    dx, dy = chord * cm, chord * sm
+    next = iszero(d) ? (x, y, θ) : (x + dx, y + dy, θ + turn)
     all(isfinite, next) || throw(ArgumentError("resulting pose overflows"))
-    return next
+    return (; next, d, dx, dy, h, sh, ch, cm, sm, gain, cb)
 end
 
 """
@@ -119,9 +128,70 @@ The circular arc is integrated analytically. All inputs must be finite,
 non-Boolean reals, with representable signed distance, turn and final pose.
 """
 function bicycle_step(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
-    T = float(_control_type(_pose_type(state, ref, L, lr), δ, v, dt))
-    pose = _initial_pose(T, state, ref, L, lr)
-    return _bicycle_step(pose, T(δ), T(v), T(dt), ref, T(L), T(lr))
+    return _bicycle_arc(_step_inputs(state, δ, v, dt, ref, L, lr)...).next
+end
+
+# Derivative of sin(h)/h. Near zero the two terms in the quotient cancel.
+# Use the alternating series -h/3 + h³/30 - h⁵/840 + ... to working precision.
+function _sinc_derivative(h, sh, ch)
+    abs(h) > 0.5 && return (ch - sh / h) / h
+    term = total = -h / 3
+    k = 1
+    while true
+        term *= -h * h / (2k * (2k + 3))
+        updated = total + term
+        updated == total && return total
+        total = updated
+        k += 1
+    end
+end
+
+"""
+    bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
+
+Return `(; next, A, B)` for one [`bicycle_step`](@ref), with the same pose
+tuple `next` and two analytic 3×3 Jacobians. Rows are ordered as `(x, y, θ)`.
+Columns of `A` are the initial pose coordinates. Columns of `B` are steering
+angle, signed speed and duration `(δ, v, dt)`. For a fixed time step, use
+`B[:, 1:2]`. At `dt = 0` the last column is the right derivative.
+
+The speed and pose must use the same reference point. Dimensions are fixed
+during differentiation. Non-finite derivatives raise `ArgumentError`.
+"""
+function bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
+    pose, δ, v, dt, ref, L, lr = _step_inputs(state, δ, v, dt, ref, L, lr)
+    (; next, d, dx, dy, h, sh, ch, cm, sm, gain, cb) =
+        _bicycle_arc(pose, δ, v, dt, ref, L, lr)
+
+    # β is the travel direction relative to the body, gain = L * curvature.
+    # For the rear and CG references, gain = cos(β) * tan(δ), so the
+    # common factor cos(β)^2 * sec(δ)^2 can be evaluated without subtraction.
+    if ref === :front
+        βδ, gainδ = one(d), cb
+    else
+        # Near ±π/2 a finite Float16 tangent can overflow when squared,
+        # even though the final derivative for a short step is finite.
+        factor = cb * cb + (gain isa Float16 ? Float32(gain)^2 : gain * gain)
+        βδ = ref === :rear ? zero(d) : _scaled_product(lr, factor, L)
+        gainδ = cb * factor
+    end
+    turnδ = _scaled_product(d, gainδ, L)
+    hδ = turnδ / 2
+    chordδ = d * _sinc_derivative(h, sh, ch) * hδ
+    dxδ = chordδ * cm - (βδ + hδ) * dy
+    dyδ = chordδ * sm + (βδ + hδ) * dx
+
+    # Varying distance moves the endpoint along its final unit tangent.
+    ce, se = cm * ch - sm * sh, sm * ch + cm * sh
+    A = [one(d)  zero(d) -dy
+         zero(d) one(d)   dx
+         zero(d) zero(d)  one(d)]
+    T = typeof(d)
+    B = T[dxδ   dt*ce   v*ce
+          dyδ   dt*se   v*se
+          turnδ _scaled_product(dt, gain, L) _scaled_product(v, gain, L)]
+    all(isfinite, B) || throw(ArgumentError("bicycle step Jacobian overflows"))
+    return (; next, A, B)
 end
 
 """
@@ -147,7 +217,7 @@ function bicycle_rollout(initial, controls; ref=:rear, L=2.7, lr=1.5)
     L, lr = T(L), T(lr)
     for (i, control) in enumerate(controls)
         δ, v, dt = T.(_triple(control))
-        pose = _bicycle_step(pose, δ, v, dt, ref, L, lr)
+        pose = _bicycle_arc(pose, δ, v, dt, ref, L, lr).next
         path[i + 1] = pose
     end
     return path

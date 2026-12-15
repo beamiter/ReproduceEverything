@@ -624,8 +624,11 @@ at the start and along each accepted edge, in addition to both predicates.
 Use `path_clearance(path, constraint)` to audit a result.
 
 The default weighted A* keeps one representative per lattice bin. Set
-`optimal=true` to retain distinct floating-point states without bin merging.
-Its default `lookahead=0` performs uniform-cost search. A positive depth
+`optimal=true` to keep distinct floating-point `(t,s,v,a)` without bin
+merging. Incoming jerk also distinguishes states when `edge_feasible` is
+supplied. Node predicates always see the jerk before insertion, and the
+returned path retains the jerk of each selected transition.
+The default `lookahead=0` for optimal search performs uniform-cost search. A positive depth
 bounds the remaining time and distance cost using optimistic reachable
 intervals for that many steps. A box missing all possible terminal states
 before the horizon can be discarded. The estimate ignores traffic and
@@ -665,10 +668,12 @@ function search_path(
                         edge_feasible, _traffic_rules(traffic), Int(lookahead), Val(optimal))
 end
 
-# Jerk is not needed by the kinematic update, but an edge predicate can
-# distinguish two incoming jerks at otherwise identical states.
-_search_key(n, t0, lim, ::Val{true}) = (n.t, n.s, n.v, n.a, n.j)
-_search_key(n, t0, lim, ::Val{false}) = _search_bins(n, t0, lim)
+# Once the node predicate has passed, the cheapest prefix dominates all
+# others at the same (t,s,v,a). The next jerk is computed from a, and
+# only an edge predicate can distinguish the previous jerk in the future.
+_search_key(n, t0, lim, ::Val{true}, ::Nothing) = (n.t, n.s, n.v, n.a)
+_search_key(n, t0, lim, ::Val{true}, edge) = (n.t, n.s, n.v, n.a, n.j)
+_search_key(n, t0, lim, ::Val{false}, edge) = _search_bins(n, t0, lim)
 
 function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
                       feasible, edge_feasible, traffic, lookahead, strategy::Val{optimal}) where {optimal}
@@ -734,7 +739,7 @@ function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
     # generated neighbor costs one hash probe; g / parent / closed and the heap
     # positions live in arrays indexed by id.
     t0 = start.t
-    key = _search_key(start, t0, limT, strategy)
+    key = _search_key(start, t0, limT, strategy, edge_feasible)
     ids = Dict{typeof(key),Int}(key => 1)
     nodes = Node{T}[start]
     g_costs = T[zero(T)]
@@ -773,7 +778,7 @@ function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
             edge_feasible !== nothing && !edge_feasible(current, neighbor) && continue
             _traffic_feasible(traffic, current, neighbor) || continue
             new_id = length(nodes) + 1
-            next_key = _search_key(neighbor, t0, limT, strategy)
+            next_key = _search_key(neighbor, t0, limT, strategy, edge_feasible)
             id = get!(ids, next_key, new_id)
             id != new_id && closed[id] && !guided && continue
             tentative = g_current + edge_cost(current, neighbor, limT)

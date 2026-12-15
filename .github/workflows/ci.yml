@@ -58,6 +58,9 @@ jobs:
           julia --startup-file=no --project=core -e '
             include("traj/traj_final.jl")
             include("traj/test_motion_metrics.jl")
+            include("traj/test_closest_approach.jl")
+            include("astar/astar_final.jl")
+            include("astar/test_optimal.jl")
             include("diffusion/diffusion_final.jl")
             include("diffusion/test_adaptive.jl")'
       - name: Check the notebook environment map

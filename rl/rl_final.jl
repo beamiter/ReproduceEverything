@@ -21,6 +21,7 @@ export GridWorld,
     Transition,
     ReplayBuffer,
     PrioritizedReplayBuffer,
+    IndexedReplayBuffer,
     NStepAccumulator,
     prefill!,
     sample_batch,
@@ -310,18 +311,23 @@ mutable struct PrioritizedReplayBuffer{T,R<:AbstractRNG}
     rng::R
 end
 
-function PrioritizedReplayBuffer{T}(
-    capacity::Integer;
-    alpha::Real = 0.6,
-    epsilon::Real = 1.0f-5,
-    rng::AbstractRNG = Random.default_rng(),
-) where {T}
+function _replay_settings(capacity, alpha, epsilon)
     capacity = _positive_integer("capacity", capacity)
     alpha >= 0 && isfinite(alpha) || throw(ArgumentError("alpha must be finite and nonnegative"))
     epsilon > 0 && isfinite(epsilon) || throw(ArgumentError("epsilon must be finite and positive"))
     alpha, epsilon = Float32(alpha), Float32(epsilon)
     isfinite(alpha) || throw(ArgumentError("alpha must remain finite in Float32"))
     isfinite(epsilon) && epsilon > 0 || throw(ArgumentError("epsilon must remain finite and positive in Float32"))
+    return capacity, alpha, epsilon
+end
+
+function PrioritizedReplayBuffer{T}(
+    capacity::Integer;
+    alpha::Real = 0.6,
+    epsilon::Real = 1.0f-5,
+    rng::AbstractRNG = Random.default_rng(),
+) where {T}
+    capacity, alpha, epsilon = _replay_settings(capacity, alpha, epsilon)
     return PrioritizedReplayBuffer(T[], Float32[], capacity, 1, alpha, epsilon, rng)
 end
 
@@ -336,8 +342,11 @@ function _replay_priority(error, epsilon)
 end
 
 function Base.push!(buffer::PrioritizedReplayBuffer{T}, item::T; priority::Union{Nothing,Real} = nothing) where {T}
-    default_priority = isempty(buffer.priorities) ? 1.0f0 : maximum(buffer.priorities)
-    value = priority === nothing ? default_priority : _replay_priority(priority, buffer.epsilon)
+    value = if priority === nothing
+        isempty(buffer.priorities) ? 1.0f0 : maximum(buffer.priorities)
+    else
+        _replay_priority(priority, buffer.epsilon)
+    end
     isfinite(value) && value > 0 || throw(ArgumentError("priority must be finite and positive"))
     if length(buffer.storage) < buffer.capacity
         push!(buffer.storage, item)
@@ -404,16 +413,20 @@ function sample_batch(buffer::PrioritizedReplayBuffer, batch_size::Integer; beta
     return buffer.storage[indices], indices, Float32.(weights)
 end
 
-function update_priorities!(buffer::PrioritizedReplayBuffer, indices, td_errors)
+function _priority_updates(slots, epsilon, indices, td_errors)
     length(indices) == length(td_errors) || throw(DimensionMismatch(
         "indices and td_errors must have equal lengths",
     ))
-    updates = map(zip(indices, td_errors)) do (index, error)
+    return map(zip(indices, td_errors)) do (index, error)
         index isa Integer && !(index isa Bool) ||
             throw(ArgumentError("priority indices must be non-Boolean scalar integers"))
-        checkbounds(buffer.priorities, index)
-        return Int(index), _replay_priority(error, buffer.epsilon)
+        checkbounds(slots, index)
+        return Int(index), _replay_priority(error, epsilon)
     end
+end
+
+function update_priorities!(buffer::PrioritizedReplayBuffer, indices, td_errors)
+    updates = _priority_updates(buffer.priorities, buffer.epsilon, indices, td_errors)
     # Validate the entire request before committing any changes, including
     # representability after conversion to the buffer's stored priority type.
     for (index, value) in updates
@@ -421,6 +434,8 @@ function update_priorities!(buffer::PrioritizedReplayBuffer, indices, td_errors)
     end
     return buffer
 end
+
+include("indexed_replay.jl")
 
 mutable struct NStepAccumulator{S}
     queue::Vector{Transition{S}}

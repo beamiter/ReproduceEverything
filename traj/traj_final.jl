@@ -84,6 +84,7 @@ export
     velocity_sign_changes,
     profile_metrics,
     motion_metrics,
+    MotionMetricIndex,
     topico
 
 const N_PHASES = 7
@@ -2936,18 +2937,35 @@ function _plan_dimensions(results)
     return n_axes, T
 end
 
-# Continuous audits use the same retained commands and exact clock. Even
-# if a short pulse disappears from a floating sum, it advances the clock.
-# Short axes continue with zero jerk until all retained commands end.
-function _audit_schedule(sr)
-    axes = sr.trajectories
-    ts, js = cut_segments_to_time([tr.profile.times for tr in axes],
-                                  [tr.profile.jerks for tr in axes],
-                                  fill(sr.duration, length(axes)))
+# Continuous audits clip the original commands on the exact elapsed clock.
+# A rounded floating-point trim or padding interval can create or erase
+# motion at a waypoint. The only exception to clipping is a profile at its
+# own nominal duration, where all real pulses must survive. Short axes
+# continue with zero jerk in the caller until all retained commands end.
+function _audit_schedule(sr::SyncResult{T}) where {T}
     Q = Rational{BigInt}
-    durations = [Q.(row) for row in ts]
-    finish = max(Q(sr.duration), maximum(sum, durations))
-    return durations, js, finish
+    target = finish = Q(sr.duration)
+    durations = Vector{Q}[]
+    jerks = Vector{T}[]
+    for tr in sr.trajectories
+        pr = tr.profile
+        keep_all = profile_duration(pr) == sr.duration
+        ts, js = Q[], T[]
+        elapsed = zero(Q)
+        for k in eachindex(pr.times)
+            !keep_all && elapsed >= target && break
+            dt = Q(pr.times[k])
+            iszero(dt) && continue
+            keep_all || (dt = min(dt, target-elapsed))
+            push!(ts, dt)
+            push!(js, pr.jerks[k])
+            elapsed += dt
+        end
+        finish = max(finish, elapsed)
+        push!(durations, ts)
+        push!(jerks, js)
+    end
+    return durations, jerks, finish
 end
 
 include("motion_metrics.jl")

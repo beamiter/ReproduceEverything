@@ -10,9 +10,9 @@
 julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 ```
 
-[车辆轨迹实验室](examples/DRIVE_LAB.md)把纵向规划、自行车模型和自适应积分放在同一条 40 m 路线上。切换三种弯道和五档步长，拖动时间轴或导出 CSV。在连续转弯示例中，欧拉步长从 0.5 秒缩到 0.05 秒，40 Hz 采样的最大位置误差从 2.31 m 降到 0.24 m。
+[车辆轨迹实验室](examples/DRIVE_LAB.md)把纵向规划、自行车模型和自适应积分放在同一条 40 m 路线上。选择三种弯道，比较五档积分步长或六档转向偏差，拖动时间轴并导出 CSV。以连续转弯为例，前轮转角持续向左偏 1°，行驶 40 m 后，后轴中心就会偏离原始终点 4.93 m。切换到「转向偏差」可查看解析轨迹和一阶预测之间的差距。
 
-[![车辆轨迹实验室，比较解析解与欧拉法](examples/drive_lab.png)](examples/DRIVE_LAB.md)
+[![车辆轨迹实验室，比较原始路线、偏转路线和一阶预测](examples/drive_bias.png)](examples/DRIVE_LAB.md)
 
 | 想复现的内容 | 入口 |
 | --- | --- |
@@ -34,7 +34,7 @@ julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
 julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 ```
 
-`using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`bicycle_step`、`bicycle_rollout`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
+`using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`bicycle_step`、`bicycle_step_jacobian`、`bicycle_rollout`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
@@ -78,15 +78,23 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
+### Batch AN 转向偏差、滚动统计与大规模采样
+
+- [车辆模型](core/README.md)提供单步解析导数，覆盖后轴、质心和前轴。实验室用它预测持续转向偏差造成的位置变化。
+- [轨迹模块](traj/OPTIMIZATION_REPORT.md)修复了补齐和截断时间时的舍入误差，避免把终点之后的接触算入轨迹。[窗口索引](traj/benchmark_motion_metrics.jl)在 231 次查询中与直接积分逐项一致。
+- [最优 A*](astar/OPTIMIZATION_REPORT.md)在没有自定义边判断时合并等价状态。五秒目标格示例中，扩展节点从 24,015 降至 11,448，路径代价相同。
+- [自适应积分](diffusion/OPTIMIZATION_REPORT.md)支持按采样点回调。[优先经验回放](rl/OPTIMIZATION_REPORT.md)增加可选索引树，大池可以避免全量扫描，小池继续使用原有实现。
+- [离线回归](docs/OFFLINE_REGRESSION.md)可按历史用时分片，并核对所有分片是否齐全。GitHub Actions 增加了可手动启动的双分片工作流。
+
+<details>
+<summary>展开以往升级与实验结果</summary>
+
 ### Batch AM 车辆推演、轨迹统计与分量容差
 
 - [车辆模型](core/README.md)增加单步解析解与多段推演，可选择后轴、质心或前轴作为参考点。`bicycle_velocity` 现会拒绝布尔输入。
 - [轨迹模块](traj/OPTIMIZATION_REPORT.md)的 `motion_metrics` 按时间窗口给出速度、加速度和加加速度的平方积分与均方根值。它使用精确有理数计算积分，适合离线核验。
 - [流积分](diffusion/OPTIMIZATION_REPORT.md)可按特征、样本或单个分量分配绝对和相对误差容限。标量参数仍然有效。
 - A* 和轨迹模块增加 Julia 1.12 版本清单。轻量矩阵和失败复测的使用方式见[回归说明](docs/OFFLINE_REGRESSION.md)。
-
-<details>
-<summary>展开以往升级与实验结果</summary>
 
 ### Batch AL 固定起终状态的轨迹参数
 

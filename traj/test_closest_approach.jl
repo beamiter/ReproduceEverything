@@ -131,3 +131,29 @@ end
         @test_throws ArgumentError closest_approach(x,0.;depth=d)
     end
 end
+
+@testset "Rounded pads do not move a contact across a waypoint" begin
+    x = distance_axis(0.,2.; times=[.1])
+    coast = SyncResult([x],1.)
+    # A synthetic 0.9 s pad would add precisely enough displacement to
+    # report a contact with this point just beyond the terminal position.
+    delta = 1 // (big(1) << 54)
+    result = closest_approach(coast,[2+delta])
+    @test !result.intersects
+    @test result.distance == result.lower_bound == delta
+    @test result.time == 1
+    # The stationary second segment meets the moving center only at t=1.
+    fixed = distance_axis(3.; times=Float64[], jerks=Float64[])
+    plan = [coast, SyncResult([fixed], 1.)]
+    contact = closest_approach(plan, [4.]; velocity=[-1.])
+    @test contact.intersects && contact.distance == 0
+    @test contact.first_contact == (lower=1., upper=1., segment=2)
+end
+
+@testset "Exact endpoint of a padded coast at the origin" begin
+    tr = distance_axis(-1., 1.; times=[.1])
+    gap = 2.0^(-56)
+    result = closest_approach([SyncResult([tr],1.)], [gap])
+    @test !result.intersects && isnothing(result.first_contact)
+    @test result.lower_bound == result.distance == gap
+end

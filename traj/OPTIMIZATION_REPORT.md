@@ -786,3 +786,49 @@ middle = motion_metrics(plan; t_start=1, t_stop=3)
 ```sh
 julia --startup-file=no --project=traj -e 'include("traj/traj_final.jl"); include("traj/test_motion_metrics.jl")'
 ```
+
+## Batch AN 多次查询同一轨迹的时间窗口
+
+对同一轨迹计算滑动窗口统计时，可先构造一次 `MotionMetricIndex`。
+例如，沿用上面的四秒轨迹，每隔 0.1 秒查询接下来一秒的 jerk 均方根值。
+
+```julia
+index = MotionMetricIndex(plan)
+starts = 0.:.1:3.
+rolling = [motion_metrics(index; t_start=t, t_stop=t+1).rms_jerk for t in starts]
+@assert index.duration == 4
+@assert rolling[1] ≈ 1 && rolling[16] ≈ 3
+```
+
+构造时检查轨迹并保存一份独立快照。原轨迹的后续修改不会传到快照，
+要分析修改后的轨迹需重新构造。各轴分别存储正时长指令的开始时刻、
+初始速度和加速度、jerk 与三项累计积分。查询通过二分查找定位两个边界，
+每轴至多补算两个局部积分。索引条目数量与有效指令数量成正比。
+只查询一次时，直接调用 `motion_metrics(plan)` 可以省去存储开销。
+
+`index.duration` 是精确的有理数时长，可以用作最后一个窗口的结束时间。
+起止时刻对应的积分先按精确有理数求差，再转成浮点数。即使之前的积分已
+超出 Float64 范围，也能计算之后很短的时间窗口里的运动强度。
+
+积分与最近距离检查均使用原始指令的精确时间裁剪。短轴以零 jerk 延续至
+共同终点，补齐时长也按有理数求差。例如，0.1 秒指令补至 1 秒时，
+不会因先将剩余时间舍入为浮点数 0.9 而多算 2⁻⁵⁵ 秒。若两个时长
+0.1 和 0.9 都是实际输入的指令，且同步时长等于其浮点总时长，则会
+完整保留两条指令。
+
+### 滑动窗口实测
+
+```sh
+julia --startup-file=no --threads=1 --project=traj traj/benchmark_motion_metrics.jl
+```
+
+[基准脚本](benchmark_motion_metrics.jl) 以三个不同频率的正弦运动生成
+24 个一秒路点段，每段用八个等间隔 jerk 指令衔接各轴的起终状态。
+每隔 0.1 秒查询一个一秒窗口，231 个窗口的全部统计量均与直接积分相等。
+下表为共享云主机单线程预热后五次测量的中位数，包含垃圾回收时间。
+查询列为整批窗口的耗时，索引构造单独计时。加速倍数受主机负载和窗口位置影响。
+
+| Julia | 构造索引 | 直接查询 | 索引查询 | 查询加速倍数 | 索引估算大小 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.10.11 | 6.98 ms | 242.85 ms | 37.23 ms | 6.52× | 487,232 B |
+| 1.12.6 | 5.79 ms | 347.31 ms | 40.76 ms | 8.52× | 444,304 B |

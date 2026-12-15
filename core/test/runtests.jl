@@ -8,6 +8,7 @@ using JuliaFun
     include("test_trajectory.jl")
     include("test_vehicle.jl")
     include("test_bicycle_rollout.jl")
+    include("test_bicycle_jacobian.jl")
     include("test_learning.jl")
     include("test_repository.jl")
     include("test_environments.jl")

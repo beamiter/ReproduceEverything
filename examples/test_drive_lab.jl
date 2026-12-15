@@ -9,6 +9,15 @@ include("drive_lab.jl")
     @test last(data.profile) ≈ [40.,2.,0.]
     @test data.metrics.rms_velocity > 40/8
     @test data.metrics.rms_jerk ≈ sqrt(12/7)
+    tr = DriveLab.route()
+    @test length(data.rolling) == length(data.profile)
+    @test first(data.rolling) == zeros(3)
+    for i in 0:length(data.rolling)-1
+        t = i/data.hz
+        ref = DriveLab.motion_metrics(tr; t_start=t-1, t_stop=t)
+        @test data.rolling[i+1] == [ref.rms_velocity, ref.rms_acceleration, ref.rms_jerk]
+    end
+    @test issorted(data.biases) && data.biases == -reverse(data.biases)
     for scene in data.scenes
         @test scene.max_position < 1e-8
         @test scene.max_heading < 1e-9
@@ -30,6 +39,34 @@ include("drive_lab.jl")
                 @test [x1-x,y1-y] ≈ [sin(θ1)-sin(θ),cos(θ)-cos(θ1)] ./ κ atol=1e-13
             end
         end
+        # One perturbation affects all eight commands. Check the
+        # propagated analytic derivative against two full fresh drives.
+        @test length(scene.sensitivity) == length(scene.path)
+        @test length(scene.offsets) == length(data.biases)
+        h = 1e-6
+        plus = DriveLab.offset_path(tr, scene.angles, h)
+        minus = DriveLab.offset_path(tr, scene.angles, -h)
+        @test all(eachindex(scene.path)) do k
+            isapprox(scene.sensitivity[k], (plus[k]-minus[k])/(2h); atol=1e-7, rtol=1e-9)
+        end
+        residuals = Float64[]
+        for (degrees, biased) in zip(data.biases, scene.offsets)
+            @test length(biased) == length(scene.path)
+            @test first(biased) == zeros(3)
+            # Independent yaw integral over the eight physical phases.
+            ε = deg2rad(degrees)
+            yaw = sum((tr.knots[i+1].p-tr.knots[i].p)*tan(δ+ε)/data.wheelbase
+                      for (i,δ) in enumerate(scene.angles))
+            @test last(biased)[3] ≈ yaw atol=1e-12
+            push!(residuals, maximum(eachindex(biased)) do k
+                d = biased[k] - (scene.path[k] + ε*scene.sensitivity[k])
+                hypot(d[1],d[2])
+            end)
+        end
+        for (a,b,c) in (residuals[3:-1:1], residuals[4:6])
+            @test 0 < a < b < c
+            @test 3.5 < b/a < 4.5 && 3.5 < c/b < 4.5
+        end
         errors = Float64[]
         for (dt,path) in zip(data.periods,scene.estimates)
             @test length(path) == length(scene.path)
@@ -50,7 +87,6 @@ include("drive_lab.jl")
         @test last(errors) < 0.07 * first(errors)
     end
     # The hairpin consists of equal straights and a half-circle.
-    tr = DriveLab.route()
     diameter = 2*(tr.knots[6].p-tr.knots[4].p)/π
     @test last(data.scenes[3].path) ≈ [0,diameter,π]
     mktempdir() do dir

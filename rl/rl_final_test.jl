@@ -819,6 +819,7 @@ end
     @test_throws DimensionMismatch dqn_update!(online,target,optimizer,transitions;weights=ones(1,3))
     @test online.weight == before
 end
+include("test_indexed_replay.jl")
 include("test_policy_math.jl")
 include("test_tabular.jl")
 include(joinpath(@__DIR__, "..", "shared", "test_returns.jl"))

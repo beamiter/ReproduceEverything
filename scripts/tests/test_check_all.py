@@ -125,6 +125,40 @@ class RunnerTests(unittest.TestCase):
                     runner.main(first + second + ['--list'])
                 self.assertEqual(error.exception.code, 2)
 
+    def test_shards_partition_every_profile_in_matrix_order(self):
+        rows = runner.commands('/chosen/julia')
+        for suites in (rows, runner.select_commands(rows, ','.join(runner.PROFILES['portable']))):
+            for count in range(1, len(suites)+1):
+                for index in range(1, count+1):
+                    selected, plan = runner.shard_commands(suites, f'{index}/{count}', None)
+                    self.assertEqual(selected, suites[index-1::count])
+                    self.assertEqual(plan['suites'], [name for name, _ in suites])
+
+    def test_shard_list_matches_post_selection_commands(self):
+        args = ['--only', 'inventory,runner,core_example,embedding,core', '--shard', '2/3']
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runner, 'run_matrix', return_value=0) as matrix:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                runner.main(args + ['--list'])
+            matrix.assert_not_called()
+            self.assertEqual(stdout.getvalue().splitlines(), ['embedding', 'inventory'])
+            runner.main(args + ['--jobs', '4', '--output', str(pathlib.Path(directory) / 'run')])
+            self.assertEqual([row[0] for row in matrix.call_args.args[0]], ['embedding', 'inventory'])
+            self.assertEqual(matrix.call_args.kwargs['shard']['index'], 2)
+            self.assertFalse(matrix.call_args.kwargs['full_run'])
+
+    def test_invalid_shards_are_rejected_before_output(self):
+        bad = ('1', '0/2', '1/0', '2/1', '1/3', '1/2/3', ' 1/2', '1.0/2', '-1/2', '1/+2')
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / 'bad'
+            for args in [['--shard', spec] for spec in bad] + [['--balance-from', 'prior']]:
+                with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
+                        self.assertRaises(SystemExit) as error:
+                    runner.main(['--only', 'core,inventory', '--output', str(output)] + args)
+                self.assertEqual(error.exception.code, 2)
+                self.assertFalse(output.exists())
+
     def test_invalid_selection_does_not_create_output(self):
         for selection in ('', 'core,', 'unknown', 'core,core'):
             with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:

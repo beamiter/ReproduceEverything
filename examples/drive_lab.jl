@@ -1,15 +1,16 @@
 """Compare analytic and numerical rear-axle motion under a planned speed profile."""
 module DriveLab
 
-using JuliaFun: bicycle_step, bicycle_rollout, bicycle_velocity
+using JuliaFun: bicycle_step_jacobian, bicycle_rollout, bicycle_velocity
 include(joinpath(@__DIR__, "..", "traj", "traj_final.jl"))
-using .JuliaFunTraj: PVA, JerkBasis, jerk_plan, motion_metrics, step_pva
+using .JuliaFunTraj: PVA, JerkBasis, jerk_plan, motion_metrics, MotionMetricIndex, step_pva
 include(joinpath(@__DIR__, "..", "diffusion", "diffusion_final.jl"))
 using .JuliaFunDiffusion: adaptive_integrate_field
 include("lab_export.jl")
 
 const HZ = 40
 const PERIODS = [1., 0.5, 0.25, 0.1, 0.05]
+const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
 const L = 2.7
 const START = (0., 0., 0.)
 const PHASES = 8
@@ -43,12 +44,26 @@ function euler(tr, angles, period)
     return path
 end
 
+# Evaluate at display times with a constant steering offset. These are
+# fresh circular arcs, independent of the linearized prediction.
+function offset_path(tr, angles, offset)
+    commands = Tuple{Float64,Float64,Float64}[]
+    previous = first(tr.knots).p
+    for (i, δ) in enumerate(angles), j in 1:HZ
+        p = first(longitudinal(tr, i, j/HZ))
+        push!(commands, (δ+offset, (p-previous)*HZ, 1/HZ))
+        previous = p
+    end
+    return collect.(bicycle_rollout(START, commands; L))
+end
+
 function scene(name, tr, angles)
     # Rear-axle velocity and yaw rate are linear in speed. At fixed
     # steering only the signed distance matters for the exact endpoint.
     controls = [(δ, tr.knots[i+1].p - tr.knots[i].p, 1.) for (i,δ) in enumerate(angles)]
     knots = bicycle_rollout(START, controls; L)
     path = [collect(START)]
+    sensitivity = [zeros(3)]
     state = reshape(collect(START), 3, 1)
     max_position = max_heading = 0.
     calls = 0
@@ -60,27 +75,41 @@ function scene(name, tr, angles)
             _, v, _ = longitudinal(tr, i, t[1])
             out[:,1] .= bicycle_velocity(x[3], δ, v; L)
         end
-        solve = adaptive_integrate_field(field!, state; inplace=true, saveat=grid,
-                                         atol=[1e-11,1e-11,1e-12], rtol=1e-11)
-        state = solve.state
-        calls += solve.evaluations
-        for (j, h) in enumerate(grid)
-            p, _, _ = longitudinal(tr, i, h)
-            pose = bicycle_step(knots[i], δ, (p-tr.knots[i].p)/h, h; L)
-            push!(path, collect(pose))
-            dx, dy, dθ = pose .- view(solve.saved, :, 1, j)
+        # All samples in the phase propagate from the same knot. For
+        # one common offset ε, d pose / dε = A * d start / dε + B[:,1].
+        initial_slope = last(sensitivity)
+        function compare(_, h, sample)
+            p = first(longitudinal(tr, i, h))
+            arc = bicycle_step_jacobian(knots[i], δ, (p-tr.knots[i].p)/h, h; L)
+            push!(path, collect(arc.next))
+            push!(sensitivity, arc.A * initial_slope + arc.B[:,1])
+            dx, dy, dθ = arc.next .- view(sample, :, 1)
             max_position = max(max_position, hypot(dx, dy))
             max_heading = max(max_heading, abs(dθ))
         end
+        solve = adaptive_integrate_field(field!, state; inplace=true, saveat=grid,
+                                         atol=[1e-11,1e-11,1e-12], rtol=1e-11,
+                                         on_sample=compare)
+        state = solve.state
+        calls += solve.evaluations
     end
     @assert max_position < 1e-8 && max_heading < 1e-9
     estimates = [euler(tr, angles, dt) for dt in PERIODS]
-    return (;name, angles, path, estimates, max_position, max_heading, calls)
+    offsets = [offset_path(tr, angles, deg2rad(b)) for b in BIASES]
+    return (;name, angles, path, estimates, max_position, max_heading, calls,
+            sensitivity, offsets)
 end
 
 function examples()
     tr = route()
-    m = motion_metrics(tr)
+    index = MotionMetricIndex(tr)
+    m = motion_metrics(index)
+    # Trailing one-second windows are clipped at the start of the drive.
+    rolling = map(0:HZ*PHASES) do j
+        t = j/HZ
+        w = motion_metrics(index; t_start=t-1, t_stop=t)
+        [w.rms_velocity, w.rms_acceleration, w.rms_jerk]
+    end
     metrics = (;m.rms_velocity, m.rms_acceleration, m.rms_jerk)
     profile = [collect(longitudinal(tr, 1, 0.))]
     for i in 1:PHASES, j in 1:HZ
@@ -92,7 +121,7 @@ function examples()
         scene("绕行变道", tr, deg2rad.([0,22,16,-23,-23,16,22,0])),
         scene("发卡弯", tr, [0.,0.,0.,turn,turn,0.,0.,0.]),
     ]
-    return (;hz=HZ, wheelbase=L, periods=PERIODS, profile, metrics, scenes)
+    return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, profile, metrics, rolling, scenes)
 end
 
 export_lab(path,data=examples()) = export_html(path, joinpath(@__DIR__,"drive_lab.html"),

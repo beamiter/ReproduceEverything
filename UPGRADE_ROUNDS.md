@@ -1462,3 +1462,36 @@ targeted suites passed 914 checks with verified inputs and logs. The
      assertions. The retry selector reuses only checked successes and builds
      commands from the current matrix. A* and trajectory projects now pin
      their separate Julia 1.12 plotting dependencies.
+
+## Batch AN — steering sensitivity and faster repeated queries
+
+263. **Steering sensitivity.** [Analytic Jacobians](core/README.md) cover the
+     rear axle, centre of gravity and front axle. The [drive lab](examples/DRIVE_LAB.md)
+     compares six persistent steering offsets against first-order predictions.
+     A +1° offset on the 40 m alternating-turn drive displaced the endpoint
+     by 4.93 m. The prediction missed it by 0.45 m. All 33 browser downloads
+     passed independent trajectory checks. The 15 Euler files were byte-for-byte
+     identical to the previous release.
+264. **Windowed statistics.** [MotionMetricIndex](traj/motion_metrics.jl)
+     stores exact phase boundaries and cumulative integrals. The 231-window
+     benchmark matched direct integration, with median query time falling
+     from 347.31 to 40.76 ms after 5.79 ms of construction on Julia 1.12.6.
+     Exact clipping and zero-jerk padding also prevent false contacts after
+     the end of a synchronized trajectory.
+265. **Streaming samples.** [Adaptive integration](diffusion/adaptive.jl)
+     can deliver each requested sample through a reusable callback buffer.
+     A peak calculation over 10,001 samples of a 32 × 32 state allocated
+     294,496 bytes versus 82,218,456 with full history on Julia 1.12.6.
+266. **Search.** [Optimal A*](astar/OPTIMIZATION_REPORT.md) merges states
+     that differ only in incoming jerk when no edge callback can observe it.
+     The five-second target-cell benchmark expanded 11,448 nodes instead of
+     24,015 at equal cost. Weighted search keeps its previous behaviour.
+267. **Replay.** [IndexedReplayBuffer](rl/OPTIMIZATION_REPORT.md) updates
+     priorities and samples individual entries in logarithmic time. At
+     100,000 entries the median insertion, batch of 64 draws and priority
+     update took 45.14 μs compared with 1,411.63 μs using the CDF.
+     The existing CDF was faster at 1,000 entries and remains available.
+268. **Regression shards.** [The runner](docs/OFFLINE_REGRESSION.md) divides a
+     selection by matrix order or measured durations. The [manual workflow](.github/workflows/portable.yml)
+     distributes portable checks across two jobs, then verifies complete shard
+     coverage, source fingerprints and log digests on a fresh runner.

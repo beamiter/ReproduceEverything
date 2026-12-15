@@ -289,3 +289,56 @@ Julia 1.12.6、Flux 0.16.10、单线程 CPU 的实测如下。
 最优折扣回报为 0.768631。三个种子的最终贪心策略均从全部 14 个起点走出最短路径，
 随机采样仍有约 0.036% 到 0.050% 的概率进入陷阱。这是同一个训练网格的评估，
 不表示对未见布局的适应能力。
+
+## Batch AN 增量优先经验回放
+
+[IndexedReplayBuffer](indexed_replay.jl) 适合在大容量回放池中反复采样和更新
+优先级。保留原有 `PrioritizedReplayBuffer` 接口，两种实现都支持
+`prefill!`、`push!`、`sample_batch` 和 `update_priorities!`。
+原实现显式指定插入优先级时也省去了对全池最大值的扫描。
+
+```julia
+include("rl/rl_final.jl")
+using .JuliaFunRL, Random
+b = IndexedReplayBuffer{Transition{Int}}(100_000; rng=MersenneTwister(55))
+prefill!(b, (Transition(i,1,1,i+1,false) for i in 1:100))
+batch, slots, weights = sample_batch(b,64; beta=0.4)
+errors = [0.01f0 * t.state for t in batch]  # 示例误差，训练时用实际 TD 误差
+update_priorities!(b,slots,errors)
+```
+
+- 写入的原始优先级为 `abs(error)+epsilon`。插入时省略 `priority`
+  则采用当前最大优先级，空池取 1。抽样有放回，概率与原始优先级的
+  `alpha` 次幂成正比。重要性权重在本批内归一化，最大值为 1。
+- 接入 DQN 训练时，向 `dqn_update!` 传入 `weights=weights`，用返回的原始 TD 误差回写优先级。无需再次给误差乘权重。
+- `slots` 为物理槽位，回写前请确保相应数据尚未被覆盖。更新会先检查整批
+  索引与误差，重复索引按最后一次写入取值。请通过接口修改池中数据。
+- 每个子树用本地最大优先级归一化质量。更新时沿树向上重算，避免直接
+  对极端优先级取幂产生无穷大，也能在移除主导项后恢复其它叶子的分布。
+  极小相对质量仍可能在 Float64 中下溢。浮点累加顺序与普通 CDF 不同，
+  边界附近的抽样结果可能有差异，复现实验时应固定实现和随机种子。
+- 存有 N 项时，单次抽样、单项更新和摊销插入均为 O(log N)。树随数据增长，
+  需要额外 O(N) 常驻内存。叶子容量按二次幂增长，扩容时会复制现有树。
+
+[独立测试](test_indexed_replay.jl) 在四种 `alpha` 下用 256 位 BigFloat
+直接计算累积分布和归一化权重，核对 320 轮写入、覆盖、回写和采样，
+另覆盖零质量分支、极端尺度和失败时状态不变。
+
+```sh
+julia --startup-file=no --project=rl -e 'include("rl/rl_final.jl"); include("rl/test_indexed_replay.jl")'
+julia --startup-file=no --project=rl rl/benchmark_indexed_replay.jl
+```
+
+[基准](benchmark_indexed_replay.jl) 在满池中每轮默认插入一项、抽取 64 项、
+回写 64 个误差。先核对固定种子的样本、索引与权重，再预热并计时。
+以下为 Julia 1.12.6 单线程共享 CPU 上 50 轮中位耗时和另一次单轮分配量。
+分配量不含建池或常驻存储。并行负载会影响用时。
+
+| 池容量 | CDF 耗时 μs | 索引树耗时 μs | CDF 分配 B | 索引树分配 B |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 20.11 | 27.60 | 36,752 | 2,592 |
+| 10,000 | 398.19 | 33.90 | 324,752 | 2,592 |
+| 100,000 | 1,411.63 | 45.14 | 3,204,752 | 2,592 |
+
+本次小池中 CDF 用时更短。大池中索引树减少了整池扫描和临时数组。
+这些数据只衡量回放操作，模型训练还需单独评估。

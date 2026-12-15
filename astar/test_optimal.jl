@@ -82,3 +82,67 @@ end
     huge = SearchLimits(t_weight=floatmax(Float64),t_step=2.,t_max=4.)
     @test_throws OverflowError search_path(start,goal;lim=huge,optimal=true)
 end
+
+# Short-horizon oracle with integer arithmetic and no state merging.
+# Each step lasts one second. Positions are in half-metres, costs in
+# twentieths. Nonnegative speed makes the end the closest point to a
+# stationary lead vehicle. GoalExact bins are narrower than the grid.
+function enumerate_prefix_cost(mode, target, front, require_jerk, t=0, s=0, v=3, a=0, cost=0)
+    terminal = mode == GoalHorizon ? t == 6 || s >= 30 :
+               mode == GoalDistance ? s >= target :
+               t == 6 && s == target && v == 3 && a == 0
+    terminal && return cost
+    best = typemax(Int)
+    t == 6 && return best
+    for b in -2:2
+        w = v + b
+        0 <= w <= 6 || continue
+        next_s = s + v + w
+        front && next_s > 33 && continue
+        j = b - a
+        require_jerk && t == 3 && j != -1 && continue
+        stage = 40 + 10*(v+w) + abs(b) + (a*b < 0 ? 60 : 0)*abs(j) + 15*abs(j)
+        candidate = enumerate_prefix_cost(mode,target,front,require_jerk,t+1,next_s,w,b,cost+stage)
+        best = min(best,candidate)
+    end
+    return best
+end
+
+@testset "Cheapest prefixes with equal kinematics and distinct incoming jerks" begin
+    start = Node(0,0,3,0,0)
+    lim = SearchLimits(t_step=1.,t_max=6.,s_max=15.,v_max=6.,v_cruise=3.,
+                       a_min=-2.,a_max=2.,a_num=5,j_min=-4.,j_max=4.)
+    lead = GapConstraint(LonActor(17.5,0);gap=1)
+    for mode in (GoalDistance,GoalExact,GoalHorizon), target in (26,33,36),
+        front in (true,false), require_jerk in (true,false)
+        goal = Node(6,target/2,3,0,0)
+        expected = enumerate_prefix_cost(mode,target,front,require_jerk)
+        feasible(n) = !require_jerk || n.t != 4 || n.j == -1
+        traffic = front ? (lead,) : ()
+        for lookahead in (0,8)
+            opts = (;lim,goal_mode=mode,optimal=true,lookahead,feasible,traffic)
+            compact = search_path(start,goal;opts...)
+            full = search_path(start,goal;opts...,edge_feasible=(x,y)->true)
+            @test compact.termination == full.termination ==
+                (expected == typemax(Int) ? :exhausted : :goal)
+            @test compact.g_cost == full.g_cost
+            compact.found || continue
+            @test compact.g_cost ≈ expected/20 atol=1e-12
+            @test compact.g_cost == path_edge_cost_sum(compact.path,lim)
+            @test all(feasible,compact.path) && path_kinematics_consistent(compact.path,lim)
+            @test !front || path_clearance(compact.path,lead).feasible
+        end
+    end
+    # Exhausting this entire graph under the compact expansion budget
+    # cannot be done if the previous jerk must be distinguished.
+    goal = Node(6,100,3,0,0)
+    opts = (;lim,goal_mode=GoalDistance,optimal=true)
+    compact = search_path(start,goal;opts...)
+    full = search_path(start,goal;opts...,edge_feasible=(x,y)->true)
+    @test compact.termination == full.termination == :exhausted
+    @test compact.expanded == compact.generated < full.expanded == full.generated
+    cap = compact.expanded
+    @test search_path(start,goal;opts...,max_expansions=cap).termination == :exhausted
+    @test search_path(start,goal;opts...,max_expansions=cap,
+                      edge_feasible=(x,y)->true).termination == :budget
+end

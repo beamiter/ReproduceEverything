@@ -1,0 +1,55 @@
+name: Verify portable regression shards
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12.6'
+      - name: Run portable selection without a user depot
+        env:
+          JULIA_DEPOT_PATH: "${{ runner.temp }}/depot:"
+        run: |
+          python3 scripts/check_all.py --profile portable --shard ${{ matrix.shard }}/2 \
+            --jobs 2 --output "${{ runner.temp }}/result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.shard }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    runs-on: ubuntu-latest
+    needs: run
+    if: always() && !cancelled()
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: ${{ runner.temp }}/reports
+      - name: Check coverage, source inputs and logs
+        run: |
+          python3 scripts/check_report.py --current --require-shards "${{ runner.temp }}"/reports/part-*

@@ -82,6 +82,7 @@ end
         seg = SyncResult(trajectories, rand(rng,1:24)/8)
         lo, hi = minmax(rand(rng)*seg.duration, rand(rng)*seg.duration)
         m = motion_metrics(seg; t_start=lo, t_stop=hi)
+        @test motion_metrics(MotionMetricIndex(seg); t_start=lo, t_stop=hi) == m
         ref = zeros(3)
         for (tr,axis) in zip(trajectories,m.per_axis)
             values = quadrature_metrics(tr, seg.duration, lo, hi)
@@ -134,4 +135,109 @@ end
     @test_throws DimensionMismatch motion_metrics([seg,SyncResult([tr,tr],1.)])
     tr.knots[end] = PVA(2.,1.,0.)
     @test_throws ArgumentError motion_metrics([seg]; t_stop=0)
+end
+
+@testset "Indexed windows, segment resets and snapshot isolation" begin
+    x = metrics_fixture(2., 1., [0., .25, .125], [1e9, 2., -3.])
+    y = metrics_fixture(-1., 0., [.5, 1.], [1., -2.])
+    blank = metrics_fixture(0., 0., Float64[], Float64[])
+    first = SyncResult([x,y], 1.)
+    second = SyncResult([blank,x], .75)
+    plan = [first, SyncResult([x,y], 0.), second]
+    index = MotionMetricIndex(plan)
+    @test index.duration == 7//4
+    @test motion_metrics(index) == motion_metrics(plan)
+    @test motion_metrics(MotionMetricIndex(blank)) == motion_metrics(blank)
+    for left in (-1, 0., 1//7, .25, .375, .5, .999, 1, 1.2, 1.25, 1.75, 2),
+        right in (0., 1//7, .25, .375, .5, 1, 1.25, 1.75, 2, nothing)
+        !isnothing(right) && left > right && continue
+        @test motion_metrics(index; t_start=left, t_stop=right) ==
+              motion_metrics(plan; t_start=left, t_stop=right)
+    end
+    for invalid in (NaN, Inf, -Inf, true)
+        @test_throws ArgumentError motion_metrics(index; t_start=invalid)
+        @test_throws ArgumentError motion_metrics(index; t_stop=invalid)
+    end
+    @test_throws ArgumentError motion_metrics(index; t_start=1, t_stop=.5)
+    @test_throws ArgumentError MotionMetricIndex(empty(plan))
+    @test_throws DimensionMismatch MotionMetricIndex([first, SyncResult([x], 1.)])
+
+    expected = motion_metrics(plan; t_start=.17, t_stop=1.5)
+    x.profile.jerks[2] = 20.
+    @test_throws ArgumentError MotionMetricIndex(plan)
+    empty!(plan)
+    empty!(x.knots)
+    @test motion_metrics(index; t_start=.17, t_stop=1.5) == expected
+end
+
+@testset "Exact prefixes preserve very small differences" begin
+    h = 2.0^(-60)
+    pulse = metrics_fixture(0., 0., [1.,h,h], [0.,1/h,-2/h])
+    index = MotionMetricIndex(pulse)
+    @test index.duration == 1 + 2*Rational{BigInt}(h)
+    @test motion_metrics(index) == motion_metrics(pulse)
+    @test motion_metrics(index; t_start=1).duration == 2h
+    @test motion_metrics(index; t_stop=1).integral_j2 == 0
+    t = 1 + Rational{BigInt}(h)
+    @test motion_metrics(index; t_start=t).rms_jerk == 2/h
+    @test motion_metrics(index; t_start=t, t_stop=t+Rational{BigInt}(h)/2) ==
+          motion_metrics(pulse; t_start=t, t_stop=t+Rational{BigInt}(h)/2)
+
+    # A saturated first integral must leave an ordinary second one intact.
+    huge = metrics_fixture(1e200, 0., [1.], [0.])
+    small = metrics_fixture(1., 0., [1.], [0.])
+    index = MotionMetricIndex([SyncResult([huge],1.), SyncResult([small],1.)])
+    @test isinf(motion_metrics(index).integral_v2)
+    @test motion_metrics(index; t_start=1) == motion_metrics(small)
+
+    for T in (Float32, BigFloat)
+        tr = metrics_fixture(T(1), T(2), T[.1,.2,.3], T[3.,4.,-1.])
+        @test motion_metrics(MotionMetricIndex(tr); t_start=1//3) ==
+              motion_metrics(tr; t_start=1//3)
+    end
+end
+
+@testset "Exact clipping and zero-jerk continuation at waypoints" begin
+    # 0.1 + rounded(1 - 0.1) exceeds one by 2^-55 in exact arithmetic.
+    short = metrics_fixture(2., 0., [.1], [0.])
+    coast = SyncResult([short], 1.)
+    rest = metrics_fixture(0., 0., Float64[], Float64[])
+    plan = [coast, SyncResult([rest], 1.)]
+    @test MotionMetricIndex(coast).duration == 1
+    @test MotionMetricIndex(plan).duration == 2
+    for source in (coast, MotionMetricIndex(coast))
+        @test motion_metrics(source; t_start=1).duration == 0
+        @test motion_metrics(source).integral_v2 == 4
+    end
+    for source in (plan, MotionMetricIndex(plan))
+        m = motion_metrics(source; t_start=1, t_stop=nextfloat(1.))
+        @test m.duration == eps(1.)
+        @test m.rms_velocity == 0
+    end
+
+    # A real 0.9 s phase, unlike a synthetic pad, must survive intact.
+    genuine = metrics_fixture(2., 0., [.1,.9], [0.,0.])
+    @test motion_metrics(MotionMetricIndex(genuine); t_start=1).duration == 2.0^(-55)
+
+    # Rounding the trimmed phase to 0.7 would erase the final jerk here.
+    long = metrics_fixture(0., 0., [.3,2.,1.], [0.,2.,999.])
+    clipped = SyncResult([long], 1.)
+    tick = 1 // (big(1) << 56)
+    for source in (clipped, MotionMetricIndex(clipped))
+        m = motion_metrics(source; t_start=1-tick, t_stop=1)
+        @test m.duration == tick
+        @test m.integral_j2 == 4tick
+        @test m.rms_jerk == 2
+    end
+
+    # Another axis extends the common exact horizon. No clipped command
+    # may leak into the continuation, even for an empty or truncated row.
+    mixed = SyncResult([long, rest, genuine], 1.)
+    for source in (mixed, MotionMetricIndex(mixed))
+        m = motion_metrics(source; t_start=1)
+        @test m.duration == 2tick
+        @test m.rms_jerk == 0 && m.rms_velocity > 0
+        @test m.per_axis[1].rms_acceleration ≈ 1.4
+        @test all(iszero, m.per_axis[2])
+    end
 end

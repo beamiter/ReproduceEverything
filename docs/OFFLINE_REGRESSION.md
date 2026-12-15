@@ -26,6 +26,40 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable
 若只关心部分套件，可用 `--only core,drive_lab`。三种选择方式
 `--profile`、`--only` 和 `--retry-from` 互斥。
 
+## 把同一批检查分给多个 CI 作业
+
+用 `--shard I/N` 指定第 I 份，共 N 份，编号从 1 开始。先选套件，再按矩阵
+顺序轮流分配。有待运行项时，N 不能超过选中的套件数。
+`--retry-from` 没有待复测项时仍校验分片格式及 `1 ≤ I ≤ N`，
+校验通过即返回 0，不创建目录。各作业使用相同的检出版本、
+选择参数和分片总数，分别写入新目录。`--jobs` 只控制单个作业内的并发。
+
+```sh
+python3 scripts/check_all.py --profile portable --shard 1/2 --list
+python3 scripts/check_all.py --profile portable --shard 1/2 --output /tmp/part-1
+python3 scripts/check_all.py --profile portable --shard 2/2 --output /tmp/part-2
+python3 scripts/check_report.py --current --require-shards /tmp/part-1 /tmp/part-2
+```
+
+如果各套件耗时相差较大，所有作业可追加相同的
+`--balance-from /tmp/juliafun-portable`。参考目录或 `summary.json` 应来自一次
+已完成的运行，覆盖本次选择，每个所选套件均成功且有正的有限秒数。
+按耗时从长到短把套件分配给累计耗时最短的作业。耗时相同的套件按矩阵
+顺序分配，负载相同的作业优先选编号较小者。各作业内仍按原顺序执行。
+历史耗时只用于分配工作，不复用运行结果或命令，也不保证后续实际用时。
+
+每份 `summary.json` 在 `shard` 下记录编号、总数、分片前的套件顺序和
+可选的历史耗时。读取时重新计算分配，核对实际选择。
+`--require-shards` 要求同一计划的每份报告各出现一次。它可检查
+`portable` 等子集，检查完整矩阵时再加 `--require-all`。若随后用
+`--retry-from` 补测失败套件，按普通合并方式核对原报告与补测报告，
+省略 `--require-shards`。
+
+在 GitHub Actions 中选择 [Verify portable regression shards](../.github/workflows/portable.yml)
+并点击 `Run workflow` 可以手动执行两份轻量检查。每份使用独立的 Julia 1.12.6
+用户 depot，最多同时运行两个套件。最后一个作业下载两份报告，按同一提交校验
+源码、日志和分片覆盖。报告保留 14 天。
+
 ## 准备完整矩阵
 
 在可联网的 Linux 环境下，使用 Julia 1.12.6 和已有的 Python 虚拟环境。
@@ -79,6 +113,7 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-r
 | 对照同一输入下的多份报告 | `--verify` | 所有保留套件都有可核对的日志，运行前后输入未变化，各份报告的输入一致 |
 | 确认当前检出的代码能对应结果 | `--current` | 包含 `--verify`，并要求输入与当前仓库匹配 |
 | 检查完整覆盖 | `--require-all` | 所选套件集合与当前 `check_all.py --list` 完全相同 |
+| 检查分片覆盖 | `--require-shards` | 同一分片计划下的所有编号恰好各一份，没有混入其它报告 |
 | 供其它程序读取 | `--json` | 输出结构化结果，退出条件不变 |
 
 所有模式仍会在套件失败、运行未完成或可计数测试缺失统计时返回非零。

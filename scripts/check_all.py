@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 _TERMINATION_GRACE_SECONDS = 5
@@ -203,6 +205,65 @@ def changed_files(first, second):
                   if first.get(key) != second.get(key))
 
 
+def valid_suites(names):
+    return (isinstance(names, list) and bool(names)
+            and all(isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-]+', name)
+                    for name in names)
+            and len(set(names)) == len(names))
+
+
+def shard_names(shard):
+    """Determine membership from the saved plan, independent of the local checkout."""
+    if not isinstance(shard, dict) or not valid_suites(shard.get('suites')):
+        raise ValueError('invalid shard plan')
+    suites, index, count = shard['suites'], shard.get('index'), shard.get('count')
+    if (type(index) is not int or type(count) is not int
+            or not 1 <= index <= count <= len(suites)):
+        raise ValueError('expected 1 <= shard index <= shard count <= selected suite count')
+    if 'seconds' not in shard:
+        return suites[index-1::count]
+
+    seconds = shard['seconds']
+    if not isinstance(seconds, dict) or set(seconds) != set(suites):
+        raise ValueError('shard timings must cover the selected suites')
+    for name, value in seconds.items():
+        if type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+            raise ValueError(f'invalid or missing prior duration for {name}')
+
+    # Longest processing time first. Stable sort breaks equal durations by
+    # matrix order, then the heap breaks equal loads by shard index. Exact
+    # sums avoid overflow or rounding ties in accumulated durations.
+    loads = [(Fraction(0), i) for i in range(1, count+1)]
+    selected = set()
+    for name in sorted(suites, key=seconds.get, reverse=True):
+        load, target = loads[0]
+        heapq.heapreplace(loads, (load + Fraction(seconds[name]), target))
+        if target == index:
+            selected.add(name)
+    return [name for name in suites if name in selected]
+
+
+def shard_commands(rows, spec, balance_from):
+    if not re.fullmatch(r'[1-9][0-9]*/[1-9][0-9]*', spec):
+        raise ValueError('--shard must be INDEX/COUNT, e.g. 1/3')
+    index, count = map(int, spec.split('/'))
+    if index > count:
+        raise ValueError('shard index must not exceed shard count')
+    if not rows:
+        # A fully verified retry has no work to partition or time.
+        return [], None
+    suites = [name for name, _ in rows]
+    shard = dict(index=index, count=count, suites=suites)
+    if balance_from is not None:
+        _, prior, results = load_report(balance_from)
+        if not prior['complete'] or any(results.get(name, {}).get('status') != 'passed'
+                                        for name in suites):
+            raise ValueError('--balance-from needs a completed report with each selected suite passing')
+        shard['seconds'] = {name: results[name].get('seconds') for name in suites}
+    selected = set(shard_names(shard))
+    return [row for row in rows if row[0] in selected], shard
+
+
 def load_report(directory):
     """Read a runner summary. Never use commands or file paths from its payload."""
     path = pathlib.Path(directory)
@@ -212,13 +273,13 @@ def load_report(directory):
     if not isinstance(report, dict) or report.get('schema') != 1:
         raise ValueError(f'{path} is not a version 1 offline report')
     selected, rows = report.get('selected'), report.get('results')
-    if not isinstance(selected, list) or not all(
-            isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in selected):
-        raise ValueError(f'{path} has invalid suite names')
-    if (not selected or len(set(selected)) != len(selected) or not isinstance(rows, list)
+    if (not valid_suites(selected) or not isinstance(rows, list)
             or not isinstance(report.get('complete'), bool)
             or not isinstance(report.get('full_run'), bool)):
         raise ValueError(f'{path} has invalid suite metadata')
+    if 'shard' in report and (selected != shard_names(report['shard'])
+                              or (report['full_run'] and report['shard']['count'] > 1)):
+        raise ValueError(f'{path} does not match its shard plan')
     by_name = {}
     for row in rows:
         name = row.get('suite') if isinstance(row, dict) else None
@@ -633,7 +694,7 @@ def run_parallel(rows, out, env, limits, report, summary, jobs):
     return 130 if cancelled else int(report['status'] != 'passed')
 
 
-def run_matrix(rows, out, env, timeout, *, full_run, jobs=1):
+def run_matrix(rows, out, env, timeout, *, full_run, jobs=1, shard=None):
     if not isinstance(jobs, int) or jobs < 1:
         raise ValueError("jobs must be a positive integer")
     # Never overwrite earlier evidence, including an empty output directory.
@@ -653,6 +714,8 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1):
                   selected=[name for name, _ in rows], status='running', simulation=0,
                   excluded=excluded, inputs=source_snapshot(ROOT),
                   python_version='.'.join(map(str, sys.version_info[:3])))
+    if shard is not None:
+        report['shard'] = shard
     if 'full_e2e' in names:
         report['e2e_settings'] = dict(
             optimization='-O0' if '-O0' in dict(rows)['full_e2e'] else 'default',
@@ -721,6 +784,10 @@ def main(argv=None):
                            help='portable uses stock Julia 1.12.6 and Python standard library on Linux')
     selection.add_argument('--retry-from', metavar='REPORT',
                            help='retry unsuccessful or unverified suites from a run directory or summary.json')
+    parser.add_argument('--shard', metavar='INDEX/COUNT',
+                        help='run one share of the selection, numbered from 1 (default: round robin)')
+    parser.add_argument('--balance-from', metavar='REPORT',
+                        help='balance --shard using prior successful suite durations from a runner report')
     parser.add_argument('--timeout', type=positive_seconds,
                         help='override every suite limit in seconds (default 900, full_e2e 2400)')
     parser.add_argument('--jobs', type=positive_jobs, default=1,
@@ -730,12 +797,17 @@ def main(argv=None):
     parser.add_argument('--list', action='store_true', help='list suite names without running tests')
     args = parser.parse_args(argv)
     rows = commands(args.julia, fast_e2e=args.fast_e2e)
+    shard = None
+    if args.balance_from is not None and args.shard is None:
+        parser.error('--balance-from requires --shard')
     try:
         if args.retry_from is not None:
             selected = retry_commands(rows, args.retry_from)
         else:
             only = ','.join(PROFILES[args.profile]) if args.profile else args.only
             selected = select_commands(rows, only)
+        if args.shard is not None:
+            selected, shard = shard_commands(selected, args.shard, args.balance_from)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.list:
@@ -753,7 +825,8 @@ def main(argv=None):
     env = dict(os.environ, JULIA=args.julia,
                JULIA_PKG_OFFLINE='true', JULIA_NUM_THREADS='1',
                OPENBLAS_NUM_THREADS='1', GKSwstype='100')
-    return run_matrix(selected, out, env, args.timeout, full_run=len(selected) == len(rows), jobs=args.jobs)
+    return run_matrix(selected, out, env, args.timeout, full_run=len(selected) == len(rows),
+                      jobs=args.jobs, shard=shard)
 
 
 if __name__ == '__main__':

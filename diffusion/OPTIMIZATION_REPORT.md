@@ -140,7 +140,7 @@ back = adaptive_integrate_field((x,t)->x,r.state; tspan=(1,0),
   `max_steps` 同时计入接受与拒绝的试步。达到预算、无法向前推进、
   初值导数非有限或插值溢出都会抛出 `FlowIntegrationError`，包含原因、
   最后接受的时间与计数。输入矩阵保持原样。
-- `saved[:,:,i]` 与 `times[i]` 一一对应，使用四阶连续插值。请求更多
+- 未指定 `on_sample` 时，`saved[:,:,i]` 与 `times[i]` 一一对应，使用四阶连续插值。请求更多
   采样点不会改变步长控制或增加向量场调用。不指定 `saveat` 时第三维为零。
 - `max_error_ratio` 是已接受试步中的最大局部误差估计比值。
   最终全局误差还受舍入、问题条件数和采样覆盖影响。若已知向量场有
@@ -311,3 +311,43 @@ end
 该结果仅描述这个构造算例。[测试](test_adaptive.jl)还以四次多项式的
 单步求积误差核对每个位置的容差，并检查逆向积分、原地向量场、非法输入
 和等值容差矩阵与原标量结果的一致性。
+
+## Batch AN 自适应积分的流式采样
+
+只需要逐帧计算统计量或写文件时，可给 [积分器](adaptive.jl) 传入
+`on_sample(index, time, sample)`。回调顺序与 `saveat` 一致，索引从 1
+开始，重复时刻逐次送出。回调拿到的矩阵独立于积分状态，每次重复使用。
+回调返回值会被忽略。长期保存或交给异步任务前需调用 `copy(sample)`。
+回调抛出的异常会直接传出，积分
+中途失败时已完成的回调不会撤销。
+
+流式返回仍有完整的 `times`，`saved` 形状为 `F × B × 0`。对于 N 个
+采样时刻，额外采样存储从 O(FBN) 降为 O(FB + N)，另计回调自行保存的数据。
+不传回调时保留原来的完整历史。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion
+function peak(stream)
+    x = ones(32,32)
+    m = Ref(-Inf)
+    take(i,t,s) = (m[] = max(m[], maximum(s)))
+    r = adaptive_integrate_field((y,t)->y, x; saveat=0:.0001:1,
+                                 on_sample=stream ? take : nothing)
+    return stream ? m[] : maximum(r.saved)
+end
+@assert peak(false) == peak(true)
+for stream in (false,true)
+    runs = [@timed peak(stream) for _ in 1:5]
+    @show stream minimum(r.bytes for r in runs) minimum(r.time for r in runs)
+end
+```
+
+本地以 32 × 32 个 Float64 状态、10,001 个时刻求最大值，比较预热后五次
+运行的最小分配字节数和最短时间。两个模式返回相同最大值。分配量为
+`@timed` 的累计值，耗时随机器和负载变化。
+
+| Julia | 完整历史分配字节 | 流式分配字节 | 完整历史耗时 | 流式耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| 1.10.11 | 82,347,632 | 427,792 | 97.7 ms | 48.5 ms |
+| 1.12.6 | 82,218,456 | 294,496 | 46.3 ms | 24.7 ms |

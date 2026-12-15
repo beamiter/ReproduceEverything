@@ -247,3 +247,58 @@ end
     end
     @test calls[] == 0
 end
+
+@testset "Streaming dense output uses one isolated matrix" begin
+    for T in (Float32, Float64), tspan in ((0,1), (1,0))
+        x = T[1 2 3; -1 -2 -3]
+        grid = T[0,0,.125,.3,.3,.6,.75,1,1]
+        first(tspan) == 1 && reverse!(grid)
+        opts = (;tspan,saveat=grid,initial_step=1.,inplace=true,
+                atol=T[1e-7,1e-8],rtol=T[1e-6 1e-6 1e-6])
+        field!(out,y,t) = copyto!(out,y)
+        full = adaptive_integrate_field(field!,x;opts...)
+        @test full.rejected > 0
+        received = similar(full.saved)
+        times = T[]
+        buffers = Matrix{T}[]
+        function consume(i,t,sample)
+            push!(times,t)
+            push!(buffers,sample)
+            received[:,:,i] .= sample
+            fill!(sample,T(NaN))  # Must never overwrite a stage or endpoint.
+        end
+        result = @inferred adaptive_integrate_field(field!,x;opts...,on_sample=consume)
+        @test times == result.times == grid
+        @test all(b -> b === first(buffers), buffers)
+        @test received == full.saved
+        @test result == merge(full,(;saved=Array{T}(undef,2,3,0)))
+        @test x == T[1 2 3; -1 -2 -3]
+    end
+end
+
+@testset "Streaming edge cases and partial delivery" begin
+    x = ones(1,1)
+    seen = Tuple{Int,Float64,Float64}[]
+    record(i,t,s) = push!(seen,(i,t,only(s)))
+    field(y,t) = y
+    no_samples = adaptive_integrate_field(field,x;on_sample=record)
+    @test isempty(seen) && isempty(no_samples.saved)
+    @test_throws ArgumentError adaptive_integrate_field(field,x;on_sample=identity,saveat=[0])
+    @test_throws ArgumentError adaptive_integrate_field(field,x;on_sample=record,saveat=[0,2])
+    @test isempty(seen)
+    flat = adaptive_integrate_field(field,x;on_sample=record,tspan=(2,2),saveat=[2,2])
+    @test flat.evaluations == 0 && isempty(flat.saved)
+    @test seen == [(1,2.,1.),(2,2.,1.)]
+    empty!(seen)
+    @test_throws FlowIntegrationError adaptive_integrate_field(field,x;
+        on_sample=record, saveat=[0,.5,1], initial_step=1., rtol=1e-9, max_steps=1)
+    @test seen == [(1,0.,1.)]  # A rejected trial cannot emit samples.
+    empty!(seen)
+    function abort(i,t,s)
+        record(i,t,s)
+        i == 2 && throw(InterruptException())
+    end
+    @test_throws InterruptException adaptive_integrate_field(field,x;
+        on_sample=abort,saveat=[0,.1,.2,1])
+    @test first.(seen) == [1,2]
+end

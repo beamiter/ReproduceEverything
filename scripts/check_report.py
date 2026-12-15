@@ -53,10 +53,13 @@ def verify(inputs, rows, current):
 def summarize(directories, *, current=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     resumable = set()
+    shards = []
     for directory in directories:
         path, report, rows = load_report(directory)
         sources.append(str(path))
         inputs.append(report.get('inputs'))
+        if 'shard' in report:
+            shards.append(report['shard'])
         if not report['complete']:
             incomplete.add(len(sources))
             if runner.interrupted_with_pending(report, rows):
@@ -90,6 +93,13 @@ def summarize(directories, *, current=False):
     expected = {name for name, _ in runner.commands('julia')}
     combined['coverage'] = dict(complete=set(newest) == expected, missing=sorted(expected - set(newest)),
                                 unexpected=sorted(set(newest) - expected))
+    if shards:
+        count = shards[0]['count']
+        indices = sorted(s['index'] for s in shards)
+        consistent = len(shards) == len(sources) and all(
+            dict(s, index=1) == dict(shards[0], index=1) for s in shards)
+        combined['shards'] = dict(count=count, indices=indices, consistent=consistent,
+                                  complete=consistent and indices == list(range(1, count+1)))
     # Read the local copies next to summary.json. Its absolute log paths
     # may refer to an earlier directory, e.g. after archiving a run.
     runner.add_test_counts(combined)
@@ -126,6 +136,10 @@ def print_table(report):
             print('Logs ' + state + ' ' + ', '.join(evidence['logs'][state]))
     counts = report['test_counts']
     print(f'{scope}, {report["status"]}, {len(report["results"])} suites')
+    if 'shards' in report:
+        shards = report['shards']
+        print(f'Shards {shards["indices"]} of {shards["count"]}, '
+              f'consistent={shards["consistent"]}, complete={shards["complete"]}')
     print(f'passed={counts["passed"]} broken={counts["broken"]} skipped={counts["skipped"]} '
           f'expected_failures={counts["expected_failures"]}')
     if counts['unavailable']:
@@ -144,15 +158,20 @@ def main(argv=None):
                         help='also require matching inputs in this checkout (implies --verify)')
     parser.add_argument('--require-all', action='store_true',
                         help='require the exact current suite list, including across merged reports')
+    parser.add_argument('--require-shards', action='store_true',
+                        help='require exactly one report for each shard of one selection plan')
     args = parser.parse_args(argv)
     try:
         report = summarize(args.reports, current=args.current)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    missing_shards = args.require_shards and not report.get('shards', {}).get('complete')
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         print_table(report)
+        if missing_shards:
+            print('Expected one report per shard of the same plan.')
         if (args.verify or args.current) and not report['verification']['verified']:
             print('Verification failed. Check input and log statuses above.')
         if args.require_all and not report['coverage']['complete']:
@@ -164,7 +183,7 @@ def main(argv=None):
                verification['inputs'] == 'invalid')
     return int(report['status'] != 'passed' or bool(report['test_counts']['unavailable'])
                or bool(damaged) or ((args.verify or args.current) and not verification['verified'])
-               or (args.require_all and not report['coverage']['complete']))
+               or missing_shards or (args.require_all and not report['coverage']['complete']))
 
 
 if __name__ == '__main__':

@@ -37,7 +37,8 @@ class EvidenceTests(unittest.TestCase):
         self.lock.write_text('julia_version = "1.12.6"\n')
         self.number = 0
 
-    def run_fixtures(self, names=('core', 'inventory'), jobs=1, change=False):
+    def run_fixtures(self, names=('core', 'inventory'), jobs=1, change=False,
+                     spec=None, balance_from=None):
         self.number += 1
         out = self.root / f'run{self.number}'
         rows = []
@@ -47,8 +48,12 @@ class EvidenceTests(unittest.TestCase):
             if change and name == 'core':
                 program += '; from pathlib import Path; Path("model.jl").write_text("x = 2")'
             rows.append((name, [sys.executable, '-c', program]))
+        plan = None
+        if spec is not None:
+            rows, plan = runner.shard_commands(rows, spec, balance_from)
         with patch.object(runner, 'ROOT', self.checkout), contextlib.redirect_stdout(io.StringIO()):
-            code = runner.run_matrix(rows, out, dict(os.environ), 10, full_run=False, jobs=jobs)
+            code = runner.run_matrix(rows, out, dict(os.environ), 10, full_run=False,
+                                     jobs=jobs, shard=plan)
         self.assertEqual(code, 0)
         return out
 
@@ -247,6 +252,17 @@ class EvidenceTests(unittest.TestCase):
         self.retry(out, '--output', str(target))
         self.assertFalse(target.exists())
 
+    def test_empty_retry_still_validates_shard_number(self):
+        out = self.run_fixtures()
+        target = self.root / 'empty'
+        self.assertEqual(self.retry(out, '--shard', '3/4', '--list'), [])
+        self.retry(out, '--shard', '3/4', '--balance-from', str(out), '--output', str(target))
+        for spec in ('0/2', '3/2', '1/0', '1'):
+            self.retry(out, '--shard', spec, '--output', str(target), code=2)
+        (out / 'core.log').unlink()
+        self.retry(out, '--shard', '1/2', '--output', str(target), code=2)
+        self.assertFalse(target.exists())
+
     def test_interrupted_run_recovers_only_after_verified_retry(self):
         out = self.run_fixtures(('core', 'runner'))
         path = out / 'summary.json'
@@ -317,6 +333,69 @@ class EvidenceTests(unittest.TestCase):
         extra = self.run_fixtures(('obsolete',))
         expanded = self.read(first, second, extra, '--require-all', code=1)
         self.assertEqual(expanded['coverage']['unexpected'], ['obsolete'])
+
+    def test_balanced_shards_merge_and_verify_without_timing_source(self):
+        names = ['core', 'embedding', 'diffusion', 'drive_lab', 'runner']
+        prior = self.run_fixtures(names)
+        summary = prior / 'summary.json'
+        data = json.loads(summary.read_text())
+        for row, weight in zip(data['results'], [11, 9, 2, 1, 1]):
+            row.update(seconds=weight, command=['never-run-me'], log='/ignore-me')
+        summary.write_text(json.dumps(data))
+        first = self.run_fixtures(names, spec='1/2', balance_from=prior)
+        second = self.run_fixtures(names, spec='2/2', balance_from=summary, jobs=2)
+        summary.unlink()
+        self.assertEqual(self.read(first)['selected'], ['core', 'drive_lab'])
+        self.assertEqual(self.read(second)['selected'], ['embedding', 'diffusion', 'runner'])
+        merged = self.read('--current', '--require-shards', second, first)
+        self.assertTrue(merged['shards']['complete'])
+        self.assertFalse(merged['full_run'])
+        self.assertFalse(merged['coverage']['complete'])
+        self.assertEqual(merged['test_counts']['passed'], 38)
+        (second / 'runner.log').unlink()
+        self.assertEqual(self.retry(second, '--list'), ['runner'])
+        damaged = self.read('--current', '--require-shards', first, second, code=1)
+        self.assertFalse(damaged['verification']['verified'])
+
+    def test_invalid_prior_timings_do_not_create_output(self):
+        prior = self.run_fixtures()
+        summary = prior / 'summary.json'
+        raw = json.loads(summary.read_text())
+        output = self.root / 'bad'
+        for value in (None, True, '0.4', -1, 0, float('inf'), float('nan')):
+            raw['results'][0]['seconds'] = value
+            summary.write_text(json.dumps(raw))
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as error:
+                runner.main(['--balance-from', str(prior), '--only', 'core,inventory',
+                             '--shard', '1/2', '--output', str(output)])
+            self.assertEqual(error.exception.code, 2)
+            self.assertFalse(output.exists())
+        raw['results'][0].update(status='failed', seconds=1.0, exit=2)
+        summary.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(ValueError, 'passing'):
+            runner.shard_commands([('core', [])], '1/1', prior)
+        with self.assertRaisesRegex(ValueError, 'passing'):
+            runner.shard_commands([('runner', [])], '1/1', prior)
+
+    def test_shard_coverage_requires_one_report_per_index_and_one_plan(self):
+        first = self.run_fixtures(spec='1/2')
+        second = self.run_fixtures(spec='2/2')
+        regular = self.run_fixtures()
+        other = self.run_fixtures(('core', 'runner'), spec='2/2')
+        for sources in ((first,), (first, first, second), (first, other), (first, second, regular)):
+            report = self.read('--require-shards', *sources, code=1)
+            self.assertFalse(report['shards']['complete'])
+        self.read('--require-shards', regular, code=1)
+        # Normal merging still accepts a targeted, unsharded retest.
+        self.assertFalse(self.read(first, second, regular)['shards']['consistent'])
+        summary = first / 'summary.json'
+        raw = json.loads(summary.read_text())
+        for index in (True, 0, 2):
+            raw['shard']['index'] = index
+            summary.write_text(json.dumps(raw))
+            with self.assertRaises(ValueError):
+                runner.load_report(first)
 
 
 if __name__ == '__main__':

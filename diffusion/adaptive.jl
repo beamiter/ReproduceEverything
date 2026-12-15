@@ -152,7 +152,7 @@ end
 """
     adaptive_integrate_field(field, x0; tspan=(0,1), rtol=1e-5, atol=1e-7,
         initial_step=nothing, max_step=nothing, max_steps=10_000,
-        saveat=(), inplace=false)
+        saveat=(), inplace=false, on_sample=nothing)
 
 Integrate a CPU batch with the embedded Dormand–Prince 5(4) pair. Each
 column follows the same time grid. Accept a step only if every component
@@ -177,12 +177,20 @@ steps. Sampling uses a fourth-order continuous extension without additional
 field calls. Reverse intervals require descending save times. Step sizes
 are positive magnitudes in either direction. Both accepted and rejected
 trials count towards `max_steps`. Failure raises a `FlowIntegrationError`.
+
+Pass `on_sample(index, time, sample)` to consume samples as they become
+available instead of storing the full history. The callback runs once per
+`saveat` entry in order, including repeats, with a one-based index. The
+matrix is separate from the solver state and reused. Copy it to retain a
+sample. The returned `times` still contains the requested grid and `saved`
+has shape `F × B × 0`. Callback errors propagate immediately. A failed
+solve may have already emitted a prefix of the samples.
 """
 function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         tspan=(0,1), rtol::_FlowTolerance=1e-5, atol::_FlowTolerance=1e-7,
         initial_step::Union{Nothing,Real}=nothing,
         max_step::Union{Nothing,Real}=nothing, max_steps::Integer=10_000,
-        saveat=(), inplace::Bool=false)
+        saveat=(), inplace::Bool=false, on_sample=nothing)
     T = promote_type(Float32, float(eltype(x0)))
     t, goal, times = _flow_sampling(T, tspan, saveat)
     span = abs(goal-t)
@@ -201,10 +209,16 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
     end
     x = Matrix{T}(x0)
     all(isfinite,x) || throw(ArgumentError("initial state overflow"))
-    saved = Array{T}(undef, size(x)..., length(times))
+    stream = on_sample !== nothing
+    stream && !applicable(on_sample, 1, t, x) &&
+        throw(ArgumentError("on_sample must accept (index, time, sample)"))
+    saved = Array{T}(undef, size(x)..., stream ? 0 : length(times))
+    buffer = stream && !isempty(times) ? similar(x) : nothing
     idx = 1
     while idx <= length(times) && times[idx] == t
-        copyto!(view(saved,:,:,idx), x)
+        out = stream ? buffer : view(saved,:,:,idx)
+        copyto!(out, x)
+        stream && on_sample(idx, times[idx], out)
         idx += 1
     end
     accepted = rejected = evaluations = 0
@@ -255,10 +269,11 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         ratio = finite ? _dp_error(x, trial, k, h, e, abs_tol, rel) : T(Inf)
         if ratio <= one(T)
             while idx <= length(times) && direction*(times[idx]-stop) <= 0
-                out = view(saved,:,:,idx)
+                out = stream ? buffer : view(saved,:,:,idx)
                 _dp_sample!(out, x, trial, k, t, stop, times[idx], p)
                 all(isfinite, out) ||
                     throw(FlowIntegrationError(:interpolation, t, accepted, rejected, evaluations))
+                stream && on_sample(idx, times[idx], out)
                 idx += 1
             end
             accepted += 1

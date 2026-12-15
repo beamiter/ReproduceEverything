@@ -36,6 +36,20 @@ small{font-size:12px}
 .legend span{display:flex;align-items:center;gap:7px}
 .legend span:before{content:"";width:22px;border-top:3px solid var(--mint)}
 .legend span+span:before{border-top:3px dashed var(--gold)}
+.legend #prediction:before{border-top:3px dotted #d4b4ff}
+.legend #prediction[hidden],.choices[hidden]{display:none}
+#mode{padding:4px;border-radius:10px;background:#e6eeef;gap:2px}
+#mode button{border:0;background:none;box-shadow:none;padding:9px 14px;color:var(--muted);font-size:14px}
+#mode button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #1c343924;color:var(--green)}
+#biases button{font-size:12px;font-variant-numeric:tabular-nums}
+#note{min-height:3.4em}
+@media(max-width:800px){
+  .intro.row{display:block}
+  #mode{margin-top:14px}
+  #mode button{padding:6px}
+  #display .plot>.row{flex-wrap:wrap}
+  .legend{flex-wrap:wrap}
+}
 #map{width:100%;flex:1;display:block;min-height:300px}
 .telemetry{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #ffffff20;background:#162e39;padding:14px 0}
 .telemetry div{padding-left:12%;border-left:1px solid #ffffff20}
@@ -107,17 +121,19 @@ aside{gap:16px}
       <path d="M7 25h4C23 25 12 11 24 11h5" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
     </svg>ReproduceEverything
   </div>
-  <button id="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 CSV</button>
+  <div class="row"><span class="live">Julia 离线计算</span><button id="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 CSV</button></div>
 </div></header>
 <main>
   <div class="intro row">
-    <div><h1>车辆轨迹实验室</h1><p>同一组速度和转向指令，积分步长会让车辆偏离多远？</p></div>
-    <span class="live">Julia 离线计算</span>
+    <div><h1>车辆轨迹实验室</h1><p id="question">同一组速度和转向指令，积分步长会让车辆偏离多远？</p></div>
+    <div id="mode" class="choices" role="group" aria-label="实验模式">
+      <button>积分步长</button><button>转向偏差</button>
+    </div>
   </div>
   <div class="layout">
     <section class="card" id="display">
       <div class="plot">
-        <div class="row"><h2 id="title"></h2><div class="legend"><span>解析轨迹</span><span>欧拉法</span></div></div>
+        <div class="row"><h2 id="title"></h2><div class="legend"><span id="baseline">解析轨迹</span><span id="compare">欧拉法</span><span id="prediction" hidden>一阶预测</span></div></div>
         <svg id="map" viewBox="0 0 760 380" role="img" aria-label="后轴中心平面轨迹，绿色为解析轨迹，琥珀色为欧拉近似">
           <defs>
             <pattern id="fine" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#203844"/></pattern>
@@ -131,6 +147,7 @@ aside{gap:16px}
             <path stroke="#1b8b80" stroke-width="7"/><path stroke="#58f3cc" stroke-width="3"/>
           </g>
           <path id="estimate" fill="none" stroke="#ffbc64" stroke-width="3" stroke-dasharray="8 7" stroke-linejoin="round"/>
+          <path id="linear" fill="none" stroke="#d4b4ff" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 7"/>
           <g id="nodes" fill="#ffbc64"></g>
           <g id="labels" font-size="17" font-weight="600" text-anchor="middle" fill="#e5f2f4"></g>
           <line id="delta" stroke="white" stroke-width="1.5" stroke-dasharray="3 3"/>
@@ -144,6 +161,7 @@ aside{gap:16px}
             <path d="M42 -9v5m0 7v5" stroke="#fffbc7" stroke-width="3"/>
             <circle r="4" fill="#007969" stroke="#58f3cc" stroke-width="2"/>
           </g>
+          <circle id="predictedPoint" r="5" stroke="#471e7a" stroke-width="2" fill="#d4b4ff"/>
           <circle id="dot" r="6" stroke="#603c15" stroke-width="2" fill="#ffbc64"/>
           <path id="scale" fill="none" stroke="#c0d3db" stroke-width="2"/>
           <text x="24" y="351" fill="#c0d3db" font-size="16">5 m</text>
@@ -152,7 +170,7 @@ aside{gap:16px}
       <div class="telemetry">
         <div><small>已行驶里程</small><b id="distance"></b><span>m</span></div>
         <div><small>纵向速度</small><b id="speed"></b><span>m/s</span></div>
-        <div><small>前轮转角</small><b id="steer"></b><span>°</span></div>
+        <div><small id="steerLabel">前轮转角</small><b id="steer"></b><span>°</span></div>
       </div>
       <div class="transport">
         <button id="play" aria-label="播放"><svg viewBox="0 0 20 20"><path d="M5 2L18 10L5 18Z"/></svg></button>
@@ -165,7 +183,11 @@ aside{gap:16px}
     <aside class="card">
       <h2>实验设置</h2>
       <div><h3>行驶场景</h3><div id="scenes" class="choices"></div></div>
-      <div><h3>欧拉积分步长 <small>（秒）</small></h3><div id="periods" class="choices"></div></div>
+      <div>
+        <h3 id="setting">欧拉积分步长（秒）</h3>
+        <div id="periods" class="choices"></div>
+        <div id="biases" class="choices" hidden></div>
+      </div>
       <div class="chart">
         <div class="row">
           <div><small>当前位置误差</small><div><b id="error"></b> m</div></div>
@@ -185,6 +207,8 @@ aside{gap:16px}
     <summary>模型参数与数值校验</summary>
     <p>后轴中心沿 40 m 路程行驶，轴距 2.7 m。起终速度均为 2 m/s，起终加速度均为零。Julia 在 8 个等长时间段上求解加加速度平方积分最小的纵向轨迹。转角每秒更新一次，正值左转。</p>
     <p id="rms"></p>
+    <p id="window"></p>
+    <p>「转向偏差」给每段前轮转角加上相同的零点偏差。绿色为原始路线，琥珀色为加入偏差后的解析路线，紫色为原始路线加上雅可比矩阵给出的一阶修正。图表中的误差比较前两条路线。预测残差单独比较紫色和琥珀色。</p>
     <p>每段转角固定，解析法用实际行驶距离计算圆弧。显式欧拉法在每步起点读取速度、转角和航向，步内沿切线推进。车辆图标仅示意朝向，绿色圆点标出后轴中心。位置误差按 40 Hz 采样，步内使用欧拉直线插值。</p>
     <p id="verification"></p>
   </details>
@@ -193,9 +217,12 @@ aside{gap:16px}
 const data = __JULIAFUN_DRIVE_DATA__;
 const $ = id => document.getElementById(id);
 const last = data.profile.length-1;
-let scenario = 0, step = 1, frame = last/2, errors, project, chartY, raf, started;
+let scenario = 0, step = 1, bias = 4, steering = false, frame = last/2;
+let errors, linear, residuals, project, chartY, raf, started;
 const scene = () => data.scenes[scenario];
-const estimate = () => scene().estimates[step];
+const estimate = () => steering ? scene().offsets[bias] : scene().estimates[step];
+const prediction = degrees => scene().path.map((p,i) =>
+  p.map((value,k) => value + (degrees*Math.PI/180)*scene().sensitivity[i][k]));
 const points = path => path.map(([x,y],i) => (i ? 'L' : 'M') + x.toFixed(3)+' '+y.toFixed(3)).join('');
 const positionError = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
 const angleAt = i => scene().angles[Math.min(Math.floor(i/data.hz),scene().angles.length-1)];
@@ -211,13 +238,16 @@ function projection(paths,width,height,padding) {
 function drawMap() {
   const s = scene();
   // Use identical bounds at every step size so changing step doesn't zoom.
-  const {transform, scale} = projection([s.path,...s.estimates],760,380,57);
+  const paths = steering ? [...s.offsets,...data.biases.map(prediction)] : s.estimates;
+  const {transform, scale} = projection([s.path,...paths],760,380,57);
   project = transform;
   const path = points(s.path.map(project));
   for (const edge of $('route').children) edge.setAttribute('d',path);
   $('scale').setAttribute('d','M24 358v5h'+5*scale+'v-5');
   $('estimate').setAttribute('d',points(estimate().map(project)));
-  $('nodes').innerHTML = estimate().map((p,i) => {
+  $('linear').setAttribute('d',steering ? points(linear.map(project)) : '');
+  $('predictedPoint').style.display = steering ? '' : 'none';
+  $('nodes').innerHTML = steering ? '' : estimate().map((p,i) => {
     if (i % Math.round(data.hz*data.periods[step])) return '';
     const [x,y] = project(p);
     return '<circle cx="'+x+'" cy="'+y+'" r="3"/>';
@@ -242,6 +272,7 @@ function drawChart() {
       Number((scale*f).toFixed(2))+'</text>';
   }).join('') + [0,2,4,6,8].map(t =>
     '<text text-anchor="middle" x="'+chartX(t*data.hz)+'" y="124">'+t+' s</text>').join('');
+  if (steering) return;
   const best = Math.max(...scene().estimates.at(-1).map((p,i) => positionError(p,scene().path[i])));
   $('note').textContent = step === data.periods.length-1 ?
     '已选最小步长。每秒更新 20 次，整段行程共 160 次欧拉更新。' :
@@ -254,6 +285,17 @@ function show(i) {
   $('dot').setAttribute('cx',a);
   $('dot').setAttribute('cy',b);
   for (const [key,v] of Object.entries({x1:x,y1:y,x2:a,y2:b})) $('delta').setAttribute(key,v);
+  if (steering) {
+    const [u,v] = project(linear[i]);
+    $('predictedPoint').setAttribute('cx',u);
+    $('predictedPoint').setAttribute('cy',v);
+    $('note').textContent = '一阶预测与偏转路线的位置差，当前为 '+residuals[i].toFixed(3)+
+      ' m，采样最大值为 '+Math.max(...residuals).toFixed(3)+' m。';
+  }
+  const [speed,acceleration,jerk] = data.rolling[i].map(n=>n.toFixed(3));
+  $('window').textContent = i===0 ? '当前尚无已行驶区间。' :
+    '回看 '+(Math.min(i,data.hz)/data.hz).toFixed(3)+' 秒，纵向速度、加速度和加加速度的均方根值依次为 '+
+    speed+' m/s、'+acceleration+' m/s²、'+jerk+' m/s³。';
   $('cursor').setAttribute('transform','translate('+chartX(i)+' 0)');
   $('cursor').lastElementChild.setAttribute('cy',chartY(i));
   $('distance').textContent = data.profile[i][0].toFixed(2);
@@ -268,13 +310,26 @@ function show(i) {
 function update() {
   const s = scene();
   $('title').textContent = s.name;
-  $('verification').textContent = '独立校验使用 Dormand–Prince 5(4) 自适应积分，从第二段起沿用前一段的数值终态。'+
+  $('question').textContent = steering ? '前轮转角持续偏'+(data.biases[bias]>0?'左':'右')+' '+Math.abs(data.biases[bias])+'°，行驶 40 米后会偏离多远？' :
+    '同一组速度和转向指令，积分步长会让车辆偏离多远？';
+  $('setting').textContent = steering ? '前轮转角偏差（度，正值向左）' : '欧拉积分步长（秒）';
+  $('steerLabel').textContent = steering ? '原始转角' : '前轮转角';
+  $('periods').hidden = steering;
+  $('biases').hidden = !steering;
+  $('prediction').hidden = !steering;
+  $('baseline').textContent = steering ? '原始路线' : '解析轨迹';
+  $('compare').textContent = steering ? '偏转路线' : '欧拉法';
+  $('map').setAttribute('aria-label',steering ?
+    '绿色为原始路线，琥珀色为偏转路线，紫色为一阶预测' : '后轴中心平面轨迹，绿色为解析轨迹，琥珀色为欧拉近似');
+  $('verification').textContent = '对未加转向偏差的原始路线，独立校验使用 Dormand–Prince 5(4) 自适应积分，从第二段起沿用前一段的数值终态。'+
     '本场景共调用向量场 '+s.calls+' 次，与解析解相比，采样位置差最大为 '+s.max_position.toExponential(3)+
     ' m，航向差最大为 '+s.max_heading.toExponential(3)+' rad。';
-  for (const [key,index] of [['periods',step],['scenes',scenario]]) {
+  for (const [key,index] of [['mode',Number(steering)],['periods',step],['scenes',scenario],['biases',bias]]) {
     Array.from($(key).children).forEach((button,i) => button.setAttribute('aria-pressed',i===index));
   }
   errors = estimate().map((p,i) => positionError(p,s.path[i]));
+  linear = steering ? prediction(data.biases[bias]) : [];
+  residuals = linear.map((p,i) => positionError(p,estimate()[i]));
   drawMap();
   drawChart();
   show(frame);
@@ -322,13 +377,32 @@ data.periods.forEach((dt,i) => {
   button.onclick = () => {step=i;update()};
   $('periods').append(button);
 });
-$('download').onclick = () => {
+Array.from($('mode').children).forEach((button,i) => {
+  button.onclick = () => {steering = i===1;update()};
+});
+data.biases.forEach((degrees,i) => {
+  const button = document.createElement('button');
+  button.textContent = (degrees>0?'+':'') + degrees;
+  button.onclick = () => {bias=i;update()};
+  $('biases').append(button);
+});
+function steeringRows() {
+  const rows = ['scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,biased_x_m,biased_y_m,biased_heading_rad,predicted_x_m,predicted_y_m,predicted_heading_rad,error_m,residual_m'];
+  data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
+    angleAt(i),...scene().path[i],...estimate()[i],...linear[i],errors[i],residuals[i]].join(',')));
+  return rows;
+}
+function eulerRows() {
   const rows = ['scene,step_s,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,euler_x_m,euler_y_m,euler_heading_rad,error_m'];
   data.profile.forEach((v,i) => rows.push([scene().name,data.periods[step],i/data.hz,...v,
     angleAt(i),...scene().path[i],...estimate()[i],errors[i]].join(',')));
+  return rows;
+}
+$('download').onclick = () => {
+  const rows = steering ? steeringRows() : eulerRows();
   const link = document.createElement('a');
   link.href=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
-  link.download='drive-'+(scenario+1)+'-'+data.periods[step]+'s.csv';
+  link.download='drive-'+(scenario+1)+'-'+(steering?'bias'+data.biases[bias]+'deg':data.periods[step]+'s')+'.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),1000);
 };
