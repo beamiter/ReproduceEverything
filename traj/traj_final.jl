@@ -83,6 +83,7 @@ export
     accel_sign_changes,
     velocity_sign_changes,
     profile_metrics,
+    motion_metrics,
     topico
 
 const N_PHASES = 7
@@ -2935,6 +2936,21 @@ function _plan_dimensions(results)
     return n_axes, T
 end
 
+# Continuous audits use the same retained commands and exact clock. Even
+# if a short pulse disappears from a floating sum, it advances the clock.
+# Short axes continue with zero jerk until all retained commands end.
+function _audit_schedule(sr)
+    axes = sr.trajectories
+    ts, js = cut_segments_to_time([tr.profile.times for tr in axes],
+                                  [tr.profile.jerks for tr in axes],
+                                  fill(sr.duration, length(axes)))
+    Q = Rational{BigInt}
+    durations = [Q.(row) for row in ts]
+    finish = max(Q(sr.duration), maximum(sum, durations))
+    return durations, js, finish
+end
+
+include("motion_metrics.jl")
 include("position_extrema.jl")
 include("closest_approach.jl")
 include("jerk_basis.jl")

@@ -50,6 +50,16 @@ jobs:
         run: julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
       - name: Run the CPU quickstart
         run: julia --startup-file=no --project=core examples/core_demo.jl
+      - name: Cross-check drive trajectories against adaptive integration
+        run: julia --startup-file=no --project=core examples/test_drive_lab.jl
+      - name: Test standalone numerical kernels on the older core runtime
+        if: matrix.julia-version == '1.10'
+        run: |
+          julia --startup-file=no --project=core -e '
+            include("traj/traj_final.jl")
+            include("traj/test_motion_metrics.jl")
+            include("diffusion/diffusion_final.jl")
+            include("diffusion/test_adaptive.jl")'
       - name: Check the notebook environment map
         run: julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 

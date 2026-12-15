@@ -273,3 +273,41 @@ julia --startup-file=no --project=diffusion examples/conditional_flow.jl
 只带前导单例维度的时间数组。交给模型的时间仍为 1 × B 行矩阵。
 固定步长算法移至 [shared/flow_steps.jl](../shared/flow_steps.jl)，
 与实验模块共用。参见[三个模块的输入和梯度核验](../docs/FLOW_SAMPLING.md)。
+
+## 自适应积分中的分量容差
+
+不同量纲的特征经常需要不同的绝对误差预算。[自适应积分](adaptive.jl)的
+`atol` 和 `rtol` 可以分别使用以下形状。两者按 Julia 的广播规则与
+`F × B` 状态矩阵对齐。向量表示特征容差，给各个样本指定容差时用行矩阵。
+
+| 输入 | 作用范围 |
+| --- | --- |
+| 标量 | 全部状态 |
+| 长度 F 的向量或 F × 1 列矩阵 | 每个特征 |
+| 1 × B 行矩阵 | 每个样本 |
+| F × B 矩阵 | 每个分量 |
+
+积分器在调用向量场前复制并校验容差，保留单行或单列的紧凑形状。
+每个分量的两种容差都必须非负且有限，转为积分精度后至少有一种为正。
+批次仍共享时间网格。任一分量的局部误差估计超过预算，整批就缩短步长重试。
+`saveat` 只决定输出时刻。全局误差需要用解析解或步长加密另行核对。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion
+x = [1e-12 -2e-12 3e-12; 1. -2. 3.]
+field(y,t) = [9., 0.] .* y
+opts = (; rtol=[1e-9 1e-7 1e-6], initial_step=1., saveat=0:.05:1)
+for atol in (1e-7, [1e-23, 1e-7])
+    r = adaptive_integrate_field(field,x; opts...,atol)
+    relative = maximum(abs, r.state[1,:] ./ (exp(9) .* x[1,:]) .- 1)
+    @show atol r.evaluations relative
+end
+```
+
+第一行从极小初值按指数增长，第二行保持常数。在 Julia 1.12.6 上，
+统一绝对容差使第一行的终点最大相对误差约为 77.5%，求值 7 次。
+只收紧第一行的绝对容差后，最大相对误差约为 1.79e-9，求值 925 次。
+该结果仅描述这个构造算例。[测试](test_adaptive.jl)还以四次多项式的
+单步求积误差核对每个位置的容差，并检查逆向积分、原地向量场、非法输入
+和等值容差矩阵与原标量结果的一致性。

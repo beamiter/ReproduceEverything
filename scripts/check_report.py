@@ -4,63 +4,15 @@
 import argparse
 import json
 import pathlib
-import re
 
 if __package__:
     from . import check_all as runner
 else:
     import check_all as runner
 
-
-def load_report(directory):
-    path = pathlib.Path(directory)
-    if path.is_dir():
-        path /= 'summary.json'
-    report = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(report, dict) or report.get('schema') != 1:
-        raise ValueError(f'{path} is not a version 1 offline report')
-    selected, rows = report.get('selected'), report.get('results')
-    if not isinstance(selected, list) or not all(
-            isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in selected):
-        raise ValueError(f'{path} has invalid suite names')
-    if (not selected or len(set(selected)) != len(selected) or not isinstance(rows, list)
-            or not isinstance(report.get('complete'), bool)
-            or not isinstance(report.get('full_run'), bool)):
-        raise ValueError(f'{path} has invalid suite metadata')
-    by_name = {}
-    for row in rows:
-        name = row.get('suite') if isinstance(row, dict) else None
-        if (name not in selected or name in by_name or not isinstance(row.get('status'), str)
-                or (row['status'] == 'passed' and row.get('exit') != 0)):
-            raise ValueError(f'{path} has an inconsistent result for {name!r}')
-        by_name[name] = row
-    if report['complete'] and len(by_name) != len(selected):
-        raise ValueError(f'{path} is marked complete but lacks results')
-    return path, report, by_name
-
-
-def _is_digest(value):
-    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
-
-
-def input_status(record):
-    if record is None:
-        return 'unrecorded'
-    if not isinstance(record, dict) or record.get('profile') != runner.INPUT_PROFILE:
-        return 'invalid'
-    files = record.get('files')
-    if record.get('error') or record.get('final_sha256') is None:
-        return 'unavailable'
-    if (not isinstance(files, dict) or not files or not all(map(_is_digest, files.values()))
-            or runner.input_id(files) != record.get('sha256')
-            or not _is_digest(record['final_sha256'])):
-        return 'invalid'
-    changed = record.get('changed', [])
-    if not isinstance(changed, list) or not all(isinstance(p, str) for p in changed):
-        return 'invalid'
-    if record['sha256'] != record['final_sha256']:
-        return 'changed'
-    return 'invalid' if changed else 'stable'
+# Keep the original report reader entry points available to callers.
+load_report = runner.load_report
+input_status = runner.input_status
 
 
 def verify(inputs, rows, current):
@@ -100,39 +52,41 @@ def verify(inputs, rows, current):
 
 def summarize(directories, *, current=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
+    resumable = set()
     for directory in directories:
         path, report, rows = load_report(directory)
         sources.append(str(path))
         inputs.append(report.get('inputs'))
         if not report['complete']:
             incomplete.add(len(sources))
+            if runner.interrupted_with_pending(report, rows):
+                resumable.add(len(sources))
         for name in report['selected']:
             # An interrupted retest must not inherit a previous success.
             row = rows.get(name, {})
-            log = path.parent / (name + '.log')
-            newest[name] = dict(suite=name, status=row.get('status', 'not_run'),
-                                exit=row.get('exit'), source=len(sources),
-                                log=str(log))
-            if 'log_sha256' in row:
-                newest[name]['log_sha256'] = row['log_sha256']
+            newest[name] = runner.archived_result(path, name, row)
+            newest[name]['source'] = len(sources)
             if name == 'full_e2e' and row and 'e2e_settings' in report:
                 settings = report['e2e_settings']
                 if (not isinstance(settings, dict) or settings.get('optimization') not in ('default', '-O0')
                         or not isinstance(settings.get('isolated'), bool)):
                     raise ValueError(f'{path} has invalid E2E settings')
                 newest[name]['e2e_settings'] = settings
-    complete = all(row['source'] not in incomplete and
-                   row['status'] not in ('not_run', 'running', 'interrupted')
-                   for row in newest.values())
+    for row in newest.values():
+        row['log_status'] = runner.log_status(pathlib.Path(row['log']), row)
+    evidence = verify(inputs, newest.values(), current)
+    # An orderly interruption may contribute verified successes only when
+    # every other selection from that run has been superseded.
+    complete = all(
+        (row['source'] in resumable and row['status'] == 'passed' and evidence['verified'])
+        if row['source'] in incomplete else row['status'] not in ('not_run', 'running', 'interrupted')
+        for row in newest.values())
     passed = all(row['status'] == 'passed' for row in newest.values())
     merged = len(sources) > 1
     status = ('passed' if passed else 'failed') if complete else 'incomplete'
     combined = dict(sources=sources, merged=merged, complete=complete, status=status,
                     full_run=not merged and report['full_run'], selected=list(newest),
-                    results=list(newest.values()))
-    for row in combined['results']:
-        row['log_status'] = runner.log_status(pathlib.Path(row['log']), row)
-    combined['verification'] = verify(inputs, combined['results'], current)
+                    results=list(newest.values()), verification=evidence)
     expected = {name for name, _ in runner.commands('julia')}
     combined['coverage'] = dict(complete=set(newest) == expected, missing=sorted(expected - set(newest)),
                                 unexpected=sorted(set(newest) - expected))

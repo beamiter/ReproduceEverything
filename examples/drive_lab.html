@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>车辆轨迹实验室 · ReproduceEverything</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172b35;--muted:#627480;--line:#d9e1e3;--green:#007969;--mint:#58f3cc;--gold:#ffbc64}
+body{margin:0;color:var(--ink);background:#f3f6f6;font:14px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main,header>div{max-width:1280px;margin:auto;padding:0 4%}
+header{background:white;border-bottom:1px solid var(--line)}
+header>div,.row,.transport,.legend,.brand,button{display:flex;align-items:center;gap:10px}
+header>div,.row{justify-content:space-between}
+header>div{height:68px}
+.brand{font:700 18px Arial,sans-serif;letter-spacing:-.6px}
+.brand svg{width:35px}
+button,select{background:#fff;cursor:pointer;color:inherit;font:inherit;font-weight:550;border:1px solid var(--line);border-radius:8px;justify-content:center;padding:8px 13px}
+button:hover,select:hover{background:#eef7f6;border-color:#98bfb9}
+:focus-visible{outline:3px solid #488bd9;outline-offset:2px}
+button svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+h1{font-size:clamp(26px,3vw,34px);letter-spacing:-1px;line-height:1.3;margin:0 0 7px}
+h2,h3,p{margin:0}
+h2{font-size:17px}
+h3{font-size:14px;font-weight:550;margin-bottom:10px}
+p,small{color:var(--muted)}
+small{font-size:12px}
+.intro{margin:30px 0 23px}
+.live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--green)}
+.live:before{content:"";width:7px;height:7px;background:#00a988;box-shadow:0 0 0 4px #d5f3eb;border-radius:50%}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 338px;gap:20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 6px #17313504;overflow:hidden}
+#display{display:flex;flex-direction:column}
+.plot{position:relative;background:#10232e;color:white;flex:1;display:flex;flex-direction:column}
+.plot>.row{padding:20px 24px 4px;position:relative;z-index:1}
+.legend{gap:18px;font-size:13px;color:#e1edf0}
+.legend span{display:flex;align-items:center;gap:7px}
+.legend span:before{content:"";width:22px;border-top:3px solid var(--mint)}
+.legend span+span:before{border-top:3px dashed var(--gold)}
+#map{width:100%;flex:1;display:block;min-height:300px}
+.telemetry{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #ffffff20;background:#162e39;padding:14px 0}
+.telemetry div{padding-left:12%;border-left:1px solid #ffffff20}
+.telemetry div:first-child{border:0}
+.telemetry small{color:#adbfca;display:block;margin-bottom:3px}
+b,output,.axes,#clock{font-variant-numeric:tabular-nums}
+.telemetry b{color:#f6ffff;font:500 23px ui-monospace,monospace;margin-right:6px}
+.telemetry span{color:#c3d3da;font-size:13px}
+.transport{padding:18px 22px;gap:14px}
+#play{background:var(--green);color:white;width:42px;height:42px;border-radius:50%;border:0;padding:0;flex:none}
+#play:hover{background:#005c50}
+#play svg{fill:currentColor;stroke:none;width:20px;height:20px}
+#reset{padding:6px;border:none}
+input[type=range]{--progress:50%;min-width:40px;width:100%;margin:0;cursor:pointer;appearance:none;outline-offset:6px;height:5px;border-radius:5px;background:linear-gradient(to right,var(--green) var(--progress),#d8e1e4 var(--progress))}
+input::-webkit-slider-thumb{appearance:none;width:15px;height:15px;background:var(--green);border-radius:50%;box-shadow:0 0 0 2px white}
+input::-moz-range-thumb{background:var(--green);border:2px solid white;border-radius:50%}
+#clock{font-size:13px;white-space:nowrap}
+select{font-size:13px;padding:6px}
+aside{padding:22px 23px;display:flex;flex-direction:column;gap:22px}
+.choices{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+.choices button{font-size:13px;padding:8px 2px}
+#scenes button{flex-direction:column;gap:5px;padding:11px 0}
+#scenes svg{width:54px;height:25px;stroke-width:2.2}
+button[aria-pressed=true]{border-color:var(--green);background:#e3f6f1;color:#006858;box-shadow:inset 0 0 0 .4px var(--green)}
+.chart{border-top:1px solid var(--line);padding-top:20px}
+.chart .row{gap:4px;align-items:baseline}
+.chart b{font:600 28px/1.6 ui-monospace,monospace;letter-spacing:-1px}
+#chart{display:block;overflow:visible;width:100%;margin-top:12px;cursor:crosshair;touch-action:pan-y}
+.axes{font-size:11px;fill:var(--muted)}
+#note{font-size:13px;line-height:1.7}
+details{margin:18px 0 35px;padding:16px 22px}
+summary{cursor:pointer;color:var(--green);font-weight:600}
+details p{margin:10px 0 0;max-width:94ch}
+@media(max-width:970px){
+.layout{grid-template-columns:minmax(0,1fr) 302px;gap:12px}
+main,header>div{padding:0 2.5%}
+aside{padding:18px}
+.transport{padding:16px;gap:8px}
+.telemetry b{font-size:19px}
+}
+@media(max-width:800px){
+main,header>div{padding:0 4%}
+header>div{height:60px}
+.brand{font-size:16px;gap:6px}
+.brand svg{width:28px}
+#download{font-size:12px;padding:7px;gap:5px}
+.layout{display:flex;flex-direction:column}
+.intro{margin:20px 0 16px}
+.live{display:none}
+#map{min-height:0}
+.plot>.row{padding:14px 15px 10px}
+.legend{gap:10px;font-size:12px}
+.legend span:before{width:14px}
+.telemetry{padding:10px 0}
+.telemetry b{font-size:17px;margin-right:3px}
+.telemetry span{font-size:11px}
+.transport{padding:12px;gap:6px}
+#play{width:34px;height:34px}
+#reset{padding:4px}
+#clock{font-size:12px;margin-left:3px}
+aside{gap:16px}
+#chart{max-height:170px}
+}
+</style>
+<header><div>
+  <div class="brand">
+    <svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" fill="#007969" rx="10"/>
+      <path d="M7 25h4C23 25 12 11 24 11h5M7 19h4C18 19 12 6 23 6M13 30c11 0 5-13 12-13h4" fill="none" stroke="#9aefda" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M7 25h4C23 25 12 11 24 11h5" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round"/>
+    </svg>ReproduceEverything
+  </div>
+  <button id="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 CSV</button>
+</div></header>
+<main>
+  <div class="intro row">
+    <div><h1>车辆轨迹实验室</h1><p>同一组速度和转向指令，积分步长会让车辆偏离多远？</p></div>
+    <span class="live">Julia 离线计算</span>
+  </div>
+  <div class="layout">
+    <section class="card" id="display">
+      <div class="plot">
+        <div class="row"><h2 id="title"></h2><div class="legend"><span>解析轨迹</span><span>欧拉法</span></div></div>
+        <svg id="map" viewBox="0 0 760 380" role="img" aria-label="后轴中心平面轨迹，绿色为解析轨迹，琥珀色为欧拉近似">
+          <defs>
+            <pattern id="fine" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#203844"/></pattern>
+            <pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#fine)"/><path d="M100 0H0V100" fill="none" stroke="#37505a"/></pattern>
+            <linearGradient id="body"><stop stop-color="#b6cfdb"/><stop offset=".3" stop-color="#fff"/><stop offset=".75" stop-color="#eef7fa"/><stop offset="1" stop-color="#b6cfdb"/></linearGradient>
+          </defs>
+          <rect width="760" height="380" fill="url(#grid)"/>
+          <g id="route" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <path stroke="#536671" stroke-width="63"/><path stroke="#2b404c" stroke-width="60"/>
+            <path stroke="#758994" stroke-width="47"/><path stroke="#2b404c" stroke-width="45"/>
+            <path stroke="#1b8b80" stroke-width="7"/><path stroke="#58f3cc" stroke-width="3"/>
+          </g>
+          <path id="estimate" fill="none" stroke="#ffbc64" stroke-width="3" stroke-dasharray="8 7" stroke-linejoin="round"/>
+          <g id="nodes" fill="#ffbc64"></g>
+          <g id="labels" font-size="17" font-weight="600" text-anchor="middle" fill="#e5f2f4"></g>
+          <line id="delta" stroke="white" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <g id="car">
+            <rect x="-16" y="-14" width="62" height="29" rx="10" fill="#0a1a22" opacity=".6"/>
+            <rect x="-14" y="-14" width="59" height="27" rx="9" fill="url(#body)" stroke="white"/>
+            <path d="M-9 -9L0 -7H19L27 -10Q33 0 27 9L19 6H0L-9 8Z" fill="#142d39"/>
+            <path d="M0 -8H18L20 6H0Z" fill="#eaf3f6"/>
+            <path d="M-4 -11H22L16 -9H0ZM-4 10H22L16 8H0Z" fill="#263b46"/>
+            <path d="M-13 -9v5m0 7v5" stroke="#ed7255" stroke-width="3"/>
+            <path d="M42 -9v5m0 7v5" stroke="#fffbc7" stroke-width="3"/>
+            <circle r="4" fill="#007969" stroke="#58f3cc" stroke-width="2"/>
+          </g>
+          <circle id="dot" r="6" stroke="#603c15" stroke-width="2" fill="#ffbc64"/>
+          <path id="scale" fill="none" stroke="#c0d3db" stroke-width="2"/>
+          <text x="24" y="351" fill="#c0d3db" font-size="16">5 m</text>
+        </svg>
+      </div>
+      <div class="telemetry">
+        <div><small>已行驶里程</small><b id="distance"></b><span>m</span></div>
+        <div><small>纵向速度</small><b id="speed"></b><span>m/s</span></div>
+        <div><small>前轮转角</small><b id="steer"></b><span>°</span></div>
+      </div>
+      <div class="transport">
+        <button id="play" aria-label="播放"><svg viewBox="0 0 20 20"><path d="M5 2L18 10L5 18Z"/></svg></button>
+        <button id="reset" aria-label="回到起点"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+        <input type="range" id="time" min="0" aria-label="时间轴">
+        <div id="clock"><output id="now"></output> / 8 s</div>
+        <select id="rate" aria-label="播放速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      </div>
+    </section>
+    <aside class="card">
+      <h2>实验设置</h2>
+      <div><h3>行驶场景</h3><div id="scenes" class="choices"></div></div>
+      <div><h3>欧拉积分步长 <small>（秒）</small></h3><div id="periods" class="choices"></div></div>
+      <div class="chart">
+        <div class="row">
+          <div><small>当前位置误差</small><div><b id="error"></b> m</div></div>
+          <div><small>采样最大误差</small><div><b id="peak"></b> m</div></div>
+        </div>
+        <svg id="chart" viewBox="0 0 284 130" role="img" aria-label="两条轨迹的位置误差随时间变化，单击可跳转">
+          <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#ffba55" stop-opacity=".38"/><stop offset="1" stop-color="#ffba55" stop-opacity=".02"/></linearGradient></defs>
+          <g id="axes" class="axes"></g>
+          <path id="fill" fill="url(#area)"/><path id="curve" fill="none" stroke="#cb7110" stroke-width="2"/>
+          <g id="cursor"><path d="M0 0V105" stroke="#4f6772" stroke-dasharray="3 3"/><circle r="4.5" fill="#c26b0a" stroke="white" stroke-width="2"/></g>
+        </svg>
+      </div>
+      <p id="note"></p>
+    </aside>
+  </div>
+  <details class="card">
+    <summary>模型参数与数值校验</summary>
+    <p>后轴中心沿 40 m 路程行驶，轴距 2.7 m。起终速度均为 2 m/s，起终加速度均为零。Julia 在 8 个等长时间段上求解加加速度平方积分最小的纵向轨迹。转角每秒更新一次，正值左转。</p>
+    <p id="rms"></p>
+    <p>每段转角固定，解析法用实际行驶距离计算圆弧。显式欧拉法在每步起点读取速度、转角和航向，步内沿切线推进。车辆图标仅示意朝向，绿色圆点标出后轴中心。位置误差按 40 Hz 采样，步内使用欧拉直线插值。</p>
+    <p id="verification"></p>
+  </details>
+</main>
+<script>
+const data = __JULIAFUN_DRIVE_DATA__;
+const $ = id => document.getElementById(id);
+const last = data.profile.length-1;
+let scenario = 0, step = 1, frame = last/2, errors, project, chartY, raf, started;
+const scene = () => data.scenes[scenario];
+const estimate = () => scene().estimates[step];
+const points = path => path.map(([x,y],i) => (i ? 'L' : 'M') + x.toFixed(3)+' '+y.toFixed(3)).join('');
+const positionError = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+const angleAt = i => scene().angles[Math.min(Math.floor(i/data.hz),scene().angles.length-1)];
+const chartX = i => 26 + 251*i/last;
+
+function projection(paths,width,height,padding) {
+  const x = paths.flat().map(p => p[0]), y = paths.flat().map(p => p[1]);
+  const x0 = Math.min(...x), y0 = Math.min(...y), x1 = Math.max(...x), y1 = Math.max(...y);
+  const scale = Math.min((width-2*padding)/(x1-x0), (height-2*padding)/(y1-y0));
+  const transform = ([x,y]) => [width/2+(x-(x0+x1)/2)*scale, height/2-(y-(y0+y1)/2)*scale];
+  return {transform, scale};
+}
+function drawMap() {
+  const s = scene();
+  // Use identical bounds at every step size so changing step doesn't zoom.
+  const {transform, scale} = projection([s.path,...s.estimates],760,380,57);
+  project = transform;
+  const path = points(s.path.map(project));
+  for (const edge of $('route').children) edge.setAttribute('d',path);
+  $('scale').setAttribute('d','M24 358v5h'+5*scale+'v-5');
+  $('estimate').setAttribute('d',points(estimate().map(project)));
+  $('nodes').innerHTML = estimate().map((p,i) => {
+    if (i % Math.round(data.hz*data.periods[step])) return '';
+    const [x,y] = project(p);
+    return '<circle cx="'+x+'" cy="'+y+'" r="3"/>';
+  }).join('');
+  $('labels').innerHTML = [0,last].map(i => {
+    const [x,y] = project(s.path[i]);
+    return '<circle cx="'+x+'" cy="'+y+'" r="6" fill="#10232e" stroke="#58f3cc" stroke-width="3"/>'+
+           '<text x="'+x+'" y="'+(y+(i?-39:-41))+'">'+(i?'终点':'起点')+'</text>';
+  }).join('');
+}
+function drawChart() {
+  const peak = Math.max(...errors);
+  $('peak').textContent = peak.toFixed(2);
+  const scale = Math.ceil(peak*(peak<1 ? 10 : 1))/(peak<1 ? 10 : 1);
+  chartY = i => 105 - 98*errors[i]/scale;
+  const path = points(errors.map((_,i) => [chartX(i),chartY(i)]));
+  $('curve').setAttribute('d',path);
+  $('fill').setAttribute('d',path+'V105H26Z');
+  $('axes').innerHTML = [0,.5,1].map(f => {
+    const y = 105-98*f;
+    return '<path stroke="#d9e1e3" d="M26 '+y+'h251"/><text x="22" text-anchor="end" y="'+(y+3)+'">'+
+      Number((scale*f).toFixed(2))+'</text>';
+  }).join('') + [0,2,4,6,8].map(t =>
+    '<text text-anchor="middle" x="'+chartX(t*data.hz)+'" y="124">'+t+' s</text>').join('');
+  const best = Math.max(...scene().estimates.at(-1).map((p,i) => positionError(p,scene().path[i])));
+  $('note').textContent = step === data.periods.length-1 ?
+    '已选最小步长。每秒更新 20 次，整段行程共 160 次欧拉更新。' :
+    '把步长缩至 0.05 秒，采样最大误差可从 '+peak.toFixed(2)+' m 降至 '+best.toFixed(2)+' m。';
+}
+function show(i) {
+  frame = i;
+  const p = scene().path[i], [x,y] = project(p), [a,b] = project(estimate()[i]);
+  $('car').setAttribute('transform','translate('+x+' '+y+') rotate('+(-p[2]*180/Math.PI)+')');
+  $('dot').setAttribute('cx',a);
+  $('dot').setAttribute('cy',b);
+  for (const [key,v] of Object.entries({x1:x,y1:y,x2:a,y2:b})) $('delta').setAttribute(key,v);
+  $('cursor').setAttribute('transform','translate('+chartX(i)+' 0)');
+  $('cursor').lastElementChild.setAttribute('cy',chartY(i));
+  $('distance').textContent = data.profile[i][0].toFixed(2);
+  $('speed').textContent = data.profile[i][1].toFixed(2);
+  $('steer').textContent = (angleAt(i)*180/Math.PI).toFixed(1);
+  $('error').textContent = errors[i].toFixed(2);
+  $('time').value = i;
+  $('time').setAttribute('aria-valuetext',(i/data.hz)+' 秒');
+  $('time').style.setProperty('--progress',i/last*100+'%');
+  $('now').textContent = (i/data.hz).toFixed(3);
+}
+function update() {
+  const s = scene();
+  $('title').textContent = s.name;
+  $('verification').textContent = '独立校验使用 Dormand–Prince 5(4) 自适应积分，从第二段起沿用前一段的数值终态。'+
+    '本场景共调用向量场 '+s.calls+' 次，与解析解相比，采样位置差最大为 '+s.max_position.toExponential(3)+
+    ' m，航向差最大为 '+s.max_heading.toExponential(3)+' rad。';
+  for (const [key,index] of [['periods',step],['scenes',scenario]]) {
+    Array.from($(key).children).forEach((button,i) => button.setAttribute('aria-pressed',i===index));
+  }
+  errors = estimate().map((p,i) => positionError(p,s.path[i]));
+  drawMap();
+  drawChart();
+  show(frame);
+}
+function pause() {
+  cancelAnimationFrame(raf);
+  raf = null;
+  $('play').setAttribute('aria-label','播放');
+  $('play').firstElementChild.firstElementChild.setAttribute('d','M5 2L18 10L5 18Z');
+}
+function play() {
+  if (frame===last) show(0);
+  started = performance.now() - frame*1000/(data.hz*Number($('rate').value));
+  $('play').setAttribute('aria-label','暂停');
+  $('play').firstElementChild.firstElementChild.setAttribute('d','M4 3H8V17H4ZM12 3H16V17H12Z');
+  function tick(t) {
+    const i = Math.floor(Math.max(0,t-started)*data.hz*Number($('rate').value)/1000);
+    show(Math.min(last,i));
+    if (frame===last) pause();
+    else raf = requestAnimationFrame(tick);
+  }
+  raf = requestAnimationFrame(tick);
+}
+$('time').max = last;
+$('time').oninput = event => {pause();show(+event.target.value)};
+$('play').onclick = () => raf == null ? play() : pause();
+$('reset').onclick = () => {pause();show(0)};
+$('rate').onchange = () => {if (raf!=null) {pause();play()}};
+$('chart').onclick = e => {
+  const pt = new DOMPoint(e.clientX,e.clientY).matrixTransform($('chart').getScreenCTM().inverse());
+  pause();
+  show(Math.round(last*Math.max(0,Math.min(1,(pt.x-26)/251))));
+};
+data.scenes.forEach((s,i) => {
+  const button = document.createElement('button');
+  const path = points(s.path.map(projection([s.path],54,25,2).transform));
+  button.innerHTML = '<svg viewBox="0 0 54 25" aria-hidden="true"><path d="'+path+'"/></svg>';
+  button.append(s.name);
+  button.onclick = () => {scenario=i;update()};
+  $('scenes').append(button);
+});
+data.periods.forEach((dt,i) => {
+  const button = document.createElement('button');
+  button.textContent = dt;
+  button.onclick = () => {step=i;update()};
+  $('periods').append(button);
+});
+$('download').onclick = () => {
+  const rows = ['scene,step_s,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,euler_x_m,euler_y_m,euler_heading_rad,error_m'];
+  data.profile.forEach((v,i) => rows.push([scene().name,data.periods[step],i/data.hz,...v,
+    angleAt(i),...scene().path[i],...estimate()[i],errors[i]].join(',')));
+  const link = document.createElement('a');
+  link.href=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  link.download='drive-'+(scenario+1)+'-'+data.periods[step]+'s.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+};
+const m = data.metrics;
+$('rms').textContent = '纵向均方根值为速度 '+m.rms_velocity.toFixed(3)+' m/s，加速度 '+
+  m.rms_acceleration.toFixed(3)+' m/s²，加加速度 '+m.rms_jerk.toFixed(3)+' m/s³。三项均按连续时间积分。';
+update();
+</script>
+</html>

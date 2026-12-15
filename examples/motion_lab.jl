@@ -113,49 +113,10 @@ function examples()
     return (;radii=RADII,periods=PERIODS,scenes)
 end
 
-# The data schema is limited to the generated numbers, strings and arrays.
-function json(io,x)
-    if x===nothing
-        print(io,"null")
-    elseif x isa Real
-        isfinite(x) || error("nonfinite output")
-        print(io,x)
-    elseif x isa AbstractString
-        print(io,'"',replace(x,'\\'=>"\\\\",'"'=>"\\\"",'<'=>"\\u003c",'\n'=>"\\n"),'"')
-    elseif x isa NamedTuple
-        print(io,'{')
-        for (i,(k,v)) in enumerate(pairs(x))
-            i>1 && print(io,',')
-            json(io,String(k))
-            print(io,':')
-            json(io,v)
-        end
-        print(io,'}')
-    elseif x isa AbstractVector
-        print(io,'[')
-        for (i,v) in enumerate(x)
-            i>1 && print(io,',')
-            json(io,v)
-        end
-        print(io,']')
-    else
-        error("unexpected data type")
-    end
-end
+include("lab_export.jl")
 
-function export_lab(path,data=examples())
-    ispath(path) && error("choose a new output path")
-    template = read(joinpath(@__DIR__,"motion_lab.html"),String)
-    placeholder = "__JULIAFUN_MOTION_DATA__"
-    count(placeholder,template)==1 || error("missing or repeated data slot")
-    html = replace(template,placeholder=>sprint(json,data))
-    mktemp(dirname(abspath(path))) do tmp,io
-        write(io,html)
-        close(io)
-        mv(tmp,path)
-    end
-    return path
-end
+export_lab(path,data=examples()) = export_html(path, joinpath(@__DIR__,"motion_lab.html"),
+                                               "__JULIAFUN_MOTION_DATA__", data)
 
 function run(args=ARGS)
     length(args)==1 || error("usage: julia examples/motion_lab.jl output.html")

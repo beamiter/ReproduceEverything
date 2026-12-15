@@ -825,6 +825,7 @@ end
     include("test_timing.jl")
     include("test_brake.jl")
     include("test_evaluation.jl")
+    include("test_motion_metrics.jl")
     include("test_position_extrema.jl")
     include("test_closest_approach.jl")
     include("test_jerk_basis.jl")

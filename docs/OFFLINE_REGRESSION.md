@@ -8,6 +8,69 @@ python3 scripts/check_all.py --jobs 4 --output /tmp/juliafun-full
 python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 ```
 
+## 先跑无需安装依赖的子集
+
+完整矩阵包含 38 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+运行其中 23 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
+DesktopVisual 测试会启动本地 Unix 域套接字服务。
+
+```sh
+python3 scripts/check_all.py --profile portable --list
+python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/juliafun-portable
+python3 scripts/check_report.py --current /tmp/juliafun-portable
+```
+
+`portable` 未覆盖需要额外安装包的绘图、Flux、Lux、WaterLily 或 CARLA
+相关套件。报告保留 `full_run=false`，使用 `--require-all` 时会列出缺项。
+若只关心部分套件，可用 `--only core,drive_lab`。三种选择方式
+`--profile`、`--only` 和 `--retry-from` 互斥。
+
+## 准备完整矩阵
+
+在可联网的 Linux 环境下，使用 Julia 1.12.6 和已有的 Python 虚拟环境。
+先下载项目清单指定的包和绘图库运行文件。后续离线运行时使用同一个
+Julia depot 和 Python 环境。核心包直接由项目目录加载，不必初始化仓库根环境。
+
+```sh
+for project in astar traj embedding diffusion rl dl exp e2e bicycle waterlily
+do
+    julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)' || break
+done
+python3 -m pip install -r e2e/carla/requirements-camera.txt
+```
+
+A* 和轨迹模块各自的 `Manifest-v1.12.toml` 都锁定了 Plots 1.41.10。
+A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
+保留独立项目即可让两套检查加载各自的版本。首次运行可能需要较长时间
+编译，尤其是并行运行多个学习模块时。大规模测试前可先运行
+`--only astar,traj` 核对绘图环境。
+
+## 失败或中断后复测
+
+先用 `--list` 查看需要复测的套件。有待运行项时再使用新目录执行，
+最后将原始报告与补测报告按时间顺序一起核对。
+
+```sh
+python3 scripts/check_all.py --retry-from /tmp/juliafun-portable --list
+python3 scripts/check_all.py --retry-from /tmp/juliafun-portable --output /tmp/juliafun-retry
+python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-retry
+```
+
+- `--retry-from` 接受一次运行的目录或 `summary.json`。它只在先前选过的
+  套件中挑选，按当前矩阵顺序执行。失败、超时、中断、未启动、日志缺失、
+  摘要缺失或不符、可计数测试缺统计都会触发复测。无需复测时
+  `--list` 输出为空，执行命令返回 0 且不创建目录，直接核对原始报告即可。
+- 原报告的输入必须稳定且与当前检出一致。否则复测原来选择的全部套件。
+  强制终止导致缺少结束记录时也会全部复测。若报告中出现当前矩阵
+  已删除的套件，命令会报错，可改用 `--only` 明确指定。
+- 合并时，正常响应中断并完成摘要记录的运行可以保留成功结果。需要
+  所有未成功项都已有后续结果，且各保留来源的输入一致、日志可校验。
+  单独核对中断报告仍会返回非零。
+- 使用本次指定的 Julia 路径、运行参数和环境。若需要 `--fast-e2e`、
+  `--timeout` 或 `--jobs`，请重新指定。工具忽略旧报告中记录的命令与
+  绝对日志路径，按套件名称读取同目录下的普通日志文件，拒绝符号链接。
+
 ## 怎么选校验方式
 
 | 用途 | 命令选项 | 退出成功的附加条件 |
@@ -50,7 +113,8 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
   Manifest。计入本地存在但被 Git 忽略的锁文件。相同的提交在不同机器上
   可能解析出不同的依赖版本，因此要在初始化环境后比较。
 - 踝关节验证配置、`docs/NOTEBOOKS.md`、CARLA 基线配置、
-  场景 JSON、Python 依赖清单和离线轨迹示例的 HTML 模板。生成的 HTML 报告不参与比对。
+  场景 JSON、Python 依赖清单和车辆与轨迹两个离线示例的 HTML 模板。
+  生成的 HTML 报告不参与比对。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
   artifacts 目录。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
 

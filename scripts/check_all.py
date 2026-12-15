@@ -10,6 +10,7 @@ import pathlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,16 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 _TERMINATION_GRACE_SECONDS = 5
+PROFILES = {
+    # Stock Julia 1.12.6 and Python's standard library, no package setup.
+    'portable': (
+        'core', 'embedding', 'diffusion', 'motion_lab', 'drive_lab',
+        'adaptive_flow', 'astar_optimal', 'astar_lookahead', 'timed_trajectory',
+        'position_extrema', 'closest_approach', 'plateau_trajectory', 'free_endpoint',
+        'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
+        'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
+    ),
+}
 
 
 def commands(julia, *, fast_e2e=False):
@@ -28,6 +39,7 @@ def commands(julia, *, fast_e2e=False):
         ('diffusion', 'diffusion', 'diffusion/diffusion_final_test.jl'),
         ('traj', 'traj', 'traj/traj_final_test.jl'),
         ('motion_lab', 'traj', 'examples/test_motion_lab.jl'),
+        ('drive_lab', 'core', 'examples/test_drive_lab.jl'),
         ('rl', 'rl', 'rl/rl_final_test.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
@@ -71,6 +83,8 @@ def commands(julia, *, fast_e2e=False):
         ('free_acceleration', [julia, '--startup-file=no', '--project=traj',
                               'benchmarks/free_acceleration.jl']),
         ('intercept', [julia, '--startup-file=no', '--project=traj', 'benchmarks/intercept.jl']),
+        ('jerk_coordinates', [julia, '--startup-file=no', '--project=traj',
+                              'benchmarks/jerk_coordinates.jl']),
         ('ankle', [julia, '--startup-file=no', wrap, str(ROOT / 'ankle/test/runtests.jl')]),
         ('planned_ankle', [julia, '--startup-file=no', '--project=traj', wrap,
                            str(ROOT / 'ankle/test/planned_trajectory.jl')]),
@@ -125,7 +139,8 @@ INPUT_PROFILE = 'juliafun-offline-v1'
 _INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot',
                              '__pycache__', '.cuda-toolkit', 'artifacts'))
 _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md',
-                             'e2e/carla/baseline_config.json', 'examples/motion_lab.html'))
+                             'e2e/carla/baseline_config.json', 'examples/motion_lab.html',
+                             'examples/drive_lab.html'))
 
 
 def file_sha256(path):
@@ -188,6 +203,76 @@ def changed_files(first, second):
                   if first.get(key) != second.get(key))
 
 
+def load_report(directory):
+    """Read a runner summary. Never use commands or file paths from its payload."""
+    path = pathlib.Path(directory)
+    if path.is_dir():
+        path /= 'summary.json'
+    report = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(report, dict) or report.get('schema') != 1:
+        raise ValueError(f'{path} is not a version 1 offline report')
+    selected, rows = report.get('selected'), report.get('results')
+    if not isinstance(selected, list) or not all(
+            isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in selected):
+        raise ValueError(f'{path} has invalid suite names')
+    if (not selected or len(set(selected)) != len(selected) or not isinstance(rows, list)
+            or not isinstance(report.get('complete'), bool)
+            or not isinstance(report.get('full_run'), bool)):
+        raise ValueError(f'{path} has invalid suite metadata')
+    by_name = {}
+    for row in rows:
+        name = row.get('suite') if isinstance(row, dict) else None
+        if (name not in selected or name in by_name or not isinstance(row.get('status'), str)
+                or (row['status'] == 'passed' and
+                    (type(row.get('exit')) is not int or row['exit'] != 0))):
+            raise ValueError(f'{path} has an inconsistent result for {name!r}')
+        by_name[name] = row
+    if report['complete'] and len(by_name) != len(selected):
+        raise ValueError(f'{path} is marked complete but lacks results')
+    return path, report, by_name
+
+
+def archived_result(path, name, row):
+    result = dict(suite=name, status=row.get('status', 'not_run'), exit=row.get('exit'),
+                  log=str(path.parent / (name + '.log')))
+    if 'log_sha256' in row:
+        result['log_sha256'] = row['log_sha256']
+    return result
+
+
+def interrupted_with_pending(report, rows):
+    # A snapshot from a still-running supervisor or a hard kill lacks the
+    # final evidence checks. Only an orderly interruption can be resumed.
+    return (not report['complete'] and report.get('status') == 'interrupted'
+            and input_status(report.get('inputs')) == 'stable'
+            and any(rows.get(name, {}).get('status') != 'passed'
+                    for name in report['selected']))
+
+
+def _is_digest(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
+
+
+def input_status(record):
+    if record is None:
+        return 'unrecorded'
+    if not isinstance(record, dict) or record.get('profile') != INPUT_PROFILE:
+        return 'invalid'
+    files = record.get('files')
+    if record.get('error') or record.get('final_sha256') is None:
+        return 'unavailable'
+    if (not isinstance(files, dict) or not files or not all(map(_is_digest, files.values()))
+            or input_id(files) != record.get('sha256')
+            or not _is_digest(record['final_sha256'])):
+        return 'invalid'
+    changed = record.get('changed', [])
+    if not isinstance(changed, list) or not all(isinstance(p, str) for p in changed):
+        return 'invalid'
+    if record['sha256'] != record['final_sha256']:
+        return 'changed'
+    return 'invalid' if changed else 'stable'
+
+
 def record_log(row):
     """Record each log once, as soon as the suite has exited."""
     try:
@@ -197,12 +282,18 @@ def record_log(row):
 
 
 def log_status(path, row):
+    try:
+        regular = stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return 'missing' if 'log_sha256' in row else 'unrecorded'
+    if not regular:
+        return 'invalid'
     if 'log_sha256' not in row:
         return 'unrecorded'
     expected = row['log_sha256']
     if expected is None:
         return 'missing'
-    if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+    if not _is_digest(expected):
         return 'invalid'
     try:
         actual = file_sha256(path)
@@ -317,6 +408,28 @@ def add_test_counts(report):
         for field, value in row['test_counts'].items():
             total[field] += value
     report['test_counts'] = dict(total, counted=counted, unavailable=unavailable, other=other)
+
+
+def retry_commands(rows, directory):
+    """Reuse only verified successes for the same checkout, in current matrix order."""
+    path, report, results = load_report(directory)
+    selected = select_commands(rows, ','.join(report['selected']))
+    inputs = report.get('inputs')
+    if (input_status(inputs) != 'stable'
+            or inputs['sha256'] != source_snapshot(ROOT).get('sha256')
+            or not (report['complete'] or interrupted_with_pending(report, results))):
+        print('Prior run did not finalize or inputs do not match. Retrying its entire selection.',
+              file=sys.stderr)
+        return selected
+    archived = [archived_result(path, name, results.get(name, {})) for name, _ in selected]
+    for row in archived:
+        row['log_status'] = log_status(pathlib.Path(row['log']), row)
+    checked = dict(selected=report['selected'], results=archived)
+    add_test_counts(checked)
+    pending = set(checked['test_counts']['unavailable'])
+    pending.update(row['suite'] for row in archived
+                   if row['status'] != 'passed' or row['log_status'] != 'verified')
+    return [row for row in selected if row[0] in pending]
 
 
 def stop_process(child, grace_seconds=5):
@@ -602,7 +715,12 @@ def main(argv=None):
     parser.add_argument('--julia', default=os.environ.get('JULIA') or shutil.which('julia') or 'julia',
                         help='existing Julia executable (default: JULIA or PATH)')
     parser.add_argument('--output', help='new directory for logs and summary.json')
-    parser.add_argument('--only', help='comma-separated affected suites; default: full matrix')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--only', help='comma-separated affected suites; default: full matrix')
+    selection.add_argument('--profile', choices=PROFILES,
+                           help='portable uses stock Julia 1.12.6 and Python standard library on Linux')
+    selection.add_argument('--retry-from', metavar='REPORT',
+                           help='retry unsuccessful or unverified suites from a run directory or summary.json')
     parser.add_argument('--timeout', type=positive_seconds,
                         help='override every suite limit in seconds (default 900, full_e2e 2400)')
     parser.add_argument('--jobs', type=positive_jobs, default=1,
@@ -613,17 +731,25 @@ def main(argv=None):
     args = parser.parse_args(argv)
     rows = commands(args.julia, fast_e2e=args.fast_e2e)
     try:
-        selected = select_commands(rows, args.only)
-    except ValueError as error:
+        if args.retry_from is not None:
+            selected = retry_commands(rows, args.retry_from)
+        else:
+            only = ','.join(PROFILES[args.profile]) if args.profile else args.only
+            selected = select_commands(rows, only)
+    except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.list:
-        print('\n'.join(name for name, _ in selected))
+        for name, _ in selected:
+            print(name)
         return 0
     if args.output is None:
         parser.error('--output is required unless --list is used')
     out = pathlib.Path(args.output).resolve()
     if out.exists():
         parser.error('new output required; preserve previous failures')
+    if not selected:
+        print('No suites need retry. No output directory created.')
+        return 0
     env = dict(os.environ, JULIA=args.julia,
                JULIA_PKG_OFFLINE='true', JULIA_NUM_THREADS='1',
                OPENBLAS_NUM_THREADS='1', GKSwstype='100')

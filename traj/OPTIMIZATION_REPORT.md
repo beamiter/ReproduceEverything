@@ -28,6 +28,7 @@ are checked on specific workloads. General time optimality remains unproven.
 | Phase activity | — | ✓ `active_phase_count` / `coast_duration` (round 72) |
 | Jerk sign flips | — | ✓ `jerk_sign_changes` (round 81) |
 | Profile metrics | — | ✓ `profile_metrics` (round 90; A*-style summary) |
+| Squared motion integrals and RMS | — | ✓ `motion_metrics` over arbitrary time windows |
 | Accel sign flips | — | ✓ `accel_sign_changes` (round 103; knot audit) |
 | Velocity sign flips | — | ✓ `velocity_sign_changes` (round 108) |
 | Degree-6 closed profiles | ✓ | △ multi-start + bridge instead |
@@ -736,3 +737,52 @@ r = bounded_jerk_plan(grid,state,state,box,coords;tol=0)
 可独立核对 10,000 组投影与 50,000 组限值调整。Julia 1.10.12 和
 1.12.6 上与 256 位参考的归一化 jerk 差异均小于 8e-14，保留比例
 与逐段解析计算的绝对差异均小于 2.1e-14。
+
+## 连续时间的运动强度与平滑度
+
+[`motion_metrics`](motion_metrics.jl) 计算轨迹的速度、加速度和 jerk 的
+平方积分与均方根值。它接受单轴 `TrajectoryResult`、多轴 `SyncResult`
+或一系列路点段。可以用它比较相同起终状态下不同参数的运动，也可以用
+`t_start` 和 `t_stop` 检查某一段时间的指令。
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+grid = JerkBasis(4, 4.)
+state = [PVA(0., 0., 0.)]
+coords = jerk_coordinates(grid, [1. -3. 3. -1.])
+plan = jerk_plan(grid, state, state, coords)
+full = motion_metrics(plan)
+middle = motion_metrics(plan; t_start=1, t_stop=3)
+@assert full.integral_j2 ≈ 20
+@assert full.rms_jerk ≈ sqrt(5)
+@assert middle.duration == 2 && middle.rms_jerk ≈ 3
+```
+
+| 返回项 | 含义 |
+| --- | --- |
+| `duration` | 时间窗口与轨迹相交的时长 |
+| `integral_v2`、`integral_a2`、`integral_j2` | 各轴速度、加速度、jerk 的平方积分之和 |
+| `rms_velocity`、`rms_acceleration`、`rms_jerk` | 对应积分除以时长再开平方 |
+| `per_axis[i]` | 第 `i` 轴单独的三项积分与三项均方根值 |
+
+总量按向量的欧氏范数计算，没有按轴数取平均。各轴单位不一致时应分轴
+查看。窗口超出轨迹的部分会裁去，交集时长为零时所有统计量为零。
+时间上下界必须有限且顺序正确。省略 `t_stop` 会保留所有末尾指令。
+显式边界按实际时间比较，因此即使一个极短脉冲的终点与起点舍入为同一
+浮点数，仍可用起点截出这个脉冲。
+
+各段沿用 [`closest_approach`](closest_approach.jl) 的时间约定，短轴保留
+末加速度并以零 jerk 延续，每段从自己的初态重新开始。该函数检查各段
+的可行标记和节点一致性，跨段状态衔接由调用方保证。计算基于分段多项式，
+每个轴分别处理其切换时刻。积分使用精确有理数，适合离线核查。
+通常返回 Float64，BigFloat 轨迹返回 BigFloat。均方根值在结果转换
+前计算，因此平方积分溢出或下溢时仍可能得到有效的均方根值。
+
+[测试](test_motion_metrics.jl) 使用三点 Gauss–Legendre 求积独立核对
+100 组随机三轴时间窗口，并检查非均匀网格上自由参数的平方范数与
+平均 jerk 平方增量的关系。在仓库根目录可直接运行以下命令，无需加载绘图库。
+
+```sh
+julia --startup-file=no --project=traj -e 'include("traj/traj_final.jl"); include("traj/test_motion_metrics.jl")'
+```

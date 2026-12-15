@@ -1,8 +1,32 @@
-# juliafun
+# ReproduceEverything
+
+这个 Julia 实验库覆盖车辆运动、轨迹规划、机器人运动学、生成模型和强化学习。轻量数值包沿用 `JuliaFun` 这个名字。各模块有独立环境，可按实验选择依赖。
+
+## 从一个离线实验开始
+
+使用官方 Julia 1.12.6，在仓库根目录运行下面的命令，随后用浏览器打开新生成的 `drive.html`。无需安装第三方包。
+
+```sh
+julia --startup-file=no --project=core examples/drive_lab.jl drive.html
+```
+
+[车辆轨迹实验室](examples/DRIVE_LAB.md)把纵向规划、自行车模型和自适应积分放在同一条 40 m 路线上。切换三种弯道和五档步长，拖动时间轴或导出 CSV。在连续转弯示例中，欧拉步长从 0.5 秒缩到 0.05 秒，40 Hz 采样的最大位置误差从 2.31 m 降到 0.24 m。
+
+[![车辆轨迹实验室，比较解析解与欧拉法](examples/drive_lab.png)](examples/DRIVE_LAB.md)
+
+| 想复现的内容 | 入口 |
+| --- | --- |
+| 几何与车辆运动 | [轻量 API 和多段车辆推演](core/README.md) · [带约束的轨迹优化](bicycle/OPTIMIZATION_REPORT.md) |
+| 运动规划 | [多轴轨迹、连续时间统计](traj/OPTIMIZATION_REPORT.md) · [A*](astar/OPTIMIZATION_REPORT.md) · [接触检测实验](examples/MOTION_LAB.md) |
+| 流匹配和数值积分 | [自适应容差与训练](diffusion/OPTIMIZATION_REPORT.md) · [跨模块采样](docs/FLOW_SAMPLING.md) |
+| 序列建模与强化学习 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [强化学习](rl/OPTIMIZATION_REPORT.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
+| 车辆视觉闭环 | [E2E](e2e/OPTIMIZATION_REPORT.md) · [CARLA 交付说明](docs/CARLA_BASELINE_DELIVERY.md) |
+| 机器人与流体仿真 | [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
+| 复核和查阅 | [离线回归](docs/OFFLINE_REGRESSION.md) · [Pluto 索引](docs/NOTEBOOKS.md) · [升级记录](UPGRADE_ROUNDS.md) |
 
 ## 轻量数值核心与持续验证
 
-直接发布 master 时已整合现有模块迁移历史。原 master 的根 `Project.toml` / `Manifest.toml` 和下方模块入口均保留；新增的无第三方运行依赖 API 独立放在 [`core/`](core/)，不会改变原求解器环境。
+[数值核心](core/) 支持 Julia 1.10 及以上版本，独立于仓库根目录的求解器环境。
 
 ```sh
 julia --startup-file=no --project=core examples/core_demo.jl
@@ -10,13 +34,21 @@ julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
 julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 ```
 
-`using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
+`using JuliaFun`（在 `--project=core` 下）提供 `nearest_segment_index`、`get_line_segments_points`、`bicycle_velocity`、`bicycle_step`、`bicycle_rollout`、`ellipse_value/ellipse_gradient`、非破坏式状态/路点变换和 `sinusoidal_time_embedding`。它是独立的轻量数学 API，不替代现有 `JuliaFunBicycle/Traj/AStar` 模块。
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/juliafun/actions) 查看各提交结果。
+CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
 
 ### 统一离线回归
+
+在 Linux 上使用 Julia 1.12.6 和 Python 3 标准库即可跑 23 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
+
+```sh
+python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
+python3 scripts/check_report.py --current /tmp/reproduce-portable
+python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
+```
 
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
@@ -33,7 +65,7 @@ python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --out
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 36 套检查，涵盖流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 38 套检查，涵盖车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
 
 最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
 
@@ -45,6 +77,16 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 汇总工具只读，支持输出目录或 `summary.json` 文件，按参数从旧到新合并。复测会替换同名套件，失败或中断后未启动的套件不会沿用旧成功记录。多份报告标记为 `merged`，每套保留来源编号。日志须与对应的 `summary.json` 放在同一目录。新版报告记录源码、项目清单和各套日志的 SHA-256。
 
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
+
+### Batch AM 车辆推演、轨迹统计与分量容差
+
+- [车辆模型](core/README.md)增加单步解析解与多段推演，可选择后轴、质心或前轴作为参考点。`bicycle_velocity` 现会拒绝布尔输入。
+- [轨迹模块](traj/OPTIMIZATION_REPORT.md)的 `motion_metrics` 按时间窗口给出速度、加速度和加加速度的平方积分与均方根值。它使用精确有理数计算积分，适合离线核验。
+- [流积分](diffusion/OPTIMIZATION_REPORT.md)可按特征、样本或单个分量分配绝对和相对误差容限。标量参数仍然有效。
+- A* 和轨迹模块增加 Julia 1.12 版本清单。轻量矩阵和失败复测的使用方式见[回归说明](docs/OFFLINE_REGRESSION.md)。
+
+<details>
+<summary>展开以往升级与实验结果</summary>
 
 ### Batch AL 固定起终状态的轨迹参数
 
@@ -268,6 +310,10 @@ Batch H 修正了一批“报告成功但结果错误”的问题，每项都有
 - 贪心解码（`--project=dl benchmarks/transformer.jl`）快 1.5×。
 
 保留的 Pluto 文件及环境见 [现存 notebook 索引](docs/NOTEBOOKS.md)。[原始审计](docs/AUDIT.md) 记录 `39e798b` 在旧main基线上的结果；[master整合说明](docs/MASTER_INTEGRATION.md) 记录目录迁移、兼容处理和本次发布验证。历史基准可用 `julia --project=core benchmarks/sampler.jl` / `benchmarks/regressions.jl` 运行，需完整Git历史；它们不代表现役master规划器的性能。
+
+</details>
+
+## Bicycle trajectory optimization
 
 Experimental bicycle trajectory optimization and geometric constraints built on
 Altro.jl and TrajectoryOptimization.jl. The checked-in manifest and project

@@ -198,14 +198,112 @@ class EvidenceTests(unittest.TestCase):
     def test_html_template_is_an_input_but_exports_are_not(self):
         examples = self.checkout / 'examples'
         examples.mkdir()
-        template = examples / 'motion_lab.html'
-        template.write_text('<div>template</div>')
-        before = runner.source_snapshot(self.checkout)
-        (examples / 'output.html').write_text('<div>report</div>')
-        self.assertEqual(before, runner.source_snapshot(self.checkout))
-        template.write_text('<div>updated template</div>')
-        after = runner.source_snapshot(self.checkout)
-        self.assertEqual(runner.changed_files(before['files'], after['files']), ['examples/motion_lab.html'])
+        for name in ('motion_lab.html', 'drive_lab.html'):
+            template = examples / name
+            template.write_text('<div>template</div>')
+            before = runner.source_snapshot(self.checkout)
+            (examples / 'output.html').write_text('<div>report</div>')
+            self.assertEqual(before, runner.source_snapshot(self.checkout))
+            template.write_text('<div>updated template</div>')
+            after = runner.source_snapshot(self.checkout)
+            self.assertEqual(runner.changed_files(before['files'], after['files']), ['examples/' + name])
+
+    def retry(self, source, *args, code=0):
+        result = subprocess.run([sys.executable, str(self.checkout / 'scripts/check_all.py'),
+                                 '--retry-from', str(source), *args], cwd=self.root,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+        return result.stdout.splitlines()
+
+    def test_retry_recounts_local_logs_and_never_replays_stored_commands(self):
+        out = self.run_fixtures(('inventory', 'runner', 'core', 'drive_lab', 'motion_lab', 'ankle'))
+        original = out / 'summary.json'
+        data = json.loads(original.read_text())
+        # Do not trust saved log paths or counts, even when a digest matches.
+        (out / 'inventory.log').unlink()
+        (out / 'core.log').write_text(JULIA * 2)
+        data['results'][2]['log_sha256'] = runner.file_sha256(out / 'core.log')
+        (out / 'motion_lab.log').write_text(JULIA.replace('passed=9', 'passed=19'))
+        data['results'][1].pop('log_sha256')
+        data['results'][3].update(status='failed', exit=3)
+        for row in data['results']:
+            row.update(command=['never-run-me'], log=str(out / 'ankle.log'))
+        original.write_text(json.dumps(data))
+        expected = ['core', 'motion_lab', 'drive_lab', 'runner', 'inventory']
+        self.assertEqual(self.retry(original, '--list'), expected)
+        with patch.object(runner, 'ROOT', self.checkout), \
+                patch.object(runner, 'run_matrix', return_value=0) as matrix:
+            runner.main(['--retry-from', str(out), '--output', str(self.root / 'new'),
+                         '--julia', '/fresh/julia'])
+            self.assertEqual(matrix.call_args.args[0], runner.select_commands(
+                runner.commands('/fresh/julia'), ','.join(expected)))
+            self.assertFalse(matrix.call_args.kwargs['full_run'])
+        self.assertEqual(json.loads(original.read_text()), data)
+
+    def test_retry_nothing_to_do_never_creates_empty_report(self):
+        out = self.run_fixtures()
+        self.assertEqual(self.retry(out, '--list'), [])
+        target = self.root / 'empty'
+        self.retry(out, '--output', str(target))
+        self.assertFalse(target.exists())
+
+    def test_interrupted_run_recovers_only_after_verified_retry(self):
+        out = self.run_fixtures(('core', 'runner'))
+        path = out / 'summary.json'
+        data = json.loads(path.read_text())
+        data.update(complete=False, status='interrupted')
+        data['results'][1].update(status='interrupted', exit=None)
+        data['selected'].append('inventory')  # selected but never started
+        path.write_text(json.dumps(data))
+        archive = out.rename(self.root / 'archive')
+        self.assertEqual(self.retry(archive, '--list'), ['runner', 'inventory'])
+        partial = self.run_fixtures(('runner',))
+        self.assertFalse(self.read(archive, partial, code=1)['complete'])
+        rest = self.run_fixtures(('inventory',))
+        merged = self.read('--current', archive, partial, rest)
+        self.assertTrue(merged['complete'])
+        self.assertFalse(merged['full_run'])
+        self.assertEqual(merged['test_counts']['passed'], 11)
+        self.assertEqual([row['source'] for row in merged['results']], [1, 2, 3])
+        (archive / 'core.log').unlink()
+        self.assertFalse(self.read(archive, partial, rest, code=1)['complete'])
+        self.assertEqual(self.retry(archive, '--list'), ['core', 'runner', 'inventory'])
+
+    def test_retry_stale_unfinalized_or_unverified_run_keeps_all_selected(self):
+        out = self.run_fixtures()
+        path = out / 'summary.json'
+        original = path.read_text()
+        for mode in ('running', 'interrupted', 'drift', 'old'):
+            data = json.loads(original)
+            if mode == 'old':
+                data.pop('inputs')
+            elif mode == 'drift':
+                data['inputs']['final_sha256'] = '0' * 64
+            else:
+                data.update(status=mode, complete=False)
+            path.write_text(json.dumps(data))
+            self.assertEqual(self.retry(out, '--list'), ['core', 'inventory'])
+        path.write_text(original)
+        self.source.write_text('x = 2')
+        self.assertEqual(self.retry(out, '--list'), ['core', 'inventory'])
+
+    def test_retry_rejects_obsolete_and_invalid_suites_before_launch(self):
+        out = self.run_fixtures(('obsolete',))
+        target = self.root / 'new'
+        self.retry(out, '--output', str(target), code=2)
+        path = out / 'summary.json'
+        path.write_text(path.read_text().replace('obsolete', '../outside'))
+        self.retry(path, '--output', str(target), code=2)
+        self.assertFalse(target.exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'symlink support')
+    def test_archived_log_symlink_cannot_supply_evidence(self):
+        out = self.run_fixtures()
+        log = out / 'core.log'
+        displaced = log.rename(self.root / 'elsewhere.log')
+        log.symlink_to(displaced)
+        self.assertEqual(self.retry(out, '--list'), ['core'])
+        self.assertEqual(self.read(out, code=1)['verification']['logs']['invalid'], ['core'])
 
     def test_require_all_uses_the_current_suite_list(self):
         names = [name for name, _ in runner.commands('julia')]

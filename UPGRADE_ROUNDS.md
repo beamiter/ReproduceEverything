@@ -1433,3 +1433,32 @@ targeted suites passed 914 checks with verified inputs and logs. The
      extrema as well as knot values. On Julia 1.10 and 1.12, 113 checks,
      10,000 projection comparisons and 50,000 fraction comparisons passed.
      See the [trajectory guide](traj/OPTIMIZATION_REPORT.md).
+
+## Batch AM — reproducible vehicle trajectories and offline checks
+
+258. **Bicycle propagation.** [Single-step and multi-command motion](core/README.md)
+     for rear, mass-centre and front references uses the circular arc in
+     midpoint coordinates. The test suite compares 180 randomized cases with
+     an independent high-precision construction about the rear turning centre.
+259. **Integrated motion metrics.** [Windowed statistics](traj/motion_metrics.jl)
+     integrate the squared speed, acceleration and jerk on each axis. Exact
+     phase times follow the continuous contact audit. A separate three-point
+     quadrature verified 100 randomized three-axis windows.
+260. **Componentwise tolerances.** [Adaptive integration](diffusion/adaptive.jl)
+     accepts different absolute and relative tolerances for features, samples
+     or individual components of a batch. Scalar settings remain available.
+     Explicit fused multiply-add in the local error estimate eliminated a
+     rounding difference between equivalent scalar and matrix tolerances
+     on Julia 1.10.11. All 927 standalone integration and motion metric
+     checks passed there. The Julia 1.12.6 oscillator audit covered 10,000
+     batches with a largest endpoint error below 7.23e-9.
+261. **Offline drive lab.** [Three eight-second drives](examples/DRIVE_LAB.md)
+     combine a longitudinal jerk plan, analytic rear-axle arcs and adaptive
+     integration. Five Euler step sizes reveal the position error at 40 Hz.
+     All 15 CSV downloads were checked against both displayed paths.
+262. **Reproduction.** [The runner](docs/OFFLINE_REGRESSION.md) now includes
+     the drive lab and the jerk-coordinate audit. The portable selection ran
+     23 suites with an empty user depot on Julia 1.12.6 and verified 8,297
+     assertions. The retry selector reuses only checked successes and builds
+     commands from the current matrix. A* and trajectory projects now pin
+     their separate Julia 1.12 plotting dependencies.

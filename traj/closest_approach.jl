@@ -89,13 +89,7 @@ function _approach_segment!(result,sr,index,origin,center,velocity,acceleration,
     Q = _DistanceQ
     axes = sr.trajectories
     n = length(axes)
-    ts,js = cut_segments_to_time([tr.profile.times for tr in axes],
-                                  [tr.profile.jerks for tr in axes],fill(sr.duration,n))
-    remaining = [Q.(durations) for durations in ts]
-    # A short final phase can disappear from an ordinary floating sum.
-    # Retain all commands selected by cut_segments_to_time and extend
-    # shorter axes with zero jerk until the last retained command ends.
-    finish = max(Q(sr.duration),maximum(sum,remaining))
+    remaining,js,finish = _audit_schedule(sr)
     phase = ones(Int,n)
     p,v,a,j = (Vector{Q}(undef,n) for _ in 1:4)
     for i in 1:n

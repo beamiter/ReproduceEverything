@@ -177,3 +177,73 @@ end
     @test result.state ≈ exp(-20)*x atol=1e-12
     @test x == ones(1,2)
 end
+
+@testset "Component tolerances and mixed-scale flow" begin
+    # The principal formula integrates t^4 exactly in a single unit step.
+    # The embedded quadrature's signed defect is 71/270000. Activate each
+    # component separately so neither a transpose nor averaging can hide.
+    x = [1. -2.; -3. 4.]
+    ab = [1e-2, 2e-3]
+    rel = [1e-4 1e-3]
+    for col in 1:2, row in 1:2
+        amplitude = zeros(2,2)
+        amplitude[row,col] = 2.
+        result = adaptive_integrate_field((y,t) -> amplitude .* t.^4, x;
+            atol=ab, rtol=rel, initial_step=1., max_steps=1)
+        goal = x .+ amplitude ./ 5
+        magnitude = max(abs(x[row,col]), abs(goal[row,col]))
+        ratio = (2 * 71 / 270000) / (ab[row] + rel[col]*magnitude)
+        @test result.state ≈ goal
+        @test result.evaluations == 7 && result.accepted == 1
+        @test result.max_error_ratio ≈ ratio rtol=1e-12
+    end
+
+    # One small, rapidly growing feature is hidden by a single absolute
+    # tolerance. Compare every saved state to the exact exponential.
+    initial = [1e-12 -2e-12 3e-12; 1. -2. 3.]
+    field(y,t) = [9.,0.] .* y
+    atol, rtol = [1e-23,1e-7], [1e-9 1e-7 1e-6]
+    grid = range(0.,1.; length=21)
+    opts = (;initial_step=1., saveat=grid)
+    loose = adaptive_integrate_field(field,initial;opts...,atol=1e-7,rtol)
+    @test abs(loose.state[1,1] / (initial[1,1]*exp(9)) - 1) > .5
+    r = @inferred adaptive_integrate_field(field,initial;opts...,atol,rtol)
+    @test r.rejected > 0 && 0 < r.max_error_ratio <= 1
+    @test r.evaluations == 1 + 6*(r.accepted+r.rejected)
+    for (i,t) in enumerate(grid)
+        @test r.saved[1,:,i] ≈ exp(9t) .* initial[1,:] rtol=3e-9
+        @test r.saved[2,:,i] == initial[2,:]
+    end
+    inplace(out,y,t) = (out .= [9.,0.] .* y)
+    @test r == adaptive_integrate_field(inplace,initial;opts...,inplace=true,
+        atol=reshape(atol,:,1),rtol=repeat(rtol,2,1))
+    @test r == adaptive_integrate_field(field,initial;opts...,
+        atol=repeat(atol,1,3),rtol=view(rtol,:,:))
+    back = adaptive_integrate_field(field,r.state;atol,rtol,tspan=(1,0))
+    @test back.state[1,:] ≈ initial[1,:] rtol=6e-9
+
+    # A uniform array gives exactly the original scalar step sequence.
+    for T in (Float32, Float64)
+        y0 = T.(x)
+        scalar = adaptive_integrate_field(field,y0;opts...)
+        @test scalar == adaptive_integrate_field(field,y0;opts...,atol=fill(1e-7,2))
+        @test scalar == adaptive_integrate_field(field,y0;opts...,rtol=fill(1e-5,1,2))
+        @test scalar == adaptive_integrate_field(field,y0;opts...,
+            atol=fill(1e-7,2,2),rtol=fill(1e-5,2,2))
+    end
+end
+
+@testset "Tolerance validation precedes field evaluation" begin
+    calls = Ref(0)
+    increment(y,t) = (calls[] += 1; y)
+    x = ones(Float32,2,3)
+    for atol in (ones(3),ones(1,2),ones(2,4),ones(0,3),zeros(2,0))
+        @test_throws DimensionMismatch adaptive_integrate_field(increment,x;atol)
+    end
+    for kwargs in ((;atol=[NaN, 1.]), (;rtol=[1. Inf 0.]), (;atol=[1. -1e-100 0.]),
+                   (;atol=[1.,1e100]), (;rtol=[0.,1e-100],atol=[1.,0.]),
+                   (;rtol=[1. 0. 1.],atol=[0.,1.]), (;atol=0,rtol=[1 1 1;1 0 1]))
+        @test_throws ArgumentError adaptive_integrate_field(increment,x;kwargs...)
+    end
+    @test calls[] == 0
+end

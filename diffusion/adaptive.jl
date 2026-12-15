@@ -64,18 +64,47 @@ function _dp_stage!(trial, x, k, step, row, a, c)
     end
 end
 
+# Tolerances broadcast over features × batch. Snapshot compact rows and
+# columns once, without expanding each to the size of the solver state.
+const _FlowTolerance = Union{Real,AbstractVecOrMat{<:Real}}
+
+function _flow_tolerance(::Type{T}, value::Real, dims) where T
+    converted = T(value)
+    isfinite(value) && value >= 0 && isfinite(converted) && converted >= 0 ||
+        throw(ArgumentError("tolerances must be finite and nonnegative in the working type"))
+    return converted
+end
+
+function _flow_tolerance(::Type{T}, values::AbstractVecOrMat, dims) where T
+    rows, cols = size(values, 1), size(values, 2)
+    rows in (1, dims[1]) && cols in (1, dims[2]) ||
+        throw(DimensionMismatch("tolerance must broadcast to the feature × batch state"))
+    out = Matrix{T}(undef, rows, cols)
+    for (i, value) in enumerate(values)
+        out[i] = _flow_tolerance(T, value, dims)
+    end
+    return out
+end
+
+@inline _tol_at(value::Real, i, j) = value
+@inline _tol_at(values::Matrix, i, j) =
+    @inbounds values[size(values,1) == 1 ? 1 : i, size(values,2) == 1 ? 1 : j]
+
 function _dp_error(x, trial, k, step, e, atol, rtol)
     worst = zero(step)
-    @inbounds for i in eachindex(x)
+    @inbounds for col in axes(x,2), row in axes(x,1)
         # The embedded difference coefficients sum to zero.
+        # Round each multiply-add once. With muladd, LLVM can choose
+        # different contractions for scalar and array tolerances.
         delta = zero(step)
         for j in 3:7
-            delta = muladd(e[j], k[j][i]-k[1][i], delta)
+            delta = fma(e[j], k[j][row,col]-k[1][row,col], delta)
         end
         err = abs(step * delta)
         isfinite(err) || return oftype(step, Inf)
-        scale = atol + rtol * max(abs(x[i]), abs(trial[i]))
         if !iszero(err)
+            magnitude = max(abs(x[row,col]), abs(trial[row,col]))
+            scale = _tol_at(atol,row,col) + _tol_at(rtol,row,col) * magnitude
             worst = max(worst, err/scale)
         end
     end
@@ -130,6 +159,12 @@ column follows the same time grid. Accept a step only if every component
 has estimated local error at most `atol + rtol*max(abs(old),abs(new))`.
 The estimate is local and does not bound the final global error.
 
+For an `F × B` state, either tolerance may be a scalar, length-`F` feature
+vector, `F × 1` column, `1 × B` batch row, or `F × B` matrix. Tolerances
+broadcast as in Julia. Use a row matrix to distinguish samples even when
+`F == B`. Each component needs finite, nonnegative tolerances with at least
+one positive in the working precision.
+
 Use `field(x,times)` or, with `inplace=true`, `field(out,x,times)`.
 Only `out` may be modified. The field must be deterministic and defined
 at both endpoints. The output may reuse a scratch array. Computation uses
@@ -144,7 +179,7 @@ are positive magnitudes in either direction. Both accepted and rejected
 trials count towards `max_steps`. Failure raises a `FlowIntegrationError`.
 """
 function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
-        tspan=(0,1), rtol::Real=1e-5, atol::Real=1e-7,
+        tspan=(0,1), rtol::_FlowTolerance=1e-5, atol::_FlowTolerance=1e-7,
         initial_step::Union{Nothing,Real}=nothing,
         max_step::Union{Nothing,Real}=nothing, max_steps::Integer=10_000,
         saveat=(), inplace::Bool=false)
@@ -157,10 +192,13 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         isfinite(step) && step > 0 || throw(ArgumentError("step sizes must be positive and finite"))
     max_steps isa Bool && throw(ArgumentError("max_steps must be an integer count"))
     0 < max_steps <= typemax(Int) || throw(ArgumentError("invalid trial budget"))
-    rel, abs_tol = T(rtol), T(atol)
-    all(v -> isfinite(v) && v >= 0, (rtol,atol,rel,abs_tol)) && max(rel,abs_tol) > 0 ||
-        throw(ArgumentError("need finite nonnegative tolerances, at least one positive"))
     !isempty(x0) && all(isfinite,x0) || throw(ArgumentError("state must be nonempty and finite"))
+    rel = _flow_tolerance(T, rtol, size(x0))
+    abs_tol = _flow_tolerance(T, atol, size(x0))
+    for col in 1:size(x0,2), row in 1:size(x0,1)
+        _tol_at(rel,row,col) > 0 || _tol_at(abs_tol,row,col) > 0 ||
+            throw(ArgumentError("need a positive tolerance at feature $row, sample $col"))
+    end
     x = Matrix{T}(x0)
     all(isfinite,x) || throw(ArgumentError("initial state overflow"))
     saved = Array{T}(undef, size(x)..., length(times))

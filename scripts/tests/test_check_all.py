@@ -30,6 +30,12 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(rows[name][0], '/selected/julia')
         self.assertEqual(pathlib.Path(rows['motion_lab'][-1]), runner.ROOT / 'examples/test_motion_lab.jl')
         self.assertEqual(rows['motion_lab'][2], '--project=' + str(runner.ROOT / 'traj'))
+        self.assertEqual(rows['drive_lab'], ['/selected/julia', '--startup-file=no',
+                                             '--project=' + str(runner.ROOT / 'core'),
+                                             str(runner.ROOT / 'scripts/test_entry.jl'),
+                                             str(runner.ROOT / 'examples/test_drive_lab.jl')])
+        self.assertEqual(rows['jerk_coordinates'], ['/selected/julia', '--startup-file=no',
+                                                    '--project=traj', 'benchmarks/jerk_coordinates.jl'])
         self.assertEqual(rows['planned_ankle'][2], '--project=traj')
         self.assertEqual(pathlib.Path(rows['planned_ankle'][-1]),
                          runner.ROOT / 'ankle/test/planned_trajectory.jl')
@@ -95,6 +101,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('full_e2e', result.stdout.splitlines())
         self.assertIn('runner', result.stdout.splitlines())
+
+    def test_portable_profile_previews_actual_matrix_subset(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runner, 'run_matrix', return_value=0) as matrix:
+            out = pathlib.Path(directory) / 'run'
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(runner.main(['--profile', 'portable', '--list']), 0)
+            matrix.assert_not_called()
+            self.assertEqual(runner.main(['--profile', 'portable', '--output', str(out)]), 0)
+            actual = [name for name, _ in matrix.call_args.args[0]]
+            self.assertEqual(stdout.getvalue().splitlines(), actual)
+            self.assertFalse(matrix.call_args.kwargs['full_run'])
+            self.assertTrue({'core', 'drive_lab', 'jerk_coordinates', 'runner'} <= set(actual))
+            self.assertFalse({'python', 'rl', 'traj', 'astar', 'full_e2e'} & set(actual))
+
+    def test_selection_modes_are_exclusive(self):
+        modes = (['--only', 'runner'], ['--profile', 'portable'], ['--retry-from', 'old'])
+        for i, first in enumerate(modes):
+            for second in modes[:i]:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    runner.main(first + second + ['--list'])
+                self.assertEqual(error.exception.code, 2)
 
     def test_invalid_selection_does_not_create_output(self):
         for selection in ('', 'core,', 'unknown', 'core,core'):
