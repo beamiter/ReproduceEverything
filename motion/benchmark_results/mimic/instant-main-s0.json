@@ -1,0 +1,190 @@
+{
+  "method": "instanttrack",
+  "seed": 0,
+  "checkpoints": 17,
+  "backend": "gpu",
+  "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+  "export_sha256": "ddf2109c70f0b11686a6a8b5c39c2759a6055eac6650c4269e886ab8cfb1f49a",
+  "recipe_sha256": "7e6540ce5f76b22c06117ea5a24671bc809dbab2a6821587deb946aa48ea2e88",
+  "lux_sha256": "c89b579662c9707afe830aa35e36a92b42e6c558bbeb63eb02e264456b6e685a",
+  "upstream": {
+    "instanttrack": "c20e3fc96c25e135427102b8e9437c4aa95ad224",
+    "xmimic": "2616fce7b26d49153d042f962a7d80ee3ae11ab1"
+  },
+  "wall_seconds_including_compile": 1822.496389136999,
+  "versions": {
+    "julia": "1.12.6",
+    "lux": "1.31.4",
+    "reactant": "0.2.275",
+    "enzyme": "0.13.195"
+  },
+  "jax": "0.7.2",
+  "lowerings": {
+    "affine_bf16": 53,
+    "elu": 33,
+    "silu": 1,
+    "vjp_bf16": 19,
+    "silu_vjp": 1,
+    "affine_mixed": 8,
+    "elu_vjp": 11
+  },
+  "networks": {
+    "730x2048x1024x512x256x32": 5,
+    "1022x2048x1024x512x256x29": 5,
+    "133x1024x1024x1024x70": 9,
+    "914x256x128x1": 3
+  },
+  "evaluation_sha256": "805c7cee7c6611c34f6d40067e6fd3a564eba644b6ffe7f0f2dc92f88abc53a0",
+  "held_from": {
+    "iteration": 2881,
+    "seconds": 360.1368,
+    "score": 0.858915,
+    "failures": 0.0
+  },
+  "later_dips": 0,
+  "sustained_from": {
+    "iteration": 2881,
+    "seconds": 360.1368,
+    "score": 0.858915,
+    "failures": 0.0
+  },
+  "last": {
+    "iteration": 14261,
+    "seconds": 1800.108,
+    "score": 0.876347,
+    "failures": 0.0
+  },
+  "first_return": {
+    "iteration": 1457,
+    "seconds": 180.0684,
+    "score": 0.82154,
+    "failures": 1.0
+  },
+  "held_six": {
+    "iteration": 2881,
+    "seconds": 360.1368,
+    "score": 0.858915,
+    "failures": 0.0
+  },
+  "iterations": 14261,
+  "train_s": 1800.1068387031555,
+  "train_envs": 4096,
+  "budget_minutes": 30.0,
+  "budget_iterations": 100000,
+  "training_njmax": 500,
+  "clips": 40,
+  "replicas": 1,
+  "compile_s": 15.05121922492981,
+  "curve": [
+    {
+      "iteration": 1457,
+      "seconds": 180.0684,
+      "score": 0.82154,
+      "failures": 1.0
+    },
+    {
+      "iteration": 2000,
+      "seconds": 248.25599999999997,
+      "score": 0.847916,
+      "failures": 1.0
+    },
+    {
+      "iteration": 2881,
+      "seconds": 360.1368,
+      "score": 0.858915,
+      "failures": 0.0
+    },
+    {
+      "iteration": 4000,
+      "seconds": 499.7412,
+      "score": 0.863214,
+      "failures": 0.0
+    },
+    {
+      "iteration": 4315,
+      "seconds": 540.0216,
+      "score": 0.864751,
+      "failures": 0.0
+    },
+    {
+      "iteration": 5766,
+      "seconds": 720.126,
+      "score": 0.871924,
+      "failures": 0.0
+    },
+    {
+      "iteration": 6000,
+      "seconds": 748.8792000000001,
+      "score": 0.871822,
+      "failures": 0.0
+    },
+    {
+      "iteration": 7195,
+      "seconds": 900.0936,
+      "score": 0.872926,
+      "failures": 0.0
+    },
+    {
+      "iteration": 8000,
+      "seconds": 1001.7216,
+      "score": 0.876704,
+      "failures": 0.0
+    },
+    {
+      "iteration": 8617,
+      "seconds": 1080.0611999999999,
+      "score": 0.872215,
+      "failures": 0.0
+    },
+    {
+      "iteration": 10000,
+      "seconds": 1254.2616,
+      "score": 0.878039,
+      "failures": 0.0
+    },
+    {
+      "iteration": 10040,
+      "seconds": 1260.0,
+      "score": 0.876791,
+      "failures": 0.0
+    },
+    {
+      "iteration": 11449,
+      "seconds": 1440.0900000000001,
+      "score": 0.878609,
+      "failures": 0.0
+    },
+    {
+      "iteration": 12000,
+      "seconds": 1509.8724,
+      "score": 0.878592,
+      "failures": 0.0
+    },
+    {
+      "iteration": 12850,
+      "seconds": 1620.0324,
+      "score": 0.873766,
+      "failures": 0.0
+    },
+    {
+      "iteration": 14000,
+      "seconds": 1767.42,
+      "score": 0.875946,
+      "failures": 0.0
+    },
+    {
+      "iteration": 14261,
+      "seconds": 1800.108,
+      "score": 0.876347,
+      "failures": 0.0
+    }
+  ],
+  "protocol": "main",
+  "checkpoint_minutes": 3.0,
+  "clock_sha256": "476c494c7c1270bb3eb332397dd9e5dde24a12f728a64c10860461894ff41d4b",
+  "includes_compile": true,
+  "first_update_s": 15.280502080917358,
+  "replay_warmup_s": 3.0577001820201986,
+  "steady_iterations_per_s": 7.989149176954732,
+  "last_weights_sha256": "99eef21d327b7e90a0392af6bda74f553bcf8c95ebc628065e58546d59d9398c"
+}

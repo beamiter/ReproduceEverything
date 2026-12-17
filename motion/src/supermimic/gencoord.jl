@@ -217,6 +217,20 @@ end
     return vcat(p, q, joint, s.v .+ dv, s.w .+ dw, s.jointv .+ dj)
 end
 
+# A second head learns the residual left after semi-implicit integration.
+# Translation and rotation are local to the pre-step base. Velocities stay
+# exactly those of the first head. Scale the residual in units of one tick.
+@views function integrate_corrected(task::GenCoordTask, state, delta)
+    n = delta_dim(task)
+    size(delta, 1) == 2n || throw(DimensionMismatch("expected two dynamics heads"))
+    base = _sm_parts(task, integrate_state(task, state, delta[1:n, :]))
+    q = _sm_parts(task, state).q
+    dp = _sm_rotate(q, delta[n+1:n+3, :])
+    dr = _sm_rotate(q, delta[n+4:n+6, :])
+    return vcat(base.p .+ task.dt .* dp, _sm_integrate_quat(base.q, dr, task.dt),
+        base.joint .+ task.dt .* delta[n+7:2n, :], base.v, base.w, base.jointv)
+end
+
 # Half the squared Frobenius rotation error equals 4(1-dot(q1,q2)^2).
 # This smooth, sign-invariant error has theta^2 small-angle behavior.
 _sm_rotation_error(a, b) = 4 .* max.(0, 1 .- sum(a .* b; dims=1).^2)
@@ -466,7 +480,7 @@ end
     return vcat(cos.(yaw ./ 2), zero.(yaw), zero.(yaw), sin.(yaw ./ 2))
 end
 
-@views function _sm_body_tracking(task, state, reference)
+@views function _sm_body_tracking(task, state, reference, contacts=nothing)
     s, r = _sm_parts(task, state), _sm_parts(task, reference)
     predicted = body_kinematics(task, state)
     target = body_kinematics(task, reference)
@@ -485,10 +499,16 @@ end
     errors = ntuple(i -> reduce(+, [t[i] for t in terms]) ./ length(terms), 4)
     rootpos = sum(abs2, s.p .- r.p; dims=1)
     rootrot = _sm_angle_error(s.q, r.q)
-    return 0.5f0 .* exp.(.-rootpos ./ 0.3f0^2) .+
+    tracking = 0.5f0 .* exp.(.-rootpos ./ 0.3f0^2) .+
            0.5f0 .* exp.(.-rootrot ./ 0.4f0^2) .+
            exp.(.-errors[1] ./ 0.3f0^2) .+ exp.(.-errors[2] ./ 0.4f0^2) .+
            exp.(.-errors[3]) .+ exp.(.-errors[4] ./ 3.14f0^2)
+    isnothing(contacts) && return tracking
+    slip = sum(abs2, predicted.linear_velocity[1:2, :, contacts.feet]; dims=1)
+    z = predicted.position[3:3, :, contacts.feet]
+    stance = NNlib.sigmoid.((0.045f0 .- z) ./ 0.005f0)
+    score = 1f0 .- abs2.(stance .- contacts.labels) .+ contacts.labels .* exp.(.-slip ./ 0.3f0^2)
+    return tracking .+ 0.25f0 .* dropdims(mean(score; dims=3); dims=3)
 end
 
 """SuperMimic six-term body reward when a skeleton is supplied.
@@ -497,7 +517,8 @@ Without a skeleton, joint position/velocity kernels replace body pose kernels.
 The action-rate and joint-limit penalties and smooth height/tilt termination
 apply to both variants. Rewards are scaled by the control timestep.
 """
-@views function tracking_reward(task::GenCoordTask, next_state, reference, action, previous_action)
+@views function tracking_reward(task::GenCoordTask, next_state, reference, action, previous_action;
+                                contacts=nothing)
     s, r = _sm_parts(task, next_state), _sm_parts(task, reference)
     rootpos = sum(abs2, s.p .- r.p; dims=1)
     rootrot = _sm_rotation_error(s.q, r.q)
@@ -509,7 +530,7 @@ apply to both variants. Rewards are scaled by the control timestep.
                0.5f0 .* exp.(.-rootrot ./ 0.4f0^2) .+
                exp.(.-jointpos ./ 0.3f0^2) .+ exp.(.-jointvel ./ 3.14f0^2) .+
                exp.(.-linvel) .+ exp.(.-angvel ./ 3.14f0^2)
-    positive = task.skeleton === nothing ? joint_reward : _sm_body_tracking(task, next_state, reference)
+    positive = task.skeleton === nothing ? joint_reward : _sm_body_tracking(task, next_state, reference, contacts)
     rate = sum(abs2, action .- previous_action; dims=1)
     limit = sum(max.(task.joint_lower .- s.joint, 0) .+
                 max.(s.joint .- task.joint_upper, 0); dims=1)

@@ -26,7 +26,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
-[MotionControl](motion/README.md) 包含 SuperMimic 动作跟踪、Watch Your Step（WYS）落脚预测和 Terrain-Grounded Imagination（TGI）地形动力学。三者共用独立的 Julia 1.12 环境。基础回归只用 CPU，无需下载机器人模型或策略权重。
+[MotionControl](motion/README.md) 包含 SuperMimic 动作跟踪、Watch Your Step（WYS）落脚预测和 Terrain-Grounded Imagination（TGI）地形动力学。InstantTrack、BlinkMimic、XMimic、XSoma 和 ∇Mimic 提供 [Lux / Reactant / XLA 全规模训练与上游评测](motion/xla/README.md)及 [Julia CPU 算法实验](motion/notes/mimic.md)。∇Mimic 使用上游名称 NablaMimic，也接受 DeltaMimic 作为输入别名。基础回归只用 CPU，无需下载机器人模型或策略权重。
 
 ```sh
 julia --startup-file=no --project=motion -e 'using Pkg; Pkg.instantiate()'

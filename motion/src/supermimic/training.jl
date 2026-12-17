@@ -105,7 +105,7 @@ struct Trainer{T,R,D,P,O,V}
 end
 
 function Trainer(task, library::MotionLibrary; config=TrainingConfig(),
-                 rng=Random.default_rng(), context_dim::Int=0)
+                 rng=Random.default_rng(), context_dim::Int=0, position_residual=false)
     validate(config)
     size(first(library.clips), 1) == state_dim(generalized_task(task)) ||
         throw(DimensionMismatch("reference state width does not match task"))
@@ -116,7 +116,9 @@ function Trainer(task, library::MotionLibrary; config=TrainingConfig(),
     goals = policy_goal(task, new_state, example)
     sensors = size(state_features(task, new_state), 1)
     actions = action_dim(task)
-    dynamics = Learner(rng, mimic_mlp(sensors + actions + context_dim, config.wm_hidden, delta_dim(task)),
+    position_residual && !(task isa GenCoordTask) && throw(ArgumentError("position residual requires GenCoord"))
+    outputs = delta_dim(task) * (position_residual ? 2 : 1)
+    dynamics = Learner(rng, mimic_mlp(sensors + actions + context_dim, config.wm_hidden, outputs),
         Optimisers.Adam(config.learning_rate))
     encoder = mimic_mlp(size(goals.actor, 1), config.actor_hidden, config.latent_dim)
     decoder = mimic_mlp(sensors + config.latent_dim, config.actor_hidden, actions)
@@ -144,7 +146,8 @@ function predict_state(trainer, state, action, context, parameters, sensor, pred
     features = normalize_features(trainer.dynamics_state_moments, sensor)
     target = normalize_features(trainer.dynamics_action_moments, processed_action(task, action))
     delta = predictor(trainer.dynamics.model, vcat(features, target, context), parameters, trainer.dynamics.state)
-    return integrate_state(task, state, delta)
+    return size(delta, 1) == delta_dim(task) ? integrate_state(task, state, delta) :
+        integrate_corrected(task, state, delta)
 end
 
 # Score the complete autoregressive rollout as one batch. Each transition is
@@ -212,7 +215,7 @@ function fit_world_model!(trainer)
     return loss / cfg.wm_updates
 end
 
-function imagine(trainer, starts, parameters, trace)
+function imagine(trainer, starts, parameters, trace; control=predict_action, contacts=nothing)
     cfg = trainer.config
     x, previous = starts.state, starts.previous_action
     survival, discount, returns = 1f0, 1f0, 0f0
@@ -233,14 +236,19 @@ function imagine(trainer, starts, parameters, trace)
             bootstrap = min.(predict_frozen(critic.model, critic_input, critic.parameters, critic.state), value_limit)
             return mean(returns .+ discount .* survival .* bootstrap)
         end
-        action = predict_action(trainer.policy, sensor, goals.actor, parameters)
+        action = control(trainer.policy, sensor, goals.actor, parameters)
         x = predict_state(trainer, x, action, starts.context, trainer.dynamics.parameters, sensor, predict_frozen)
         # The upstream runner scores the post-step robot against the active command,
         # then advances the reference clock.
         reference = Zygote.ignore() do
             motion_window(trainer.model_clips, starts.clip, starts.frame, 1, 1; advance=t - 1)[:, :, 1]
         end
-        reward, done = tracking_reward(trainer.task, x, reference, action, previous)
+        reward, done = if isnothing(contacts)
+            tracking_reward(trainer.task, x, reference, action, previous)
+        else
+            labels = Zygote.ignore(() -> contacts(starts.clip, starts.frame, t - 1))
+            tracking_reward(trainer.task, x, reference, action, previous; contacts=labels)
+        end
         Zygote.ignore() do
             trace.rewards[:, :, t] .= reward
             trace.dones[:, :, t] .= done
@@ -289,15 +297,14 @@ function fit_critic!(trainer, trace)
     return loss / updates
 end
 
-function fit_policy!(trainer)
+function policy_gradient(trainer, starts; kwargs...)
     cfg = trainer.config
-    starts = sample_starts(trainer.rng, trainer.replay, cfg.actor_batch)
     critic_width = size(trainer.critic.parameters.layer_1.weight, 2)
     trace = (observations=zeros(Float32, critic_width, cfg.actor_batch, cfg.horizon + 1),
         rewards=zeros(Float32, 1, cfg.actor_batch, cfg.horizon),
         dones=zeros(Float32, 1, cfg.actor_batch, cfg.horizon))
     fit = Zygote.withgradient(trainer.policy.parameters) do parameters
-        -imagine(trainer, starts, parameters, trace)
+        -imagine(trainer, starts, parameters, trace; kwargs...)
     end
     gradient = only(fit.grad)
     norm = sqrt(gradient_energy(gradient))
@@ -306,8 +313,14 @@ function fit_policy!(trainer)
     if norm > 1f0
         scale_gradient!(gradient, inv(norm))
     end
+    return (; gradient, trace, imagined_return=-fit.val, actor_grad_norm=norm)
+end
+
+function fit_policy!(trainer)
+    starts = sample_starts(trainer.rng, trainer.replay, trainer.config.actor_batch)
+    (; gradient, trace, imagined_return, actor_grad_norm) = policy_gradient(trainer, starts)
     Optimisers.update!(trainer.actor_optimizer, trainer.policy.parameters, gradient)
-    return (; imagined_return=-fit.val, actor_grad_norm=norm, critic_loss=fit_critic!(trainer, trace))
+    return (; imagined_return, actor_grad_norm, critic_loss=fit_critic!(trainer, trace))
 end
 
 mutable struct Collector{E}
@@ -320,18 +333,23 @@ mutable struct Collector{E}
     max_episode_steps::Int
 end
 
-function reset_stream!(collector, trainer, i)
+function reset_stream!(collector, trainer, i, sampler=nothing)
     rng, library = trainer.rng, trainer.library
-    clip = rand(rng, eachindex(library.clips))
-    frame = rand(rng, 1:size(library.clips[clip], 2)-1)
+    if isnothing(sampler)
+        clip = rand(rng, eachindex(library.clips))
+        frame = rand(rng, 1:size(library.clips[clip], 2)-1)
+        goal_frame = frame
+    else
+        clip, frame, goal_frame = sampler(rng)
+    end
     reset!(collector.envs[i], frame_at(library, clip, frame))
-    collector.clip[i], collector.frame[i] = clip, frame
+    collector.clip[i], collector.frame[i] = clip, goal_frame
     collector.episode_steps[i] = 0
     collector.previous_action[:, i] .= 0f0
     return nothing
 end
 
-function Collector(envs::AbstractVector, trainer::Trainer; max_episode_steps=500,
+function Collector(envs::AbstractVector, trainer::Trainer; max_episode_steps=500, sampler=nothing,
                    context=zeros(Float32, size(trainer.replay.context, 1), length(envs)))
     !isempty(envs) && max_episode_steps > 0 ||
         throw(ArgumentError("collection needs environments and a positive episode length"))
@@ -341,13 +359,14 @@ function Collector(envs::AbstractVector, trainer::Trainer; max_episode_steps=500
         zeros(Int, length(envs)), zeros(Float32, action_dim(trainer.task), length(envs)),
         Matrix{Float32}(context), max_episode_steps)
     for i in eachindex(envs)
-        reset_stream!(collector, trainer, i)
+        reset_stream!(collector, trainer, i, sampler)
     end
     return collector
 end
 
 """Collect real simulator transitions and update empirical normalization statistics."""
-function collect!(trainer::Trainer, collector::Collector, steps::Int; random_actions=false)
+function collect!(trainer::Trainer, collector::Collector, steps::Int; random_actions=false,
+                  control=predict_action, sampler=nothing, feedback=nothing)
     steps > 0 || throw(ArgumentError("collection steps must be positive"))
     cfg, task, library = trainer.config, trainer.task, trainer.library
     count, completed, discarded, reward_sum = 0, 0, 0, 0f0
@@ -360,7 +379,7 @@ function collect!(trainer::Trainer, collector::Collector, steps::Int; random_act
         action = if random_actions
             randn(trainer.rng, Float32, action_dim(task), length(collector.envs)) .* 0.5f0
         else
-            predict_action(trainer.policy, features, goals) .+
+            control(trainer.policy, features, goals, trainer.policy.parameters) .+
                 cfg.exploration .* randn(trainer.rng, Float32, action_dim(task), length(collector.envs))
         end
         action = clamp.(action, -cfg.action_clip, cfg.action_clip)
@@ -379,7 +398,8 @@ function collect!(trainer::Trainer, collector::Collector, steps::Int; random_act
                 delete!(trainer.replay.last_by_stream, i)
                 completed += 1
                 discarded += 1
-                reset_stream!(collector, trainer, i)
+                isnothing(feedback) || feedback(i, collector.clip[i], collector.frame[i], 0f0, true, true)
+                reset_stream!(collector, trainer, i, sampler)
                 continue
             end
             x = model_state(task, reshape(measured, :, 1))
@@ -390,6 +410,7 @@ function collect!(trainer::Trainer, collector::Collector, steps::Int; random_act
             collector.episode_steps[i] += 1
             done = only(failure) >= 0.5f0 || frame == size(library.clips[clip], 2) ||
                 collector.episode_steps[i] >= collector.max_episode_steps
+            isnothing(feedback) || feedback(i, clip, frame, only(reward), only(failure) >= 0.5f0, done)
             record!(trainer.replay, view(batch, :, i), vec(x), view(action, :, i),
                 view(collector.previous_action, :, i), view(collector.context, :, i),
                 clip, frame, done; stream=i)
@@ -397,7 +418,7 @@ function collect!(trainer::Trainer, collector::Collector, steps::Int; random_act
             reward_sum += only(reward)
             if done
                 completed += 1
-                reset_stream!(collector, trainer, i)
+                reset_stream!(collector, trainer, i, sampler)
             else
                 collector.frame[i] += 1
                 collector.previous_action[:, i] .= view(action, :, i)

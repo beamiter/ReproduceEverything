@@ -99,7 +99,7 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 
 ## G1 运控回归
 
-`motion` 运行 [MotionControl](../motion/README.md) 的三组 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。真实机器人模型和 MuJoCo 仅用于另行运行的仿真。轨迹插值示例仍使用 `motion_lab` 套件。
+`motion` 运行 [MotionControl](../motion/README.md) 的 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。[Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。轨迹插值示例仍使用 `motion_lab` 套件。
 
 ```sh
 julia --startup-file=no --project=motion -e 'using Pkg; Pkg.instantiate()'
@@ -175,10 +175,10 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
   Manifest。计入本地存在但被 Git 忽略的锁文件。相同的提交在不同机器上
   可能解析出不同的依赖版本，因此要在初始化环境后比较。
 - 踝关节验证配置、`docs/NOTEBOOKS.md`、CARLA 基线配置、
-  场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、车辆与轨迹两个离线示例的 HTML 模板。
+  场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、[G1 训练与评测版本](../motion/xla/releases.json)、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
-  artifacts 目录。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
+  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
 
 每套退出后记录其日志摘要，整个矩阵结束时重新核对。若成功套件的日志
 在本轮结束前已经变化，运行器会报告 `log_error`。移动报告时请把日志

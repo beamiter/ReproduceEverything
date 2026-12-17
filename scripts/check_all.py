@@ -141,7 +141,7 @@ def atomic_json(path, value):
 INPUT_PROFILE = 'juliafun-offline-v1'
 _INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot',
                              '__pycache__', '.cuda-toolkit', 'artifacts'))
-_INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md',
+_INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'motion/xla/releases.json',
                              'e2e/carla/baseline_config.json', 'examples/motion_lab.html',
                              'examples/drive_lab.html'))
 
@@ -176,6 +176,10 @@ def source_snapshot(root):
     try:
         for directory, children, names in os.walk(root, onerror=fail):
             children[:] = [d for d in children if d not in _INPUT_EXCLUDES]
+            # Motion experiments keep their downloaded simulators, wheel caches
+            # and virtual environments under this gitignored output directory.
+            if pathlib.Path(directory) == pathlib.Path(root) / 'motion' and 'runs' in children:
+                children.remove('runs')
             for name in names:
                 path = pathlib.Path(directory) / name
                 relative = path.relative_to(root).as_posix()

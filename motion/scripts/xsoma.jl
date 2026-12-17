@@ -1,0 +1,53 @@
+#!/usr/bin/env julia
+using MotionControl, JSON3, Random
+
+function main(args)
+    smoke = "--smoke" in args
+    argv = filter(!=("--smoke"),args)
+    length(argv) == 3 || error("usage: xsoma.jl [--smoke] G1.xml ITERATIONS OUTDIR")
+    xml, iterations, out = argv
+    rounds = parse(Int, iterations)
+    rounds > 0 && !ispath(out) || error("use a positive count and a new output directory")
+    rng = MersenneTwister(42)
+    blocks = rand(rng, Float32[0,0.01,0.02,0.03], 10, 10)
+    blocks[5:6,5:6] .= 0f0
+    terrain = XSoma.Terrain(blocks; origin=(-1.25f0,-1.25f0))
+    cfg = smoke ? XSoma.Config(hidden=(24,24),batch=4,window=2,capacity=1024) : XSoma.Config()
+    envs = SuperMimic.MuJoCoEnv[]
+    try
+        for _ in 1:3
+            push!(envs,XSoma.environment(xml,terrain))
+        end
+        trainer = XSoma.Trainer(envs[1:2], terrain; config=cfg, rng)
+        mkpath(out)
+        function evaluate(p, steps)
+            commands = (Float32[0,0,0], Float32[0.4,0,0], Float32[0.1,0.2,0.3])
+            return [XSoma.evaluate!(last(envs),terrain,p; steps,velocity=v,
+                origin=i==3 ? (0.375f0,0.375f0) : (0f0,0f0)) for (i,v) in pairs(commands)]
+        end
+        before = evaluate(trainer.policy,500)
+        warmup = XSoma.collect!(trainer,16)
+        history = []
+        for i in 1:rounds
+            result = XSoma.train_iteration!(trainer)
+            push!(history,result)
+            println("iteration=$i ",result)
+            flush(stdout)
+        end
+        trainer.actor_opt.step > 0 || error("no valid training windows")
+        path = XSoma.save_policy(joinpath(out,"policy.jls"),trainer.policy)
+        loaded = XSoma.load_policy(path)
+        evaluations = evaluate(loaded,500)
+        evaluations == evaluate(trainer.policy,500) || error("reload changed velocity evaluation")
+        prefix = evaluate(loaded,50)
+        report = (; smoke, cfg.horizon, tiles=length(XSoma.tiles(terrain)), warmup, history,
+            before, prefix, evaluations, updates=trainer.actor_opt.step, world_updates=trainer.world_opt.step, reload_matches=true)
+        open(joinpath(out,"report.json"),"w") do io
+            JSON3.pretty(io,report)
+        end
+        println(evaluations)
+    finally
+        foreach(close,envs)
+    end
+end
+abspath(PROGRAM_FILE) == (@__FILE__) && main(ARGS)

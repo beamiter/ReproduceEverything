@@ -1,0 +1,37 @@
+{
+  "xmimic": {
+    "repo": "nico-bohlinger/xmimic",
+    "commit": "2616fce7b26d49153d042f962a7d80ee3ae11ab1",
+    "source_sha256": "17abe3be977e51d8f7b91969342b9f2f7b5a297a8379c754570593b0b042bd35"
+  },
+  "xsoma": {
+    "repo": "nico-bohlinger/xsoma",
+    "commit": "411e62971c1f42367fb97b0c083830da476594ef",
+    "source_sha256": "90ad63ba1f241bd1431508891196ea61a75d6250a5548c7ec2f7115de65b72d5"
+  },
+  "instanttrack": {
+    "repo": "Huy-Quang-Dao/instantTrack",
+    "commit": "c20e3fc96c25e135427102b8e9437c4aa95ad224",
+    "source_sha256": "4c5dbd9dfca2921569401ed8c703d07bbc657c9064cbe81daa3e878499e68e9a"
+  },
+  "blinkmimic": {
+    "repo": "fuyichen0725/blinkmimic",
+    "commit": "d264658d6c9ce61fb52f9f0f8985a369f3ccc409",
+    "source_sha256": "7afbcfa9d3cec7dea1352d330fc46c1c134d713e44fef01cc90a48e82a7ec88e"
+  },
+  "nablamimic": {
+    "repo": "sailab-ai/NablaMimic",
+    "commit": "9d6bf3a86fb99940f46ef9f3b696b306b6fd7262",
+    "source_sha256": "acbcb4b1c0eeede107b17073f04023a17e501e909e0a9663996e5468893f0ec9"
+  },
+  "xmimic2": {
+    "repo": "nico-bohlinger/xmimic",
+    "commit": "7f99ee2f5bc3be6ccacb0b573639f4e1a5f98df5",
+    "source_sha256": "ed585a1af4b3b90c84070dbadfadab140b012f7362fe8a42765a1a69ea2f0721"
+  },
+  "xsoma2": {
+    "repo": "nico-bohlinger/xsoma",
+    "commit": "f05c91249b1ea7e78cc7684254465701449941df",
+    "source_sha256": "a506ce0b976ca41468ea2c36f88d974f82df3cdbd5e379f1947500a310b728c4"
+  }
+}

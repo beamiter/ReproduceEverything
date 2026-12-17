@@ -1,0 +1,57 @@
+{
+  "checks": {
+    "encoder": {
+      "output": 0.0,
+      "grad": 0.0
+    },
+    "decoder": {
+      "output": 0.0,
+      "grad": 0.0
+    },
+    "critic": {
+      "output": 0.0,
+      "grad": 0.0
+    }
+  },
+  "kernels": {
+    "abi": 1,
+    "shapes": {
+      "batch": 31,
+      "input": 17,
+      "output": 23
+    },
+    "hashes": {
+      "silu_vjp": "ed584e14b8c24a4228daf6b2cfd060bdf2bfe31ae15a5107e7d70ee138508491",
+      "vjp_bf16": "d35c1fb87e2c2515fc81fe08fbfeb679b4f41ff50b3bbfb7f4778c020a24b42f",
+      "elu": "c90b92df3dace3238f17359d17c0089c5d0036a247ce0473b8b2717653e6476e",
+      "vjp_f32": "f4e5f0b892b0be24993a9fe450fc01cbc65467d6f8da667b5d6807e127f4576f",
+      "elu_vjp": "cafb36edaef15bed6b500129e9fbbb3dbcdd06ecb9fadc0994f668a49a99bbd2",
+      "affine_f32": "84d9e35aab1168e226846b5a88505b0a125a59f975dcd0e6812c93c06f859059",
+      "affine_bf16": "0951c30331e7821c0edd9a865e7997ff5cf255675cb4c10d4f87edf14ed04b56",
+      "silu": "3fba681edd34ae091d7402eb13332588afb666773df55bdc094852659e00578d"
+    },
+    "versions": {
+      "julia": "1.12.6",
+      "lux": "1.31.4",
+      "reactant": "0.2.275",
+      "enzyme": "0.13.195"
+    },
+    "source": "ddf2109c70f0b11686a6a8b5c39c2759a6055eac6650c4269e886ab8cfb1f49a"
+  },
+  "jax": "0.12.0.1",
+  "devices": [
+    "cuda:0"
+  ],
+  "backend": "gpu",
+  "networks": {
+    "680x2048x1024x512x256x32": 1,
+    "968x2048x1024x512x256x29": 1,
+    "825x256x128x1": 1
+  },
+  "lowerings": {
+    "affine_bf16": 13,
+    "silu": 10,
+    "vjp_bf16": 13,
+    "silu_vjp": 10
+  }
+}

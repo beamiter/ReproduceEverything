@@ -1,0 +1,141 @@
+{
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "motion_sha256": "b130f83f28686f16416575064f7d75eb63319941ddfaca8f32641380d95017d4",
+  "runs": {
+    "instanttrack": {
+      "size": "pilot",
+      "iterations": 320,
+      "updates": 320,
+      "world_updates": 960,
+      "reload_matches": true,
+      "report_sha256": "f85ada9b2081cb1fe1e77bb3692c3041aa4c399e1b47d7951a576ff55edfb43b",
+      "checkpoint_sha256": "65b5781a4ccf65062835ccd51312c5548ffba4c22fcd0495b2302896482b488a",
+      "before": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 72,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.11924962
+        }
+      ],
+      "prefix": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 25,
+          "requested": 25,
+          "failed": false,
+          "normalized_return": 0.8975663
+        }
+      ],
+      "evaluations": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 123,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.18202868
+        }
+      ],
+      "parallel_iterations": 0,
+      "rate_start": 0.0004,
+      "rate_end": 0.0004,
+      "decay_at": 0,
+      "probe_sweeps": 0,
+      "probe_failures": 0
+    },
+    "blinkmimic": {
+      "size": "pilot",
+      "iterations": 320,
+      "updates": 320,
+      "world_updates": 960,
+      "reload_matches": true,
+      "report_sha256": "7e314db762aca2e288167f7c5ad9da496dc577413916129d1f2a7455e46c853d",
+      "checkpoint_sha256": "36e2672575fe7db52cb45b1ba36cf39a307e3abcac68d76ea9f07f2bc9415e84",
+      "before": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 72,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.11924962
+        }
+      ],
+      "prefix": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 25,
+          "requested": 25,
+          "failed": false,
+          "normalized_return": 0.8616109
+        }
+      ],
+      "evaluations": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 77,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.10934404
+        }
+      ],
+      "parallel_iterations": 0,
+      "rate_start": 0.0016,
+      "rate_end": 0.0004,
+      "decay_at": 31,
+      "probe_sweeps": 9,
+      "probe_failures": 18
+    },
+    "xmimic": {
+      "size": "pilot",
+      "iterations": 320,
+      "updates": 320,
+      "world_updates": 960,
+      "reload_matches": true,
+      "report_sha256": "74d9a1bee6150beb24fca180f57eb2b94a7daa3a4ec78e796ceac9fb08e4c899",
+      "checkpoint_sha256": "c9312e1c83e335c8cf99afec514ff093a63f494e2518fba967cb0f012b37c85a",
+      "before": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 72,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.11924962
+        }
+      ],
+      "prefix": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 25,
+          "requested": 25,
+          "failed": false,
+          "normalized_return": 0.82633406
+        }
+      ],
+      "evaluations": [
+        {
+          "clip": 1,
+          "start": 1,
+          "steps": 98,
+          "requested": 440,
+          "failed": true,
+          "normalized_return": 0.1483867
+        }
+      ],
+      "parallel_iterations": 320,
+      "rate_start": 0.0016,
+      "rate_end": 0.0004,
+      "decay_at": 27,
+      "probe_sweeps": 9,
+      "probe_failures": 18
+    }
+  }
+}

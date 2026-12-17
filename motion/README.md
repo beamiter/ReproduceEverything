@@ -5,12 +5,15 @@
 | 任务 | Julia 模块 | 入口 |
 | --- | --- | --- |
 | 全身动作跟踪、训练与策略回放 | `MotionControl.SuperMimic` | [训练与基准](notes/supermimic.md) |
+| InstantTrack、BlinkMimic、XMimic v1/v2、XSoma v1/v2、∇Mimic 全规模训练 | `MotionControl.Mimic.XLA` | [GPU 训练与官方评测](xla/README.md) · [DSW 实测](xla/RESULTS.md) |
+| InstantTrack、BlinkMimic、XMimic 和 ∇Mimic 跟踪实验 | `MotionControl.Mimic` | [训练、复测及局限](notes/mimic.md) |
+| XSoma 粗糙地形速度控制 | `MotionControl.XSoma` | [无参考动作的训练](scripts/xsoma.jl) |
 | 落脚预测、地形扫描与 G1 动作 | `MotionControl.WatchYourStep` | [单帧及批量推理](scripts/watch_your_step.jl) |
 | 地形接触、可微动力学与想象轨迹 | `MotionControl.TerrainGroundedImagination` | [行走、离线拟合与冻结模型评估](notes/g1_rollout.md) |
 
 ## 安装与测试
 
-以下命令均在 `ReproduceEverything/motion` 目录运行。在 DSW 上可先按下节配置 `PATH` 和 `JULIA_DEPOT_PATH`。使用 Julia 1.12，依赖锁定于 [Manifest-v1.12.toml](Manifest-v1.12.toml)。CPU 测试使用合成输入，可在安装依赖后离线运行。Reactant 和 Enzyme 只用于可选的 [SuperMimic 基准](benchmarks/Project.toml)。
+以下命令均在 `ReproduceEverything/motion` 目录运行。在 DSW 上可先按下节配置 `PATH` 和 `JULIA_DEPOT_PATH`。使用 Julia 1.12，依赖锁定于 [Manifest-v1.12.toml](Manifest-v1.12.toml)。CPU 测试使用合成输入，可在安装依赖后离线运行。GPU 训练和 SuperMimic 基准使用[单独锁定的 Reactant、Lux 与 Enzyme 环境](benchmarks/Project.toml)。
 
 ```sh
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
@@ -66,6 +69,10 @@ for task in gencoord maxcoord; do
     --fps 60 --motion-joint-order model --checkpoint "$OUT/$task.jls" "$MOTION_NPZ"
 done
 ```
+
+### 跟踪变体与 XSoma
+
+在上面的 DSW 环境中，另设 `export JULIA_NUM_THREADS=4`，然后用 [Mimic 脚本](scripts/mimic.jl)训练动作跟踪，用 [XSoma 脚本](scripts/xsoma.jl)训练速度控制。后者只需机器人模型和 MuJoCo，训练时不读取参考动作。两者都会将部署策略保存后重新加载，核对回放并输出 `report.json`。[方法、实测结果及可复现命令](notes/mimic.md)列出了短窗口与长窗口各自的终止情况。
 
 ## Watch Your Step
 

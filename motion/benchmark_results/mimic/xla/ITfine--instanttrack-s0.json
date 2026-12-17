@@ -1,0 +1,367 @@
+{
+  "method": "instanttrack",
+  "seed": 0,
+  "checkpoints": 28,
+  "backend": "gpu",
+  "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+  "export_sha256": "ddf2109c70f0b11686a6a8b5c39c2759a6055eac6650c4269e886ab8cfb1f49a",
+  "recipe_sha256": "688a451847098f11433936ad2037b0cf36b441e9621c19eebffc80c112e7de89",
+  "lux_sha256": "b3b23b49ded9132b648eebaefa7043e579e7684dfc5c142f23ac090c1cbcd9e8",
+  "upstream": {
+    "instanttrack": "c20e3fc96c25e135427102b8e9437c4aa95ad224",
+    "xmimic": "2616fce7b26d49153d042f962a7d80ee3ae11ab1"
+  },
+  "wall_seconds_including_compile": 387.01037165001617,
+  "versions": {
+    "julia": "1.12.6",
+    "lux": "1.31.4",
+    "reactant": "0.2.275",
+    "enzyme": "0.13.195"
+  },
+  "jax": "0.7.2",
+  "lowerings": {
+    "affine_bf16": 53,
+    "elu": 33,
+    "silu": 1,
+    "vjp_bf16": 19,
+    "silu_vjp": 1,
+    "affine_mixed": 8,
+    "elu_vjp": 11
+  },
+  "networks": {
+    "730x2048x1024x512x256x32": 5,
+    "1022x2048x1024x512x256x29": 5,
+    "133x1024x1024x1024x70": 9,
+    "914x256x128x1": 3
+  },
+  "evaluation_sha256": "f27c261da4c6781eeaec78915b4b344b0e2b3ab40c2d724847992e6aabe59873",
+  "held_from": {
+    "iteration": 1700,
+    "seconds": 225.64079999999998,
+    "score": 0.849088,
+    "failures": 0.0
+  },
+  "later_dips": 2,
+  "sustained_from": null,
+  "last": {
+    "iteration": 2733,
+    "seconds": 360.01439999999997,
+    "score": 0.851768,
+    "failures": 0.5
+  },
+  "first_return": {
+    "iteration": 1400,
+    "seconds": 183.816,
+    "score": 0.828442,
+    "failures": 1.75
+  },
+  "held_six": {
+    "iteration": 2100,
+    "seconds": 278.622,
+    "score": 0.859154,
+    "failures": 0.0
+  },
+  "iterations": 2733,
+  "train_s": 360.0159125328064,
+  "train_envs": 4096,
+  "budget_minutes": 6.0,
+  "budget_iterations": 100000,
+  "training_njmax": 500,
+  "clips": 40,
+  "replicas": 4,
+  "compile_s": 15.766584634780884,
+  "curve": [
+    {
+      "iteration": 100,
+      "seconds": 26.8668,
+      "score": 0.002885,
+      "failures": 40.0
+    },
+    {
+      "iteration": 200,
+      "seconds": 42.1956,
+      "score": 0.003424,
+      "failures": 40.0
+    },
+    {
+      "iteration": 300,
+      "seconds": 53.110800000000005,
+      "score": 0.00572,
+      "failures": 40.0
+    },
+    {
+      "iteration": 400,
+      "seconds": 63.77400000000001,
+      "score": 0.204189,
+      "failures": 37.5
+    },
+    {
+      "iteration": 500,
+      "seconds": 74.52720000000001,
+      "score": 0.556557,
+      "failures": 17.25
+    },
+    {
+      "iteration": 600,
+      "seconds": 85.27680000000001,
+      "score": 0.622911,
+      "failures": 14.5
+    },
+    {
+      "iteration": 700,
+      "seconds": 98.0676,
+      "score": 0.660346,
+      "failures": 13.0
+    },
+    {
+      "iteration": 800,
+      "seconds": 109.5048,
+      "score": 0.690909,
+      "failures": 11.25
+    },
+    {
+      "iteration": 900,
+      "seconds": 120.45599999999999,
+      "score": 0.73473,
+      "failures": 9.5
+    },
+    {
+      "iteration": 1000,
+      "seconds": 131.4972,
+      "score": 0.762714,
+      "failures": 7.0
+    },
+    {
+      "iteration": 1100,
+      "seconds": 144.954,
+      "score": 0.787881,
+      "failures": 5.25
+    },
+    {
+      "iteration": 1200,
+      "seconds": 158.22719999999998,
+      "score": 0.805283,
+      "failures": 2.75
+    },
+    {
+      "iteration": 1300,
+      "seconds": 171.126,
+      "score": 0.815214,
+      "failures": 2.75
+    },
+    {
+      "iteration": 1400,
+      "seconds": 183.816,
+      "score": 0.828442,
+      "failures": 1.75
+    },
+    {
+      "iteration": 1500,
+      "seconds": 196.26839999999999,
+      "score": 0.840214,
+      "failures": 1.25
+    },
+    {
+      "iteration": 1600,
+      "seconds": 210.9528,
+      "score": 0.845132,
+      "failures": 1.25
+    },
+    {
+      "iteration": 1700,
+      "seconds": 225.64079999999998,
+      "score": 0.849088,
+      "failures": 0.0
+    },
+    {
+      "iteration": 1800,
+      "seconds": 239.6736,
+      "score": 0.852094,
+      "failures": 0.0
+    },
+    {
+      "iteration": 1900,
+      "seconds": 252.65879999999999,
+      "score": 0.854879,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2000,
+      "seconds": 265.37760000000003,
+      "score": 0.855449,
+      "failures": 0.25
+    },
+    {
+      "iteration": 2100,
+      "seconds": 278.622,
+      "score": 0.859154,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2200,
+      "seconds": 292.02119999999996,
+      "score": 0.857249,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2300,
+      "seconds": 304.578,
+      "score": 0.858013,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2400,
+      "seconds": 317.0196,
+      "score": 0.858102,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2500,
+      "seconds": 329.47920000000005,
+      "score": 0.858401,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2600,
+      "seconds": 342.7776,
+      "score": 0.858691,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2700,
+      "seconds": 356.4576,
+      "score": 0.859632,
+      "failures": 0.0
+    },
+    {
+      "iteration": 2733,
+      "seconds": 360.01439999999997,
+      "score": 0.851768,
+      "failures": 0.5
+    }
+  ],
+  "protocol": "fine",
+  "checkpoint_minutes": 0.0,
+  "clock_sha256": "f0cc13c7baf9fab2f8a708ce60671df27a26fd87dc772b96d7cc12bcff1f8f2f",
+  "includes_compile": true,
+  "first_update_s": 16.05072331428528,
+  "replay_warmup_s": 3.368620681023458,
+  "steady_iterations_per_s": 7.8520475,
+  "last_weights_sha256": "abc3b2b6010bc24c21260a90d7589a001338e7b898da341efd866aee40a504ed",
+  "dips": [
+    {
+      "iteration": 2000,
+      "failed": [
+        "fallAndGetUp2_subject3"
+      ]
+    },
+    {
+      "iteration": 2733,
+      "failed": [
+        "fightAndSports1_subject1"
+      ]
+    }
+  ],
+  "run": "ITfine--instanttrack-s0",
+  "directory": "ITfine/instanttrack-s0",
+  "evaluation_manifest_sha256": "6d8b69cbec4bb91a9d1fe56c4d6129c3d0d2063c9f17f60d7f152e2aababdbbb",
+  "evaluation_runtime": {
+    "python": "3.12.13",
+    "launch_load": {
+      "cpu_count": 8,
+      "gpu_used_mib": 8119,
+      "gpu_utilization_pct": 5,
+      "compute_processes": 0,
+      "compute_mib": 0
+    },
+    "torch": "2.9.0+cu128",
+    "mujoco": "3.11.0",
+    "mujoco-warp": "3.11.0",
+    "warp-lang": "1.16.0",
+    "mjlab": "1.6.0"
+  },
+  "evaluated_with": {
+    "instanttrack": "c20e3fc96c25e135427102b8e9437c4aa95ad224",
+    "xmimic": "2616fce7b26d49153d042f962a7d80ee3ae11ab1",
+    "blinkmimic": "d264658d6c9ce61fb52f9f0f8985a369f3ccc409"
+  },
+  "launch_sha256": "a5c6a81c0f8891ffc5c601a44078607312b38af7c02bc3dafef3197d289aa5bb",
+  "launch_runtime": {
+    "python": "3.11.13",
+    "launch_load": {
+      "cpu_count": 8,
+      "gpu_used_mib": 12912,
+      "gpu_utilization_pct": 4,
+      "compute_processes": 1,
+      "compute_mib": 4788
+    },
+    "jax": "0.7.2",
+    "jaxlib": "0.7.2",
+    "mujoco": "3.17.0",
+    "mujoco-mjx": "3.17.0",
+    "mujoco-warp": "3.17.0",
+    "warp-lang": "1.19.0+cu12"
+  },
+  "inference": {
+    "method": "instanttrack",
+    "checkpoint_sha256": "abc3b2b6010bc24c21260a90d7589a001338e7b898da341efd866aee40a504ed",
+    "arrays_sha256": "beaca2a9bbc39bd8e7ef6a196ee6f5bbf2c05b7cebc1772ee982d07ffe158d45",
+    "policy_sha256": "fe515ee5e7f98fafb57dca257c1aaa98f8581a1c990ed2528718c9726288b0ac",
+    "source_sha256": "f961333b6c3dcbab44e054ef48b8e6b35a9cf5fd22116adb651a227ca7279319",
+    "batch": 512,
+    "backend": "gpu",
+    "platform": "cuda",
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "reference_backend": "cpu",
+    "relative_l2": 0.0006009744,
+    "relative_max": 0.0019236553,
+    "max_abs": 0.012217164,
+    "median_ms": 0.42647199999999996,
+    "p10_ms": 0.4193669,
+    "p90_ms": 0.434089,
+    "calls": 100,
+    "cpu_relative_l2": 0.00064542156,
+    "cpu_median_ms": 72.516897,
+    "cpu_calls": 15,
+    "blas_threads": 1,
+    "julia_threads": 1,
+    "cpu_to_gpu_ratio": 170.03905766380913,
+    "julia": "1.12.6",
+    "lux": "1.31.4",
+    "reactant": "0.2.275"
+  },
+  "single": {
+    "method": "instanttrack",
+    "checkpoint_sha256": "abc3b2b6010bc24c21260a90d7589a001338e7b898da341efd866aee40a504ed",
+    "arrays_sha256": "beaca2a9bbc39bd8e7ef6a196ee6f5bbf2c05b7cebc1772ee982d07ffe158d45",
+    "policy_sha256": "fe515ee5e7f98fafb57dca257c1aaa98f8581a1c990ed2528718c9726288b0ac",
+    "source_sha256": "f961333b6c3dcbab44e054ef48b8e6b35a9cf5fd22116adb651a227ca7279319",
+    "batch": 1,
+    "backend": "gpu",
+    "platform": "cuda",
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "reference_backend": "cpu",
+    "relative_l2": 1.00906824e-07,
+    "relative_max": 1.05754886e-07,
+    "max_abs": 4.7683716e-07,
+    "median_ms": 0.12923,
+    "p10_ms": 0.122723,
+    "p90_ms": 0.137318,
+    "calls": 100,
+    "cpu_relative_l2": 5.5126325e-08,
+    "cpu_median_ms": 2.1811000000000003,
+    "cpu_calls": 15,
+    "blas_threads": 1,
+    "julia_threads": 1,
+    "cpu_to_gpu_ratio": 16.877659986071347,
+    "julia": "1.12.6",
+    "lux": "1.31.4",
+    "reactant": "0.2.275"
+  },
+  "constraint_warnings": 0,
+  "train_constraint_warnings": 0,
+  "train_solver_warnings": 0,
+  "eval_constraint_warnings": 0,
+  "eval_solver_warnings": 0,
+  "console_sha256": "7d6699196db91d86f67c4d0c27c9a8bae7674e27fe3bad6f0fa7e567d2faefde"
+}

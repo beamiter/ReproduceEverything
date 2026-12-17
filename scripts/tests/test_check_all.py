@@ -69,6 +69,17 @@ class RunnerTests(unittest.TestCase):
         for name in ('requirements-export.txt', 'requirements-mujoco.txt'):
             self.assertTrue(runner._source_file('motion/' + name, name))
 
+    def test_motion_release_pins_and_experiment_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ('motion/xla/releases.json', 'motion/xla/train.py', 'motion/runs/venv/simulator.py',
+                         'other/runs/experiment.jl'):
+                file = root / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text('sample')
+            inputs = runner.source_snapshot(root)['files']
+            self.assertEqual(set(inputs), {'motion/xla/releases.json', 'motion/xla/train.py', 'other/runs/experiment.jl'})
+
     def test_main_preserves_depot_and_passes_selected_julia_to_children(self):
         for depot in (None, '/explicit/depot'):
             with self.subTest(depot=depot), tempfile.TemporaryDirectory() as directory:

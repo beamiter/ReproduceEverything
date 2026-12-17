@@ -82,7 +82,7 @@ function MuJoCoEnv(xml_path::AbstractString;
                   library=get(ENV, "MUJOCO_LIBRARY", "libmujoco"),
                   dt=0.02f0, decimation=4, g1=true, add_floor=true,
                   stiffness=nothing, damping=nothing, effort_limit=nothing,
-                  skeleton=nothing)
+                  skeleton=nothing, floor_tiles=())
     isfile(xml_path) || throw(ArgumentError("MuJoCo XML does not exist: $xml_path"))
     isfinite(dt) && dt > 0 && decimation > 0 ||
         throw(ArgumentError("dt and decimation must be finite and positive"))
@@ -103,6 +103,16 @@ function MuJoCoEnv(xml_path::AbstractString;
         replace(xml, "</mujoco>" => physics_option * "</mujoco>")
     if add_floor
         xml = replace(xml, "<worldbody>" => "<worldbody><geom name=\"supermimic_floor\" type=\"plane\" size=\"0 0 0.1\" friction=\"0.6 0.005 0.0001\"/>")
+    end
+    if !isempty(floor_tiles)
+        boxes = IOBuffer()
+        for (x, y, width, height) in floor_tiles
+            all(isfinite, (x,y,width,height)) && width > 0 && height > 0 ||
+                throw(ArgumentError("invalid terrain tile"))
+            println(boxes, """<geom type="box" size="$(width/2) $(width/2) $(height/2)"
+                pos="$x $y $(height/2)" friction="0.6 0.005 0.0001"/>""")
+        end
+        xml = replace(xml, "<worldbody>" => "<worldbody>" * String(take!(boxes)))
     end
     joint_tags = [m.match for m in eachmatch(r"<joint\b[^>]*/>"s, xml) if !isempty(_xml_attribute(m.match, "name"))]
     names = [_xml_attribute(tag, "name") for tag in joint_tags]
