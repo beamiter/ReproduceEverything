@@ -10,8 +10,8 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 41 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
-运行其中 24 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+完整矩阵包含 42 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+运行其中 25 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
@@ -99,11 +99,18 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 
 ## G1 运控回归
 
-`motion` 运行 [MotionControl](../motion/README.md) 的 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。[Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。轨迹实验室由 `motion_lab` 检查导出结果，
+`motion` 运行 [MotionControl](../motion/README.md) 的 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。[Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。
+
+轨迹实验室由 `motion_lab` 检查导出结果，
 `motion_replay` 再用自适应积分器独立核对每个窗口。两者均属于便携检查。
 `gridworld_replay` 需要 `rl` 的 Flux 环境，默认运行三个种子、两种优先级设置，
 并在每次更新时对照分配和复用采样数组的训练结果。
 [复现实验](../examples/GRIDWORLD_REPLAY.md)另列了不同 BLAS 内核的对照命令。
+
+`gridworld_stability` 是便携检查，使用 Python 标准库独立核对已归档的
+600 个策略检查点，并运行损坏输入测试。它不启动训练。计算输入摘要时包含
+两套策略文件、各自的汇总、上一轮对应的 DSW 参考 CSV 和交互模板。
+[稳定性实验](../examples/GRIDWORLD_STABILITY.md)提供从头训练、复算分组统计和生成页面的命令。
 
 ```sh
 julia --startup-file=no --project=motion -e 'using Pkg; Pkg.instantiate()'

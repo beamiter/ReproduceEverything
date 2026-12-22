@@ -28,6 +28,7 @@ PROFILES = {
         'position_extrema', 'closest_approach', 'plateau_trajectory', 'free_endpoint',
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
         'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
+        'gridworld_stability',
     ),
 }
 
@@ -73,6 +74,7 @@ def commands(julia, *, fast_e2e=False):
                            'examples/gridworld_dqn.jl']),
         ('gridworld_replay', [julia, '--startup-file=no', '--project=rl',
                               'examples/gridworld_replay.jl']),
+        ('gridworld_stability', [sys.executable, 'examples/test_gridworld_stability.py']),
         ('gridworld_ppo', [julia, '--startup-file=no', '--project=rl',
                            'examples/gridworld_ppo.jl']),
         ('rollout_consistency', [julia, '--startup-file=no', '--project=rl',
@@ -147,7 +149,11 @@ _INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot'
                              '__pycache__', '.cuda-toolkit', 'artifacts'))
 _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'motion/xla/releases.json',
                              'e2e/carla/baseline_config.json', 'examples/motion_lab.html',
-                             'examples/drive_lab.html'))
+                             'examples/drive_lab.html', 'examples/gridworld_stability.html',
+                             'evidence/gridworld-replay/dsw-native.csv',
+                             'evidence/gridworld-replay/dsw-controlled.csv')) | frozenset(
+    f'evidence/gridworld-stability/{mode}/{name}.csv'
+    for mode in ('native', 'controlled') for name in ('summary', 'policy'))
 
 
 def file_sha256(path):
@@ -394,7 +400,7 @@ _JULIA_TOTALS = re.compile(
 _PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
 _PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
 _COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
-_PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle'}
+_PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle', 'gridworld_stability'}
 _JULIA_SUITES = {name for name, command in commands('julia')
                  if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
 

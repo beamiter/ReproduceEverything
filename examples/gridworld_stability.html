@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GridWorld · 回放稳定性实验室</title>
+    <style>
+      :root {
+        --ink: #102e35;
+        --dim: #536c70;
+        --line: #d9e4e1;
+        --green: #007969;
+        --red: #b33e30;
+        --gold: #9a6700;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f1f5f3;
+        color: var(--ink);
+        font:
+          14px/1.6 system-ui,
+          'Noto Sans CJK SC',
+          sans-serif;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid var(--line);
+        padding: 16px max(20px, calc((100vw - 1180px) / 2));
+        font-size: 20px;
+        font-weight: 750;
+      }
+      header small {
+        font-size: 13px;
+        color: var(--dim);
+        font-weight: 400;
+        margin-left: 18px;
+      }
+      main {
+        max-width: 1220px;
+        margin: auto;
+        padding: 28px 20px 50px;
+      }
+      h1 {
+        font-size: 29px;
+        line-height: 1.3;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 0;
+      }
+      p {
+        margin: 7px 0;
+        color: var(--dim);
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        border: 1px solid #c8d9d2;
+        border-radius: 8px;
+        background: white;
+        padding: 7px 11px;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid #299fbe;
+        outline-offset: 2px;
+      }
+      .controls {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        margin: 22px 0;
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-weight: 650;
+      }
+      .panel[data-schedule='constant'] {
+        --series: #52728f;
+      }
+      .panel[data-schedule='step'] {
+        --series: var(--green);
+      }
+      .panel[data-schedule] {
+        border-top: 4px solid var(--series);
+      }
+      .panel[data-schedule] h2 {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .panel[data-schedule] .tag {
+        color: var(--series);
+      }
+      .timeline {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 5px;
+      }
+      .timeline button {
+        padding: 6px 0;
+        font: 12px var(--mono);
+        border: 1px solid var(--line);
+        color: var(--dim);
+      }
+      .timeline button b {
+        display: block;
+        margin-top: 5px;
+        color: var(--series);
+        font-size: 14px;
+      }
+      .timeline button[aria-pressed='true'] {
+        background: var(--series);
+        border-color: var(--series);
+        color: white;
+      }
+      .timeline button[aria-pressed='true'] b {
+        color: white;
+      }
+      .timeline button:hover,
+      .cell:enabled:hover {
+        border-color: var(--ink);
+      }
+      .cell:disabled {
+        cursor: default;
+      }
+      .compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+      .panel {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        padding: 22px;
+        min-width: 0;
+      }
+      .tag {
+        font: 12px var(--mono);
+        color: var(--green);
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        border-block: 1px solid var(--line);
+        padding: 14px 0;
+        margin: 15px 0;
+      }
+      .stats b {
+        display: block;
+        font: 700 25px var(--mono);
+      }
+      .stats span {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 7px;
+        max-width: 337px;
+        margin: 16px auto;
+      }
+      .cell {
+        aspect-ratio: 1;
+        position: relative;
+        padding: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        border-radius: 10px;
+      }
+      .cell strong {
+        font-size: 29px;
+        line-height: 1.2;
+      }
+      .cell small {
+        font: 10px var(--mono);
+        position: absolute;
+        top: 4px;
+        left: 6px;
+        opacity: 0.7;
+      }
+      .cell em {
+        font-size: 10px;
+        font-style: normal;
+      }
+      .success {
+        background: #e6f5ef;
+        color: #006455;
+        border-color: #c0e2d4;
+      }
+      .cutoff {
+        background: #fff2d2;
+        color: var(--gold);
+        border-color: #ead8a4;
+      }
+      .trap {
+        background: #fbe5df;
+        color: var(--red);
+        border-color: #edc5bb;
+      }
+      .goal {
+        background: #007969;
+        color: white;
+      }
+      .hazard {
+        background: #b33e30;
+        color: white;
+      }
+      .cell.selected {
+        outline: 3px solid #183f54;
+        outline-offset: 1px;
+      }
+      .cell.route {
+        box-shadow: inset 0 0 0 3px #597a96;
+      }
+      .legend {
+        display: flex;
+        gap: 15px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--dim);
+        margin: 12px 0;
+      }
+      .dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+      .routebox {
+        background: #f5f8f7;
+        border-radius: 9px;
+        padding: 12px;
+        min-height: 95px;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .routebox b {
+        font-size: 13px;
+      }
+      .detail {
+        margin-top: 10px;
+        font: 12px/1.7 var(--mono);
+        overflow-wrap: anywhere;
+        color: var(--dim);
+      }
+      .distribution {
+        margin-top: 22px;
+      }
+      .cohorts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 26px;
+        margin-top: 16px;
+      }
+      .hist {
+        display: grid;
+        grid-template-columns: repeat(15, minmax(0, 1fr));
+        gap: 3px;
+        height: 132px;
+        align-items: end;
+        padding-top: 18px;
+      }
+      .bin {
+        height: 110px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        position: relative;
+        text-align: center;
+      }
+      .bars {
+        height: 85px;
+        display: flex;
+        align-items: end;
+        gap: 2px;
+        justify-content: center;
+        border-bottom: 1px solid var(--line);
+      }
+      .bar {
+        position: relative;
+        width: 40%;
+        min-height: 0;
+        background: #007969;
+        border-radius: 2px 2px 0 0;
+      }
+      .bar.constant {
+        background: #52728f;
+      }
+      @media (min-width: 1060px) {
+        .bar::before {
+          content: attr(data-count);
+          position: absolute;
+          bottom: calc(100% + 3px);
+          left: 50%;
+          transform: translateX(-50%);
+          font: 600 10px var(--mono);
+          color: var(--dim);
+        }
+      }
+      .bin small {
+        font: 10px var(--mono);
+      }
+      .note {
+        font-size: 12px;
+      }
+      .counts {
+        font: 11px var(--mono);
+        color: var(--dim);
+        margin-top: 12px;
+      }
+      details {
+        margin-top: 22px;
+        padding: 16px;
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 650;
+      }
+      #selection {
+        margin-top: 17px;
+        color: var(--ink);
+        font-size: 13px;
+      }
+      @media (max-width: 720px) {
+        .compare,
+        .cohorts {
+          grid-template-columns: 1fr;
+        }
+        .panel {
+          padding: 17px;
+        }
+        .controls {
+          gap: 12px;
+        }
+        .controls label {
+          font-size: 12px;
+        }
+        .controls select {
+          max-width: 150px;
+        }
+        .cell strong {
+          font-size: 26px;
+        }
+        header small {
+          display: block;
+          margin: 2px 0 0;
+        }
+        h1 {
+          font-size: 25px;
+        }
+      }
+      @media (max-width: 430px) {
+        main {
+          padding: 18px 10px 30px;
+        }
+        .panel {
+          padding: 12px;
+        }
+        .cell strong {
+          font-size: 21px;
+        }
+        .cell small {
+          font-size: 9px;
+          top: 2px;
+          left: 4px;
+        }
+        .cell {
+          padding: 10px 0 3px;
+        }
+        .stats b {
+          font-size: 20px;
+        }
+        .timeline button,
+        .timeline button b {
+          font-size: 11px;
+        }
+        .grid {
+          gap: 5px;
+        }
+        .bin small {
+          font-size: 9px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      juliafun
+      <small>离线强化学习 · 可复算实验</small>
+    </header>
+    <main>
+      <h1>学会最短路后，策略还会退步吗？</h1>
+      <p>
+        在同一个 4 × 4 网格里比较两种学习率。点击检查点查看训练进展，点击格子查看从该起点出发的贪心路线。
+      </p>
+      <div class="controls">
+        <label>
+          训练种子
+          <select id="seed" aria-label="训练种子"></select>
+        </label>
+        <label>
+          回放优先级
+          <select id="alpha" aria-label="回放优先级">
+            <option value="0">α = 0.0 · 均匀回放</option>
+            <option value="0.6">α = 0.6 · 优先回放</option>
+          </select>
+        </label>
+        <label>
+          训练检查点
+          <select id="updates" aria-label="训练检查点"></select>
+        </label>
+      </div>
+      <div class="legend">
+        <span>
+          <i class="dot" style="background: #007969"></i>
+          到达目标
+        </span>
+        <span>
+          <i class="dot" style="background: #d3a02f"></i>
+          循环 / 截止
+        </span>
+        <span>
+          <i class="dot" style="background: #b33e30"></i>
+          落入陷阱
+        </span>
+        <span>G 目标 (4,4) · × 陷阱 (2,2) · 箭头表示动作，数字表示到达步数</span>
+      </div>
+      <div class="compare" id="compare"></div>
+      <p id="selection" aria-live="polite"></p>
+      <section class="panel distribution">
+        <h2>所有起点都走最短路了吗？</h2>
+        <p>
+          横轴是 14
+          个可行动起点中最短路成功的数量，纵向条高是种子个数。两组种子分别汇总，使用当前回放配置和检查点。
+        </p>
+        <div class="legend">
+          <span>
+            <i class="dot" style="background: #52728f"></i>
+            固定学习率
+          </span>
+          <span>
+            <i class="dot" style="background: #007969"></i>
+            分段降学习率
+          </span>
+        </div>
+        <div class="cohorts" id="cohorts"></div>
+      </section>
+      <details>
+        <summary>实验口径与数据</summary>
+        <p>
+          动作顺序为上、下、左、右。越界移动停留在原单元，动作价值并列时选取顺序最前的动作。每次移动奖励
+          −0.02，到达目标奖励 +1，进入陷阱奖励 −1，折扣为 0.9。评测从全部 14 个非终止单元出发，各最多走 16
+          步。循环按重复状态标记，仍归入评测的截止计数。
+        </p>
+        <p>
+          固定学习率为 0.005。分段方案前 600 次更新使用 0.005，第 601 次起使用
+          0.0005。图中的累计抽样次数按动作展示，不等于环境探索次数。Q
+          误差对照完整网格的最短路参考值。历史种子 9601–9603 与新确认种子 9604–9615
+          分开展示，不能将选择后的单个策略解释为总体收益。
+        </p>
+        <p>页面使用已校验的策略记录，打开后可离线浏览。路径在首次重复时停止显示，统计仍按 16 步判定。</p>
+      </details>
+    </main>
+    <script id="study-data" type="application/json">
+      __GRIDWORLD_STABILITY_DATA__
+    </script>
+    <script>
+      'use strict';
+      const data = JSON.parse(document.getElementById('study-data').textContent),
+        $ = (id) => document.getElementById(id),
+        arrows = ['↑', '↓', '←', '→'],
+        dirs = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ],
+        keys = ['up', 'down', 'left', 'right'];
+      let selected = [1, 2];
+      for (let s = 9601; s <= 9615; s++)
+        $('seed').add(new Option(String(s) + (s <= 9603 ? ' · 历史' : ' · 确认'), s));
+      for (const n of [600, 900, 1200, 1800, 2400]) $('updates').add(new Option(n + ' 次更新', n));
+      $('seed').value = '9602';
+      $('alpha').value = '0.6';
+      $('updates').value = '1200';
+      function settings() {
+        return {
+          seed: Number($('seed').value),
+          alpha: Number($('alpha').value),
+          updates: Number($('updates').value),
+        };
+      }
+      function matches(r, s) {
+        return r.seed === s.seed && r.alpha === s.alpha && r.updates === s.updates;
+      }
+      function trace(rows, start) {
+        const path = [start],
+          seen = new Set([start.join(',')]);
+        for (let k = 0; k < 16; k++) {
+          const row = rows.find((x) => x.row === path.at(-1)[0] && x.col === path.at(-1)[1]);
+          const d = dirs[row.action - 1],
+            next = [Math.max(1, Math.min(4, row.row + d[0])), Math.max(1, Math.min(4, row.col + d[1]))];
+          path.push(next);
+          if (next[0] === 4 && next[1] === 4) return { path, status: 'success', label: '到达目标' };
+          if (next[0] === 2 && next[1] === 2) return { path, status: 'trap', label: '落入陷阱' };
+          if (seen.has(next.join(',')))
+            return { path, status: 'cutoff', label: '循环 · 16 步内无法到达目标' };
+          seen.add(next.join(','));
+        }
+        return { path, status: 'cutoff', label: '16 步截止' };
+      }
+      function render() {
+        const s = settings();
+        $('compare').replaceChildren();
+        for (const schedule of ['constant', 'step']) {
+          const rows = data.policy.filter((r) => matches(r, s) && r.schedule === schedule),
+            summary = data.summary.find((r) => matches(r, s) && r.schedule === schedule);
+          if (!summary || rows.length !== 14) throw Error('Incomplete policy selection');
+          const route = trace(rows, selected),
+            panel = document.createElement('section');
+          panel.className = 'panel';
+          panel.dataset.schedule = schedule;
+          const constant = schedule === 'constant';
+          panel.innerHTML = `
+            <h2>${constant ? '固定学习率' : '分段降学习率'}
+              <span class="tag">${constant ? 'Adam · 0.005' : 'Adam · 0.005 → 0.0005'}</span>
+            </h2>
+            <div class="stats">
+              <div><b>${summary.shortest}/14</b><span>走最短路</span></div>
+              <div><b>${summary.successes}/14</b><span>到达目标</span></div>
+              <div><b>${summary.cutoff}</b><span>16 步超时</span></div>
+            </div>
+            <p class="note">更新次数 / 走最短路的起点数</p>
+          `;
+          const timeline = document.createElement('div');
+          timeline.className = 'timeline';
+          const history = data.summary.filter(
+            (r) => r.seed === s.seed && r.alpha === s.alpha && r.schedule === schedule,
+          );
+          for (const point of history.sort((a, b) => a.updates - b.updates)) {
+            const button = document.createElement('button');
+            button.innerHTML = `${point.updates}<b>${point.shortest}/14</b>`;
+            button.setAttribute('aria-pressed', String(point.updates === s.updates));
+            button.onclick = () => {
+              $('updates').value = String(point.updates);
+              render();
+              $('compare')
+                .querySelector(`[data-schedule="${schedule}"] .timeline [aria-pressed="true"]`)
+                .focus({ preventScroll: true });
+            };
+            timeline.append(button);
+          }
+          panel.append(timeline);
+          const grid = document.createElement('div');
+          grid.className = 'grid';
+          grid.setAttribute('aria-label', schedule + ' 贪心策略网格');
+          for (let r = 1; r <= 4; r++)
+            for (let c = 1; c <= 4; c++) {
+              const terminal = (r === 4 && c === 4) || (r === 2 && c === 2),
+                button = document.createElement('button'),
+                cell = rows.find((x) => x.row === r && x.col === c),
+                outcome = terminal ? null : trace(rows, [r, c]);
+              button.type = 'button';
+              button.className = 'cell ' + (terminal ? (r === 4 ? 'goal' : 'hazard') : outcome.status);
+              button.dataset.row = r;
+              button.dataset.col = c;
+              button.innerHTML =
+                '<small>' +
+                r +
+                ',' +
+                c +
+                '</small><strong>' +
+                (terminal ? (r === 4 ? 'G' : '×') : arrows[cell.action - 1]) +
+                '</strong>' +
+                (terminal
+                  ? ''
+                  : '<em>' +
+                    (outcome.status === 'success'
+                      ? outcome.path.length - 1 + ' 步'
+                      : outcome.label.split(' · ')[0]) +
+                    '</em>');
+              button.disabled = terminal;
+              button.setAttribute(
+                'aria-label',
+                '第 ' + r + ' 行 ' + c + ' 列 ' + (terminal ? (r === 4 ? '目标' : '陷阱') : outcome.label),
+              );
+              if (r === selected[0] && c === selected[1]) button.classList.add('selected');
+              if (route.path.some((p) => p[0] === r && p[1] === c)) button.classList.add('route');
+              button.onclick = () => {
+                selected = [r, c];
+                render();
+                $('compare')
+                  .querySelector(`[data-schedule="${schedule}"] .selected`)
+                  .focus({ preventScroll: true });
+              };
+              grid.append(button);
+            }
+          panel.append(grid);
+          const box = document.createElement('div');
+          box.className = 'routebox';
+          box.innerHTML =
+            '<b>' +
+            route.label +
+            '</b><div>' +
+            route.path.map((p) => '(' + p.join(',') + ')').join(' → ') +
+            '</div>';
+          const cell = rows.find((r) => r.row === selected[0] && r.col === selected[1]),
+            detail = document.createElement('div');
+          detail.className = 'detail';
+          detail.textContent =
+            '所选单元 Q [上 下 左 右] = ' +
+            keys.map((k) => cell['q_' + k].toFixed(5)).join(' / ') +
+            '\n累计抽样 = ' +
+            keys.map((k) => cell['n_' + k]).join(' / ');
+          detail.style.whiteSpace = 'pre-wrap';
+          box.append(detail);
+          panel.append(box);
+          const error = document.createElement('p');
+          error.className = 'note';
+          error.textContent =
+            'Q 平均绝对误差 ' +
+            summary.q_mae.toPrecision(4) +
+            ' · 最大 ' +
+            summary.q_max_error.toPrecision(4) +
+            ' · 陷阱起点 ' +
+            summary.traps;
+          panel.append(error);
+          $('compare').append(panel);
+        }
+        $('selection').textContent =
+          '当前从 (' +
+          selected.join(',') +
+          ') 出发，两侧使用相同起点。深色描边标出所选单元，内框标出经过的单元。';
+        renderDistribution(s);
+      }
+      function renderDistribution(s) {
+        $('cohorts').replaceChildren();
+        for (const [title, lo, hi] of [
+          ['新确认种子', 9604, 9615],
+          ['历史种子', 9601, 9603],
+        ]) {
+          const n = hi - lo + 1,
+            section = document.createElement('div');
+          section.innerHTML =
+            '<h2>' + title + ' <span class="tag">' + lo + '–' + hi + ' · n = ' + n + '</span></h2>';
+          const hist = document.createElement('div');
+          hist.className = 'hist';
+          hist.setAttribute('aria-label', title + '最短路成功数量分布');
+          let perfect = [];
+          for (let b = 0; b <= 14; b++) {
+            const bin = document.createElement('div');
+            bin.className = 'bin';
+            const bars = document.createElement('div');
+            bars.className = 'bars';
+            for (const schedule of ['constant', 'step']) {
+              const count = data.summary.filter(
+                  (r) =>
+                    r.seed >= lo &&
+                    r.seed <= hi &&
+                    r.alpha === s.alpha &&
+                    r.updates === s.updates &&
+                    r.schedule === schedule &&
+                    r.shortest === b,
+                ).length,
+                bar = document.createElement('div');
+              bar.className = 'bar ' + schedule;
+              if (count) bar.dataset.count = count;
+              bar.style.height = (count / n) * 85 + 'px';
+              bar.title =
+                (schedule === 'constant' ? '固定' : '分段') +
+                ' · ' +
+                b +
+                '/14 最短路 · ' +
+                count +
+                ' 个种子';
+              bar.setAttribute('aria-label', bar.title);
+              bars.append(bar);
+              if (b === 14) perfect.push(count);
+            }
+            bin.append(bars);
+            const label = document.createElement('small');
+            label.textContent = b;
+            bin.append(label);
+            hist.append(bin);
+          }
+          section.append(hist);
+          const counts = document.createElement('div');
+          counts.className = 'counts';
+          counts.textContent =
+            '全部 14 起点最短路成功：固定 ' +
+            perfect[0] +
+            '/' +
+            n +
+            '，分段 ' +
+            perfect[1] +
+            '/' +
+            n +
+            '。条高范围 0–' +
+            n +
+            ' 个种子。';
+          section.append(counts);
+          $('cohorts').append(section);
+        }
+      }
+      for (const id of ['seed', 'alpha', 'updates']) $(id).onchange = render;
+      render();
+    </script>
+  </body>
+</html>

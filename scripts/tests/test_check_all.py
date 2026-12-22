@@ -48,6 +48,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(rows['gridworld_dqn'][2:], ['--project=rl', 'examples/gridworld_dqn.jl'])
         self.assertEqual(rows['gridworld_replay'], ['/selected/julia', '--startup-file=no',
                                                     '--project=rl', 'examples/gridworld_replay.jl'])
+        self.assertEqual(rows['gridworld_stability'], [sys.executable, 'examples/test_gridworld_stability.py'])
         self.assertEqual(rows['motion_replay'], ['/selected/julia', '--startup-file=no',
                                                  '--project=diffusion', 'benchmarks/motion_replay.jl'])
         self.assertEqual(rows['gridworld_ppo'][2:], ['--project=rl', 'examples/gridworld_ppo.jl'])
@@ -72,6 +73,13 @@ class RunnerTests(unittest.TestCase):
     def test_motion_requirements_are_fingerprinted(self):
         for name in ('requirements-export.txt', 'requirements-mujoco.txt'):
             self.assertTrue(runner._source_file('motion/' + name, name))
+
+    def test_stability_inputs_include_policies_and_reference(self):
+        for mode in ('native', 'controlled'):
+            for name in ('summary.csv', 'policy.csv'):
+                self.assertTrue(runner._source_file(f'evidence/gridworld-stability/{mode}/{name}', name))
+            self.assertTrue(runner._source_file(f'evidence/gridworld-replay/dsw-{mode}.csv', f'dsw-{mode}.csv'))
+        self.assertFalse(runner._source_file('results/policy.csv', 'policy.csv'))
 
     def test_motion_release_pins_and_experiment_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -138,7 +146,8 @@ class RunnerTests(unittest.TestCase):
             actual = [name for name, _ in matrix.call_args.args[0]]
             self.assertEqual(stdout.getvalue().splitlines(), actual)
             self.assertFalse(matrix.call_args.kwargs['full_run'])
-            self.assertTrue({'core', 'drive_lab', 'motion_replay', 'jerk_coordinates', 'runner'} <= set(actual))
+            self.assertTrue({'core', 'drive_lab', 'motion_replay', 'gridworld_stability',
+                             'jerk_coordinates', 'runner'} <= set(actual))
             self.assertFalse({'python', 'rl', 'gridworld_replay', 'traj', 'astar', 'full_e2e'} & set(actual))
 
     def test_selection_modes_are_exclusive(self):

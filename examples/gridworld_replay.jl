@@ -6,7 +6,17 @@ using .GridWorldStudy.JuliaFunRL
 using Random, Flux, LinearAlgebra, Statistics, SHA
 const G = GridWorldStudy
 
-function experiment(seed, alpha, updates, dist, reference)
+# Finalize a copy so observing a checkpoint cannot alter the next prefix.
+function checkpoint_digest(trace, model)
+    snapshot = deepcopy(trace)
+    for parameter in Flux.trainables(model)
+        SHA.update!(snapshot,reinterpret(UInt8,vec(parameter)))
+    end
+    return bytes2hex(SHA.digest!(snapshot))
+end
+
+function experiment(seed, alpha, updates, dist, reference;
+                    rate_change=nothing, on_update=nothing)
     Random.seed!(seed)
     model = DuelingNetwork(16,4;hidden_dim=32)
     duplicate = deepcopy(model)
@@ -26,6 +36,10 @@ function experiment(seed, alpha, updates, dist, reference)
     end
     final_loss = 0.
     for k in 1:updates
+        if rate_change !== nothing && k == rate_change.update
+            Flux.adjust!(state, rate_change.eta)
+            Flux.adjust!(other_state, rate_change.eta)
+        end
         sample_batch!(samples,slots,weights,buffer;beta=.4)
         other_samples,other_slots,other_weights = sample_batch(other_buffer,16;beta=.4)
         # Check slot identities and transition contents against the immutable dataset.
@@ -53,6 +67,7 @@ function experiment(seed, alpha, updates, dist, reference)
             hard_update!(target,model)
             hard_update!(other_target,duplicate)
         end
+        on_update === nothing || on_update(k,model,slots,trace)
     end
     @assert all(a==b for (a,b) in zip(Flux.trainables(model),Flux.trainables(duplicate)))
     @assert rand(buffer.rng)==rand(other_buffer.rng)
@@ -61,9 +76,6 @@ function experiment(seed, alpha, updates, dist, reference)
     values(m) = hcat([m(G.feature(s)) for s in G.CELLS]...)
     q = values(model)
     @assert q == values(duplicate)
-    for parameter in Flux.trainables(model)
-        SHA.update!(trace,reinterpret(UInt8,vec(parameter)))
-    end
     result = G.assess("replay alpha=$alpha seed=$seed",s->vec(model(G.feature(s))),dist,reference)
     other_result = G.assess("allocating alpha=$alpha seed=$seed",s->vec(duplicate(G.feature(s))),dist,reference)
     @assert result == other_result
@@ -71,7 +83,7 @@ function experiment(seed, alpha, updates, dist, reference)
             q_mae=mean(abs.(q.-reference)),q_max_error=result.max_error,
             successes=result.reached,shortest=result.shortest,traps=result.traps,
             cutoff=14-result.reached-result.traps,final_loss,
-            equivalent_updates=updates,trace_sha256=bytes2hex(SHA.digest!(trace)))
+            equivalent_updates=updates,trace_sha256=checkpoint_digest(trace,model))
 end
 
 function run(args=ARGS)

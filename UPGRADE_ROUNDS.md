@@ -1545,3 +1545,22 @@ targeted suites passed 914 checks with verified inputs and logs. The
      generated directories, including frozen snapshots under motion/runs.
      On DSW, 24 portable suites and the replay training suite passed with
      10,713 counted assertions and 25 verified logs.
+
+## Batch AQ — GridWorld policy stability
+
+278. **Paired learning rates.** [Double DQN](examples/GRIDWORLD_STABILITY.md)
+     with constant Adam learning rate 0.005 revisited a wall after learning
+     shortest paths for every start. On 12 new seeds, lowering the rate to
+     0.0005 after update 600 yielded shortest paths from all 14 starts at
+     updates 1,200, 1,800 and 2,400 in both replay settings. With the
+     constant rate, 7 uniform and 2 prioritized runs met the same criterion
+     on the native DSW configuration.
+279. **Independent replay.** A [standard-library checker](examples/check_gridworld_stability.py)
+     recomputes shortest paths, Q errors and greedy outcomes at 600
+     checkpoints. It checks common prefixes and the original 12 reference
+     digests across two CPU configurations. The portable matrix includes
+     both the archived outputs and corruption tests.
+280. **Policy viewer.** An [offline comparison](examples/export_gridworld_stability.py)
+     links the starting cell and checkpoint across both schedules. Chromium
+     checks exercised 150 settings per configuration, including routes,
+     action counts, Q values and distributions for the original and new seeds.
