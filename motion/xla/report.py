@@ -201,6 +201,28 @@ def release_schedule(clock, minutes, iterations, interval, period=0):
     return saved
 
 
+def validate_torch_point(raw, row, group, replicas):
+    """Check one release JSON against its CSV and the intended batch of worlds."""
+    layout = raw["layout"]
+    reps = [raw] if replicas == 1 else raw["reps"]
+    motion = layout["motion"]
+    names = motion["names"]
+    check(motion["clips"] == len(names) == len(set(names)) == 40 and motion["frames"] == 441140
+          and layout["reps"] == len(reps) == replicas, "Expected every clip in each replica")
+    check(layout["group"] == group and layout["n_worlds"] == len(group) * replicas * 40,
+          "Incorrect evaluation group")
+    score, failures = float(row["norm_return"]), float(row["n_failed"])
+    check(round(raw["norm_return"], 6) == score and raw["n_failed"] == failures, "Inconsistent score")
+    failed = [clip for rep in reps for clip in rep["failed"]]
+    csv_failed = row["failed"].split("|") if row["failed"] else []
+    check(set(raw["per_clip"]) == set(names) and all(math.isfinite(v) for v in raw["per_clip"].values())
+          and all(rep["n_failed"] == len(rep["failed"]) == len(set(rep["failed"])) for rep in reps)
+          and sorted(raw["failed"]) == sorted(set(failed)) == sorted(csv_failed) and set(failed) <= set(names)
+          and len(failed) == replicas * failures
+          and sum(rep["norm_return"] for rep in reps) / replicas == raw["norm_return"],
+          "Inconsistent per-clip or per-replica statistics")
+
+
 def tracking(run, method):
     torch = method in {"instanttrack", "blinkmimic"}
     launch = read(run / "launch.json")
@@ -276,22 +298,7 @@ def tracking(run, method):
         check(bool(r["failed"]) == (failures > 0), "Failure count and names disagree")
         if torch:
             raw = read(run / "torch" / (p.stem + "_eval" + suffix + ".json"))
-            layout = raw["layout"]
-            reps = [raw] if main else raw["reps"]
-            check(layout["motion"]["clips"] == len(raw["per_clip"]) == 40 and layout["motion"]["frames"] == 441140
-                  and layout["reps"] == len(reps) == replicas, "Expected every clip in each replica")
-            check(abs(raw["norm_return"] - score) < 1e-6 and raw["n_failed"] == failures, "Inconsistent score")
-            check(groups[int(r["iteration"])] == layout["group"]
-                  and layout["n_worlds"] == len(layout["group"]) * replicas * 40,
-                  "Incorrect evaluation group")
-            check(len(set(layout["motion"]["names"])) == 40 and set(raw["per_clip"]) == set(layout["motion"]["names"])
-                  and all(math.isfinite(v) for v in raw["per_clip"].values())
-                  and all(rep["n_failed"] == len(set(rep["failed"])) for rep in reps)
-                  and set(raw["failed"]) == {clip for rep in reps for clip in rep["failed"]}
-                  and set(raw["failed"]) == set(filter(None, r["failed"].split("|"))) <= set(raw["per_clip"])
-                  and sum(rep["n_failed"] for rep in reps) == replicas * failures
-                  and abs(sum(rep["norm_return"] for rep in reps) / replicas - score) < 1e-6,
-                  "Inconsistent per-clip or per-replica statistics")
+            validate_torch_point(raw, r, groups[int(r["iteration"])], replicas)
         curve.append(dict(iteration=int(r["iteration"]), seconds=seconds, score=score, failures=failures))
     def strict(r):
         return r["score"] >= 0.82 and r["failures"] == 0

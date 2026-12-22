@@ -5,7 +5,7 @@
 - [配置和复现命令](README.md) · [上游版本](releases.json) · [分组统计](../benchmark_results/mimic/xla/metrics.json) · [逐次结果索引](../benchmark_results/mimic/xla/index.json)
 - [四副本跟踪曲线](../benchmark_results/mimic/xla/tracking.png) · [预编译对照](../benchmark_results/mimic/xla/tracking-aot.png) · [速度控制曲线](../benchmark_results/mimic/xla/velocity.png) · [∇Mimic 曲线](../benchmark_results/mimic/xla/nabla.png)
 
-总索引收录 64 次完整训练和 2,521 个评测点，共 2,537,048 个仿真回合。已逐点[复核原始分数](../benchmark_results/mimic/xla/check-scores.json)，并核对了 InstantTrack 和 BlinkMimic 的 [746 组转换权重](../benchmark_results/mimic/xla/check-exports.json)。另有一份 InstantTrack 单副本主实验单独列出。
+总索引收录 64 次完整训练和 2,521 个评测点，共 2,537,048 个仿真回合。已逐点[复核原始分数](../benchmark_results/mimic/xla/check-scores.json)，并核对了 InstantTrack 和 BlinkMimic 的 [746 组转换权重](../benchmark_results/mimic/xla/check-exports.json)。另有 [InstantTrack 单副本主实验](#instanttrack-30-分钟主实验)的 5 次训练、85 个评测点，单独建索引和核验。
 
 独立评测耗时与训练分开。InstantTrack 与 BlinkMimic 的发布版计时从初始采集后、学习器编译前开始，另外保留按 XMimic 计时的预编译对照（AOT）。XMimic、XSoma 在预编译后开始计时。达标取连续通过区间的首个检查点。保存间隔会限制时间分辨率。DSW 为共享环境，CPU、GPU 负载和硬件型号都会影响耗时。跨设备结果能用相同协议比较策略质量，无法直接计算训练加速比。
 
@@ -32,11 +32,21 @@ XMimic v2 的种子 5、7 在 1.6 分钟预算内未连续通过六次，因此�
 
 **InstantTrack 细网格**按[发布版协议](https://github.com/Huy-Quang-Dao/instantTrack/tree/v1.4.1)完成了种子 0–14，每次训练 6 分钟。15 个种子首次达到 0.82 的平均时间为 2.94 分钟。14 个种子连续三次达标，用时均值 4.30 分钟，样本标准差 0.66 分钟。发布版脚本将全组连续三次达标结果记为有 1 次未达标。连续六次达标的只有 7 个种子，所以两列均值不能直接比较。15 次末次评测共 2,400 个回合，失败 13 个，8 个种子末次零失败。
 
-[种子 13](../benchmark_results/mimic/xla/ITfineE--instanttrack-s13.json)从第 1,300 轮起达到 0.82，但在后续多个检查点出现 `jumps1_subject2` 跳跃失败，直到第 2,796 轮结束也没有连续通过三次。其余种子达标后的 27 次回落中，18 次涉及同一动作。种子 10、12、14 在首次连续达标后没有回落。种子 10 在第 1,300、200、1,750 轮日志后各中断一次，种子 11 在第 250 轮日志后中断一次。同期 DSW 的内存不足终止计数增加。均以原种子和参数从头训练，保留中断目录，统计只纳入各自第一份完整实验。
+[种子 13](../benchmark_results/mimic/xla/ITfineE--instanttrack-s13.json)在第 1,300 轮首次达到 0.82，下一次评测又跌破阈值。之后多次出现 `jumps1_subject2` 跳跃失败，直到第 2,796 轮结束也没有连续通过三次。种子 10、12、14 在首次连续达标后没有回落。种子 10 在第 1,300、200、1,750 轮日志后各中断一次，种子 11 在第 250 轮日志后中断一次。同期 DSW 的内存不足终止计数增加。均以原种子和参数从头训练，保留中断目录，统计只纳入各自第一份完整实验。
+
+**为什么要检查四个副本？** 15 个种子的 437 个检查点中，238 个的平均回报达到 0.82，其中 111 个还有动作失败。若只查一个副本，可能漏掉其余副本的失败。例如，单独查看种子 13 的第 0、1 或 3 号副本，各自都能连续通过三次。第 2 号副本和四副本联合判定均未通过。这里固定选取原评测中的一个副本，沿用整百轮网格，没有重新运行单副本仿真。
+
+| 检查点范围 | 检查点数 | 零失败 | 仅 1 个副本失败 | 2 个失败 | 3 个失败 | 4 个失败 | 失败回合数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 平均回报 ≥ 0.82 | 238 | 127 | 38 | 12 | 17 | 44 | 368 |
+| 连续达标后回落 | 27 | 0 | 14 | 1 | 5 | 7 | 66 |
+| 各种子的末次检查点 | 15 | 8 | 4 | 1 | 1 | 1 | 13 |
+
+三行有重叠。同一副本可以有多个动作失败。回落的 27 个检查点中，18 个涉及 `jumps1_subject2`，该动作占 66 个失败回合中的 41 个。末次检查点仍有 6 个回合在这个动作上失败。[逐副本数据](../benchmark_results/mimic/xla/replicas.json)还包含 BlinkMimic 和两组预编译对照，共 24 次训练、746 个检查点和 119,360 个已评测回合。它们都已计入总索引。
+
+![InstantTrack 各种子的失败副本数和连续达标起点](../benchmark_results/mimic/xla/replicas.png)
 
 上游 RTX 5090 的 15 种子表格使用开发版本，连续三次达标均值 2.74 分钟，种子 10–14 的稳态训练速度为 11.87 轮/秒。DSW 同一批种子的稳态速度为 7.94 轮/秒。只看与上游发布版复测相同的种子 0–2，DSW 分别用 3.76、3.58 和 4.19 分钟连续三次达标，平均 3.85 分钟，上游平均 2.77 分钟。空缓存短测首次编译用了 252.23 秒。15 次正式训练在同一缓存目录独立启动，每次计入编译或缓存加载，平均用时 15.46 秒。
-
-**InstantTrack 30 分钟主实验**完成了[种子 0 的 17 个检查点](../benchmark_results/mimic/instant-main-s0.json)，每个检查点单副本评测 40 段动作。按[上游比较脚本](https://github.com/Huy-Quang-Dao/instantTrack/blob/v1.4.1/tools/compare.py)核对，第 2,881 轮开始连续三次通过，用时 6.00 分钟，此后无回落。30 分钟内最后一个检查点回报 0.87595，超出预算 0.108 秒的末次回报 0.87635，均零失败。种子 1 在第 3,750 轮日志后被系统终止，其他种子和 90 分钟长测未运行。这里只报告单个种子的结果，未计入上面的总索引和部署核验。
 
 **BlinkMimic 正式计时**从首次采集后开始。空缓存短测编译耗时 203.43 秒。正式训练 3 个种子的编译或加载耗时均值为 18.74 秒，已包含在平均 480.02 秒的训练时间内。3 次训练每次 3,500 轮，平均每轮 137.15 毫秒。全部末次策略都零失败。连续三次达标均值为 5.27 分钟，高于[上游 RTX 4090 上的 3.38 分钟](https://github.com/fuyichen0725/blinkmimic/tree/d264658d6c9ce61fb52f9f0f8985a369f3ccc409)。种子 1 在第 2,900 和 3,300 轮分别有格斗和起身动作失败，种子 2 在第 3,200 轮有一次起身失败。
 
@@ -56,6 +66,30 @@ XMimic v2 的种子 5、7 在 1.6 分钟预算内未连续通过六次，因此�
 | InstantTrack，AOT | 末次 | 0.8614 | 0 | 3.57 | 7.25 | 4.45 | 6.75 | 76.61% |
 | [BlinkMimic，AOT](../benchmark_results/mimic/xla/quality-blinkmimic.json) | 2,000 | 0.8538 | 0.33 | 3.73 | 7.22 | 3.98 | 6.92 | 75.74% |
 | BlinkMimic，AOT | 末次 | 0.8611 | 0 | 3.44 | 6.92 | 4.30 | 6.63 | 76.60% |
+
+### InstantTrack 30 分钟主实验
+
+[5 个种子](../benchmark_results/mimic/instant-main/index.json)全部连续三次达标，起点平均为 **239.19 秒**，样本标准差 73.53 秒。每个种子在同一起点也都连续六次达标，直到训练结束没有回落。首次三连的时间按[上游比较脚本](https://github.com/Huy-Quang-Dao/instantTrack/blob/v1.4.1/tools/compare.py)取三次评测中的第一个检查点。下表另列第三个检查点的训练时间，区分首次通过和能够确认三连通过的时刻。
+
+| 种子 | 训练轮数 | 三连起始轮 | 起点 (s) | 第三点 (s) | 30 分钟内回报 | 末次回报 | 全程失败 / 680 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [0](../benchmark_results/mimic/instant-main/ITmain--instanttrack-s0.json) | 14,261 | 2,881 | 360.14 | 540.02 | 0.875946 | 0.876347 | 2 |
+| [1](../benchmark_results/mimic/instant-main/ITmain-20261222--instanttrack-s1.json) | 14,920 | 1,535 | 180.05 | 360.02 | 0.879703 | 0.877793 | 0 |
+| [2](../benchmark_results/mimic/instant-main/ITmain-20261222--instanttrack-s2.json) | 14,955 | 2,000 | 238.34 | 477.85 | 0.872368 | 0.875856 | 1 |
+| [3](../benchmark_results/mimic/instant-main/ITmain-20261222--instanttrack-s3.json) | 14,649 | 1,465 | 180.06 | 360.09 | 0.876154 | 0.879159 | 0 |
+| [4](../benchmark_results/mimic/instant-main/ITmain-20261222--instanttrack-s4.json) | 15,036 | 2,000 | 237.34 | 475.70 | 0.873433 | 0.878650 | 2 |
+
+每次训练保存 17 个检查点，按 8、8、1 分组。单副本评测每个检查点的 40 段动作，共 3,400 个回合。5 次失败全部发生在首次三连的起点之前。5 份末次策略的 200 个回合全部通过。单副本主实验与上面的四副本细网格分别计分，评测频率、失败判据和训练预算均不同。
+
+[按预算选点](../benchmark_results/mimic/instant-main/metrics.json)时，9、15、30 分钟内的最后可用检查点平均训练时间分别为 485.52、729.33 和 1,706.95 秒，平均回报为 0.863598、0.872969 和 **0.875521**。5 次训练在预算内的最后一次保存均为第 14,000 轮。训练结束时另存的策略平均回报为 **0.877561**，对应的评测时间戳超出预算 0.007–0.122 秒。两组均零失败。
+
+2026-12-22 在 DSW 上保留了[原种子 0](../benchmark_results/mimic/instant-main-s0.json)，从头重跑之前在第 3,750 轮后中断的种子 1，并补齐种子 2–4。四次新训练使用代码快照 `7bb84ba`。除种子和输出目录外，五份训练配置相同。共享实例的内存不足终止计数从 155 增到 164，四次新训练及其评测均完整结束。此次没有运行 90 分钟协议。
+
+[上游逐点复核](../benchmark_results/mimic/instant-main/check-scores.json)和[权重转换核验](../benchmark_results/mimic/instant-main/check-exports.json)均覆盖全部 85 个检查点。原始记录保存在 `motion/runs/lux-xla-20261216/` 下的 `ITmain/instanttrack-s0` 和 `ITmain-20261222/instanttrack-s{1..4}`。后者的上级目录还保留逐批核验结果、资源记录和重跑命令。
+
+五份末次策略均通过单条和 512 条输入两种 [Julia 推理核验](../benchmark_results/mimic/instant-main/inference.png)。相对于上游 CPU 网络，GPU 输出的最大相对 L2 误差分别为 0.000167 和 0.000831，均低于 0.005。同步 GPU 推理耗时中位数分别为 0.132 和 0.401 毫秒，仅计策略前向计算。
+
+![InstantTrack 主实验的五条训练曲线和逐种子达标时间](../benchmark_results/mimic/instant-main/instant-main.png)
 
 ### ∇Mimic（NablaMimic）
 
@@ -143,5 +177,8 @@ XMimic v2 的种子 5、7 在 1.6 分钟预算内未连续通过六次，因此�
 python3 xla/study.py --verify benchmark_results/mimic/xla --require-inference
 python3 xla/quality.py --verify benchmark_results/mimic/xla
 python3 xla/check_scores.py --verify benchmark_results/mimic/xla
-python3 xla/test_report.py
+python3 xla/replicas.py benchmark_results/mimic/xla --verify benchmark_results/mimic/xla/replicas.json
+python3 xla/study.py --verify benchmark_results/mimic/instant-main --require-inference
+python3 xla/check_scores.py --verify benchmark_results/mimic/instant-main
+python3 -m unittest discover -s xla -p 'test_*.py'
 ```

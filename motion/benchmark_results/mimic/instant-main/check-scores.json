@@ -1,0 +1,11 @@
+{
+  "index_sha256": "2eabea6aa25d867c061496e30ee57a61c63c4a861598a6b869997e1e0ed28ace",
+  "runs": 5,
+  "checkpoints": 85,
+  "tools": {
+    "instanttrack/tools/compare.py": {
+      "runs": 5,
+      "checkpoints": 85
+    }
+  }
+}

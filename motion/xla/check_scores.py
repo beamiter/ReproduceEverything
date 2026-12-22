@@ -10,8 +10,9 @@ import runpy
 import sys
 from unittest.mock import patch
 
-from quality import verify_quality
+from quality import verify_archived_quality
 from report import check, csv_rows, digest, lines, read
+from replicas import verify as verify_replicas
 from sources import verify
 from study import verify_results
 
@@ -163,8 +164,9 @@ def verify_checks(results):
                   and all(len(bytes.fromhex(r[k])) == 32 for r in rows for k in ("weights_sha256", "torch_sha256"))
                   and rows[-1]["weights_sha256"] == trial["last_weights_sha256"],
                   "Mismatched conversion check for " + name)
-        for path in results.glob("quality-*.json"):
-            verify_quality(read(path), trials.values(), data["exports"])
+        verify_archived_quality(results, list(trials.values()), data["exports"])
+    if (results / "replicas.json").is_file():
+        verify_replicas(results, results / "replicas.json")
     return report
 
 

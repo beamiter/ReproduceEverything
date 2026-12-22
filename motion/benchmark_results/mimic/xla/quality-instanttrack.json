@@ -330,5 +330,23 @@
         "sample_sd": 1.6829233137609052
       }
     }
-  }
+  },
+  "requested_trials": [
+    {
+      "run": "it01",
+      "seed": 0
+    },
+    {
+      "run": "instanttrack-s1",
+      "seed": 1
+    },
+    {
+      "run": "instanttrack-s2",
+      "seed": 2
+    }
+  ],
+  "requested_points": [
+    "2000",
+    "last"
+  ]
 }

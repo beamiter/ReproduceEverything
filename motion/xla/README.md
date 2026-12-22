@@ -6,13 +6,16 @@
 
 [DSW 实测记录](RESULTS.md)列出各项训练使用的硬件、时间口径、独立评测和 Julia 端的策略一致性检查。
 
-[分组统计](../benchmark_results/mimic/xla/metrics.json)按训练方法、完整配置、硬件和预算分组。[索引](../benchmark_results/mimic/xla/index.json)列出每次独立训练的结果文件及其 SHA-256。各文件的 `curve` 记录全部评测点。用 Python 3.11 或 3.12 标准库即可逐点复算和校验。
+[分组统计](../benchmark_results/mimic/xla/metrics.json)按训练方法、完整配置、硬件和预算分组。[索引](../benchmark_results/mimic/xla/index.json)列出每次独立训练的结果文件及其 SHA-256。各文件的 `curve` 记录全部评测点。以下离线核验只依赖标准库，已在 Python 3.10–3.13 通过。
 
 ```sh
 python3 xla/study.py --verify benchmark_results/mimic/xla
 python3 xla/quality.py --verify benchmark_results/mimic/xla
 python3 xla/check_scores.py --verify benchmark_results/mimic/xla
-python3 xla/test_report.py
+python3 xla/replicas.py benchmark_results/mimic/xla --verify benchmark_results/mimic/xla/replicas.json
+python3 xla/study.py --verify benchmark_results/mimic/instant-main --require-inference
+python3 xla/check_scores.py --verify benchmark_results/mimic/instant-main
+python3 -m unittest discover -s xla -p 'test_*.py'
 ```
 
 训练和独立评测分别计时。InstantTrack 与 BlinkMimic 默认从填充回放缓冲区之后开始计时，含学习器编译或缓存加载。XMimic、XSoma 在预编译后开始计时。∇Mimic 使用原版运行器记录的训练时间。XSoma v2 默认将库初始化和 20 轮预热耗时另列为 `pre_runtime_s`。比较结果时应同时看保存间隔、训练总时长、达标种子数和后续回落次数。首次达标不能保证此后一直达标。
@@ -76,6 +79,17 @@ python3 xla/study.py --verify "$XDATA/it-combined"
 **计时与保存**按 [InstantTrack](https://github.com/Huy-Quang-Dao/instantTrack/blob/v1.4.1/src/instanttrack/train.py) 和 [BlinkMimic](https://github.com/fuyichen0725/blinkmimic/blob/d264658d6c9ce61fb52f9f0f8985a369f3ccc409/src/blinkmimic/train.py) 的更新循环实现。两者的 [XLA 入口](release_clock.py) 在 64 步初始采集后启动时钟，逐轮检查预算。首次学习器编译或缓存加载、探测和训练期间的保存均计入训练时间，保留原始 `clock.json` 和 `compile.json`。首次使用空缓存会更慢，建议先短跑一次。默认的 `--protocol fine` 在第 100 轮起每 100 轮保存，结束时补存最后一轮。网格外末次只参与独立评测与首次达标统计，连续达标只看间隔正好 100 轮的整百检查点。可选的 `--protocol aot` 沿用 XMimic 计时，先编译再按 50 轮一批派发，可能在最后一次定期保存后又训练了 50 轮。两种计时的结果单独汇总。
 
 同一批的世界数量会影响模拟器浮点舍入。InstantTrack 使用 [fine_protocol.sh](https://github.com/Huy-Quang-Dao/instantTrack/blob/v1.4.1/scripts/fine_protocol.sh) 的分组，每组最多 26 个检查点。BlinkMimic 按 [reproduce.sh](https://github.com/fuyichen0725/blinkmimic/blob/d264658d6c9ce61fb52f9f0f8985a369f3ccc409/scripts/reproduce.sh) 先评 100–900 轮的 9 个检查点，再评 1,000–3,500 轮的 26 个。报告核对分组和每份副本的失败名单。
+
+**逐副本复核**使用 [replicas.py](replicas.py) 读取上述两种方法的四副本原始评测文件。它核对 CSV、同组检查点、40 段动作的顺序、每份副本的回报和失败名单。下面第一条命令把仓库中的[记录](../benchmark_results/mimic/xla/replicas.json)与 JFS 原始输出逐项比对，第二条在新目录重新生成报告和[细网格图](../benchmark_results/mimic/xla/replicas.png)。画图需要 Matplotlib。
+
+```sh
+study=benchmark_results/mimic/xla
+python3 xla/replicas.py "$study" --root "$XDATA" --verify "$study/replicas.json"
+out=$(mktemp -d "$XDATA/replicas.XXXXXXXX")
+"$JAX_PYTHON" xla/replicas.py "$study" --root "$XDATA" --out "$out/replicas.json" --plot "$out/replicas.png"
+```
+
+每个检查点的 `scores` 和 `failed` 按副本 0–3 排列。失败动作编号从 0 起，对应顶层 `clips`。`failed_replicas_histogram` 的五个值依次表示有 0–4 个副本失败的检查点数。`fixed_slot_s` 在所有检查点固定选取同一副本，按上游 CSV 的六位小数回报重算连续三次达标时间。图中的白点和 `official_s` 始终使用四副本联合判定。不同副本并行运行，共享同一策略及模拟器配置，不能视为独立训练种子。
 
 例如下面的命令先让两种学习器各编译一次，再用相同的 XLA 缓存运行正式实验。两次短测保存在独立目录，训练数据和权重不带入后续实验。初次编译可能超过短测预算，此时会在第一次更新后保存。DSW 用 `taskset -c 0-7` 限制整条命令的 CPU 并发，应按机器实际可用的核修改或去掉此前缀。
 
@@ -199,11 +213,14 @@ python3 xla/study.py --root "$XDATA" --out "$XDATA/combined" \
 有原始输出时，可以用 [check_scores.py](check_scores.py) 做独立复核。它按索引定位每次训练并检查评测文件哈希，调用上游的 `time_to_target.py`、`compare.py` 或 `make_figures.py`，对照逐个检查点和达标时刻。∇Mimic 逐点核对 `nablapo.cli.eval` 的原始输出。`quality.py --check-exports` 对 InstantTrack 和 BlinkMimic 的每个检查点验证 NPZ 与 PyTorch 权重、偏置、归一化参数和时间戳，记录两份文件的 SHA-256。下面的命令对应 DSW 的总索引，单组实验可换成其训练根目录与 `results` 目录。未包含 PyTorch 评测的组可跳过第二条命令。
 
 ```sh
-"$JAX_PYTHON" xla/check_scores.py "$SOURCES" "$XDATA" "$XDATA/results" \
-    --out "$XDATA/results/check-scores.json"
-"$TORCH_PYTHON" xla/quality.py --check-exports "$XDATA" "$XDATA/results"
-python3 xla/check_scores.py --verify "$XDATA/results"
+audit=$(mktemp -d "$XDATA/recheck.XXXXXXXX")
+cp benchmark_results/mimic/xla/*.json "$audit/"
+"$JAX_PYTHON" xla/check_scores.py "$SOURCES" "$XDATA" "$audit" --out "$audit/check-scores.json"
+"$TORCH_PYTHON" xla/quality.py --check-exports "$XDATA" "$audit"
+python3 xla/check_scores.py --verify "$audit"
 ```
+
+补充评测文件 `quality-*.json` 中的 `requested_trials` 和 `requested_points` 分别记录运行目录名与种子、指定的取点方式。核验要求每个组合恰好出现一次。如果存在 `check-exports.json`，还会对照其中每个选定检查点的原始和转换权重哈希。早期的三份归档已按当时的启动命令补齐清单，保留原始测量值。自行迁移旧报告时应从原命令恢复这两项，单靠现存结果行无法识别整组缺失。
 
 若需复核每个种子是否达到官方目标，可将同一方法的独立输出目录传给 `study.py --out`。将训练和评测的标准输出及错误输出保存到各实验目录的 `console.log`，统计脚本会按训练和评测阶段分别记录约束容量溢出和求解器达到迭代上限的提示。提示次数不代表受影响的机器人数量。下例使用 BlinkMimic 的三个独立训练目录，计算每种动作各跑一次时的身体、关节和足底误差。指定 `--points 2000 7.8min` 会比较第 2,000 轮和训练 7.8 分钟以内的最后一次保存。也可用 `last` 取末次策略。跟踪精度与四副本的达标判定分开统计。
 

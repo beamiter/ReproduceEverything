@@ -330,5 +330,23 @@
         "sample_sd": 5.147684465854539
       }
     }
-  }
+  },
+  "requested_trials": [
+    {
+      "run": "blinkmimic-s0",
+      "seed": 0
+    },
+    {
+      "run": "blinkmimic-s1",
+      "seed": 1
+    },
+    {
+      "run": "blinkmimic-s2",
+      "seed": 2
+    }
+  ],
+  "requested_points": [
+    "2000",
+    "7.8min"
+  ]
 }

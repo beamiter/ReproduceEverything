@@ -5,10 +5,27 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 from statistics import mean, median, stdev
 
 from report import check, csv_rows, digest, held, read, validate_curve, validate_lux
 from sources import RELEASES
+
+
+def sample_sd(values):
+    # In Python 3.10 statistics.stdev rounds the variance to a float before
+    # taking its square root. Retain the exact variance until the final step
+    # so the archived 3.11+ tables can be compared without a float tolerance.
+    if sys.version_info >= (3, 11):
+        return stdev(values)
+    from decimal import Decimal, localcontext
+    from fractions import Fraction
+    from statistics import variance
+
+    v = variance(map(Fraction, values))
+    with localcontext() as ctx:
+        ctx.prec = 80
+        return float((Decimal(v.numerator) / v.denominator).sqrt())
 
 
 def describe(values):
@@ -16,7 +33,7 @@ def describe(values):
     if not values:
         return None
     return dict(n=len(values), mean=mean(values), median=median(values), min=min(values), max=max(values),
-                sample_sd=stdev(values) if len(values) > 1 else None)
+                sample_sd=sample_sd(values) if len(values) > 1 else None)
 
 
 def crossing(curve, level):

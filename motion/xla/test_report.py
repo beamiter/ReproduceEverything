@@ -11,7 +11,7 @@ from evaluate import blink_batches, limit_cpus
 from quality import COLUMNS, select_checkpoint, stats, verify_quality
 from report import digest, expected_networks, held, release_schedule, torch_layout, validate_lux
 from sources import RELEASES
-from study import (aggregate, crossing, dip_clips, extract, nabla_crossings, save, simulation_warnings,
+from study import (aggregate, crossing, describe, dip_clips, extract, nabla_crossings, save, simulation_warnings,
                    stable_zero, trial_name, verify_results)
 
 
@@ -31,6 +31,11 @@ def audit(method):
 
 
 class ScoreTests(unittest.TestCase):
+    def test_sample_sd_avoids_double_rounding(self):
+        # sqrt(133/3) rounded once at the end, as in statistics on 3.11+.
+        self.assertEqual(describe([0, 1, 12])["sample_sd"], 6.6583281184793925)
+        self.assertIsNone(describe([None, 4])["sample_sd"])
+
     def test_single_gpu_load_is_optional(self):
         with patch("environment.subprocess.check_output", side_effect=["1024, 47\n", "80\n100\n"]):
             load = launch_load()
@@ -296,7 +301,8 @@ class ScoreTests(unittest.TestCase):
         row = dict(run="run0", seed=0, point="last", iteration=300, seconds=6., weights_sha256="final", torch_sha256="pt",
                    metrics=dict.fromkeys(COLUMNS, 0))
         data = dict(method=m, evaluator=dict(RELEASES[m], name=m), clips=40, replicas=1, rows=[row],
-                    assets=dict(clips_and_meshes=XM_MANIFEST, model=TORCH_MODEL), by_point=stats([row]))
+                    assets=dict(clips_and_meshes=XM_MANIFEST, model=TORCH_MODEL), by_point=stats([row]),
+                    requested_trials=[dict(run="run0", seed=0)], requested_points=["last"])
         verify_quality(data, [t])
         exports = {t["run"] + ".json": [dict(iteration=300, weights_sha256="final", torch_sha256="pt")]}
         verify_quality(data, [t], exports)
@@ -311,7 +317,7 @@ class ScoreTests(unittest.TestCase):
             select_checkpoint(t, "nanmin")
         incorrect = [dict(row, point="0.075min")]
         with self.assertRaisesRegex(ValueError, "iteration"):
-            verify_quality(dict(data, rows=incorrect, by_point=stats(incorrect)), [t])
+            verify_quality(dict(data, rows=incorrect, by_point=stats(incorrect), requested_points=["0.075min"]), [t])
         with self.assertRaisesRegex(ValueError, "final weights"):
             verify_quality(data, [dict(t, last_weights_sha256="other")])
         with self.assertRaisesRegex(ValueError, "matching evaluated"):

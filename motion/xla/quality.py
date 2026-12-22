@@ -113,6 +113,16 @@ def verify_quality(data, trials, exports=None):
           and data["assets"] == dict(clips_and_meshes=XM_MANIFEST, model=TORCH_MODEL),
           "Mismatched evaluator or assets")
     check(data["by_point"] == stats(data["rows"]), "Wrong supplementary aggregates")
+    requested = data.get("requested_trials", [])
+    points = data.get("requested_points", [])
+    check(bool(requested) and bool(points), "Missing supplementary request manifest")
+    pairs = [(r["run"], r["seed"]) for r in requested]
+    check(len({seed for _, seed in pairs}) == len(pairs) and len(set(points)) == len(points),
+          "Repeated supplementary request")
+    expected = {(run, seed, point) for run, seed in pairs for point in points}
+    actual = [(r["run"], r["seed"], r["point"]) for r in data["rows"]]
+    check(len(actual) == len(set(actual)), "Repeated supplementary evaluation")
+    check(set(actual) == expected, "Missing or unexpected supplementary evaluation")
     profiles = set()
     for row in data["rows"]:
         matching = [t for t in trials if t["method"] == m and t["seed"] == row["seed"]
@@ -162,9 +172,23 @@ def measure(root, runs, out, points):
     check(data.keys() == records.keys(), "Incomplete quality evaluation")
     rows = [dict(r, metrics=data[k]) for k, r in records.items()]
     result = dict(method=method, evaluator=pin, runtime=versions, assets=assets, clips=40, replicas=1,
+                  requested_trials=[dict(run=run.name, seed=t["seed"]) for run, t in zip(runs, trials, strict=True)],
+                  requested_points=points,
                   raw_sha256=digest(path), rows=rows, by_point=stats(rows))
     verify_quality(result, trials)
     (out / "quality.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+
+
+def verify_archived_quality(results, trials, exports=None):
+    """Verify complete supplementary requests and available conversion evidence."""
+    if exports is None and (results / "check-exports.json").is_file():
+        evidence = read(results / "check-exports.json")
+        check(evidence["index_sha256"] == digest(results / "index.json"), "Stale supplementary conversion evidence")
+        exports = evidence["exports"]
+    files = sorted(results.glob("quality-*.json"))
+    for file in files:
+        verify_quality(read(file), trials, exports)
+    return files
 
 
 if __name__ == "__main__":
@@ -188,10 +212,9 @@ if __name__ == "__main__":
             parser.error("--verify only takes a study directory")
         verify_results(args.verify)
         runs = [read(args.verify / name) for name in read(args.verify / "index.json")]
-        files = sorted(args.verify.glob("quality-*.json"))
+        files = verify_archived_quality(args.verify, runs)
         check(bool(files), "No supplementary results")
         for file in files:
-            verify_quality(read(file), runs)
             print(file.name, "verified")
     elif not args.runs:
         parser.error("Supply sources, output directory and one or more trial directories")

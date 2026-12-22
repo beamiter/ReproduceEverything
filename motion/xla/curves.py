@@ -17,7 +17,7 @@ from study import profile, verify_results
 
 INK, LIGHT, GRAY = "#17243A", "#E6EBF0", "#566575"
 BLUE, TEAL, GOLD, RED = "#1F63AF", "#007967", "#A66304", "#BF4934"
-NAMES = {"instanttrack": "InstantTrack 1.4", "blinkmimic": "BlinkMimic", "xmimic": "XMimic v1",
+NAMES = {"instanttrack": "InstantTrack 1.4.1", "blinkmimic": "BlinkMimic", "xmimic": "XMimic v1",
          "xmimic2": "XMimic v2", "xsoma": "XSoma v1", "xsoma2": "XSoma v2", "nablamimic": "NablaMimic"}
 
 
@@ -51,11 +51,17 @@ def plot_group(fig, cell, trials):
         ylabel = "Full-clip return"
     for level, color in lines:
         ax.axhline(level, c=color, ls=(0, (4, 4)), lw=.9, zorder=1, alpha=.9)
+    seed_colors = (BLUE, "#008476", "#C36D0C", "#80559B", "#BB4050", GRAY)
+    label_seeds = t.get("protocol") == "main" and n <= len(seed_colors)
     for i, trial in enumerate(trials):
         curve = trial["curve"]
         x = [row["seconds"] / scale for row in curve]
-        for key, color in series:
-            ax.plot(x, [row[key] for row in curve], color=color, lw=1.25, alpha=max(.22, .92 / n**.48))
+        if label_seeds:
+            ax.plot(x, [row["score"] for row in curve], color=seed_colors[i], lw=1.35,
+                    marker=".", ms=4, label=f"Seed {trial['seed']}")
+        else:
+            for key, color in series:
+                ax.plot(x, [row[key] for row in curve], color=color, lw=1.25, alpha=max(.22, .92 / n**.48))
         if velocity:
             passed = [r["linear"] >= .95 and r["angular"] >= .8 for r in curve]
         else:
@@ -73,7 +79,9 @@ def plot_group(fig, cell, trials):
         ax.set_ylim(max(0, min(.65, floor((low - .01) * 20) / 20)), 1)
     elif t.get("protocol") == "main":
         scores = [r["score"] for trial in trials for r in trial["curve"]]
-        ax.set_ylim(max(0, min(.78, min(scores) - .02)), max(.92, max(scores) + .02))
+        ax.set_ylim(max(0, min(.80, min(scores) - .02)), max(.92, max(scores) + .035))
+        if label_seeds:
+            ax.legend(loc="upper center", ncol=n, fontsize=9, labelcolor=INK, frameon=False)
     else:
         ax.set_ylim(0, 1.8 if velocity else 1)
     ax.grid(axis="y", color=LIGHT, lw=.7)
@@ -82,7 +90,7 @@ def plot_group(fig, cell, trials):
     strip.set_xlabel(f"Training time ({units})")
     strip.set_xlim(left=0)
     strip.set_ylim(n - .45, -.55)
-    ticks = range(0, n, max(1, (n + 3) // 4))
+    ticks = range(n) if label_seeds else range(0, n, max(1, (n + 3) // 4))
     strip.set_yticks(list(ticks), [str(trials[i]["seed"]) for i in ticks])
     strip.set_ylabel("Seed")
     strip.xaxis.set_major_locator(MaxNLocator(nbins=6, min_n_ticks=3))
@@ -100,7 +108,7 @@ def render(path, kind, groups):
     header, detail = {
         "tracking": ("LAFAN1   /   40 motions, four replicas", "Return ≥ 0.82 and zero failures. Dots mark the first of three consecutive passes."),
         "tracking-aot": ("AOT comparison   /   40 motions, four replicas", "Learner compilation excluded. Dots mark three consecutive passes at ≥ 0.82 with zero failures."),
-        "instant-main": ("InstantTrack   /   40 motions, one replica", "Checkpoints every 3 min, every 2,000 updates and at termination. Dots mark three passes from that point."),
+        "instant-main": ("InstantTrack   /   40 motions, one replica", "Checkpoints every 3 min, every 2,000 updates and at the end. Red dots mark the first of three passes."),
         "velocity": ("Holosoma   /   2,048 episodes per policy", "Linear ≥ 0.95 and angular ≥ 0.80 for three checkpoints. V2 also requires no later dip."),
         "nabla": ("LAFAN1   /   nominal origin, one replica", "Dots mark the first zero-failure checkpoint. Lines mark 0.721, 0.866, 0.890 and 0.938.")
     }[kind]
@@ -112,6 +120,8 @@ def render(path, kind, groups):
         cell = grid[-1, :] if i == len(groups) - 1 and len(groups) % cols else grid[i]
         plot_group(fig, cell, sorted(trials, key=lambda t: t["seed"]))
     handles = [Line2D([], [], color=BLUE, lw=2, label="Linear" if kind == "velocity" else "Return")]
+    if kind == "instant-main" and all(len(group) <= 6 for group in groups):
+        handles = []
     if kind == "velocity":
         handles.append(Line2D([], [], color=GOLD, lw=2, label="Angular"))
     handles.extend([Patch(color=TEAL, label="Zero failures" if nb else "Pass"),
@@ -169,6 +179,68 @@ def inference_plot(path, trials):
     fig.text(.045, .045, "Dots and ratios are medians across policies. Log time axes. Excludes compilation, data transfer and simulation.",
              color=GRAY, size=10)
     fig.savefig(path / "inference.png", dpi=155, facecolor="white")
+    plt.close(fig)
+
+
+def replica_plot(out, trials, records):
+    """Show where a four-replica result would be ambiguous in a single rollout."""
+    from matplotlib.patches import Rectangle
+
+    pairs = [(t, records[name]["points"]) for name, t in trials.items()
+             if t["method"] == "instanttrack" and t["protocol"] == "fine"]
+    if len({profile(t) for t, _ in pairs}) != 1:
+        raise ValueError("Plot requires exactly one InstantTrack fine-grid study")
+    pairs.sort(key=lambda pair: pair[0]["seed"])
+    start = min((p["iteration"] // 100 for t, _ in pairs for p in t["curve"] if p["score"] >= .82), default=1)
+    end = max(t["iterations"] // 100 for t, _ in pairs)
+    width = end - start + 1
+    height = 2.55 + .33 * len(pairs)
+    fig = plt.figure(figsize=(max(11, .49 * width + 4.1), height))
+    ax = fig.add_axes([.056, 1.45 / height, .90, 1 - 2.5 / height])
+    fig.text(.056, 1 - .36 / height, "InstantTrack   /   Failures across four replicas",
+             size=17, weight="bold", color=INK)
+    fig.text(.056, 1 - .66 / height,
+             "Each cell is one checkpoint. Numbers count replicas with a failed motion once mean return reaches 0.82.",
+             color=GRAY, size=10.5)
+    colors = [TEAL, "#FFE5B5", "#F9BE74", "#DE7D42", "#AF412B"]
+    for y, (trial, rows) in enumerate(pairs):
+        hold = trial["held_from"]
+        for point, row in zip(trial["curve"], rows, strict=True):
+            it = point["iteration"]
+            x = it // 100 - start if it % 100 == 0 else width + .45
+            if x < 0:
+                continue
+            n = sum(bool(ids) for ids in row["failed"])
+            below = point["score"] < .82
+            color = LIGHT if below else colors[n]
+            ax.add_patch(Rectangle((x - .47, y - .44), .94, .88, color=color, lw=0))
+            if not below and n:
+                ax.text(x, y, str(n), ha="center", va="center", size=9,
+                        color="white" if n == 4 else INK, weight="bold")
+            if hold and it == hold["iteration"]:
+                ax.scatter(x, y, s=24, color="white", zorder=3)
+        ax.text(width + 2.3, y, f"{hold['seconds']:.1f} s" if hold else "Miss",
+                color=INK if hold else RED, size=10, ha="center", va="center")
+    ax.set_xlim(-.55, width + 3.2)
+    ax.set_ylim(len(pairs) - .5, -.5)
+    ax.set_xticks([*range(width), width + .45, width + 2.3],
+                  [*(str(i * 100) for i in range(start, end + 1)), "Extra", "Held ×3"])
+    ax.set_yticks(range(len(pairs)), [str(t["seed"]) for t, _ in pairs])
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0, pad=6, labelsize=9, colors=GRAY)
+    ax.set_ylabel("Training seed", color=GRAY)
+    ax.spines[:].set_visible(False)
+    legend = [Patch(color=LIGHT, label="Below 0.82"), Patch(color=TEAL, label="Zero failures"),
+              Patch(color=colors[2], label="1–4 replicas with failures"),
+              Line2D([], [], ls="", marker="o", markeredgecolor=TEAL, markerfacecolor="white",
+                     markeredgewidth=2, label="Start of three passes")]
+    fig.legend(handles=legend, loc="lower left", bbox_to_anchor=(.048, .72 / height), ncol=4,
+               frameon=False, labelcolor=INK, fontsize=10)
+    fig.text(.056, .53 / height, "Columns show updates on the 100-step grid, starting at the first score ≥ 0.82 in the study.",
+             size=9.5, color=GRAY)
+    fig.text(.056, .28 / height, "Extra shows the last checkpoint only when off-grid. It cannot complete a three-pass hold. Blank cells have no checkpoint.",
+             size=9.5, color=GRAY)
+    fig.savefig(out, dpi=155, facecolor="white")
     plt.close(fig)
 
 
