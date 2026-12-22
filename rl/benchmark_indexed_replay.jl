@@ -39,7 +39,27 @@ function benchmark(n, batch_size, repeats)
             " indexed=",measure!(indexed,errors))
 end
 
+function sampling_allocations(n, batch_size)
+    allocating = build(IndexedReplayBuffer,n)
+    reused = deepcopy(allocating)
+    samples = Vector{Int}(undef,batch_size)
+    slots = Vector{Int}(undef,batch_size)
+    weights = Vector{Float32}(undef,batch_size)
+    # Warm both implementations and check the same random stream and output.
+    for _ in 1:10
+        expected = sample_batch(allocating,batch_size)
+        actual = sample_batch!(samples,slots,weights,reused)
+        @assert actual == expected
+    end
+    @assert rand(copy(allocating.rng)) == rand(copy(reused.rng))
+    allocating_bytes = @allocated sample_batch(allocating,batch_size)
+    reused_bytes = @allocated sample_batch!(samples,slots,weights,reused)
+    println("N=$n B=$batch_size sampling-only allocated bytes: allocating=",
+            allocating_bytes, " reused=", reused_bytes)
+end
+
 println("Julia ", VERSION, ", threads=", Threads.nthreads(), ", seeds 55 and 2026")
 for n in (1_000, 10_000, 100_000)
     benchmark(n,64,50)
+    sampling_allocations(n,64)
 end

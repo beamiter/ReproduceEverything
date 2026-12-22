@@ -351,3 +351,42 @@ end
 | --- | ---: | ---: | ---: | ---: |
 | 1.10.11 | 82,347,632 | 427,792 | 97.7 ms | 48.5 ms |
 | 1.12.6 | 82,218,456 | 294,496 | 46.3 ms | 24.7 ms |
+
+## Batch AO 在已知时刻强制落步
+
+如果已知外部输入在某个时刻开始快速变化，可以将这些时刻传给
+[`adaptive_integrate_field`](adaptive.jl) 的 `tstops`。积分器会让接受步
+恰好停在每个指定时刻。原来的 `saveat` 只控制采样，在已接受步内部使用
+插值。如果所有求值点都错过了一个窄脉冲，即使在峰顶取样，也可能得到零。
+
+下面的三角脉冲中心为 3/8，半宽为 1/4096，高度为半宽的倒数。
+从 0 积到 1，面积恰为 1。起点、峰顶和终点把脉冲分成两条直线。
+在这三处要求落步，即可让求解器看到整个脉冲。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion
+c, w = 3/8, 1/4096
+field(x,t) = max.(0., 1 .- abs.(t .- c) ./ w) ./ w
+result = adaptive_integrate_field(field, zeros(1,1);
+    initial_step=1., rtol=1e-9, atol=1e-11,
+    tstops=(c-w, c, c+w), saveat=range(c-2w,c+2w;length=257))
+@show result.evaluations only(result.state)
+```
+
+在 DSW 上用 Julia 1.12.6 运行
+`julia --startup-file=no --project=diffusion benchmarks/adaptive_flow.jl --stress`，
+以分段二次解析积分核对 257 个采样点。
+[同一基准](../benchmarks/adaptive_flow.jl)还验证了 10,000 批时变振荡方程。
+
+| 步长设置 | 向量场求值次数 | 终点绝对误差 | 采样最大绝对误差 |
+| --- | ---: | ---: | ---: |
+| 初始步长 1，只指定采样网格 | 7 | 1 | 1 |
+| 全程限制最大步长为半宽 | 24,577 | 1.11e-16 | 5.85e-14 |
+| 只指定三个落步时刻 | 49 | 1.11e-16 | 5.85e-14 |
+
+此例利用已知的脉冲位置和形状。求解器不会自动定位未给出的脉冲。
+指定时刻必须按积分方向排列，允许重复和区间端点。不同时间在工作精度下
+无法区分时会报错。反向积分使用降序时刻。所有区间共享 `max_steps`
+预算，拒绝的试步也计入。求解器复用边界导数，因此要求向量场在边界
+连续。若导数取值发生跳变，应分段调用求解器并分别指定两侧的向量场。

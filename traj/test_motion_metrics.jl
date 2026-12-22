@@ -241,3 +241,41 @@ end
         @test all(iszero, m.per_axis[2])
     end
 end
+
+@testset "Adjacent reporting windows" begin
+    tr = metrics_fixture(0., 0., [.25, 0., .75], [2., 1e200, 2.])
+    index = MotionMetricIndex(tr)
+    edges = [-1//1, 0//1, 1//8, 1//8, 1//2, 1//1, 2//1]
+    batch = motion_metrics(index, edges)
+    @test length(batch) == length(edges)-1
+    @test batch == [motion_metrics(index; t_start=a, t_stop=b) for (a,b) in zip(edges, edges[2:end])]
+    @test sum(r.integral_j2 for r in batch) == motion_metrics(index).integral_j2
+    @test sum(r.integral_a2 for r in batch) ≈ motion_metrics(index).integral_a2
+    @test sum(r.integral_v2 for r in batch) ≈ motion_metrics(index).integral_v2
+    @test isempty(motion_metrics(index, Float64[]))
+    @test isempty(motion_metrics(index, [1//3]))
+    for bad in ([0, NaN], [Inf], [false], [1, 0], [3, 2], [0, "1"])
+        @test_throws ArgumentError motion_metrics(index, bad)
+    end
+    rng = MersenneTwister(521)
+    for _ in 1:10
+        edges = sort!(rand(rng, 20) .* 2 .- .5)
+        @test motion_metrics(index, edges) == [motion_metrics(tr; t_start=a, t_stop=b) for (a,b) in zip(edges, edges[2:end])]
+    end
+end
+
+@testset "Adjacent synchronized and exact-boundary windows" begin
+    tick = 1 // (big(1) << 56)
+    long = metrics_fixture(0., 0., [1.], [2.])
+    short = metrics_fixture(1., 0., [.5], [0.])
+    plan = [SyncResult([long, short], 1.), SyncResult([short, long], 1.)]
+    index = MotionMetricIndex(plan)
+    edges = [0//1, 1//2, 1-tick, 1//1, 1+tick, 3//2, 2//1]
+    batch = motion_metrics(index, edges)
+    @test batch == [motion_metrics(plan; t_start=a, t_stop=b) for (a,b) in zip(edges, edges[2:end])]
+    @test batch[3].duration == tick
+    @test batch[3].integral_j2 == 4tick
+    @test length(batch[3].per_axis) == 2
+    @test sum(r.integral_j2 for r in batch) == motion_metrics(index).integral_j2
+    @test motion_metrics(index, @view(edges[2:5])) == batch[2:4]
+end

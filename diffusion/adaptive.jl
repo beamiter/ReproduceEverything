@@ -149,10 +149,31 @@ function _flow_sampling(::Type{T}, tspan, saveat) where T
     return t0, t1, times
 end
 
+# A save time can be interpolated. A requested step boundary must remain
+# distinct from its neighbours after conversion to the solver precision.
+function _flow_stops(::Type{T}, tspan, tstops) where T
+    start, finish = tspan
+    previous = start
+    stops = T[]
+    for t in tstops
+        t isa Real && !(t isa Bool) && isfinite(t) ||
+            throw(ArgumentError("step boundaries must be finite real times"))
+        t == previous && continue
+        (start <= finish ? previous < t <= finish : finish <= t < previous) ||
+            throw(ArgumentError("step boundaries must follow the integration interval in order"))
+        at = T(t)
+        (at == T(previous) || (t != finish && at == T(finish))) &&
+            throw(ArgumentError("step boundaries collapse in the working type"))
+        t == finish || push!(stops, at)
+        previous = t
+    end
+    return stops
+end
+
 """
     adaptive_integrate_field(field, x0; tspan=(0,1), rtol=1e-5, atol=1e-7,
         initial_step=nothing, max_step=nothing, max_steps=10_000,
-        saveat=(), inplace=false, on_sample=nothing)
+        saveat=(), tstops=(), inplace=false, on_sample=nothing)
 
 Integrate a CPU batch with the embedded Dormand–Prince 5(4) pair. Each
 column follows the same time grid. Accept a step only if every component
@@ -178,6 +199,13 @@ field calls. Reverse intervals require descending save times. Step sizes
 are positive magnitudes in either direction. Both accepted and rejected
 trials count towards `max_steps`. Failure raises a `FlowIntegrationError`.
 
+Use `tstops` to force accepted step boundaries at known times, e.g. the
+edges of a narrow pulse. List them in integration order. Repeated times
+and endpoints are allowed. Distinct times must remain distinct in the
+working precision. Only `saveat` controls the returned sample grid. The
+step budget spans all intervals. The field must be continuous at each
+boundary because the solver reuses the endpoint slope.
+
 Pass `on_sample(index, time, sample)` to consume samples as they become
 available instead of storing the full history. The callback runs once per
 `saveat` entry in order, including repeats, with a one-based index. The
@@ -190,9 +218,10 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         tspan=(0,1), rtol::_FlowTolerance=1e-5, atol::_FlowTolerance=1e-7,
         initial_step::Union{Nothing,Real}=nothing,
         max_step::Union{Nothing,Real}=nothing, max_steps::Integer=10_000,
-        saveat=(), inplace::Bool=false, on_sample=nothing)
+        saveat=(), tstops=(), inplace::Bool=false, on_sample=nothing)
     T = promote_type(Float32, float(eltype(x0)))
     t, goal, times = _flow_sampling(T, tspan, saveat)
+    stops = _flow_stops(T, tspan, tstops)
     span = abs(goal-t)
     cap = max_step === nothing ? span : T(max_step)
     step = initial_step === nothing ? max(span/T(10), nextfloat(zero(T))) : T(initial_step)
@@ -231,6 +260,9 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
     p = isempty(times) ? nothing : T.(_DP_P)
     direction = sign(goal-t)
     time_correction = zero(T)
+    next_stop = 1
+    target = isempty(stops) ? goal : first(stops)
+    interval = abs(target-t)
     trial = similar(x)
     k = let state = x
         ntuple(_ -> similar(state), 7)
@@ -246,9 +278,9 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         # Compensate repeated additions under a step cap. A trailing
         # rounding residue must not consume an extra entire trial.
         increment = direction * step - time_correction
-        slack = min(4eps(T)*span, sqrt(eps(T))*step)
+        slack = min(4eps(T)*interval, sqrt(eps(T))*step)
         candidate = t + increment
-        stop = abs(goal-t) - step <= slack || direction*(candidate-goal) >= 0 ? goal : candidate
+        stop = abs(target-t) - step <= slack || direction*(candidate-target) >= 0 ? target : candidate
         h = stop - t
         direction*h > 0 ||
             throw(FlowIntegrationError(:stalled, t, accepted, rejected, evaluations))
@@ -282,6 +314,14 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
             k = (k[7], k[2], k[3], k[4], k[5], k[6], k[1])
             time_correction = h - increment
             t = stop
+            if t == target && next_stop <= length(stops)
+                # A clipped step ends this interval. Its unused increment
+                # is not rounding error to carry into the next one.
+                time_correction = zero(T)
+                next_stop += 1
+                target = next_stop <= length(stops) ? stops[next_stop] : goal
+                interval = abs(target-t)
+            end
         else
             rejected += 1
         end

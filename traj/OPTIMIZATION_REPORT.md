@@ -832,3 +832,29 @@ julia --startup-file=no --threads=1 --project=traj traj/benchmark_motion_metrics
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1.10.11 | 6.98 ms | 242.85 ms | 37.23 ms | 6.52× | 487,232 B |
 | 1.12.6 | 5.79 ms | 347.31 ms | 40.76 ms | 8.52× | 444,304 B |
+
+## 相邻时间窗口批量统计
+
+`motion_metrics(index, edges)` 为非递减时间边界之间的各个窗口返回统计量。
+每轴的共享边界只求值一次，积分前缀仍以精确有理数相减。边界自动裁剪到
+运动时域，重复边界产生零时长窗口，少于两个边界返回空向量。
+无效时间和倒序边界抛出 `ArgumentError`，包括完全在运动时域之外的倒序边界。
+
+```julia
+index = MotionMetricIndex(plan)
+edges = range(0, Float64(index.duration), length=101)
+intervals = motion_metrics(index, edges)
+```
+
+测试覆盖随机划分、各轴时长不同的同步段、片段切换和小于 Float64 分辨率的有理数
+窗口。Julia 1.12.6 的 `test_motion_metrics.jl` 共通过 808 项断言。
+
+运行上面的 `benchmark_motion_metrics.jl` 可同时复现滑动查询和相邻窗口基准。
+相邻窗口部分使用同一个三轴、24 秒路点计划，将其均分为 1,000 段，先核对
+批量统计、标量索引查询和直接积分的全部结果，再预热并测量五次。
+本机 Julia 1.12.6 单线程测得标量查询中位数 142.39 ms，批量 42.82 ms，
+分别分配 110,354,472 和 69,538,848 字节。该次批量查询约快 3.33 倍，
+具体耗时受主机负载、轴数与窗口划分影响。
+
+在 DSW 的同版 Julia 上，1,000 个相邻窗口的标量和批量查询中位数分别为
+175.50 ms 和 50.80 ms，分配量分别为 110,366,680 和 69,532,272 字节。

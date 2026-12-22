@@ -129,15 +129,50 @@ function _draw_slot(buffer)
     return i - base + 1
 end
 
-function sample_batch(buffer::IndexedReplayBuffer, batch_size::Integer; beta::Real=0.4)
+function sample_batch(buffer::IndexedReplayBuffer{T}, batch_size::Integer; beta::Real=0.4) where {T}
     batch_size = _positive_integer("batch_size", batch_size)
     batch_size <= length(buffer) || throw(ArgumentError("not enough replay samples"))
     beta = _probability("beta", beta)
-    indices = [_draw_slot(buffer) for _ in 1:batch_size]
+    return _fill_replay_batch!(Vector{T}(undef,batch_size), Vector{Int}(undef,batch_size),
+                               Vector{Float32}(undef,batch_size), buffer, beta)
+end
+
+"""
+    sample_batch!(samples::Vector{T}, indices::Vector{Int}, weights::Vector{Float32}, buffer; beta=0.4)
+
+Draw into three preallocated, equally sized vectors. The size must be positive
+and no larger than the number of stored items. Returns the same three vectors.
+Uses the same random draws and batch-normalized weights as `sample_batch`.
+Output vectors must not alias each other or the buffer storage. Validation
+errors leave the outputs and random generator unchanged.
+"""
+function sample_batch!(samples::Vector{T}, indices::Vector{Int}, weights::Vector{Float32},
+                       buffer::IndexedReplayBuffer{T}; beta::Real=0.4) where {T}
+    n = _positive_integer("batch_size", length(samples))
+    length(indices) == length(weights) == n || throw(DimensionMismatch("replay outputs must have equal lengths"))
+    n <= length(buffer) || throw(ArgumentError("not enough replay samples"))
+    beta = _probability("beta", beta)
+    (Base.mightalias(samples, buffer.storage) || Base.mightalias(indices, buffer.storage) ||
+     Base.mightalias(weights, buffer.storage)) && throw(ArgumentError("output aliases replay storage"))
+    (Base.mightalias(samples, indices) || Base.mightalias(samples, weights) ||
+     Base.mightalias(indices, weights)) && throw(ArgumentError("replay outputs must not alias"))
+    return _fill_replay_batch!(samples, indices, weights, buffer, beta)
+end
+
+function _fill_replay_batch!(samples, indices, weights, buffer, beta)
+    n = length(samples)
     base = _first_leaf(buffer)
-    priority(i) = Float64(buffer.tree[base+i-1].peak)
-    pmin = minimum(priority, indices)
+    pmin = Inf
+    for j in 1:n
+        slot = _draw_slot(buffer)
+        indices[j] = slot
+        samples[j] = buffer.storage[slot]
+        pmin = min(pmin, Float64(buffer.tree[base+slot-1].peak))
+    end
     exponent = Float64(buffer.alpha) * beta
-    weights = Float32[(pmin / priority(i))^exponent for i in indices]
-    return buffer.storage[indices], indices, weights
+    for j in 1:n
+        priority = Float64(buffer.tree[base+indices[j]-1].peak)
+        weights[j] = Float32((pmin / priority)^exponent)
+    end
+    return samples, indices, weights
 end

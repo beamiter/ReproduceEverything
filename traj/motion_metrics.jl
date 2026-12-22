@@ -192,3 +192,33 @@ function motion_metrics(index::MotionMetricIndex{T}; t_start=0, t_stop=nothing) 
     end
     return _metric_result(totals, hi-lo, T)
 end
+
+"""
+    motion_metrics(index::MotionMetricIndex, edges::AbstractVector)
+
+Return metrics for each adjacent pair of nondecreasing time edges. Edges
+are clipped to the snapshot horizon using the same rules as a scalar query.
+Repeated edges produce zero-duration windows. An empty vector or one edge
+produces no windows. Every edge must be a finite non-Boolean real number.
+Shared boundaries are evaluated once per axis, which is useful for dividing
+an entire motion into reporting intervals.
+"""
+function motion_metrics(index::MotionMetricIndex{T}, edges::AbstractVector) where {T}
+    times = [_window_time(t) for t in edges]
+    issorted(times) || throw(ArgumentError("reversed time window edges"))
+    times = clamp.(times, zero(index.duration), index.duration)
+    n = length(index._axes)
+    totals = zeros(_MotionQ, 3, n)
+    result = typeof(_metric_result(totals, zero(index.duration), T))[]
+    length(times) < 2 && return result
+    previous = [_metric_prefix(history, first(times)) for history in index._axes]
+    for k in 2:length(times)
+        for (i, history) in enumerate(index._axes)
+            current = _metric_prefix(history, times[k])
+            totals[:,i] .= current .- previous[i]
+            previous[i] = current
+        end
+        push!(result, _metric_result(totals, times[k]-times[k-1], T))
+    end
+    return result
+end

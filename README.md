@@ -90,6 +90,12 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
 
+### Batch AO 相邻窗口、回放采样与窄脉冲
+
+- [轨迹统计](traj/OPTIMIZATION_REPORT.md)可用 `motion_metrics(index, edges)` 一次查询多个相邻窗口。三轴、1,000 个窗口的 DSW 基准中，耗时中位数从 175.50 ms 降至 50.80 ms，统计结果与直接积分一致。
+- [优先经验回放](rl/OPTIMIZATION_REPORT.md)可用 `sample_batch!` 复用输出数组。预热后每批抽取 64 个整数，采样本身的分配量从 1,472 字节降至 0 字节。
+- [自适应积分](diffusion/OPTIMIZATION_REPORT.md)支持用 `tstops` 指定步进边界。在已知三角脉冲起止时刻和峰顶时刻的算例中，49 次求值就能恢复只靠密集采样会漏掉的脉冲。
+
 ### Batch AN 转向偏差、滚动统计与大规模采样
 
 - [车辆模型](core/README.md)提供单步解析导数，覆盖后轴、质心和前轴。实验室用它预测持续转向偏差造成的位置变化。

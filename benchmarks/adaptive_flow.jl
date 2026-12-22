@@ -85,6 +85,26 @@ function pulse()
     end
 end
 
+# A unit-area triangle that lies wholly between the initial RK nodes.
+# Knowing its two edges and its peak is sufficient to resolve each ramp.
+function compact_pulse()
+    c, w = 3/8, 1/4096
+    field(x,t) = max.(0., 1 .- abs.(t .- c) ./ w) ./ w
+    u(t) = (t-c)/w
+    truth(t) = t < c ? max(0.,1+u(t))^2/2 : 1-max(0.,1-u(t))^2/2
+    opts = (;initial_step=1.,rtol=1e-9,atol=1e-11,saveat=range(c-2w,c+2w;length=257))
+    x = zeros(1,1)
+    for (label, extra) in (("dense", (;)), ("cap", (;max_step=w)), ("stops", (;tstops=(c-w,c,c+w))))
+        r = adaptive_integrate_field(field,x;opts...,extra...)
+        endpoint = abs(only(r.state)-1)
+        dense = maximum(abs, vec(r.saved)-truth.(r.times))
+        println("triangle mode=$label evaluations=$(r.evaluations) endpoint=$endpoint dense=$dense")
+        if label != "dense"
+            @assert max(endpoint,dense) < 1e-10
+        end
+    end
+end
+
 function conditioned()
     rng = MersenneTwister(4403)
     model = FlowVectorField(12,3;hidden_dim=24,time_emb_dim=8,n_hidden=2,rng,T=Float64)
@@ -106,4 +126,5 @@ isempty(ARGS) || ARGS in (["--stress"],["--smoke"]) || error("use --stress or --
 fixed_orders()
 oscillators(ARGS==["--stress"] ? 10000 : isempty(ARGS) ? 500 : 10,4402)
 pulse()
+compact_pulse()
 conditioned()

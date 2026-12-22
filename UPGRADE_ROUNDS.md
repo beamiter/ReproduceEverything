@@ -1505,3 +1505,21 @@ targeted suites passed 914 checks with verified inputs and logs. The
      five-field tuple for dictionary equality and hashing. Signed zeros are
      distinct dictionary keys and NaNs at the same position compare equal
      under `isequal`. Numeric equality and the search's state keys are unchanged.
+
+## Batch AO — adjacent windows, replay storage and narrow pulses
+
+271. **Motion statistics.** [Adjacent windows](traj/OPTIMIZATION_REPORT.md)
+     reuse the exact prefix at each shared boundary. On the DSW Julia 1.12.6
+     CPU benchmark, 1,000 windows on three axes took a median 50.80 ms in
+     one batch and 175.50 ms with separate indexed queries. Both matched
+     direct integration.
+272. **Replay.** [Indexed sampling](rl/OPTIMIZATION_REPORT.md) accepts
+     reusable output vectors with `sample_batch!`. A warmed draw of 64
+     integers allocated 0 bytes in the reuse path and 1,472 bytes in the
+     allocating path at all three tested capacities. These measurements
+     cover sampling alone.
+273. **Adaptive flow.** [Prescribed step boundaries](diffusion/OPTIMIZATION_REPORT.md)
+     resolve a continuous triangular pulse missed by dense sampling alone.
+     The three known breakpoints required 49 field evaluations, compared
+     with 24,577 under a global step cap. Both reached a maximum absolute
+     sample error below 6e-14.

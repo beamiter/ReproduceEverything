@@ -14,6 +14,10 @@ end
 
 rolling(source, starts) = [motion_metrics(source; t_start=t, t_stop=t+1) for t in starts]
 
+adjacent(index, edges) = motion_metrics(index, edges)
+scalar_adjacent(index, edges) = [motion_metrics(index; t_start=a, t_stop=b)
+                                 for (a,b) in zip(edges, Iterators.drop(edges,1))]
+
 function measure(f, args...)
     # Warm up, then report the median of five runs. Timing includes GC.
     f(args...)
@@ -41,6 +45,16 @@ function run_benchmark()
     println("direct=$direct")
     println("indexed=$indexed")
     println("query speedup=$(direct.ms/indexed.ms)")
+    edges = collect(range(0., Float64(index.duration), length=1001))
+    @assert adjacent(index, edges) == scalar_adjacent(index, edges)
+    @assert adjacent(index, edges) == [motion_metrics(plan; t_start=a, t_stop=b)
+                                      for (a,b) in zip(edges, edges[2:end])]
+    scalar = measure(scalar_adjacent, index, edges)
+    batch = measure(adjacent, index, edges)
+    println("adjacent windows=$(length(edges)-1)")
+    println("adjacent scalar=$scalar")
+    println("adjacent batch=$batch")
+    println("adjacent speedup=$(scalar.ms/batch.ms)")
 end
 
 run_benchmark()

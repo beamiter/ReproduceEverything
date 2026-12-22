@@ -123,3 +123,34 @@ end
     update_priorities!(original,[2],[10.])
     @test b.tree == original.tree
 end
+
+@testset "Reusable indexed replay outputs" begin
+    for alpha in (0., .6, 20.), beta in (0., .4, 1.)
+        b = IndexedReplayBuffer{Int}(20; alpha, rng=MersenneTwister(42))
+        for i in 1:27
+            push!(b,i; priority=exp2(i-14))
+        end
+        other = deepcopy(b)
+        samples, slots, weights = zeros(Int,8), zeros(Int,8), zeros(Float32,8)
+        for k in 1:10
+            expected = sample_batch(other,8; beta)
+            actual = sample_batch!(samples,slots,weights,b; beta)
+            @test actual == expected
+            @test actual[1] === samples && actual[2] === slots && actual[3] === weights
+            update_priorities!(b,slots,ones(8))
+            update_priorities!(other,slots,ones(8))
+        end
+        @test rand(b.rng) == rand(other.rng)
+    end
+    b = IndexedReplayBuffer{Int}(3; rng=MersenneTwister(21))
+    prefill!(b,1:3)
+    original = deepcopy(b)
+    samples, slots, weights = fill(9,2), fill(8,2), fill(7f0,2)
+    @test_throws DimensionMismatch sample_batch!(samples,[1],weights,b)
+    @test_throws ArgumentError sample_batch!(samples,slots,weights,b; beta=NaN)
+    @test_throws ArgumentError sample_batch!(samples,samples,weights,b)
+    @test_throws ArgumentError sample_batch!(b.storage,zeros(Int,3),zeros(Float32,3),b)
+    @test samples == [9,9] && slots == [8,8] && weights == [7f0,7f0]
+    @test b.storage == original.storage
+    @test rand(b.rng) == rand(original.rng)
+end

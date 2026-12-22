@@ -302,3 +302,77 @@ end
         on_sample=abort,saveat=[0,.1,.2,1])
     @test first.(seen) == [1,2]
 end
+
+@testset "Forced boundaries resolve a compact pulse between stages" begin
+    c, w = 3/8, 1/4096
+    pulse(y,t) = max.(0., 1 .- abs.(t .- c) ./ w) ./ w
+    grid = [0., c-w, c-w/2, c, c, c+w/2, c+w, 1.]
+    knots = [c-w, c, c+w]
+    truth = [0., 0., 1/8, 1/2, 1/2, 7/8, 1., 1.]
+    x = zeros(1,1)
+    opts = (; initial_step=1., rtol=1e-9, atol=1e-11)
+    # Sampling the interpolant alone cannot recover an unsampled forcing.
+    missed = adaptive_integrate_field(pulse,x;opts...,saveat=grid)
+    @test iszero(only(missed.state)) && missed.evaluations == 7
+    r = @inferred adaptive_integrate_field(pulse,x;opts...,saveat=grid,tstops=knots)
+    @test vec(r.saved) ≈ truth atol=1e-10
+    @test r.time == 1 && r.state == r.saved[:,:,end]
+    @test r.evaluations == 1 + 6*(r.accepted + r.rejected)
+    @test r.evaluations < 100
+    @test r == adaptive_integrate_field(pulse,x;opts...,saveat=grid,
+                                       tstops=[0.,0.,c-w,c,c,c+w,1.,1.])
+    values = Float64[]
+    callback(i,t,s) = push!(values,only(s))
+    back = adaptive_integrate_field(pulse,r.state;opts...,tspan=(1,0),
+        tstops=Iterators.reverse(knots),saveat=reverse(grid),on_sample=callback)
+    @test values ≈ reverse(truth) atol=1e-10
+    @test back.times == reverse(grid) && isempty(back.saved)
+    @test abs(only(back.state)) < 1e-10
+end
+
+@testset "Forced steps respect the global budget and do not add samples" begin
+    for T in (Float32,Float64), tspan in ((0,1),(1,0))
+        x = zeros(T,1,2)
+        times = T[]
+        function velocity!(out,y,t)
+            push!(times,first(t))
+            fill!(out,one(T))
+        end
+        knots = T[.25,.5,.75]
+        first(tspan) == 1 && reverse!(knots)
+        r = adaptive_integrate_field(velocity!,x;tspan,tstops=knots,initial_step=1,
+                                     max_steps=4,inplace=true,saveat=[.5])
+        @test r.times == T[.5] && size(r.saved) == (1,2,1)
+        @test r.accepted == 4 && r.rejected == 0
+        @test times[7:6:end] == [knots; last(tspan)]
+        @test r.evaluations == length(times) == 25
+        @test all(==(last(tspan)-first(tspan)), r.state)
+        e = try
+            adaptive_integrate_field(velocity!,x;tspan,tstops=knots,initial_step=1,
+                                     max_steps=3,inplace=true)
+        catch err
+            err
+        end
+        @test e isa FlowIntegrationError && e.reason == :budget &&
+              e.time == last(knots) && e.accepted == 3 && e.evaluations == 19
+    end
+    f(y,t) = 5 .* y
+    r = adaptive_integrate_field(f,ones(1,1);tstops=(.4,.65),saveat=[.4,.65],
+                                 rtol=1e-10,atol=1e-12,initial_step=1.)
+    @test r.rejected > 0 && r.evaluations == 1+6*(r.accepted+r.rejected)
+    @test vec(r.saved) ≈ exp.(5 .* r.times) rtol=1e-8
+    @test only(r.state) ≈ exp(5) rtol=1e-8
+end
+
+@testset "Reject invalid step boundaries before field or callback evaluation" begin
+    fail(args...) = error("unexpected evaluation")
+    x = ones(Float32,1,1)
+    for marks in ([-.1], [1.1], [.8,.7], [NaN], [Inf], [false], ["t"],
+                  [.5,.5+eps()], [1-eps()], [1e-100])
+        @test_throws ArgumentError adaptive_integrate_field(fail,x;tstops=marks,
+                                                           saveat=[0],on_sample=fail)
+    end
+    @test_throws ArgumentError adaptive_integrate_field(fail,x;tspan=(1,0),tstops=[.2,.8])
+    flat = adaptive_integrate_field(fail,x;tspan=(2,2),tstops=(2,2))
+    @test flat.evaluations == 0 && flat.time == 2
+end
