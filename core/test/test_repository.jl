@@ -1,3 +1,13 @@
+include(joinpath(@__DIR__, "..", "..", "scripts", "repository_walk.jl"))
+
+@testset "Repository scans ignore generated files" begin
+    root = normpath(joinpath(@__DIR__, "..", ".."))
+    entries = ["src", "runs", "test", ".venv", "depot", ".upgrade_loop", "artifacts"]
+    @test prune_generated_dirs!(copy(entries), root, joinpath(root, "motion")) == ["src", "test"]
+    @test prune_generated_dirs!(copy(entries), root, joinpath(root, "other")) == ["src", "runs", "test"]
+    @test prune_generated_dirs!(copy(entries), root, root) == ["src", "runs", "test"]
+end
+
 function syntax_errors(expression)
     expression isa Expr || return false
     expression.head in (:error, :incomplete) && return true
@@ -8,7 +18,7 @@ end
     root = normpath(joinpath(@__DIR__, "..", ".."))
     notebooks = 0
     for (directory, directories, files) in walkdir(root)
-        filter!(name -> !(name in (".git", ".julia", "depot")), directories)
+        prune_generated_dirs!(directories, root, directory)
         for file in files
             endswith(file, ".jl") || continue
             path = joinpath(directory, file)

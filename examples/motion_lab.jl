@@ -90,7 +90,14 @@ function scene(name,plan,center,velocity,acceleration,radius,interval)
         @assert minimum(last,rows)+1e-11>=result.lower_bound
         return rows
     end
-    return (;name,duration,center,velocity,acceleration,
+    index = MotionMetricIndex(plan)
+    windows = map(samples) do rows
+        edges = first.(rows)
+        metrics = motion_metrics(index, edges)
+        [[edges[k], edges[k+1], m.duration, m.rms_velocity, m.rms_acceleration, m.rms_jerk]
+         for (k,m) in enumerate(metrics)]
+    end
+    return (;name,duration,center,velocity,acceleration,windows,
             radius=findfirst(==(radius),RADII)-1,interval=findfirst(==(interval),PERIODS)-1,
             commands=[axis_table(plan,i) for i in 1:2],
             segments=cumsum([s.duration for s in plan]),

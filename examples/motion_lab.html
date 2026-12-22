@@ -98,6 +98,32 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border:2px solid whit
 .jump{display:flex;align-items:center;gap:9px;color:#006e61;background:#f1f8f5;font:600 14px var(--mono);min-width:110px;justify-content:space-between;padding:6px 9px}
 .jump:disabled{background:transparent;color:#405b60;opacity:1;justify-content:end}
 .metrics{margin-top:0}
+.window{margin-top:13px;padding-top:13px;border-top:1px solid var(--line)}
+.window-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.window-nav .jump{min-width:0;padding:6px 9px;font-size:13px;white-space:nowrap}
+.window-nav b{font-size:14px}
+.window-steps{display:flex;gap:9px;align-items:center;justify-content:space-between}
+#windowCount{margin-left:7px;color:var(--dim);font:500 12px var(--mono)}
+#windowRange{font:600 13px var(--mono);white-space:nowrap}
+.window-values{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:11px}
+.window-values div{border-radius:8px;background:#f2f7f5;padding:9px 12px}
+.window-values dt{font-size:12px;color:var(--dim)}
+.window-values dd{color:#006758;font:600 17px var(--mono);margin-top:5px}
+#downloadWindows{justify-content:center;background:white;border:1px solid var(--line);font-family:inherit}
+#downloadWindows:hover{background:#edf7f2}
+@media(max-width:1130px){
+ .window-steps{order:3;width:100%}
+ .window-values div{padding:8px}
+ .window-values dd{font-size:14px}
+}
+@media(max-width:520px){
+ .window-values{grid-template-columns:1fr;gap:2px}
+ .window-values div{display:flex;justify-content:space-between;align-items:baseline}
+ .window-values dd{margin:0}
+ .window-steps{gap:3px}
+ .window-nav .jump{font-size:12px;padding:6px}
+ #windowRange{font-size:12px}
+}
 .settings{justify-content:space-between}
 .moments-title{margin-bottom:9px}
 .moments-title span{font-size:12px;color:var(--dim)}
@@ -215,7 +241,25 @@ details p{margin:9px 0 0;max-width:100ch}
 <div class="section-head"><h2>距离随时间变化</h2>
 <div class="legend"><span class="key limit">检测半径</span><span class="key now">当前 <output id="nowDistance"></output></span></div></div>
 <svg id="graph" role="slider" tabindex="0" aria-valuemin="0" aria-label="轨迹点到目标中心的距离曲线，可点击跳转时间"></svg>
-<figcaption class="note">点击曲线跳转时间。虚线及以下表示发生接触。</figcaption>
+<figcaption>
+<p class="note">点击曲线跳转时间。浅绿色带标出当前采样窗口，虚线及以下表示发生接触。</p>
+<div class="window">
+<div class="window-nav">
+<div><b>当前采样窗口</b><span id="windowCount"></span></div>
+<div class="window-steps">
+<button id="previousWindow" type="button" class="jump" aria-label="上一个统计窗口">← 上一窗</button>
+<output id="windowRange"></output>
+<button id="nextWindow" type="button" class="jump" aria-label="下一个统计窗口">下一窗 →</button>
+</div>
+<button id="downloadWindows" type="button" class="jump">导出窗口统计 CSV</button>
+</div>
+<dl class="window-values">
+<div><dt>速度均方根</dt><dd id="windowVelocity"></dd></div>
+<div><dt>加速度均方根</dt><dd id="windowAcceleration"></dd></div>
+<div><dt>加加速度均方根</dt><dd id="windowJerk"></dd></div>
+</dl>
+</div>
+</figcaption>
 </figure>
 </div>
 <aside class="card settings" aria-label="检测参数与结果">
@@ -249,6 +293,7 @@ details p{margin:9px 0 0;max-width:100ch}
 <summary>计算方法与精度</summary>
 <p>Julia 从每个轴的初始状态和分段恒定加加速度重建轨迹，按所有轴的切换时刻分段。在每段内，轨迹点与目标中心的相对位置是三次多项式，距离平方最高为六次。程序用有理数计算距离上下界，并检验半径边界上的根。恰好相切也算接触。</p>
 <p>连续结果和采样点都由 Julia 预先计算。图形显示使用浏览器浮点数，单位为米和秒。这里用点与圆演示，不含真实物体的形状和测量误差。</p>
+<p>窗口统计由 Julia 的 MotionMetricIndex 对采样边界之间的轨迹连续积分。合成 RMS 为各轴平方积分之和除以窗口时长再开方。它描述运动点的速度、加速度和加加速度，不包含目标中心运动。最后一窗可以短于采样间隔，运动终点显示最后一窗。</p>
 <p class="precision" id="precision"></p>
 </details>
 </main>
@@ -346,6 +391,7 @@ function drawGraph(){
   U=s=>left+(right-left)*s/scene.duration
   V=d=>bottom-(bottom-top)*d/high
   chart={left,top,right,bottom}
+  chart.band=add(svg,'rect',{id:'windowBand',y:top,height:bottom-top,fill:'#d9f3e9'})
   add(svg,'rect',{x:left,y:V(radius),width:right-left,height:bottom-V(radius),fill:'#fdefe8'})
   for(let i=0;i<=high;i+=tick){
     line(svg,left,V(i),right,V(i),'#e0e9e6')
@@ -391,6 +437,24 @@ function paint(){
   $('clock').setAttribute('aria-valuetext',decimal(t)+' 秒')
   $('seconds').textContent=decimal(t)+' s'
   $('nowDistance').textContent=decimal(dist)+' m'
+  paintWindow()
+}
+function windowIndex(){
+  const rows=scene.windows[period]
+  let k=rows.findIndex(row=>t<row[1])
+  return k<0?rows.length-1:k
+}
+function paintWindow(){
+  const rows=scene.windows[period],k=windowIndex(),row=rows[k]
+  chart.band.setAttribute('x',U(row[0]))
+  chart.band.setAttribute('width',U(row[1])-U(row[0]))
+  $('windowCount').textContent=(k+1)+' / '+rows.length
+  $('windowRange').textContent=decimal(row[0],3)+'–'+decimal(row[1],3)+' s'
+  $('windowVelocity').textContent=decimal(row[3],4)+' m/s'
+  $('windowAcceleration').textContent=decimal(row[4],4)+' m/s²'
+  $('windowJerk').textContent=decimal(row[5],4)+' m/s³'
+  $('previousWindow').disabled=k===0
+  $('nextWindow').disabled=k===rows.length-1
 }
 function go(time){t=clamp(time,0,scene.duration);paint()}
 function pause(){
@@ -475,12 +539,11 @@ function button(parent,name,fn){
   const b=document.createElement('button')
   b.type='button';b.textContent=name;b.onclick=fn;$(parent).append(b)
 }
-function csv(){
-  const header='time_s,point_x_m,point_y_m,center_x_m,center_y_m,distance_m,radius_m,contact'
-  const text=[header,...samples.map(row=>[...row,radius,row[5]<=radius?1:0].join(','))].join('\r\n')+'\r\n'
+function exportCSV(header,rows,suffix){
+  const text=[header,...rows.map(row=>row.join(','))].join('\r\n')+'\r\n'
   const blob=new Blob([text],{type:'text/csv;charset=utf-8'})
   const a=document.createElement('a')
-  a.download='juliafun-scene-'+(sceneNumber+1)+'-dt-'+data.periods[period]+'s-r-'+radius+'m.csv'
+  a.download='juliafun-scene-'+(sceneNumber+1)+'-dt-'+data.periods[period]+'s-'+suffix+'.csv'
   a.href=URL.createObjectURL(blob)
   document.body.append(a);a.click();a.remove()
   setTimeout(()=>URL.revokeObjectURL(a.href),1500)
@@ -491,7 +554,14 @@ $('radius').oninput=change
 $('play').onclick=play
 $('clock').oninput=()=>seek(Number($('clock').value))
 $('rewind').onclick=()=>seek(0)
-$('download').onclick=csv
+$('download').onclick=()=>exportCSV(
+  'time_s,point_x_m,point_y_m,center_x_m,center_y_m,distance_m,radius_m,contact',
+  samples.map(row=>[...row,radius,row[5]<=radius?1:0]),'r-'+radius+'m')
+$('previousWindow').onclick=()=>seek(scene.windows[period][Math.max(0,windowIndex()-1)][0])
+$('nextWindow').onclick=()=>seek(scene.windows[period][Math.min(scene.windows[period].length-1,windowIndex()+1)][0])
+$('downloadWindows').onclick=()=>exportCSV(
+  'window,start_s,stop_s,duration_s,rms_velocity_m_s,rms_acceleration_m_s2,rms_jerk_m_s3',
+  scene.windows[period].map((row,i)=>[i+1,...row]),'windows')
 const graph=$('graph')
 function chartSeek(event){
   const pos=event.clientX-graph.getBoundingClientRect().left

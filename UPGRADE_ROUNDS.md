@@ -1523,3 +1523,25 @@ targeted suites passed 914 checks with verified inputs and logs. The
      The three known breakpoints required 49 field evaluations, compared
      with 24,577 under a global step cap. Both reached a maximum absolute
      sample error below 6e-14.
+
+## Batch AP — motion and policy replay
+
+274. **Windowed motion.** The [motion lab](examples/MOTION_LAB.md) links
+     playback, the highlighted window, exact RMS values and two CSV exports.
+     An offline browser check used independent three-point quadrature to
+     verify all 750 windows and checked 774 point samples across 48 files.
+275. **Continuous replay.** The [adaptive flow check](benchmarks/motion_replay.jl)
+     reconstructs the motion lab scenes from the acceleration schedule in
+     both directions. Supplying 14 known switches on the three-segment path
+     reduced forward field calls from 3,349 to 919 while improving the
+     maximum position error from 1.55e-7 m to 1.30e-14 m.
+276. **Double DQN.** The [replay experiment](examples/GRIDWORLD_REPLAY.md)
+     compares matching updates from allocating and preallocated samplers.
+     All six settings matched within each run. Two x86-64 hosts produced
+     identical CSV files with a generic Julia target and a common Haswell
+     OpenBLAS kernel. Native settings produced different greedy paths.
+277. **Regression scope.** The [offline matrix](docs/OFFLINE_REGRESSION.md)
+     includes both new replay checks. The syntax and Pluto scans skip
+     generated directories, including frozen snapshots under motion/runs.
+     On DSW, 24 portable suites and the replay training suite passed with
+     10,713 counted assertions and 25 verified logs.

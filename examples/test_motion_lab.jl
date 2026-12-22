@@ -16,8 +16,11 @@ end
     @test length(data.scenes) == 4
     @test length(data.radii) == 31 && length(data.periods) == 6
     @test all(diff(data.radii) .> 0) && all(diff(data.periods) .< 0)
+    plans = [MotionLab.crossing(),
+             [MotionLab.JuliaFunTraj.SyncResult([MotionLab.axis(-4.,2.,0.,0.,4.), MotionLab.axis(.75,0.,0.,0.,4.)],4.)],
+             MotionLab.crossing(side=-1.), MotionLab.route()]
     missed = detected = clear = 0
-    for s in data.scenes
+    for (scene_index,s) in enumerate(data.scenes)
         @test s.lower <= s.distance <= nextfloat(s.lower)
         @test all(table->issorted(first.(table)) && first(table)[1]==0 &&
                          last(table)[1]==s.duration,s.commands)
@@ -30,6 +33,15 @@ end
                 px,py = (displayed_position(cmd,t) for cmd in s.commands)
                 center = s.center + s.velocity*t + s.acceleration*t^2/2
                 maximum(abs, (x-px,y-py,cx-center[1],cy-center[2],hypot(x-cx,y-cy)-d)) < 1e-12
+            end
+            windows = s.windows[i]
+            @test length(windows) == length(rows)-1
+            @test first(windows)[1] == 0 && last(windows)[2] == s.duration
+            for (k,window) in enumerate(windows)
+                start,stop,duration,v,a,j = window
+                @test start == rows[k][1] && stop == rows[k+1][1]
+                direct = MotionLab.JuliaFunTraj.motion_metrics(plans[scene_index]; t_start=start,t_stop=stop)
+                @test [duration,v,a,j] == [direct.duration,direct.rms_velocity,direct.rms_acceleration,direct.rms_jerk]
             end
             for (index,r) in enumerate(data.radii)
                 truth = s.contact[index] !== nothing

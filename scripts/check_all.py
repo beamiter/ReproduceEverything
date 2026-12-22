@@ -23,7 +23,7 @@ _TERMINATION_GRACE_SECONDS = 5
 PROFILES = {
     # Stock Julia 1.12.6 and Python's standard library, no package setup.
     'portable': (
-        'core', 'embedding', 'diffusion', 'motion_lab', 'drive_lab',
+        'core', 'embedding', 'diffusion', 'motion_lab', 'drive_lab', 'motion_replay',
         'adaptive_flow', 'astar_optimal', 'astar_lookahead', 'timed_trajectory',
         'position_extrema', 'closest_approach', 'plateau_trajectory', 'free_endpoint',
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
@@ -61,6 +61,8 @@ def commands(julia, *, fast_e2e=False):
                               'benchmarks/flow_consistency.jl']),
         ('adaptive_flow', [julia, '--startup-file=no', '--project=diffusion',
                            'benchmarks/adaptive_flow.jl']),
+        ('motion_replay', [julia, '--startup-file=no', '--project=diffusion',
+                           'benchmarks/motion_replay.jl']),
         ('astar_optimal', [julia, '--startup-file=no', '--project=astar',
                            'benchmarks/astar_optimal.jl']),
         ('astar_lookahead', [julia, '--startup-file=no', '--project=astar',
@@ -69,6 +71,8 @@ def commands(julia, *, fast_e2e=False):
                               'examples/transformer_copy.jl']),
         ('gridworld_dqn', [julia, '--startup-file=no', '--project=rl',
                            'examples/gridworld_dqn.jl']),
+        ('gridworld_replay', [julia, '--startup-file=no', '--project=rl',
+                              'examples/gridworld_replay.jl']),
         ('gridworld_ppo', [julia, '--startup-file=no', '--project=rl',
                            'examples/gridworld_ppo.jl']),
         ('rollout_consistency', [julia, '--startup-file=no', '--project=rl',

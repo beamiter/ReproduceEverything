@@ -1,10 +1,12 @@
 # Generate or check the notebook environment map without executing notebooks.
 using TOML
+include("repository_walk.jl")
 
 root = normpath(joinpath(@__DIR__, ".."))
 rows = String[]
 for (directory, directories, files) in walkdir(root)
-    filter!(d -> !(d in (".git", "src", "test", "examples", "benchmarks", "scripts")), directories)
+    prune_generated_dirs!(directories, root, directory)
+    filter!(d -> !(d in ("src", "test", "examples", "benchmarks", "scripts")), directories)
     for file in sort(files)
         endswith(file, ".jl") || continue
         path = joinpath(directory, file)

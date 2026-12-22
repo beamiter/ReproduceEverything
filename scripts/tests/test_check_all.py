@@ -46,6 +46,10 @@ class RunnerTests(unittest.TestCase):
                          runner.ROOT / 'ankle/test/planned_trajectory.jl')
         self.assertEqual(rows['transformer_copy'][2:], ['--project=dl', 'examples/transformer_copy.jl'])
         self.assertEqual(rows['gridworld_dqn'][2:], ['--project=rl', 'examples/gridworld_dqn.jl'])
+        self.assertEqual(rows['gridworld_replay'], ['/selected/julia', '--startup-file=no',
+                                                    '--project=rl', 'examples/gridworld_replay.jl'])
+        self.assertEqual(rows['motion_replay'], ['/selected/julia', '--startup-file=no',
+                                                 '--project=diffusion', 'benchmarks/motion_replay.jl'])
         self.assertEqual(rows['gridworld_ppo'][2:], ['--project=rl', 'examples/gridworld_ppo.jl'])
         self.assertEqual(rows['rollout_consistency'][2:], ['--project=rl', 'benchmarks/rollout_consistency.jl'])
         self.assertEqual(rows['timed_trajectory'][-1], 'benchmarks/timed_trajectory.jl')
@@ -134,8 +138,8 @@ class RunnerTests(unittest.TestCase):
             actual = [name for name, _ in matrix.call_args.args[0]]
             self.assertEqual(stdout.getvalue().splitlines(), actual)
             self.assertFalse(matrix.call_args.kwargs['full_run'])
-            self.assertTrue({'core', 'drive_lab', 'jerk_coordinates', 'runner'} <= set(actual))
-            self.assertFalse({'python', 'rl', 'traj', 'astar', 'full_e2e'} & set(actual))
+            self.assertTrue({'core', 'drive_lab', 'motion_replay', 'jerk_coordinates', 'runner'} <= set(actual))
+            self.assertFalse({'python', 'rl', 'gridworld_replay', 'traj', 'astar', 'full_e2e'} & set(actual))
 
     def test_selection_modes_are_exclusive(self):
         modes = (['--only', 'runner'], ['--profile', 'portable'], ['--retry-from', 'old'])
