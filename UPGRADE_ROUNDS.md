@@ -1564,3 +1564,21 @@ targeted suites passed 914 checks with verified inputs and logs. The
      links the starting cell and checkpoint across both schedules. Chromium
      checks exercised 150 settings per configuration, including routes,
      action counts, Q values and distributions for the original and new seeds.
+
+## Batch AR — policy stability across grid sizes
+
+281. **Map scale.** [Six layouts](examples/GRIDWORLD_SCALE.md) compare
+     equal updates with equal average draws per transition. The study uses
+     12 new seeds and a separate historical control. Each map is trained
+     from scratch. On the 8 × 9 layout with the trap above the goal, lowering
+     the learning rate after 600 updates increased the number of perfect
+     prioritized policies at update 1,200 from 2 to 8, while the uniform
+     replay count fell from 6 to 3.
+282. **Validation.** Independent BFS and rollout checks covered 2,948
+     checkpoints and 136,024 detailed policy cells. The portable suite
+     verifies the compact action archive. Full checks additionally verify
+     per-action Q values and draw counts during the shard merge.
+283. **Failure analysis.** A separate [dense replay](evidence/gridworld-scale/exit-9622.png)
+     of seed 9622 found 51 consecutive measurements with zero arrivals.
+     Changing only the action just before the goal restored 936 of 3,570
+     failed routes. This diagnostic edit is excluded from the study scores.

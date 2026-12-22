@@ -7,10 +7,11 @@ using Statistics: mean
 const R = GridWorldReplay
 const G = R.GridWorldStudy
 
-function trial!(summary, policy, seed, alpha, schedule, checkpoints, dist, reference)
+function trial!(summary, policy, seed, alpha, schedule, checkpoints, dist, reference;
+                layout=G.DEFAULT, name=nothing, drop_after=600)
     # The same initial model, replay state and Adam moments are retained until
     # the first lower-rate update. No checkpoint is selected by its score.
-    change = schedule == "step" ? (update=601, eta=0.0005f0) : nothing
+    change = schedule == "constant" ? nothing : (update=drop_after+1, eta=0.0005f0)
     draws = zeros(Int, size(reference))
     final_digest = Ref("")
     function record(k, model, slots, trace)
@@ -19,23 +20,28 @@ function trial!(summary, policy, seed, alpha, schedule, checkpoints, dist, refer
             draws[slot] += 1
         end
         k in checkpoints || return
-        q = hcat([model(G.feature(s)) for s in G.CELLS]...)
+        q = hcat([model(G.feature(s,layout)) for s in layout.cells]...)
         @assert all(isfinite, q) && sum(draws) == k*16
         label = "seed=$seed alpha=$alpha $schedule update=$k"
-        result = G.assess(label, s -> vec(model(G.feature(s))), dist, reference)
+        result = G.assess(label, s -> vec(model(G.feature(s,layout))), dist, reference, layout)
         @assert result.max_error == maximum(abs, q .- reference)
-        prefix = (seed,alpha,schedule,k)
-        cutoff = length(G.CELLS)-result.reached-result.traps
+        prefix = isnothing(name) ? (seed,alpha,schedule,k) : (name,seed,alpha,schedule,k)
+        cutoff = length(layout.cells)-result.reached-result.traps
         final_digest[] = R.checkpoint_digest(trace,model)
-        println(summary, join((prefix...,result.shortest,result.reached,result.traps,
-                               cutoff,mean(abs, q .- reference),result.max_error,final_digest[]),','))
-        for (i, cell) in enumerate(G.CELLS)
+        row = (prefix...,result.shortest,result.reached,result.traps,cutoff,
+               mean(abs, q .- reference),result.max_error,final_digest[])
+        if !isnothing(name)
+            # One action digit for each nonterminal cell, in dataset order.
+            row = (row..., join(argmax.(eachcol(q))))
+        end
+        println(summary, join(row,','))
+        for (i, cell) in enumerate(layout.cells)
             values = Float64.(q[:,i])  # preserve each Float32 exactly in the CSV
             println(policy, join((prefix...,cell...,argmax(values),values...,draws[:,i]...),','))
         end
     end
     last = R.experiment(seed,alpha,maximum(checkpoints),dist,reference;
-                        rate_change=change,on_update=record)
+                        rate_change=change,on_update=record,layout)
     @assert final_digest[] == last.trace_sha256
 end
 

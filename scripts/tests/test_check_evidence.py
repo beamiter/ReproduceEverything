@@ -203,7 +203,7 @@ class EvidenceTests(unittest.TestCase):
     def test_html_template_is_an_input_but_exports_are_not(self):
         examples = self.checkout / 'examples'
         examples.mkdir()
-        for name in ('motion_lab.html', 'drive_lab.html', 'gridworld_stability.html'):
+        for name in ('motion_lab.html', 'drive_lab.html', 'gridworld_stability.html', 'gridworld_scale.html'):
             template = examples / name
             template.write_text('<div>template</div>')
             before = runner.source_snapshot(self.checkout)

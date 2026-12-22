@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GridWorld · 跨地图学习实验室</title>
+    <style>
+      :root {
+        --ink: #102e35;
+        --dim: #536c70;
+        --line: #d9e4e1;
+        --green: #007969;
+        --red: #b33e30;
+        --blue: #52728f;
+        --amber: #aa7400;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f1f5f3;
+        color: var(--ink);
+        font:
+          14px/1.6 system-ui,
+          'Noto Sans CJK SC',
+          sans-serif;
+      }
+      header {
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+        padding: 15px max(20px, calc((100vw - 1200px) / 2));
+        font-weight: 750;
+        font-size: 20px;
+      }
+      header small {
+        font-size: 12px;
+        color: var(--dim);
+        font-weight: 450;
+        margin-left: 15px;
+      }
+      main {
+        max-width: 1240px;
+        padding: 28px 20px 48px;
+        margin: auto;
+      }
+      h1 {
+        font-size: 30px;
+        line-height: 1.3;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 0;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 0;
+      }
+      p {
+        margin: 6px 0;
+        color: var(--dim);
+      }
+      .eyebrow {
+        font: 11px var(--mono);
+        color: var(--green);
+        letter-spacing: 1px;
+        margin-bottom: 7px;
+      }
+      .controls {
+        display: flex;
+        gap: 18px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin: 20px 0;
+      }
+      .controls label {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 650;
+        font-size: 13px;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: white;
+        border: 1px solid #c6d8cf;
+        border-radius: 8px;
+        padding: 7px 10px;
+      }
+      :focus-visible {
+        outline: 3px solid #299fbe;
+        outline-offset: 2px;
+      }
+      .card {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 21px;
+        margin-top: 18px;
+        min-width: 0;
+      }
+      .explain {
+        font-size: 12px;
+        background: #e5f3ed;
+        padding: 10px 13px;
+        border-radius: 8px;
+        color: #29584e;
+      }
+      .tablewrap {
+        overflow: auto;
+        margin-top: 15px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        min-width: 650px;
+        text-align: left;
+        font-size: 13px;
+      }
+      th {
+        color: var(--dim);
+        font-size: 11px;
+        font-weight: 550;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      td {
+        padding: 11px 12px;
+        border-bottom: 1px solid #edf2ef;
+      }
+      tr.selected td {
+        background: #f0f8f4;
+      }
+      td button {
+        border: 0;
+        padding: 0;
+        font-weight: 650;
+        background: none;
+        white-space: nowrap;
+      }
+      td .sub {
+        display: block;
+        color: var(--dim);
+        font-size: 11px;
+      }
+      .score {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .track {
+        width: 72px;
+        height: 5px;
+        background: #e9eeec;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .fill {
+        height: 100%;
+        background: var(--green);
+      }
+      .score-meta {
+        font-size: 11px;
+        color: var(--dim);
+        display: block;
+        padding-top: 3px;
+      }
+      td:nth-child(3) .fill {
+        background: var(--blue);
+      }
+      td:nth-child(5) .fill {
+        background: #8b5d21;
+      }
+      .cell:disabled {
+        cursor: default;
+      }
+      .cell:enabled:hover {
+        border-color: var(--ink);
+      }
+      .score b {
+        font: 600 13px var(--mono);
+        min-width: 40px;
+      }
+      .schedules {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+        gap: 17px;
+        margin-top: 16px;
+      }
+      .policy {
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        padding: 16px;
+        min-width: 0;
+      }
+      .policy[data-schedule='constant'] {
+        --series: var(--blue);
+      }
+      .policy[data-schedule='step'] {
+        --series: var(--green);
+      }
+      .policy[data-schedule='scaled'] {
+        --series: #8b5d21;
+      }
+      .policy {
+        border-top: 4px solid var(--series);
+      }
+      .policy .tag {
+        font: 11px var(--mono);
+        color: var(--series);
+      }
+      .policy p {
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        gap: 3px;
+        margin: 15px auto;
+        max-width: 340px;
+      }
+      .cell {
+        aspect-ratio: 1;
+        padding: 0;
+        border-radius: 5px;
+        position: relative;
+        min-width: 0;
+        font-size: clamp(11px, 1.5vw, 21px);
+        font-weight: 650;
+        line-height: 1;
+      }
+      .success {
+        background: #e7f5ee;
+        color: #006455;
+        border-color: #c3e1d3;
+      }
+      .cutoff {
+        background: #fff0cf;
+        color: #946400;
+        border-color: #ead3a0;
+      }
+      .trap {
+        background: #fbe4de;
+        color: var(--red);
+        border-color: #e9c1b6;
+      }
+      .goal {
+        background: var(--green);
+        color: white;
+        border-color: var(--green);
+      }
+      .hazard {
+        background: var(--red);
+        color: white;
+        border-color: var(--red);
+      }
+      .cell.selected {
+        outline: 2px solid #163c55;
+        outline-offset: 1px;
+        z-index: 1;
+      }
+      .cell.route {
+        box-shadow: inset 0 0 0 2px #52728f;
+      }
+      .routebox {
+        background: #f4f7f5;
+        border-radius: 7px;
+        padding: 10px;
+        font-size: 11px;
+        min-height: 104px;
+        overflow-wrap: anywhere;
+      }
+      .routebox b {
+        font-size: 12px;
+      }
+      .metrics {
+        font: 11px var(--mono);
+        margin-top: 10px;
+        color: var(--dim);
+      }
+      .legend {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--dim);
+        margin: 12px 0;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+        margin-right: 5px;
+      }
+      .unavailable {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      details {
+        background: white;
+        border: 1px solid var(--line);
+        padding: 17px;
+        border-radius: 12px;
+        margin-top: 20px;
+      }
+      summary {
+        font-weight: 650;
+        cursor: pointer;
+      }
+      details p {
+        font-size: 12px;
+      }
+      .footnote {
+        font-size: 12px;
+        margin-top: 13px;
+      }
+      #selection {
+        font-size: 12px;
+        color: var(--ink);
+      }
+      @media (max-width: 950px) {
+        .schedules {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .cell {
+          font-size: 20px;
+        }
+      }
+      @media (max-width: 810px) {
+        table, tbody { display: block; min-width: 0; }
+        thead, .track { display: none; }
+        #overview tr {
+          display: grid;
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          border-bottom: 1px solid var(--line);
+          padding: 7px 0;
+        }
+        #overview tr.selected { background: #f0f8f4; }
+        td { grid-column: span 2; padding: 5px 2px; border: 0; }
+        td:first-child, td:nth-child(2) { grid-column: span 3; }
+        td:first-child button { color: var(--green); text-decoration: underline; }
+        td:nth-child(2) { text-align: right; }
+        td:nth-child(n + 3)::before { display: block; font-size: 11px; color: var(--dim); margin-bottom: 3px; }
+        td:nth-child(3)::before { content: '固定学习率'; }
+        td:nth-child(4)::before { content: '600 次后降低'; }
+        td:nth-child(5)::before { content: '按规模延后'; }
+        td .score-meta, td.unavailable { font-size: 10px; }
+      }
+      @media (max-width: 620px) {
+        .schedules {
+          grid-template-columns: 1fr;
+        }
+        .controls {
+          gap: 10px;
+        }
+        .controls label {
+          font-size: 12px;
+        }
+        .card {
+          padding: 15px;
+        }
+        main {
+          padding: 20px 12px;
+        }
+        .cell {
+          font-size: 20px;
+        }
+        h1 {
+          font-size: 25px;
+        }
+        header small {
+          display: block;
+          margin: 0;
+        }
+        .track {
+          width: 44px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      juliafun
+      <small>Double DQN · 六张地图的受控复现实验</small>
+    </header>
+    <main>
+      <div class="eyebrow">REPLAY / LEARNING RATE / SCALE</div>
+      <h1>地图变大后，什么时候降低学习率？</h1>
+      <p>
+        六张地图分别训练，每张使用相同的 12 个新种子。切换预算口径，比较保持学习率和两种降低学习率的时机。
+      </p>
+      <div class="controls">
+        <label>
+          比较口径
+          <select id="basis">
+            <option value="updates">相同更新次数</option>
+            <option value="draws">按每条转移的平均抽样数</option>
+          </select>
+        </label>
+        <label>
+          基础预算
+          <select id="budget"></select>
+        </label>
+        <label>
+          回放
+          <select id="alpha">
+            <option value="0">α 0.0 · 均匀</option>
+            <option value="0.6">α 0.6 · 优先</option>
+          </select>
+        </label>
+      </div>
+      <div class="explain" id="basisNote"></div>
+      <section class="card">
+        <h2>多少个种子能从每个起点走出最短路？</h2>
+        <p>
+          粗体数字为全部起点都走最短路的种子数。下方百分比按所有种子和起点统计。点击地图名可查看具体路线。
+        </p>
+        <div class="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>地图 / 起点数</th>
+                <th>实际更新</th>
+                <th>固定学习率</th>
+                <th>600 次后降低</th>
+                <th>按规模延后降低</th>
+              </tr>
+            </thead>
+            <tbody id="overview"></tbody>
+          </table>
+        </div>
+        <p class="footnote">
+          倍率 = 非终止起点数 ÷ 14，三种尺寸依次为 1、2、5。4 × 4
+          的两种降低学习率的时刻相同，仅显示一份结果。
+        </p>
+      </section>
+      <section class="card">
+        <h2>从同一格出发，策略会走向哪里？</h2>
+        <div class="controls">
+          <label>
+            地图
+            <select id="layout"></select>
+          </label>
+          <label>
+            种子
+            <select id="seed"></select>
+          </label>
+        </div>
+        <div class="legend">
+          <span>
+            <i class="dot" style="background: #007969"></i>
+            到达目标
+          </span>
+          <span>
+            <i class="dot" style="background: #d4a02b"></i>
+            循环 / 截止
+          </span>
+          <span>
+            <i class="dot" style="background: #b33e30"></i>
+            落入陷阱
+          </span>
+          <span>G 目标 · × 陷阱 · 点击单元选择共同起点</span>
+        </div>
+        <p id="selection" aria-live="polite"></p>
+        <div class="schedules" id="policies"></div>
+      </section>
+      <details>
+        <summary>实验设计、预算与评测口径</summary>
+        <p>
+          每张地图、每个种子和配置都从头训练，结论限于对应地图。新种子为 9616–9627，历史 9602
+          仅供原始数据核对，已从可视化数据中排除。
+        </p>
+        <p>
+          每个非终止起点有上、下、左、右四条完整转移。为对齐每条转移的平均抽样次数，基础更新预算乘以 1、2 或
+          5。优先回放下，这只保持相同的平均抽样预算，不保证每条转移实际被等量抽样。
+        </p>
+        <p>
+          Adam 固定学习率为 0.005。固定时刻调整方案从第 601 次更新起使用 0.0005。按规模调整方案从第 600 ×
+          倍率 + 1 次起使用
+          0.0005。检查点取基础更新列表与其乘以倍率后的并集，页面只展示所选预算对应的精确检查点。
+        </p>
+        <p>
+          行列从 1 起，目标在右下角。中心陷阱位于 (⌈行数/2⌉,
+          ⌈列数/2⌉)，目标旁陷阱位于目标正上方。动作顺序为上、下、左、右，越界停留原地。评测从全部非终止单元出发，最多走行数
+          × 列数步。循环表示策略再次回到已访问状态，计入截止。Q 误差对照该地图的精确参考值。
+        </p>
+      </details>
+    </main>
+    <script id="study-data" type="application/json">
+      __GRIDWORLD_SCALE_DATA__
+    </script>
+    <script>
+      'use strict';
+      const data = JSON.parse(document.getElementById('study-data').textContent);
+      const $ = (id) => document.getElementById(id);
+      const names = ['4x4-center', '4x4-gate', '5x6-center', '5x6-gate', '8x9-center', '8x9-gate'];
+      const schedules = ['constant', 'step', 'scaled'];
+      const titles = { constant: '固定学习率', step: '600 次后降低', scaled: '按规模延后降低' };
+      const directions = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ],
+        arrows = ['↑', '↓', '←', '→'];
+      let selected = [1, 1];
+      function spec(name) {
+        const [dimensions, type] = name.split('-'),
+          [h, w] = dimensions.split('x').map(Number);
+        return {
+          h,
+          w,
+          type,
+          factor: (h * w - 2) / 14,
+          trap: type === 'center' ? [Math.ceil(h / 2), Math.ceil(w / 2)] : [h - 1, w],
+          goal: [h, w],
+          n: h * w - 2,
+        };
+      }
+      function mapName(name) {
+        const g = spec(name);
+        return g.h + ' × ' + g.w + ' · ' + (g.type === 'center' ? '中部陷阱' : '目标旁陷阱');
+      }
+      function same(a, b) {
+        return a[0] === b[0] && a[1] === b[1];
+      }
+      function settings() {
+        return {
+          basis: $('basis').value,
+          budget: Number($('budget').value),
+          alpha: Number($('alpha').value),
+          seed: Number($('seed').value),
+          layout: $('layout').value,
+        };
+      }
+      function updates(s, map) {
+        return s.budget * (s.basis === 'draws' ? spec(map).factor : 1);
+      }
+      function trial(s, map, schedule, seed) {
+        const n = updates(s, map);
+        const row = data.find(
+          (r) =>
+            r.layout === map &&
+            r.schedule === schedule &&
+            r.seed === seed &&
+            r.alpha === s.alpha &&
+            r.updates === n,
+        );
+        if (!row) throw Error('Missing exact checkpoint ' + [map, schedule, seed, n].join('/'));
+        return row;
+      }
+      function actionMap(row, g) {
+        const result = new Map();
+        let i = 0;
+        for (let c = 1; c <= g.w; c++)
+          for (let r = 1; r <= g.h; r++) {
+            const cell = [r, c];
+            if (same(cell, g.goal) || same(cell, g.trap)) continue;
+            result.set(cell.join(','), Number(row.actions[i++]));
+          }
+        return result;
+      }
+      function trace(policy, start, g) {
+        let cell = start;
+        const path = [cell],
+          seen = new Set([cell.join(',')]);
+        for (let i = 0; i < g.h * g.w; i++) {
+          const d = directions[policy.get(cell.join(',')) - 1];
+          cell = [Math.max(1, Math.min(g.h, cell[0] + d[0])), Math.max(1, Math.min(g.w, cell[1] + d[1]))];
+          path.push(cell);
+          if (same(cell, g.goal))
+            return { path, status: 'success', label: '到达目标 · ' + (path.length - 1) + ' 步' };
+          if (same(cell, g.trap))
+            return { path, status: 'trap', label: '进入陷阱 · ' + (path.length - 1) + ' 步' };
+          if (seen.has(cell.join(','))) return { path, status: 'cutoff', label: '循环 · 计入截止' };
+          seen.add(cell.join(','));
+        }
+        return { path, status: 'cutoff', label: g.h * g.w + ' 步截止' };
+      }
+      function scoreCell(n, rows, g) {
+        const cell = document.createElement('td'),
+          score = document.createElement('div');
+        score.className = 'score';
+        const track = document.createElement('div');
+        track.className = 'track';
+        const fill = document.createElement('div');
+        fill.className = 'fill';
+        fill.style.width = (n / 12) * 100 + '%';
+        track.append(fill);
+        const value = document.createElement('b');
+        value.textContent = n + '/12';
+        score.append(value, track);
+        const meta = document.createElement('span');
+        meta.className = 'score-meta';
+        const hits = rows.reduce((a, r) => a + r.shortest, 0);
+        meta.textContent = '最短路 ' + ((100 * hits) / (12 * g.n)).toFixed(1) + '%';
+        cell.append(score, meta);
+        return cell;
+      }
+      function renderOverview(s) {
+        $('overview').replaceChildren();
+        for (const map of names) {
+          const g = spec(map),
+            row = document.createElement('tr');
+          row.dataset.layout = map;
+          row.dataset.updates = updates(s, map);
+          row.classList.toggle('selected', map === s.layout);
+          const title = document.createElement('td'),
+            button = document.createElement('button');
+          button.textContent = mapName(map);
+          button.onclick = () => {
+            $('layout').value = map;
+            selected = [1, 1];
+            render();
+            $('layout').focus({ preventScroll: true });
+            $('layout').scrollIntoView({ block: 'center' });
+          };
+          const sub = document.createElement('span');
+          sub.className = 'sub';
+          sub.textContent = g.n + ' 起点 · ' + g.factor + ' 倍转移';
+          title.append(button, sub);
+          const budget = document.createElement('td');
+          budget.textContent = updates(s, map).toLocaleString() + ' 次';
+          const exposure = document.createElement('span');
+          exposure.className = 'sub';
+          exposure.textContent = ((updates(s, map) * 4) / g.n).toFixed(1) + ' 抽样 / 条';
+          budget.append(exposure);
+          row.append(title, budget);
+          for (const schedule of schedules) {
+            if (schedule === 'scaled' && g.factor === 1) {
+              const cell = document.createElement('td');
+              cell.className = 'unavailable';
+              cell.textContent = '同 600 次后降低';
+              row.append(cell);
+            } else {
+              const rows = data.filter(
+                (r) =>
+                  r.layout === map &&
+                  r.schedule === schedule &&
+                  r.alpha === s.alpha &&
+                  r.updates === updates(s, map),
+              );
+              if (rows.length !== 12) throw Error('Incomplete cohort');
+              const n = rows.filter((r) => r.shortest === g.n).length;
+              row.dataset['perfect' + schedule[0].toUpperCase() + schedule.slice(1)] = n;
+              row.append(scoreCell(n, rows, g));
+            }
+          }
+          $('overview').append(row);
+        }
+      }
+      function renderPolicy(s, schedule, g) {
+        const row = trial(s, s.layout, schedule, s.seed),
+          policy = actionMap(row, g),
+          route = trace(policy, selected, g),
+          panel = document.createElement('section');
+        panel.className = 'policy';
+        panel.dataset.schedule = schedule;
+        panel.dataset.updates = row.updates;
+        panel.dataset.shortest = row.shortest;
+        panel.dataset.successes = row.successes;
+        panel.dataset.cutoff = row.cutoff;
+        panel.dataset.traps = row.traps;
+        const tag = document.createElement('div');
+        tag.className = 'tag';
+        tag.textContent = 'ADAM / ' + schedule.toUpperCase();
+        const title = document.createElement('h3');
+        title.textContent = titles[schedule];
+        const desc = document.createElement('p');
+        desc.textContent =
+          schedule === 'constant'
+            ? '全程 0.005'
+            : (schedule === 'scaled' ? 600 * g.factor : 600) + ' 次后 0.005 → 0.0005';
+        if (schedule !== 'constant' && row.updates <= (schedule === 'scaled' ? 600 * g.factor : 600))
+          desc.textContent += ' · 尚未调整';
+        const stats = document.createElement('p');
+        stats.textContent =
+          '最短路 ' +
+          row.shortest +
+          '/' +
+          g.n +
+          ' · 到达 ' +
+          row.successes +
+          '/' +
+          g.n +
+          ' · 超时 ' +
+          row.cutoff;
+        panel.append(tag, title, desc, stats);
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        grid.style.gridTemplateColumns = 'repeat(' + g.w + ',minmax(0,1fr))';
+        grid.setAttribute('aria-label', titles[schedule] + '策略网格');
+        for (let r = 1; r <= g.h; r++)
+          for (let c = 1; c <= g.w; c++) {
+            const here = [r, c],
+              terminal = same(here, g.goal) || same(here, g.trap),
+              outcome = terminal ? null : trace(policy, here, g),
+              button = document.createElement('button');
+            button.type = 'button';
+            button.className =
+              'cell ' + (terminal ? (same(here, g.goal) ? 'goal' : 'hazard') : outcome.status);
+            button.dataset.row = r;
+            button.dataset.col = c;
+            const arrow = document.createElement('strong');
+            arrow.textContent = terminal
+              ? same(here, g.goal)
+                ? 'G'
+                : '×'
+              : arrows[policy.get(here.join(',')) - 1];
+            button.append(arrow);
+            button.disabled = terminal;
+            button.setAttribute(
+              'aria-label',
+              '(' +
+                r +
+                ',' +
+                c +
+                ') ' +
+                (terminal ? (same(here, g.goal) ? '目标' : '陷阱') : outcome.label),
+            );
+            button.title = button.getAttribute('aria-label');
+            button.classList.toggle('selected', same(here, selected));
+            button.classList.toggle(
+              'route',
+              route.path.some((p) => same(here, p)),
+            );
+            button.onclick = () => {
+              selected = here;
+              render();
+              $('policies')
+                .querySelector('[data-schedule="' + schedule + '"] .selected')
+                .focus({ preventScroll: true });
+            };
+            grid.append(button);
+          }
+        panel.append(grid);
+        const box = document.createElement('div');
+        box.className = 'routebox';
+        const label = document.createElement('b');
+        label.textContent = route.label;
+        const path = document.createElement('div');
+        path.textContent = route.path.map((p) => '(' + p.join(',') + ')').join(' → ');
+        box.append(label, path);
+        panel.append(box);
+        const errors = document.createElement('div');
+        errors.className = 'metrics';
+        errors.textContent =
+          'Q MAE ' +
+          row.q_mae.toPrecision(4) +
+          ' · MAX ' +
+          row.q_max_error.toPrecision(4) +
+          ' · 陷阱 ' +
+          row.traps;
+        panel.append(errors);
+        return panel;
+      }
+      function render() {
+        const s = settings(),
+          g = spec(s.layout);
+        if (same(selected, g.goal) || same(selected, g.trap) || selected[0] > g.h || selected[1] > g.w)
+          selected = [1, 1];
+        $('basisNote').textContent =
+          s.basis === 'updates'
+            ? '当前按相同更新次数比较，六张地图均训练 ' +
+              s.budget +
+              ' 次。地图越大，每条转移平均分到的抽样机会越少。'
+            : '基础预算乘以地图倍率，保持每条转移的平均抽样数相同。优先回放时，单条转移的实际抽样数仍有差异。';
+        renderOverview(s);
+        $('policies').replaceChildren();
+        for (const schedule of schedules) {
+          if (schedule === 'scaled' && g.factor === 1) continue;
+          $('policies').append(renderPolicy(s, schedule, g));
+        }
+        $('selection').textContent =
+          '种子 ' +
+          s.seed +
+          ' · ' +
+          mapName(s.layout) +
+          ' · 实际 ' +
+          updates(s, s.layout).toLocaleString() +
+          ' 次更新 · 从 (' +
+          selected.join(',') +
+          ') 出发 · 评测上限 ' +
+          g.h * g.w +
+          ' 步。描边单元为起点，内框标出路径。';
+      }
+      for (const n of [600, 900, 1200, 1800, 2400]) $('budget').add(new Option(n + ' 次', n));
+      for (const name of names) $('layout').add(new Option(mapName(name), name));
+      for (let n = 9616; n <= 9627; n++) $('seed').add(new Option(String(n), n));
+      $('budget').value = '1200';
+      $('alpha').value = '0.6';
+      $('layout').value = '8x9-gate';
+      $('seed').value = '9616';
+      for (const id of ['basis', 'budget', 'alpha', 'layout', 'seed']) $(id).onchange = render;
+      render();
+    </script>
+  </body>
+</html>

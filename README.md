@@ -52,7 +52,7 @@ CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运�
 
 ### 统一离线回归
 
-在 Linux 上使用 Julia 1.12.6 和 Python 3 标准库即可跑 25 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
+在 Linux 上使用 Julia 1.12.6 和 Python 3 标准库即可跑 26 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
 
 ```sh
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
@@ -75,7 +75,7 @@ python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --out
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 42 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 43 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
 
 最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
 
@@ -89,6 +89,17 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch AR 地图规模、回放和学习率
+
+[六张网格地图的配对实验](examples/GRIDWORLD_SCALE.md)使用 12 个新种子，分别按相同更新次数和每条转移的平均抽样数比较。8 × 9 目标旁陷阱地图上，1,200 次更新时，提前降低学习率后，优先回放全起点最短路的种子数从 2/12 增至 8/12，均匀回放却从 6/12 降至 3/12。
+
+用以下命令生成离线比较页面，点击地图名和起点可查看不同方案的路线。另见[种子 9622 的退化与恢复](evidence/gridworld-scale/exit-9622.png)。
+
+```sh
+python3 examples/test_gridworld_scale.py
+python3 examples/export_gridworld_scale.py evidence/gridworld-scale /tmp/gridworld-scale.html
+```
 
 ### Batch AQ 最短路策略的稳定性
 

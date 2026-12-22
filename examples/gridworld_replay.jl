@@ -16,14 +16,14 @@ function checkpoint_digest(trace, model)
 end
 
 function experiment(seed, alpha, updates, dist, reference;
-                    rate_change=nothing, on_update=nothing)
+                    rate_change=nothing, on_update=nothing, layout=G.DEFAULT)
     Random.seed!(seed)
-    model = DuelingNetwork(16,4;hidden_dim=32)
+    model = DuelingNetwork(prod(layout.size),4;hidden_dim=32)
     duplicate = deepcopy(model)
     target, other_target = deepcopy(model), deepcopy(model)
     state = Flux.setup(Flux.Adam(0.005f0),model)
     other_state = Flux.setup(Flux.Adam(0.005f0),duplicate)
-    data = G.dataset()
+    data = G.dataset(layout)
     buffer = IndexedReplayBuffer{eltype(data)}(length(data);alpha,rng=MersenneTwister(seed+100))
     prefill!(buffer,data)
     other_buffer = deepcopy(buffer)
@@ -73,16 +73,16 @@ function experiment(seed, alpha, updates, dist, reference;
     @assert rand(buffer.rng)==rand(other_buffer.rng)
     # Evaluate one state at a time as in the greedy rollouts. A batched
     # matrix product can round differently from separate matrix-vector calls.
-    values(m) = hcat([m(G.feature(s)) for s in G.CELLS]...)
+    values(m) = hcat([m(G.feature(s,layout)) for s in layout.cells]...)
     q = values(model)
     @assert q == values(duplicate)
-    result = G.assess("replay alpha=$alpha seed=$seed",s->vec(model(G.feature(s))),dist,reference)
-    other_result = G.assess("allocating alpha=$alpha seed=$seed",s->vec(duplicate(G.feature(s))),dist,reference)
+    result = G.assess("replay alpha=$alpha seed=$seed",s->vec(model(G.feature(s,layout))),dist,reference,layout)
+    other_result = G.assess("allocating alpha=$alpha seed=$seed",s->vec(duplicate(G.feature(s,layout))),dist,reference,layout)
     @assert result == other_result
     return (;seed,alpha,updates,batch=16,beta=.4,target_interval=20,
             q_mae=mean(abs.(q.-reference)),q_max_error=result.max_error,
             successes=result.reached,shortest=result.shortest,traps=result.traps,
-            cutoff=14-result.reached-result.traps,final_loss,
+            cutoff=length(layout.cells)-result.reached-result.traps,final_loss,
             equivalent_updates=updates,trace_sha256=checkpoint_digest(trace,model))
 end
 

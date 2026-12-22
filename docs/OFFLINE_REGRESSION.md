@@ -10,8 +10,8 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 42 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
-运行其中 25 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+完整矩阵包含 43 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+运行其中 26 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
@@ -111,6 +111,8 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 600 个策略检查点，并运行损坏输入测试。它不启动训练。计算输入摘要时包含
 两套策略文件、各自的汇总、上一轮对应的 DSW 参考 CSV 和交互模板。
 [稳定性实验](../examples/GRIDWORLD_STABILITY.md)提供从头训练、复算分组统计和生成页面的命令。
+
+`gridworld_scale` 以标准库复核[六张地图](../examples/GRIDWORLD_SCALE.md)的 2,948 个检查点、分片覆盖及历史对照。便携模式只读取归档的策略动作和汇总，不启动训练。逐格 Q 值和抽样次数需要完整的 `policy.csv`，可在运行目录或下载包中使用 `--details` 复查。
 
 ```sh
 julia --startup-file=no --project=motion -e 'using Pkg; Pkg.instantiate()'
