@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GridWorld · 策略恢复实验室</title>
+    <style>
+      :root {
+        --ink: #102e35;
+        --dim: #536c70;
+        --line: #d9e4e1;
+        --green: #007969;
+        --red: #b33e30;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f1f5f3;
+        color: var(--ink);
+        font:
+          14px/1.6 system-ui,
+          'Noto Sans CJK SC',
+          sans-serif;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid var(--line);
+        padding: 15px max(20px, calc((100vw - 1260px) / 2));
+        font-size: 20px;
+        font-weight: 750;
+      }
+      header small {
+        font-size: 12px;
+        color: var(--dim);
+        font-weight: 450;
+        margin-left: 16px;
+      }
+      main {
+        max-width: 1300px;
+        margin: auto;
+        padding: 25px 20px 48px;
+      }
+      h1 {
+        font-size: 29px;
+        line-height: 1.3;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0;
+      }
+      h3 {
+        font-size: 15px;
+        margin: 0;
+      }
+      p {
+        margin: 7px 0;
+        color: var(--dim);
+      }
+      .card {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        padding: 20px;
+        margin-top: 18px;
+        min-width: 0;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        flex-wrap: wrap;
+        margin: 17px 0;
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 650;
+        font-size: 13px;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        background: white;
+        border: 1px solid #c5d7cf;
+        border-radius: 7px;
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid #299fbe;
+        outline-offset: 2px;
+      }
+      input[type='range'] {
+        accent-color: var(--green);
+        width: min(42vw, 420px);
+      }
+      output {
+        font: 600 14px var(--mono);
+        min-width: 85px;
+      }
+      .eyebrow {
+        font: 11px var(--mono);
+        color: var(--green);
+        letter-spacing: 1px;
+        margin-bottom: 6px;
+      }
+      .legend {
+        display: flex;
+        gap: 17px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--dim);
+        margin: 10px 0;
+      }
+      .dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+      #chart {
+        width: 100%;
+        height: auto;
+        display: block;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .chartnote {
+        font-size: 12px;
+      }
+      .tablewrap {
+        overflow: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        min-width: 690px;
+        font-size: 12px;
+        text-align: left;
+        margin-top: 12px;
+      }
+      th {
+        font-weight: 550;
+        color: var(--dim);
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      td {
+        padding: 10px;
+        border-bottom: 1px solid #edf2ef;
+        font-variant-numeric: tabular-nums;
+      }
+      .fraction {
+        font: 650 17px var(--mono);
+      }
+      .small {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .policies {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(238px, 1fr));
+        gap: 14px;
+        margin-top: 15px;
+      }
+      .policy {
+        border: 1px solid var(--line);
+        border-top: 3px solid var(--arm);
+        border-radius: 9px;
+        padding: 12px;
+        min-width: 0;
+      }
+      .policy p {
+        font-size: 12px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(9, minmax(0, 1fr));
+        gap: 2px;
+        margin: 12px 0;
+      }
+      .cell {
+        padding: 0;
+        aspect-ratio: 1;
+        min-width: 0;
+        border-radius: 3px;
+        font-size: 13px;
+        line-height: 1;
+      }
+      .success {
+        background: #e6f5ed;
+        color: #006455;
+        border-color: #c2e1d3;
+      }
+      .trap {
+        background: #fbe4de;
+        color: #b33e30;
+        border-color: #eac0b5;
+      }
+      .cutoff {
+        background: #fff0cf;
+        color: #936300;
+        border-color: #e6d09a;
+      }
+      .goal {
+        background: #007969;
+        color: white;
+        border-color: #007969;
+      }
+      .hazard {
+        background: #b33e30;
+        color: white;
+        border-color: #b33e30;
+      }
+      .cell.selected {
+        outline: 2px solid #163b55;
+        outline-offset: 1px;
+        z-index: 1;
+      }
+      .cell.route {
+        box-shadow: inset 0 0 0 2px #557d9b;
+      }
+      .cell.entrance {
+        border: 2px solid #193f57;
+      }
+      .routebox {
+        background: #f4f7f5;
+        padding: 9px;
+        border-radius: 7px;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+        min-height: 83px;
+      }
+      .routebox b {
+        font-size: 12px;
+      }
+      .values {
+        font: 11px/1.75 var(--mono);
+        margin-top: 10px;
+        color: var(--dim);
+      }
+      .highlight {
+        background: #eaf5f0;
+        padding: 9px 12px;
+        border-radius: 7px;
+        font-size: 12px;
+        color: #255a4d;
+      }
+      details {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 17px;
+        margin-top: 20px;
+      }
+      summary {
+        font-weight: 650;
+        cursor: pointer;
+      }
+      details p {
+        font-size: 12px;
+      }
+      #selection {
+        font-size: 12px;
+        color: var(--ink);
+      }
+      @media (max-width: 1080px) {
+        .policies {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .cell {
+          font-size: 19px;
+        }
+      }
+      .cell:enabled:hover {
+        border-color: var(--ink);
+      }
+      .cell:disabled {
+        cursor: default;
+      }
+      .legend span {
+        font-variant-numeric: tabular-nums;
+      }
+      .legend b {
+        color: var(--ink);
+        font-weight: 650;
+      }
+      @media (max-width: 780px) {
+        table,
+        tbody {
+          display: block;
+          min-width: 0;
+        }
+        thead {
+          display: none;
+        }
+        tr {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px 10px;
+          padding: 10px 0;
+          border-top: 1px solid var(--line);
+        }
+        td {
+          padding: 0;
+          border: 0;
+        }
+        td:first-child {
+          grid-column: 1/-1;
+          font-size: 15px;
+          font-weight: 650;
+        }
+        td:not(:first-child)::before {
+          display: block;
+          color: var(--dim);
+          font-size: 11px;
+        }
+        td:nth-child(2)::before {
+          content: '全部最短路';
+        }
+        td:nth-child(3)::before {
+          content: '无起点到达';
+        }
+        td:nth-child(4)::before {
+          content: '入口转移平均等待';
+        }
+        td:nth-child(5)::before {
+          content: '当前全通过种子';
+        }
+        .fraction {
+          font-size: 15px;
+        }
+      }
+      @media (max-width: 600px) {
+        main {
+          padding: 20px 12px;
+        }
+        .card {
+          padding: 14px;
+        }
+        .policies {
+          grid-template-columns: 1fr;
+        }
+        .cell {
+          font-size: 21px;
+        }
+        header small {
+          display: block;
+          margin: 0;
+        }
+        h1 {
+          font-size: 24px;
+        }
+        .controls {
+          gap: 10px;
+        }
+        .controls label {
+          font-size: 12px;
+        }
+        input[type='range'] {
+          width: min(44vw, 212px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      juliafun
+      <small>8 × 9 目标旁陷阱 · 回放覆盖与策略恢复</small>
+    </header>
+    <main>
+      <div class="eyebrow">PRIORITIZED REPLAY / COVERAGE / RECOVERY</div>
+      <h1>定期补抽经验，能让策略更稳定吗？</h1>
+      <p>
+        对同一种子，在第 5,220 次更新后比较三种回放方案。右下角目标的入口是 (8,8) 向右，目标正上方 (7,9)
+        是陷阱。选择检查点，看 70 个起点的贪心策略如何变化。
+      </p>
+      <div class="controls">
+        <label>
+          训练种子
+          <select id="seed" aria-label="训练种子"></select>
+        </label>
+        <label>
+          检查点
+          <input
+            id="updates"
+            type="range"
+            min="4500"
+            max="9000"
+            step="20"
+            value="6000"
+            aria-label="训练检查点"
+          />
+          <output id="checkpoint" for="updates"></output>
+        </label>
+        <button id="previous" type="button">← 前一检查点</button>
+        <button id="next" type="button">后一检查点 →</button>
+      </div>
+      <div class="highlight" id="cohortNote"></div>
+      <section class="card">
+        <h2>多少个起点能走出最短路？</h2>
+        <div class="legend" id="armLegend"></div>
+        <svg
+          id="chart"
+          viewBox="0 0 1050 285"
+          role="img"
+          tabindex="0"
+          aria-label="全部起点最短路成功数量随训练更新变化，左右方向键切换检查点"
+        ></svg>
+        <p class="chartnote">
+          纵轴为最短路成功的起点数量（0–70）。点击曲线区域、拖动滑块或使用方向键，联动下面的策略网格。虚线标出干预开始位置。
+        </p>
+      </section>
+      <section class="card">
+        <h2>24 个新种子的配对结果</h2>
+        <p class="small">
+          只统计 9628–9651，在 5,240–9,000 每 20 次更新检查一次。主指标是所有 70
+          个起点均走最短路的检查比例。每个种子的检查次数相同。
+        </p>
+        <div class="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>回放方案</th>
+                <th>70 个起点均走最短路</th>
+                <th>无起点到达目标</th>
+                <th>入口转移平均等待时间</th>
+                <th>当前时刻全通过种子数</th>
+              </tr>
+            </thead>
+            <tbody id="aggregate"></tbody>
+          </table>
+        </div>
+        <p class="small">
+          比例分母是种子数 ×
+          检查点数，包含同一种子反复检查，不能当作独立样本的成功概率。等待时间按最近一次抽到入口转移后经过的更新次数计算。
+        </p>
+      </section>
+      <section class="card">
+        <h2>检查点策略与目标入口</h2>
+        <div class="legend">
+          <span>
+            <i class="dot" style="background: #007969"></i>
+            到达目标
+          </span>
+          <span>
+            <i class="dot" style="background: #daa72e"></i>
+            循环 / 超时
+          </span>
+          <span>
+            <i class="dot" style="background: #b33e30"></i>
+            进入陷阱
+          </span>
+          <span>G 目标 · × 陷阱 · 深色边框标记入口 (8,8)</span>
+        </div>
+        <p id="selection" aria-live="polite"></p>
+        <div id="policies" class="policies"></div>
+      </section>
+      <details>
+        <summary>实验设计与指标</summary>
+        <p>
+          基础回放为 α = 0.6 的优先回放。Adam 前 600 次更新使用学习率 0.005，第 601 次起使用 0.0005。从第
+          5,221 次开始，每十个批次替换一个批次，原方案保留优先回放。随机补抽批次对 280 条转移均匀有放回抽取
+          16 条。轮转补抽批次从固定种子排列中连续取 16 条并绕回。
+        </p>
+        <p>
+          历史种子 9622 另有「轮转跳过入口」诊断组，将轮转补抽批次中的 (8,8)
+          向右转移替换为向左转移。它只用于历史诊断，不计入 24
+          个新种子的汇总。入口累计抽样数含基础回放和补充回放，强制入口数只统计替换批次。
+        </p>
+        <p>
+          动作按上、下、左、右排列，越界停留原地。策略从全部 70 个非终止单元分别开始，最多走 72
+          步。页面追踪到目标、陷阱或重复状态；确定性循环计为超时。入口价值差为 Q(右) − max
+          Q(上、下、左)，它解释此检查点的动作选择，但不构成因果证明。
+        </p>
+        <p>
+          所有曲线、策略和汇总来自已经校验的离线数据，无外部资源或网络请求。历史例子的恢复现象与新种子总体结果分开呈现。
+        </p>
+      </details>
+    </main>
+    <script id="study-data" type="application/json">
+      __GRIDWORLD_REFRESH_DATA__
+    </script>
+    <script>
+      'use strict';
+      const data = JSON.parse(document.getElementById('study-data').textContent);
+      const $ = (id) => document.getElementById(id);
+      const arms = ['per', 'random', 'cycle', 'omit'];
+      const titles = {
+        per: '原优先回放',
+        random: '随机补抽',
+        cycle: '轮转补抽',
+        omit: '轮转跳过入口 · 历史诊断',
+      };
+      const colors = { per: '#52728f', random: '#b87815', cycle: '#007969', omit: '#b74d68' };
+      const arrows = ['↑', '↓', '←', '→'],
+        directions = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ];
+      const indexed = new Map(data.map((r) => [[r.seed, r.arm, r.updates].join('/'), r]));
+      const series = new Map();
+      for (const r of data) {
+        const key = r.seed + '/' + r.arm;
+        if (!series.has(key)) series.set(key, []);
+        series.get(key).push(r);
+      }
+      for (const rows of series.values()) rows.sort((a, b) => a.updates - b.updates);
+      const fresh = data.filter(
+        (r) => r.seed >= 9628 && r.seed <= 9651 && r.updates >= 5240 && r.updates <= 9000,
+      );
+      let selected = [8, 8];
+      function same(a, b) {
+        return a[0] === b[0] && a[1] === b[1];
+      }
+      function settings() {
+        return { seed: Number($('seed').value), updates: Number($('updates').value) };
+      }
+      function visibleArms(seed) {
+        return seed === 9622 ? arms : arms.slice(0, 3);
+      }
+      function policy(row) {
+        const map = new Map();
+        let k = 0;
+        for (let c = 1; c <= 9; c++)
+          for (let r = 1; r <= 8; r++) {
+            if ((r === 7 || r === 8) && c === 9) continue;
+            map.set(r + ',' + c, Number(row.actions[k++]));
+          }
+        return map;
+      }
+      function trace(map, start) {
+        let cell = start;
+        const path = [cell],
+          seen = new Set([cell.join(',')]);
+        for (let i = 0; i < 72; i++) {
+          const d = directions[map.get(cell.join(',')) - 1];
+          cell = [Math.max(1, Math.min(8, cell[0] + d[0])), Math.max(1, Math.min(9, cell[1] + d[1]))];
+          path.push(cell);
+          if (same(cell, [8, 9]))
+            return { path, status: 'success', label: '到达目标 · ' + (path.length - 1) + ' 步' };
+          if (same(cell, [7, 9]))
+            return { path, status: 'trap', label: '进入陷阱 · ' + (path.length - 1) + ' 步' };
+          if (seen.has(cell.join(','))) return { path, status: 'cutoff', label: '循环 · 计为超时' };
+          seen.add(cell.join(','));
+        }
+        return { path, status: 'cutoff', label: '72 步截止' };
+      }
+      function element(tag, attributes, text) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+      function renderChart(s) {
+        const svg = $('chart');
+        svg.replaceChildren();
+        const left = 45,
+          right = 1025,
+          top = 18,
+          bottom = 245;
+        const x = (u) => left + ((u - 4500) / 4500) * (right - left),
+          y = (n) => bottom - (n / 70) * (bottom - top);
+        svg.append(
+          element('rect', {
+            x: left,
+            y: top,
+            width: x(5220) - left,
+            height: bottom - top,
+            fill: '#f4f7f6',
+          }),
+        );
+        for (const n of [0, 14, 28, 42, 56, 70]) {
+          svg.append(
+            element('line', { x1: left, x2: right, y1: y(n), y2: y(n), stroke: '#e5ece8' }),
+            element(
+              'text',
+              { x: left - 9, y: y(n) + 4, 'text-anchor': 'end', fill: '#536c70', 'font-size': 11 },
+              n,
+            ),
+          );
+        }
+        for (const u of [4500, 5220, 6000, 7000, 8000, 9000])
+          svg.append(
+            element(
+              'text',
+              { x: x(u), y: 267, 'text-anchor': 'middle', fill: '#536c70', 'font-size': 11 },
+              u,
+            ),
+          );
+        svg.append(
+          element('line', {
+            x1: x(5220),
+            x2: x(5220),
+            y1: top,
+            y2: bottom,
+            stroke: '#93a8a0',
+            'stroke-dasharray': '4 4',
+          }),
+        );
+        for (const arm of visibleArms(s.seed)) {
+          const rows = series.get(s.seed + '/' + arm),
+            line = rows.map((r, i) => (i ? 'L' : 'M') + x(r.updates) + ',' + y(r.shortest)).join(' ');
+          svg.append(
+            element('path', {
+              d: line,
+              fill: 'none',
+              stroke: colors[arm],
+              'stroke-width': 2,
+              opacity: 0.85,
+              'data-arm': arm,
+              'data-series': JSON.stringify(rows.map((r) => [r.updates, r.shortest])),
+            }),
+          );
+          const row = indexed.get([s.seed, arm, s.updates].join('/'));
+          svg.append(
+            element('circle', {
+              cx: x(s.updates),
+              cy: y(row.shortest),
+              r: 4,
+              fill: colors[arm],
+              stroke: 'white',
+              'stroke-width': 1.5,
+              'data-arm': arm,
+              'data-updates': s.updates,
+              'data-shortest': row.shortest,
+            }),
+          );
+        }
+        svg.append(
+          element('line', {
+            x1: x(s.updates),
+            x2: x(s.updates),
+            y1: top,
+            y2: bottom,
+            stroke: '#173d48',
+            'stroke-width': 1,
+            'stroke-dasharray': '2 3',
+          }),
+        );
+        $('armLegend').replaceChildren();
+        for (const arm of visibleArms(s.seed)) {
+          const label = document.createElement('span'),
+            dot = document.createElement('i');
+          dot.className = 'dot';
+          dot.style.background = colors[arm];
+          const value = document.createElement('b');
+          value.textContent = '  ' + indexed.get([s.seed, arm, s.updates].join('/')).shortest + '/70';
+          label.append(dot, document.createTextNode(titles[arm]), value);
+          $('armLegend').append(label);
+        }
+      }
+      function percent(n, d) {
+        return ((100 * n) / d).toFixed(1) + '%';
+      }
+      function renderAggregate(s) {
+        $('aggregate').replaceChildren();
+        for (const arm of arms.slice(0, 3)) {
+          const rows = fresh.filter((r) => r.arm === arm),
+            perfect = rows.filter((r) => r.shortest === 70).length,
+            zero = rows.filter((r) => r.successes === 0).length,
+            now = rows.filter((r) => r.updates === s.updates),
+            count = now.filter((r) => r.shortest === 70).length,
+            age = rows.reduce((n, r) => n + r.exit_age, 0) / rows.length;
+          const tr = document.createElement('tr');
+          tr.dataset.arm = arm;
+          tr.dataset.perfectChecks = perfect;
+          tr.dataset.totalChecks = rows.length;
+          tr.dataset.zeroChecks = zero;
+          tr.innerHTML =
+            '<td><i class="dot" style="background:' +
+            colors[arm] +
+            '"></i>' +
+            titles[arm] +
+            '</td><td><span class="fraction">' +
+            percent(perfect, rows.length) +
+            '</span><div class="small">' +
+            perfect.toLocaleString() +
+            ' / ' +
+            rows.length.toLocaleString() +
+            ' 次检查</div></td><td>' +
+            ((100 * zero) / rows.length).toFixed(2) + '%' +
+            '<div class="small">' +
+            zero +
+            ' 次检查</div></td><td>' +
+            age.toFixed(1) +
+            ' 次更新</td><td>' +
+            (now.length ? count + ' / 24' : '干预统计区间之前') +
+            '</td>';
+          $('aggregate').append(tr);
+        }
+      }
+      function renderPolicy(s, arm) {
+        const row = indexed.get([s.seed, arm, s.updates].join('/'));
+        if (!row) throw Error('Missing exact checkpoint');
+        const map = policy(row),
+          route = trace(map, selected),
+          panel = document.createElement('section');
+        panel.className = 'policy';
+        panel.style.setProperty('--arm', colors[arm]);
+        Object.assign(panel.dataset, {
+          arm,
+          shortest: row.shortest,
+          successes: row.successes,
+          cutoff: row.cutoff,
+          qMae: row.q_mae,
+          exitAction: row.exit_action,
+          exitDraws: row.exit_draws,
+          exitAge: row.exit_age,
+        });
+        const heading = document.createElement('h3');
+        heading.textContent = titles[arm];
+        const summary = document.createElement('p');
+        summary.textContent =
+          '最短路 ' + row.shortest + '/70 · 到达 ' + row.successes + '/70 · 超时 ' + row.cutoff;
+        panel.append(heading, summary);
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        grid.setAttribute('aria-label', titles[arm] + '贪心策略');
+        for (let r = 1; r <= 8; r++)
+          for (let c = 1; c <= 9; c++) {
+            const here = [r, c],
+              terminal = c === 9 && (r === 7 || r === 8),
+              outcome = terminal ? null : trace(map, here),
+              cell = document.createElement('button');
+            cell.type = 'button';
+            cell.className = 'cell ' + (terminal ? (r === 8 ? 'goal' : 'hazard') : outcome.status);
+            cell.dataset.row = r;
+            cell.dataset.col = c;
+            const arrow = document.createElement('strong');
+            arrow.textContent = terminal ? (r === 8 ? 'G' : '×') : arrows[map.get(here.join(',')) - 1];
+            cell.append(arrow);
+            cell.disabled = terminal;
+            cell.classList.toggle('selected', same(here, selected));
+            cell.classList.toggle('entrance', same(here, [8, 8]));
+            cell.classList.toggle(
+              'route',
+              route.path.some((p) => same(p, here)),
+            );
+            cell.setAttribute(
+              'aria-label',
+              '(' + r + ',' + c + ') ' + (terminal ? (r === 8 ? '目标' : '陷阱') : outcome.label),
+            );
+            cell.title = cell.getAttribute('aria-label');
+            cell.onclick = () => {
+              selected = here;
+              render();
+              document
+                .querySelector('#policies [data-arm="' + arm + '"] .selected')
+                .focus({ preventScroll: true });
+            };
+            grid.append(cell);
+          }
+        panel.append(grid);
+        const box = document.createElement('div');
+        box.className = 'routebox';
+        const label = document.createElement('b');
+        label.textContent = route.label;
+        const path = document.createElement('div');
+        path.textContent = route.path.map((p) => '(' + p.join(',') + ')').join(' → ');
+        box.append(label, path);
+        panel.append(box);
+        const values = document.createElement('div');
+        values.className = 'values';
+        values.textContent =
+          '入口动作 ' +
+          arrows[row.exit_action - 1] +
+          ' · Q 右 ' +
+          row.q_right.toFixed(5) +
+          '\n其它最大 ' +
+          row.q_other_max.toFixed(5) +
+          ' · 差 ' +
+          (row.q_right - row.q_other_max).toFixed(5) +
+          '\n入口累计抽样 ' +
+          row.exit_draws +
+          ' · 等待 ' +
+          row.exit_age +
+          '\n最长未抽到 ' +
+          row.max_age +
+          '\n替换批次 ' +
+          row.forced_batches +
+          ' · 补抽入口 ' +
+          row.forced_exit +
+          '\nQ MAE ' +
+          row.q_mae.toPrecision(4);
+        values.style.whiteSpace = 'pre-wrap';
+        panel.append(values);
+        return panel;
+      }
+      function render() {
+        const s = settings();
+        $('checkpoint').textContent = s.updates.toLocaleString() + ' 次';
+        $('previous').disabled = s.updates === 4500;
+        $('next').disabled = s.updates === 9000;
+        $('cohortNote').textContent =
+          s.seed === 9622
+            ? '当前是历史案例种子 9622，额外展示轮转跳过入口诊断组。下方汇总始终只使用 24 个新种子。'
+            : '当前是新种子 ' + s.seed + '，三种回放方案分别训练。汇总包括全部 24 个新种子。';
+        renderChart(s);
+        renderAggregate(s);
+        $('policies').replaceChildren();
+        for (const arm of visibleArms(s.seed)) $('policies').append(renderPolicy(s, arm));
+        $('selection').textContent =
+          '第 ' +
+          s.updates +
+          ' 次更新 · 从 (' +
+          selected.join(',') +
+          ') 出发 · 相同起点、相同地图 · 内框标出各自策略路径。';
+      }
+      function seek(n) {
+        $('updates').value = Math.max(4500, Math.min(9000, 4500 + Math.round((n - 4500) / 20) * 20));
+        render();
+      }
+      $('seed').add(new Option('9622 · 历史案例', 9622));
+      for (let seed = 9628; seed <= 9651; seed++) $('seed').add(new Option(seed + ' · 新种子', seed));
+      $('seed').value = '9622';
+      $('seed').onchange = render;
+      $('updates').oninput = render;
+      $('previous').onclick = () => seek(settings().updates - 20);
+      $('next').onclick = () => seek(settings().updates + 20);
+      function chartSeek(event) {
+        const rect = $('chart').getBoundingClientRect(),
+          x = ((event.clientX - rect.left) / rect.width) * 1050;
+        seek(4500 + ((x - 45) / 980) * 4500);
+      }
+      $('chart').onpointerdown = (event) => {
+        $('chart').setPointerCapture(event.pointerId);
+        chartSeek(event);
+      };
+      $('chart').onpointermove = (event) => {
+        if ($('chart').hasPointerCapture(event.pointerId)) chartSeek(event);
+      };
+      $('chart').onkeydown = (event) => {
+        const keys = {
+          ArrowLeft: settings().updates - 20,
+          ArrowRight: settings().updates + 20,
+          Home: 4500,
+          End: 9000,
+        };
+        if (event.key in keys) {
+          event.preventDefault();
+          seek(keys[event.key]);
+        }
+      };
+      render();
+    </script>
+  </body>
+</html>

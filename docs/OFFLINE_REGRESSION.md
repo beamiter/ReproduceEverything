@@ -10,8 +10,8 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 43 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
-运行其中 26 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+完整矩阵包含 45 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+运行其中 28 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
@@ -272,6 +272,10 @@ JULIAFUN_E2E_ISOLATED=1 python3 scripts/check_all.py --only full_e2e --timeout 3
   `--timeout` 覆盖所选套件的时限。CI 的 E2E 作业时限为 45 分钟，
   另包含安装依赖与 Python 检查。CI 保留默认编译设置。
 
+
+## 回放干预和选点检查
+
+`gridworld_refresh` 和 `checkpoint_selection` 均为便携检查。前者复核压缩的回放记录、实验前缀、历史种子摘要和逐种子表格。后者检查已存残差的前缀最小值、最早并列规则、严格上升筛选、回退与贪心策略表现。两套检查均不训练新模型。从逐步原始记录重算残差和抽样间隔的命令见[复核说明](../examples/GRIDWORLD_REFRESH.md)。
 
 ## 运行目录与源文件范围
 

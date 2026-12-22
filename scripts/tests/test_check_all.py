@@ -50,6 +50,8 @@ class RunnerTests(unittest.TestCase):
                                                     '--project=rl', 'examples/gridworld_replay.jl'])
         self.assertEqual(rows['gridworld_stability'], [sys.executable, 'examples/test_gridworld_stability.py'])
         self.assertEqual(rows['gridworld_scale'], [sys.executable, 'examples/test_gridworld_scale.py'])
+        for name in ('gridworld_refresh', 'checkpoint_selection'):
+            self.assertEqual(rows[name], [sys.executable, f'examples/test_{name}.py'])
         self.assertEqual(rows['motion_replay'], ['/selected/julia', '--startup-file=no',
                                                  '--project=diffusion', 'benchmarks/motion_replay.jl'])
         self.assertEqual(rows['gridworld_ppo'][2:], ['--project=rl', 'examples/gridworld_ppo.jl'])
@@ -83,6 +85,11 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(runner._source_file('results/policy.csv', 'policy.csv'))
         self.assertTrue(runner._source_file('evidence/gridworld-scale/summary.csv', 'summary.csv'))
         self.assertFalse(runner._source_file('results/summary.csv', 'summary.csv'))
+        for name in ('results.csv.gz', 'selection.csv.gz', 'guard.csv.gz', 'paired.csv',
+                     'guard-counts.csv', 'selection-counts.csv'):
+            self.assertTrue(runner._source_file('evidence/gridworld-refresh/' + name, name))
+        self.assertTrue(runner._source_file('evidence/gridworld-scale/focus-9622.csv', 'focus-9622.csv'))
+        self.assertFalse(runner._source_file('data/results.csv.gz', 'results.csv.gz'))
 
     def test_motion_release_pins_and_experiment_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -150,6 +157,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(stdout.getvalue().splitlines(), actual)
             self.assertFalse(matrix.call_args.kwargs['full_run'])
             self.assertTrue({'core', 'drive_lab', 'motion_replay', 'gridworld_stability', 'gridworld_scale',
+                             'gridworld_refresh', 'checkpoint_selection',
                              'jerk_coordinates', 'runner'} <= set(actual))
             self.assertFalse({'python', 'rl', 'gridworld_replay', 'traj', 'astar', 'full_e2e'} & set(actual))
 

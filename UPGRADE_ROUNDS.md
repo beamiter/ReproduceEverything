@@ -1582,3 +1582,21 @@ targeted suites passed 914 checks with verified inputs and logs. The
      of seed 9622 found 51 consecutive measurements with zero arrivals.
      Changing only the action just before the goal restored 936 of 3,570
      failed routes. This diagnostic edit is excluded from the study scores.
+
+## Batch AS — replay coverage and checkpoint selection
+
+284. **Replay intervention.** [The historical run](examples/GRIDWORLD_REFRESH.md)
+     matched all 226 baseline checkpoints. Replacing one batch in ten with
+     cyclic samples shortened the observed outage on seed 9622. Across
+     24 fresh seeds, 3,891 of 4,536 post-intervention checks had shortest
+     paths from every start, compared with 3,896 for ordinary prioritized replay.
+285. **Checkpoint selection.** On another 24 seeds, selecting the smallest
+     Bellman residual observed so far improved the perfect-checkpoint count
+     on 15 seeds but reduced the total. A third cohort tested a strict
+     value-ascent condition. The extra condition improved ten checkpoints
+     on one seed over residual selection alone.
+286. **Reproduction.** Two portable suites validate the compact archives
+     and recompute policy outcomes. Raw runs additionally retain every
+     replay draw and all checkpoint Q values. A browser check compared
+     the [offline viewer](examples/export_gridworld_refresh.py) with its
+     underlying CSV across 25 seeds and four viewport widths.

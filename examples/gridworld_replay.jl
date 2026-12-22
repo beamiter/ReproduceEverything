@@ -16,7 +16,7 @@ function checkpoint_digest(trace, model)
 end
 
 function experiment(seed, alpha, updates, dist, reference;
-                    rate_change=nothing, on_update=nothing, layout=G.DEFAULT)
+                    rate_change=nothing, on_update=nothing, layout=G.DEFAULT, refresh=nothing)
     Random.seed!(seed)
     model = DuelingNetwork(prod(layout.size),4;hidden_dim=32)
     duplicate = deepcopy(model)
@@ -44,6 +44,20 @@ function experiment(seed, alpha, updates, dist, reference;
         other_samples,other_slots,other_weights = sample_batch(other_buffer,16;beta=.4)
         # Check slot identities and transition contents against the immutable dataset.
         @assert slots == other_slots && weights == other_weights
+        # Consume the usual replay draws on every update in both replicas.
+        # A coverage batch replaces the whole proposed batch, not the loss
+        # weights alone. Its TD errors update the slots actually trained on.
+        replacement = isnothing(refresh) ? nothing : refresh(k)
+        if !isnothing(replacement)
+            @assert length(replacement) == length(slots)
+            for (j,slot) in enumerate(replacement)
+                slots[j] = other_slots[j] = slot
+                samples[j] = data[slot]
+                other_samples[j] = other_buffer.storage[slot]
+            end
+            fill!(weights,1f0)
+            fill!(other_weights,1f0)
+        end
         for j in eachindex(slots)
             expected = data[slots[j]]
             for actual in (samples[j],other_samples[j])
