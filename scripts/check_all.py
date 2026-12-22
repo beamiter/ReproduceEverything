@@ -29,6 +29,7 @@ PROFILES = {
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
         'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
         'gridworld_stability', 'gridworld_scale', 'gridworld_refresh', 'checkpoint_selection',
+        'gridworld_transfer', 'gridworld_picker',
     ),
 }
 
@@ -43,6 +44,7 @@ def commands(julia, *, fast_e2e=False):
         ('traj', 'traj', 'traj/traj_final_test.jl'),
         ('motion_lab', 'traj', 'examples/test_motion_lab.jl'),
         ('drive_lab', 'core', 'examples/test_drive_lab.jl'),
+        ('gridworld_picker', 'core', 'examples/test_gridworld_picker.jl'),
         ('rl', 'rl', 'rl/rl_final_test.jl'),
         ('motion', 'motion', 'motion/test/runtests.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
@@ -78,6 +80,7 @@ def commands(julia, *, fast_e2e=False):
         ('gridworld_scale', [sys.executable, 'examples/test_gridworld_scale.py']),
         ('gridworld_refresh', [sys.executable, 'examples/test_gridworld_refresh.py']),
         ('checkpoint_selection', [sys.executable, 'examples/test_checkpoint_selection.py']),
+        ('gridworld_transfer', [sys.executable, 'examples/test_gridworld_transfer.py']),
         ('gridworld_ppo', [julia, '--startup-file=no', '--project=rl',
                            'examples/gridworld_ppo.jl']),
         ('rollout_consistency', [julia, '--startup-file=no', '--project=rl',
@@ -155,6 +158,8 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
                              'examples/drive_lab.html', 'examples/gridworld_stability.html',
                              'examples/gridworld_scale.html', 'evidence/gridworld-scale/summary.csv',
                              'examples/gridworld_refresh.html', 'evidence/gridworld-scale/focus-9622.csv',
+                             'examples/gridworld_transfer.html', 'evidence/gridworld-transfer/records.csv.gz',
+                             'evidence/gridworld-transfer/cohorts.csv',
                              'evidence/gridworld-refresh/results.csv.gz',
                              'evidence/gridworld-refresh/paired.csv',
                              'evidence/gridworld-refresh/guard.csv.gz',
@@ -164,7 +169,9 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
                              'evidence/gridworld-replay/dsw-native.csv',
                              'evidence/gridworld-replay/dsw-controlled.csv')) | frozenset(
     f'evidence/gridworld-stability/{mode}/{name}.csv'
-    for mode in ('native', 'controlled') for name in ('summary', 'policy'))
+    for mode in ('native', 'controlled') for name in ('summary', 'policy')) | frozenset(
+    f'evidence/gridworld-transfer/{size}-{layout}.f32.gz'
+    for size in ('4x4','5x6','8x9') for layout in ('center','gate'))
 
 
 def file_sha256(path):
@@ -412,7 +419,7 @@ _PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
 _PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
 _COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
 _PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
-                  'gridworld_refresh', 'checkpoint_selection'}
+                  'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer'}
 _JULIA_SUITES = {name for name, command in commands('julia')
                  if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
 

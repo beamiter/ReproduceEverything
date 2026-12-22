@@ -1600,3 +1600,21 @@ targeted suites passed 914 checks with verified inputs and logs. The
      replay draw and all checkpoint Q values. A browser check compared
      the [offline viewer](examples/export_gridworld_refresh.py) with its
      underlying CSV across 25 seeds and four viewport widths.
+
+## Batch AT — checkpoint selection across layouts
+
+287. **Paired selection.** [Six layouts](examples/GRIDWORLD_TRANSFER.md)
+     compare five selectors at 3,744 evaluation points. With a constant
+     learning rate, filtering the greedy transition graph before minimizing
+     the Bellman residual increased the number of perfect evaluations from
+     1,295 to 1,835 out of 1,872 versus the latest checkpoint. With a rate
+     drop, the corresponding counts were 1,849 and 1,856.
+288. **Streaming picker.** The [Julia picker](examples/gridworld_picker.jl)
+     retains the latest and best eligible states. It matched the Python
+     decisions across 5,510 checkpoints. Three fresh runs saved the chosen
+     Flux parameters and reloaded them into distinct networks, including
+     a detour and a fallback with no successful starts.
+289. **Reproduction.** The [offline viewer](examples/export_gridworld_transfer.py)
+     exposes both the timeline and the selected policy. The portable matrix
+     verifies archived Q values, greedy rollouts, prefix selection and the
+     Julia API. DSW browser checks compared 360 pairs of policies.

@@ -204,7 +204,7 @@ class EvidenceTests(unittest.TestCase):
         examples = self.checkout / 'examples'
         examples.mkdir()
         for name in ('motion_lab.html', 'drive_lab.html', 'gridworld_stability.html', 'gridworld_scale.html',
-                     'gridworld_refresh.html'):
+                     'gridworld_refresh.html', 'gridworld_transfer.html'):
             template = examples / name
             template.write_text('<div>template</div>')
             before = runner.source_snapshot(self.checkout)

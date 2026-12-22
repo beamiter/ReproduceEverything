@@ -1,6 +1,7 @@
 """Prefix-only Bellman residual checkpoint selection on the fixed 8x9 gate study."""
 import argparse
 import csv
+from functools import lru_cache
 import gzip
 import io
 import math
@@ -22,35 +23,43 @@ REPORT = 'seed method checkpoints perfect zero_arrivals shortest starts final_sh
 GUARD_FIELDS = FIELDS + ['violations', 'guard_update']
 
 
-def bellman_residual(q):
-    """Max one-step optimality residual over all fixed state/action transitions."""
-    require(len(q)==280 and all(math.isfinite(v) for v in q), 'expected 280 finite Q values')
-    f32 = lambda v: struct.unpack('f',struct.pack('f',v))[0]
-    gamma, step = f32(.9), f32(-.02)
-    offsets = {cell:4*i for i,cell in enumerate(CELLS)}
+@lru_cache(None)
+def transitions(layout):
+    """Cell indices for all actions. -1 is the goal and -2 is the trap."""
+    h, w, trap, cells, _ = setup(layout)
+    index = {cell: i for i, cell in enumerate(cells)}
+    index[h,w] = -1
+    index[trap] = -2
+    return tuple(index[neighbor(cell,a,h,w)] for cell in cells for a in range(1,5))
+
+
+def _values(q, edges):
+    require(len(q)==len(edges) and all(math.isfinite(v) for v in q),
+            'expected finite Q values for every action')
+    return [max(q[i:i+4]) for i in range(0,len(q),4)]
+
+
+def bellman_residual(q, layout=LAYOUT):
+    """Max one-step optimality residual over the complete transition table."""
+    edges = transitions(layout)
+    gamma, step = struct.unpack('ff',struct.pack('ff',.9,-.02))
+    values = _values(q, edges)
     residual = 0.
-    for i,cell in enumerate(CELLS):
-        for action in range(1,5):
-            other = neighbor(cell,action,8,9)
-            if other==(8,9):
-                target = 1.
-            elif other==(7,9):
-                target = -1.
-            else:
-                offset = offsets[other]
-                target = step+gamma*max(q[offset:offset+4])
-            residual = max(residual,abs(target-q[4*i+action-1]))
+    for value, other in zip(q, edges):
+        target = 1. if other==-1 else -1. if other==-2 else step+gamma*values[other]
+        residual = max(residual,abs(target-value))
     return residual
 
 
-def violations(q):
+def violations(q, layout=LAYOUT):
     """Count greedy edges to a trap or a nonterminal state of no higher value."""
-    values = {cell: max(q[i:i+4]) for i,cell in zip(range(0,280,4),CELLS)}
+    edges = transitions(layout)
+    values = _values(q, edges)
     bad = 0
-    for i,cell in enumerate(CELLS):
-        action = max(range(4), key=lambda a:q[4*i+a])+1
-        other = neighbor(cell,action,8,9)
-        if other != (8,9) and (other == (7,9) or values[other] <= values[cell]):
+    for i, value in enumerate(values):
+        action = max(range(4), key=lambda a: q[4*i+a])
+        other = edges[4*i+action]
+        if other == -2 or (other >= 0 and values[other] <= value):
             bad += 1
     return bad
 

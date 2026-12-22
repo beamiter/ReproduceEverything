@@ -10,8 +10,8 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 45 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
-运行其中 28 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+完整矩阵包含 47 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
+运行其中 30 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
@@ -283,3 +283,9 @@ JULIAFUN_E2E_ISOLATED=1 python3 scripts/check_all.py --only full_e2e --timeout 3
 跳过本地依赖、`.upgrade_loop`、`motion/runs` 等生成目录。这样保存历史代码
 快照不会改变当前检出的测试数量。其它模块名为 `runs` 的目录仍参与扫描。
 笔记本清单还会单独跳过普通包、测试与示例目录。
+
+## 跨地图选点检查
+
+`gridworld_transfer` 用 Python 标准库解压六张地图的 Q 表，核对每个时点可见的历史候选、策略图、评测结果和汇总。输入摘要包括页面模板、策略记录、分组表、六份 Q 值文件与上轮参考记录。`gridworld_picker` 运行独立 Julia 选点器的合成测试。这两项都属于便携检查。
+
+在仓库根目录运行 `julia --startup-file=no examples/test_gridworld_picker.jl --archive evidence/gridworld-transfer` 可用 Julia 对照全部 5,510 个检查点。这个附加命令需要系统提供 gzip。详见[跨地图选点与权重恢复](../examples/GRIDWORLD_TRANSFER.md)。
