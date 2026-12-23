@@ -4,6 +4,19 @@
 
 `rl` 原有 21 个算法文件都是可交互的 Pluto 教学 notebook。算法覆盖较全，但每个文件都重复维护环境、采样、经验回放和训练循环，而且内嵌完整 Manifest；算法正文约占总代码的五分之一。继续逐份复制修补会让实现再次分叉，因此使用 `rl_final.jl` 把可复用且可测试的算法内核统一为一个模块，并删除旧 notebook；旧实现仍可从 Git 历史查阅。
 
+## Batch AY 回报估计与多智能体策略
+
+[六个示例的复现方法和指标定义](../examples/RL_RETURNS.md)与[运行记录](../evidence/rl-returns/results.txt)对应下表。新增接口统一从 `JuliaFunRL` 导出，沿用原有的 Julia 和 Flux 环境。
+
+| 实现 | 独立核对方法 |
+| --- | --- |
+| [FQF](fqf.jl) | 检查分位边界的梯度方向、分位点与分位值的梯度隔离，逐项求和复算带概率质量的目标损失 |
+| [MAPPO、COMA](multiagent_policy.jl) | 按智能体核对 PPO 裁剪，枚举单人替代动作，核对集中式 critic 和局部 actor 各自的梯度 |
+| [连续动作 IQL、AWAC](continuous_offline.jl) | 比较压缩高斯的解析密度和梯度，按种子重建每个动作的双 Q 最小值，再求策略期望 |
+| [V-trace](vtrace.jl) | 把反向递推与逐段累加 TD 误差的结果对照，覆盖多条轨迹、截断、真实终止与策略漂移 |
+| [SMDP 和选项内 Q 学习](options.jl) | 枚举所有可达终点，核对持续时间折扣、随机终止和自环时的同步更新 |
+| [蒙特卡洛控制](monte_carlo.jl) | 对照首次访问和每次访问的回报，检查贪心后缀与长度为 1,100 的轨迹权重 |
+
 ## Batch AX 协作、离线控制与模仿学习
 
 [实验指南和复现命令](../examples/RL_TEAMS.md)与[六个脚本的输出](../evidence/rl-teams/results.txt)覆盖下列方法。所有公开接口均通过 `JuliaFunRL` 加载，无新增依赖。

@@ -1699,3 +1699,31 @@ targeted suites passed 914 checks with verified inputs and logs. The
      recovered the shortest path from all 14 starts using 56 model updates
      and 2,240 direct updates, respectively. The [recorded outputs](evidence/rl-teams/results.txt)
      include the one-pass Q-Learning baseline.
+
+## Batch AY — return estimation and cooperative policies
+
+308. **Learned quantile boundaries.** [FQF](examples/fqf.jl) recovered the
+     analytical splits 0.6076252 and 0.3923748 on two reward curves. The
+     controlled value head uses the known curve shapes. A second experiment
+     using the standard IQN head learned all four Q values of a two-step
+     decision problem within 0.00002 of their analytical targets.
+309. **Team credit.** [MAPPO and COMA](examples/multiagent_policy.jl)
+     achieved joint success probabilities of 0.99838 and 0.99517. COMA
+     assigned zero advantage to a player unable to repair a teammate's
+     mistake by changing only their own action.
+310. **Offline continuous actions.** [IQL and AWAC](examples/continuous_offline.jl)
+     fit a tanh Gaussian policy to eight records. Weighting the observed
+     actions by advantage reversed the direction learned by behavior
+     cloning. The [guide](examples/RL_RETURNS.md) derives the reference
+     action and standard deviation.
+311. **Off-policy trajectories.** [V-trace](examples/vtrace.jl) used 16
+     fixed trajectories with known behavior probabilities. The learner's
+     expected return rose from 0.525 to 0.99457 on the two-step task.
+312. **Temporal abstraction.** [Semi-Markov and intra-option Q-learning](examples/options.jl)
+     both identified the best stop on a five-stop route. Reusing transitions
+     shared by multiple options reduced the primitive steps from 18 to 8.
+313. **Episode returns.** [Monte Carlo control](examples/monte_carlo.jl)
+     compares first and every visits on a self-loop. In a second example,
+     weighting greedy suffixes by inverse behavior probability changed the
+     value of continuing from 0.5 to 2/3, above the immediate payoff of 0.6.
+     The [run log](evidence/rl-returns/results.txt) contains all six experiments.
