@@ -18,6 +18,9 @@ export GridWorld,
     select_action,
     q_learning_update!,
     sarsa_update!,
+    expected_sarsa_update!,
+    DynaQModel,
+    dyna_q_update!,
     Transition,
     ReplayBuffer,
     PrioritizedReplayBuffer,
@@ -48,6 +51,20 @@ export GridWorld,
     c51_expected_values,
     c51_projection,
     c51_loss,
+    RainbowNetwork,
+    rainbow_targets,
+    rainbow_update!,
+    rainbow_replay_update!,
+    quantile_expected_values,
+    quantile_huber_loss,
+    quantile_dqn_targets,
+    quantile_dqn_loss,
+    quantile_dqn_update!,
+    cql_loss,
+    cql_update!,
+    expectile_loss,
+    iql_loss,
+    iql_update!,
     discounted_returns,
     n_step_returns,
     normalize_advantages,
@@ -71,6 +88,16 @@ export GridWorld,
     ddpg_targets,
     ddpg_actor_loss,
     ddpg_critic_loss,
+    TD3Agent,
+    td3_action,
+    td3_targets,
+    td3_update!,
+    SACAgent,
+    sac_action,
+    sac_sample,
+    sac_targets,
+    sac_update!,
+    sac_temperature,
     conjugate_gradient,
     backtracking_line_search,
     dpo_loss,
@@ -200,11 +227,11 @@ function select_action(agent::TabularAgent, state; explore::Bool = true)
     return rand(agent.rng, ties)
 end
 
-# Both tabular methods use the same bounded interpolation. Keep the signed
+# The tabular methods use the same bounded interpolation. Keep the signed
 # TD error in Float64 because two finite Float32 endpoints can be farther
 # apart than the Float32 range. Validate before inserting or mutating rows.
 function _tabular_update!(agent::TabularAgent{S}, state::S, action, reward,
-                          next_state, next_action, terminated) where {S}
+                          next_state, next_action, terminated; expected=false) where {S}
     action isa Bool && throw(ArgumentError("action must be a non-Boolean integer"))
     checkbounds(1:agent.n_actions, action)
     target = Float64(_finite_float32("reward",reward))
@@ -220,7 +247,13 @@ function _tabular_update!(agent::TabularAgent{S}, state::S, action, reward,
         end
         row = get(agent.q,next_state,nothing)
         if row !== nothing
-            value = next_action === nothing ? maximum(row) : row[next_action]
+            value = if expected
+                # Uniform exploration and equal-probability greedy ties.
+                epsilon = Float64(agent.epsilon)
+                (1-epsilon)*maximum(row) + epsilon*(sum(Float64,row)/length(row))
+            else
+                next_action === nothing ? maximum(row) : row[next_action]
+            end
             target += Float64(agent.discount)*value
         end
     end
@@ -240,6 +273,8 @@ function sarsa_update!(agent::TabularAgent, state, action::Integer, reward::Real
                        next_state, next_action::Integer, terminated::Bool)
     return _tabular_update!(agent,state,action,reward,next_state,next_action,terminated)
 end
+
+include("planning.jl")
 
 struct Transition{S}
     state::S
@@ -1575,5 +1610,12 @@ function grpo_loss(
 end
 
 include("ppo_update.jl")
+include("continuous.jl")
+include("td3.jl")
+include("sac.jl")
+include("quantile_dqn.jl")
+include("offline_rl.jl")
+include("rainbow_network.jl")
+include("rainbow.jl")
 
 end # module

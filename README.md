@@ -19,7 +19,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 | 几何与车辆运动 | [轻量 API 和多段车辆推演](core/README.md) · [带约束的轨迹优化](bicycle/OPTIMIZATION_REPORT.md) |
 | 运动规划 | [多轴轨迹、连续时间统计](traj/OPTIMIZATION_REPORT.md) · [A*](astar/OPTIMIZATION_REPORT.md) · [接触检测实验](examples/MOTION_LAB.md) |
 | 流匹配和数值积分 | [自适应容差与训练](diffusion/OPTIMIZATION_REPORT.md) · [跨模块采样](docs/FLOW_SAMPLING.md) |
-| 序列建模与强化学习 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [强化学习](rl/OPTIMIZATION_REPORT.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
+| 序列建模与强化学习 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [强化学习算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [八种算法的训练示例](examples/RL_CONTROL.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
 | 车辆视觉闭环 | [E2E](e2e/OPTIMIZATION_REPORT.md) · [CARLA 交付说明](docs/CARLA_BASELINE_DELIVERY.md) |
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
 | 复核和查阅 | [离线回归](docs/OFFLINE_REGRESSION.md) · [Pluto 索引](docs/NOTEBOOKS.md) · [升级记录](UPGRADE_ROUNDS.md) |
@@ -89,6 +89,18 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch AV 八种强化学习算法与五个 CPU 实验
+
+[训练与验证指南](examples/RL_CONTROL.md)包含 TD3、SAC、离散 CQL、离散 IQL、QR-DQN、Rainbow DQN、Expected SARSA 和 Dyna-Q。五个示例在本地生成数据，使用现有 `rl` 环境。
+
+连续控制实验用可手算的两步调节器检验策略。三个种子下，TD3 和 SAC 的平均代价分别为 0.07460 和 0.07403，解析最优为 0.07357。离线实验从网格数据中移除“向上”动作，并故意高估这个动作的初始价值。训练后 CQL 和 IQL 从 14 个起点都能走出最短路。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --project=rl examples/continuous_control.jl --smoke
+julia --startup-file=no --project=rl examples/gridworld_offline.jl
+```
 
 ### Batch AU 给每个 GridWorld 起点设置绕路上限
 

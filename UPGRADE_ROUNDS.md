@@ -1635,3 +1635,22 @@ targeted suites passed 914 checks with verified inputs and logs. The
      all 16,384 greedy policies on a 3 × 3 map. Chromium checks covered the
      [offline comparison](examples/export_gridworld_budget.py), including
      120 settings, 53 worked examples, route CSV downloads and four widths.
+
+## Batch AV — eight reinforcement learning algorithms
+
+293. **Continuous control.** [TD3 and SAC](examples/continuous_control.jl)
+     share replay samples and use separate policy randomness. On a two-step
+     regulator, mean discounted costs over three seeds were 0.07460 and
+     0.07403. The analytic controller scored 0.07357.
+294. **Offline learning.** [Discrete CQL and IQL](examples/gridworld_offline.jl)
+     recovered shortest routes from all 14 starts in a fixed log with one
+     missing action and optimistic initial Q values for that action.
+295. **Return distributions.** [QR-DQN](examples/gridworld_quantile.jl)
+     fits eight quantiles. [Rainbow](examples/gridworld_rainbow.jl) combines
+     Double DQN, dueling noisy heads, C51, multi-step targets and prioritized
+     replay. Its greedy policy improved from 3 to 14 shortest routes while
+     the largest individual Q error increased.
+296. **Tabular updates.** [Expected SARSA and Dyna-Q](examples/gridworld_planning.jl)
+     compare policy expectations and planning on the same transition table.
+     The [experiment guide](examples/RL_CONTROL.md) separates observed
+     transitions from model updates and explains the evaluation limits.

@@ -1,0 +1,38 @@
+Julia 1.12.6, Flux 0.16.10, CPU, one Julia thread, one BLAS thread
+
+examples/gridworld_planning.jl
+q observed=56 planning=0 policy_residual=0.8999999761581421
+q reached=5/14 shortest=5/14 traps=0 cutoff=9 Q_mae=0.60564647 Q_max_error=0.89999998
+dyna observed=56 planning=1120 policy_residual=0.7919999957084656
+dyna reached=14/14 shortest=13/14 traps=0 cutoff=0 Q_mae=0.062141157 Q_max_error=0.79199996
+q observed=224 planning=0 policy_residual=0.6560998894274235
+q reached=12/14 shortest=12/14 traps=0 cutoff=2 Q_mae=0.13412558 Q_max_error=0.65609993
+dyna observed=224 planning=4480 policy_residual=4.0978193283081055e-8
+dyna reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=1.8102194e-08 Q_max_error=3.2620741e-08
+expected observed=2240 planning=0 policy_residual=7.82310962677002e-8
+expected reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=0.037218855 Q_max_error=0.075017423
+
+examples/gridworld_offline.jl
+transitions=42 excluded=up full_batch_updates=300
+Double DQN unsupported=14/14 reached=0/14 shortest=0/14
+CQL unsupported=0/14 reached=14/14 shortest=14/14
+IQL actor unsupported=0/14 reached=14/14 shortest=14/14
+
+examples/gridworld_quantile.jl
+QR-DQN quantiles=8 updates=240 max_quantile_error=1.8718677e-05
+Double QR-DQN reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=1.2572934e-06 Q_max_error=5.4752699e-06
+
+examples/gridworld_rainbow.jl
+Rainbow seed=9601 transitions=152 batch=32 atoms=51 updates=800
+before reached=3/14 shortest=3/14 traps=1 cutoff=10 Q_mae=0.69946507 Q_max_error=1.0141234
+after reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=0.15076402 Q_max_error=1.5781868
+distinct slots sampled=152/152
+
+examples/continuous_control.jl
+Julia=1.12.6 Flux=0.16.10 optimal=0.07356791 zero_action=0.16046883
+(kind = :td3, seed = 9840, steps = 1000, initial = 0.3429973f0, final = 0.07546518f0)
+(kind = :td3, seed = 9841, steps = 1000, initial = 0.20584667f0, final = 0.07402879f0)
+(kind = :td3, seed = 9842, steps = 1000, initial = 0.26220298f0, final = 0.07429258f0)
+(kind = :sac, seed = 9840, steps = 1000, initial = 0.3685163f0, final = 0.07405901f0)
+(kind = :sac, seed = 9841, steps = 1000, initial = 0.34282097f0, final = 0.07389095f0)
+(kind = :sac, seed = 9842, steps = 1000, initial = 0.09771649f0, final = 0.07414366f0)
