@@ -1618,3 +1618,20 @@ targeted suites passed 914 checks with verified inputs and logs. The
      exposes both the timeline and the selected policy. The portable matrix
      verifies archived Q values, greedy rollouts, prefix selection and the
      Julia API. DSW browser checks compared 360 pairs of policies.
+
+## Batch AU — per-start detour limits
+
+290. **Checkpoint selection.** The [streaming picker](examples/gridworld_picker.jl)
+     accepts a maximum number of extra steps for every start. It reports the
+     worst start and can replay a route up to its first repeated cell, trap or
+     goal. The previous graph rule remains the default.
+291. **Paired replay.** On the [same six maps](examples/GRIDWORLD_BUDGET.md),
+     requiring shortest paths increased the number of perfect evaluations
+     from 3,691 to 3,710 out of 3,744. All 19 improvements came from three
+     training runs. Fallbacks rose from 28 to 34. The budgeted Flux demo
+     restored two models and withheld the third when no candidate qualified.
+292. **Reproduction.** Python and Julia independently checked decisions and
+     route statistics for 5,510 checkpoints. A separate exhaustive test covers
+     all 16,384 greedy policies on a 3 × 3 map. Chromium checks covered the
+     [offline comparison](examples/export_gridworld_budget.py), including
+     120 settings, 53 worked examples, route CSV downloads and four widths.

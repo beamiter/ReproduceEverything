@@ -52,7 +52,7 @@ CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运�
 
 ### 统一离线回归
 
-在 Linux 上使用 Julia 1.12.6 和 Python 3 标准库即可跑 30 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
+在 Linux 上使用 Julia 1.12.6、Python 3 标准库和系统 gzip 即可跑 31 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
 
 ```sh
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
@@ -75,7 +75,7 @@ python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --out
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 47 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 48 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
 
 最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
 
@@ -89,6 +89,18 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch AU 给每个 GridWorld 起点设置绕路上限
+
+[绕路预算实验](examples/GRIDWORLD_BUDGET.md)复用六张地图的 5,510 份 Q 表，比较只要求到达和最多多走 0、2、4 步的选点规则。在 3,744 个评测时点里，要求每个起点都走最短路后，全通过次数从 3,691 增至 3,710，无合格候选的回退次数从 28 增至 34。改善集中在三条训练记录中。
+
+用 Python 标准库生成离线页面。默认案例从 (2,1) 出发，两份模型分别走了 16 步和 14 步。可切换地图、检查点、起点和选点规则，导出两条路线的逐步 CSV。
+
+```sh
+python3 examples/export_gridworld_budget.py evidence/gridworld-transfer gridworld-budget.html
+```
+
+[![同一起点的图筛选和零步预算路径对比](evidence/gridworld-budget/budget.png)](examples/GRIDWORLD_BUDGET.md)
 
 ### Batch AT 跨地图选点与模型恢复
 

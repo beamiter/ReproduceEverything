@@ -113,7 +113,8 @@ def encode(records, fields):
     return stream.getvalue().encode('utf-8')
 
 
-def verify(directory, reference=None):
+def verified_records(directory, reference=None):
+    """Return the records derived from the checked Q tables and their validated totals."""
     directory = Path(directory)
     with gzip.open(directory/'records.csv.gz','rt',newline='') as file:
         reader = csv.DictReader(file)
@@ -143,7 +144,11 @@ def verify(directory, reference=None):
         verify_controls(records,reference)
     totals = report(records)
     require((directory/'cohorts.csv').read_bytes()==encode(totals,list(totals[0])), 'aggregate mismatch')
-    return totals
+    return records, totals
+
+
+def verify(directory, reference=None):
+    return verified_records(directory, reference)[1]
 
 
 def verify_controls(records, reference):

@@ -53,6 +53,8 @@ class RunnerTests(unittest.TestCase):
         for name in ('gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer'):
             self.assertEqual(rows[name], [sys.executable, f'examples/test_{name}.py'])
         self.assertEqual(pathlib.Path(rows['gridworld_picker'][-1]), runner.ROOT/'examples/test_gridworld_picker.jl')
+        self.assertEqual(rows['gridworld_budget'], [sys.executable, 'examples/test_gridworld_budget.py',
+                                                    '--julia', '/selected/julia'])
         self.assertEqual(rows['motion_replay'], ['/selected/julia', '--startup-file=no',
                                                  '--project=diffusion', 'benchmarks/motion_replay.jl'])
         self.assertEqual(rows['gridworld_ppo'][2:], ['--project=rl', 'examples/gridworld_ppo.jl'])
@@ -94,6 +96,9 @@ class RunnerTests(unittest.TestCase):
         for name in ('records.csv.gz','cohorts.csv','4x4-center.f32.gz','8x9-gate.f32.gz'):
             self.assertTrue(runner._source_file('evidence/gridworld-transfer/' + name, name))
         self.assertFalse(runner._source_file('outputs/4x4-center.f32.gz','4x4-center.f32.gz'))
+        for name in ('cohorts.csv', 'decisions.csv'):
+            self.assertTrue(runner._source_file('evidence/gridworld-budget/' + name, name))
+        self.assertFalse(runner._source_file('outputs/cohorts.csv', 'cohorts.csv'))
 
     def test_motion_release_pins_and_experiment_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -162,7 +167,7 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(matrix.call_args.kwargs['full_run'])
             self.assertTrue({'core', 'drive_lab', 'motion_replay', 'gridworld_stability', 'gridworld_scale',
                              'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer', 'gridworld_picker',
-                             'jerk_coordinates', 'runner'} <= set(actual))
+                             'gridworld_budget', 'jerk_coordinates', 'runner'} <= set(actual))
             self.assertFalse({'python', 'rl', 'gridworld_replay', 'traj', 'astar', 'full_e2e'} & set(actual))
 
     def test_selection_modes_are_exclusive(self):

@@ -10,8 +10,8 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 47 套检查。在 Linux 上使用官方 Julia 1.12.6 和 Python 3 标准库即可
-运行其中 30 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+完整矩阵包含 48 套检查。在 Linux 上使用官方 Julia 1.12.6、Python 3 标准库和系统 gzip 即可
+运行其中 31 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
 固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
@@ -289,3 +289,12 @@ JULIAFUN_E2E_ISOLATED=1 python3 scripts/check_all.py --only full_e2e --timeout 3
 `gridworld_transfer` 用 Python 标准库解压六张地图的 Q 表，核对每个时点可见的历史候选、策略图、评测结果和汇总。输入摘要包括页面模板、策略记录、分组表、六份 Q 值文件与上轮参考记录。`gridworld_picker` 运行独立 Julia 选点器的合成测试。这两项都属于便携检查。
 
 在仓库根目录运行 `julia --startup-file=no examples/test_gridworld_picker.jl --archive evidence/gridworld-transfer` 可用 Julia 对照全部 5,510 个检查点。这个附加命令需要系统提供 gzip。详见[跨地图选点与权重恢复](../examples/GRIDWORLD_TRANSFER.md)。
+
+## GridWorld 绕路预算
+
+`gridworld_budget` 先用 Python 重放经过核对的 Q 表和每个起点的路线，再用 `--julia` 指定的解释器对照 5,510 个检查点的选点、回退、最差起点和所选 Q 表。该便携检查需要系统 gzip。输入摘要包括页面模板、分组结果和恢复记录。它不重新训练模型，浏览器交互和 Flux 恢复可按[绕路预算实验](../examples/GRIDWORLD_BUDGET.md)单独复查。
+
+```sh
+python3 scripts/check_all.py --only gridworld_picker,gridworld_transfer,gridworld_budget --output /tmp/gridworld-check
+python3 scripts/check_report.py --current /tmp/gridworld-check
+```

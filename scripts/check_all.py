@@ -29,7 +29,7 @@ PROFILES = {
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
         'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
         'gridworld_stability', 'gridworld_scale', 'gridworld_refresh', 'checkpoint_selection',
-        'gridworld_transfer', 'gridworld_picker',
+        'gridworld_transfer', 'gridworld_picker', 'gridworld_budget',
     ),
 }
 
@@ -81,6 +81,7 @@ def commands(julia, *, fast_e2e=False):
         ('gridworld_refresh', [sys.executable, 'examples/test_gridworld_refresh.py']),
         ('checkpoint_selection', [sys.executable, 'examples/test_checkpoint_selection.py']),
         ('gridworld_transfer', [sys.executable, 'examples/test_gridworld_transfer.py']),
+        ('gridworld_budget', [sys.executable, 'examples/test_gridworld_budget.py', '--julia', julia]),
         ('gridworld_ppo', [julia, '--startup-file=no', '--project=rl',
                            'examples/gridworld_ppo.jl']),
         ('rollout_consistency', [julia, '--startup-file=no', '--project=rl',
@@ -160,6 +161,8 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
                              'examples/gridworld_refresh.html', 'evidence/gridworld-scale/focus-9622.csv',
                              'examples/gridworld_transfer.html', 'evidence/gridworld-transfer/records.csv.gz',
                              'evidence/gridworld-transfer/cohorts.csv',
+                             'examples/gridworld_budget.html', 'evidence/gridworld-budget/cohorts.csv',
+                             'evidence/gridworld-budget/decisions.csv',
                              'evidence/gridworld-refresh/results.csv.gz',
                              'evidence/gridworld-refresh/paired.csv',
                              'evidence/gridworld-refresh/guard.csv.gz',
@@ -419,7 +422,7 @@ _PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
 _PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
 _COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
 _PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
-                  'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer'}
+                  'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer', 'gridworld_budget'}
 _JULIA_SUITES = {name for name, command in commands('julia')
                  if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
 
@@ -815,7 +818,7 @@ def main(argv=None):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--only', help='comma-separated affected suites; default: full matrix')
     selection.add_argument('--profile', choices=PROFILES,
-                           help='portable uses stock Julia 1.12.6 and Python standard library on Linux')
+                           help='portable uses stock Julia 1.12.6, Python standard library and gzip on Linux')
     selection.add_argument('--retry-from', metavar='REPORT',
                            help='retry unsuccessful or unverified suites from a run directory or summary.json')
     parser.add_argument('--shard', metavar='INDEX/COUNT',

@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GridWorld · 绕路预算实验室</title>
+  <style>
+    :root {
+      --ink: #172f3b;
+      --muted: #526672;
+      --line: #d6e1e3;
+      --green: #007368;
+      --blue: #3756ae;
+      --mono: ui-monospace, 'DejaVu Sans Mono', monospace;
+    }
+    * { box-sizing: border-box }
+    body {
+      margin: 0;
+      background: #f2f6f6;
+      color: var(--ink);
+      font: 14px/1.55 system-ui, 'Noto Sans CJK SC', sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main { max-width: 1140px; padding: 24px 24px 48px; margin: auto }
+    h1, h2, p { margin: 0 }
+    h1 { font-size: 25px; line-height: 1.3 }
+    h2 { font-size: 17px }
+    p { color: var(--muted) }
+    button, select, input { font: inherit; cursor: pointer; color: inherit; accent-color: var(--green) }
+    button, select {
+      background: white;
+      border: 1px solid #b9cbcf;
+      border-radius: 7px;
+      padding: 6px 10px;
+      max-width: 100%;
+    }
+    button:enabled:hover, select:hover { border-color: var(--green); background: #effaf7 }
+    button:disabled { cursor: default }
+    :focus-visible { outline: 3px solid #008db2; outline-offset: 2px }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+    .between { justify-content: space-between }
+    header { margin-bottom: 16px }
+    header svg { background: var(--ink); border-radius: 11px; padding: 7px }
+    header p { margin-top: 3px; font-size: 13px }
+    .cases { gap: 6px }
+    .cases button { font-size: 12px; color: #15485a; font-weight: 600 }
+    .cases button:disabled { opacity: .6 }
+    .cases button[aria-pressed="true"] { color: white; background: var(--ink); border-color: var(--ink) }
+    .card { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px }
+    .filters { display: grid; grid-template-columns: 1.3fr 1.2fr 1fr .75fr 1fr; gap: 14px }
+    .filters label, .timeline { font-size: 12px; color: var(--muted); font-weight: 600 }
+    .filters select { display: block; width: 100%; margin-top: 4px; color: var(--ink); font-size: 14px }
+    .timeline { display: flex; align-items: center; gap: 10px; margin-top: 14px }
+    .timeline input { flex: 1; min-width: 24px }
+    .timeline button { padding: 1px 10px; font-size: 17px }
+    .timeline button:disabled { opacity: .45 }
+    output { font: 700 15px var(--mono); color: var(--ink) }
+    .legend { margin: 15px 2px 11px; font-size: 13px }
+    .legend label { display: flex; align-items: center; gap: 5px; cursor: pointer }
+    .dash { width: 23px; border-top: 2px dashed #515f73 }
+    .swatch { padding: 2px 6px; border-radius: 4px; font: 600 12px var(--mono) }
+    .detour { background: #ffe3ab; color: #784208 }
+    .failure { background: #fadbd6; color: #a12c22 }
+    .pair { display: grid; gap: 16px; grid-template-columns: 1fr 1fr }
+    .panel { --accent: var(--blue); min-width: 0; border-top: 4px solid var(--accent) }
+    #right { --accent: var(--green) }
+    .panel .method { font-weight: 700; font-size: 16px; color: var(--accent) }
+    #download { background: var(--green); color: white; font-weight: 650; font-size: 12px; border-color: var(--green) }
+    #download:hover { background: #03534b }
+    .status { font-size: 13px; color: var(--muted) }
+    .status b { font: 700 15px var(--mono); color: var(--ink) }
+    .status span { background: #ecf2f4; border-radius: 4px; padding: 2px 5px; margin-left: 7px }
+    .status .warning { background: #ffe4dc; color: #9b2f17 }
+    .metric { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; margin: 6px 0 13px }
+    .metric strong { font: 700 30px var(--mono); color: var(--accent) }
+    .metric b { color: var(--accent) }
+    .metric small { font-size: 12px; margin-left: auto; color: var(--muted) }
+    .board { width: 100%; margin: 0 auto 14px; max-width: min(396px, calc(var(--w) * 68px)); position: relative }
+    .grid { display: grid; grid-template-columns: repeat(var(--w), minmax(0, 1fr)) }
+    .cell {
+      position: relative;
+      min-width: 0;
+      aspect-ratio: 1;
+      border: 1.5px solid white;
+      border-radius: 6px;
+      padding: 0;
+      font: 700 11px var(--mono);
+    }
+    .short { color: #798c96; background: #e9f0f3 }
+    .short::before { content: ""; width: 3px; height: 3px; position: absolute;
+      left: 50%; top: 50%; transform: translate(-50%,-50%); background: #b0c3ca; border-radius: 50% }
+    .cell:enabled:hover { background: #cfe5ef; border-color: var(--accent) }
+    .cell:focus-visible { z-index: 2 }
+    .cell span { position: absolute; right: 7%; top: 6% }
+    .cell b, .cell[aria-pressed=true]::after {
+      position: absolute; z-index: 1; inset: 21%; display: grid; place-items: center;
+      background: var(--accent); color: white; border-radius: 50%; font-size: 13px;
+    }
+    .cell[aria-pressed=true] span { display: none }
+    .cell[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent) }
+    .cell[aria-pressed=true]::after { content: "S" }
+    .goal { background: #d3eee7 }
+    .cell.goal b { border-radius: 5px; background: #113b3d }
+    .cell.trap { background: #ffe5df }
+    .cell.trap b { background: #bc4734 }
+    .board svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+    polyline { fill: none; stroke-linejoin: round; stroke-linecap: round }
+    .route { stroke: var(--accent); stroke-width: .14 }
+    .reference { stroke: #505e70; stroke-width: .045; stroke-dasharray: .085 .12 }
+    .hide-reference .reference { display: none }
+    .stats { border-top: 1px solid var(--line); padding-top: 11px; display: grid; grid-template-columns: repeat(3,1fr) }
+    .stats span { font-size: 12px; color: var(--muted) }
+    .stats b { display: block; color: var(--ink); font: 650 18px/1.5 var(--mono) }
+    .worst { font-size: 12px; padding: 4px 7px; color: var(--accent); font-weight: 600 }
+    .reason { margin: 9px 0 0; font-size: 12px }
+    details { margin-top: 9px; font-size: 13px }
+    summary { cursor: pointer; font-weight: 600 }
+    details p { margin-top: 6px; overflow-wrap: anywhere }
+    .study { margin-top: 16px; font-size: 13px }
+    .study p { margin-top: 6px }
+    table { margin: 10px 0; border-collapse: collapse; width: 100%; text-align: right }
+    th, td { padding: 7px 10px; border-bottom: 1px solid var(--line) }
+    th { font-weight: 500; color: var(--muted) }
+    th:first-child, td:first-child { text-align: left }
+    td:nth-child(2) { font-weight: 700; color: var(--green) }
+    @media (max-width: 800px) {
+      main { padding: 16px 12px 30px }
+      .filters { grid-template-columns: 1fr 1fr 1fr; gap: 9px }
+      .card { padding: 13px }
+      .pair { gap: 10px }
+      .panel .method { font-size: 14px }
+    }
+    @media (max-width: 660px) {
+      .pair { grid-template-columns: 1fr }
+      h1 { font-size: 20px }
+      header svg { display: none }
+      header p { font-size: 12px }
+      #download { width: 100% }
+      .filters { grid-template-columns: 1fr 1fr }
+      .timeline { flex-wrap: wrap; gap: 6px }
+      .timeline .phase { width: 100% }
+      .cases { gap: 4px }
+      .cases button { font-size: 11px; padding: 6px }
+      .cell span { font-size: min(2.5vw, 11px) }
+      .cell b, .cell[aria-pressed=true]::after { font-size: min(3.2vw, 13px) }
+      td, th { padding: 6px 3px; font-size: 12px }
+      .legend { font-size: 12px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header class="row between">
+    <div class="row">
+      <svg width="46" height="46" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M5 5h10v12h12v10" stroke="#8DE2D3" stroke-width="3" fill="none"/>
+        <circle cx="5" cy="5" r="4" fill="white"/><rect x="23" y="23" width="8" height="8" rx="1" fill="white"/>
+      </svg>
+      <div><h1>GridWorld · 绕路预算</h1><p>同一段训练，允许多走几步会选中哪个模型？</p></div>
+    </div>
+    <div class="row cases" aria-label="点击切换到下一例">
+      <button id="change">改走最短路</button>
+      <button id="strict">仅零预算回退</button>
+      <button id="fallback">共同回退</button>
+    </div>
+  </header>
+  <section class="card" aria-label="选择训练记录">
+    <div class="filters">
+      <label>地图<select id="layout"></select></label>
+      <label>学习率<select id="schedule"><option value="constant">固定 0.005</option>
+        <option value="step">分段降低</option></select></label>
+      <label>回放<select id="alpha"><option value="0.0">均匀</option>
+        <option value="0.6">优先</option></select></label>
+      <label>种子<select id="seed"></select></label>
+      <label>共同起点（行,列）<select id="start"></select></label>
+    </div>
+    <div class="timeline">
+      实际更新 <output id="step" for="updates"></output>
+      <button id="previous" aria-label="上一检查点">‹</button>
+      <input type="range" min="0" step="1" id="updates" aria-label="训练检查点">
+      <button id="next" aria-label="下一检查点">›</button>
+      <span class="phase" id="phase"></span>
+      <button id="download">导出两条路线 CSV</button>
+    </div>
+  </section>
+  <div class="row between legend">
+    <div class="row">
+      <b id="distance"></b><label><input type="checkbox" id="showReference" checked>
+        <i class="dash"></i> 叠加一条最短路</label>
+    </div>
+    <div class="row">
+      <span>点击格子更换起点 S</span>
+      <span><i class="swatch detour">+n</i> 多走步数</span>
+      <span><i class="swatch failure">↻</i> 循环</span>
+      <span><i class="swatch failure">×</i> 陷阱</span>
+      <span>G 目标</span>
+    </div>
+  </div>
+  <div class="pair">
+    <section class="panel card" id="left" aria-label="策略 A"></section>
+    <section class="panel card" id="right" aria-label="策略 B"></section>
+  </div>
+  <template id="panel">
+    <div class="row between">
+      <select class="method"></select>
+      <div class="status"></div>
+    </div>
+    <div class="metric" aria-live="polite"></div>
+    <div class="board"><div class="grid"></div>
+      <svg aria-hidden="true"><polyline class="route"/><polyline class="reference"/></svg>
+    </div>
+    <div class="stats"></div>
+    <div class="row between reason"><p></p><button class="worst"></button></div>
+    <details><summary>逐步坐标</summary><p class="actual"></p><p class="optimal"></p></details>
+  </template>
+  <section class="study card">
+    <h2>整组评测 · <span id="group"></span></h2>
+    <p>每种规则统计 12 个种子，每个种子取 13 个评测时点。下表包含回退结果，切换种子、起点或检查点不改变统计。</p>
+    <table>
+      <thead><tr><th>选点规则</th><th>全部最短</th><th>全部到达</th><th>回退</th><th>选中旧模型</th></tr></thead>
+      <tbody id="cohorts"></tbody>
+    </table>
+    <details>
+      <summary>预算、选点与统计口径</summary>
+      <p>预算限制每个起点到目标的步数相对最短路最多能多几步。最短路由已知地图上的广度优先搜索给出。最短路可能不唯一，虚线只画其中一条。图筛选只要求从所有起点都到达目标，不限制绕路。</p>
+      <p>两种筛选都只检查当前及更早的模型，取最大绝对 Bellman 残差最小者，同分选最早。若没有合格模型，会回退到最新模型，回退结果可能违反预算。最新规则直接使用当前模型。</p>
+      <p>从 S 沿实线前进，首次重复格子时判为循环，撞墙原地不动也算循环。只要有起点失败，最大绕路步数就没有定义。</p>
+      <p>6 张地图分别训练，每张地图 2 种学习率 × 2 种回放 × 12 个种子（9700–9711）。固定学习率为 0.005，分段方案在 600 次实际更新后降至 0.0005。均匀和优先回放的 α 分别为 0 和 0.6。</p>
+      <p>每隔 100 个基础步数保存一次，从 600 到 2400，评测从 1200 开始。按地图从小到大，实际更新数为基础步数的 1、2、5 倍。同一次训练的多次评测彼此关联。</p>
+      <p>CSV 每行记录一个格子，step 从 0 开始，action 为离开该格的动作（1 上、2 下、3 左、4 右），最后一格留空。distance 为该格到目标的最短距离，陷阱留空。state 标记起点、移动、到达、陷阱或首次重复。</p>
+      <p>顶部案例从所有主评测时点中选取，比较图筛选与零步预算。重复点击可切换同类案例。</p>
+    </details>
+  </section>
+</main>
+<script id="data" type="application/json">__GRIDWORLD_BUDGET_DATA__</script>
+<script>
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const {maps, rows, cohorts} = JSON.parse($('data').textContent);
+  const methods = {
+    latest: '最新模型', graph: '图筛选', bounded_0: '预算 0 步',
+    bounded_2: '预算 2 步', bounded_4: '预算 4 步',
+  };
+  const controls = ['layout', 'schedule', 'alpha', 'seed'];
+  const key = row => controls.map(id => row[id]).join('/');
+  const runs = new Map();
+  for (const row of rows) {
+    if (!runs.has(key(row))) runs.set(key(row), []);
+    runs.get(key(row)).push(row);
+  }
+  const evaluated = rows.filter(r => r.evaluation);
+  const examples = {
+    change: evaluated.filter(r => !r.fallback.bounded_0 && r.picks.graph !== r.picks.bounded_0),
+    strict: evaluated.filter(r => !r.fallback.graph && r.fallback.bounded_0),
+    fallback: evaluated.filter(r => r.fallback.graph),
+  };
+  const exampleNames = Object.fromEntries(Object.keys(examples).map(id => [id, $(id).textContent]));
+  const pair = [$('left'), $('right')];
+  const fmt = n => n.toLocaleString('en-US');
+  const board = () => maps[$('layout').value];
+  const coord = (i, w) => '(' + (Math.floor(i / w) + 1) + ',' + (i % w + 1) + ')';
+  const worst = (row, w) => (row.worst_row - 1) * w + row.worst_col - 1;
+  const selected = (run, row, method) => run.find(r => r.updates === row.picks[method]);
+
+  function step(g, i, direction) {
+    if (direction === 1) return i < g.w ? i : i - g.w;
+    if (direction === 2) return i + g.w >= g.dist.length ? i : i + g.w;
+    if (direction === 3) return i % g.w === 0 ? i : i - 1;
+    return (i + 1) % g.w === 0 ? i : i + 1;
+  }
+
+  function shortest(g, start) {
+    // Break ties between shortest routes by the study's action order.
+    const path = [start];
+    let i = start;
+    while (g.dist[i] > 0) {
+      i = [1, 2, 3, 4].map(a => step(g, i, a)).find(j => g.dist[j] === g.dist[i] - 1);
+      path.push(i);
+    }
+    return path;
+  }
+
+  function trace(g, actions, start) {
+    const path = [start], seen = new Set(path);
+    let cell = start;
+    while (true) {
+      cell = step(g, cell, actions[cell]);
+      path.push(cell);
+      if (cell === g.trap) return {path, kind: 'failure', label: '落入陷阱', mark: '×'};
+      if (seen.has(cell)) return {path, kind: 'failure', label: '循环', mark: '↻'};
+      if (g.dist[cell] === 0) {
+        const extra = path.length - 1 - g.dist[start];
+        return extra ? {path, kind: 'detour', label: '多走 ' + extra + ' 步', mark: '+' + extra}
+                     : {path, kind: 'short', label: '最短路', mark: ''};
+      }
+      seen.add(cell);
+    }
+  }
+
+  function changeStart(cell, panel) {
+    $('start').value = cell;
+    render();
+    panel.querySelector('.cell[aria-pressed=true]').focus({preventScroll: true});
+  }
+
+  function draw(panel, g, row, start) {
+    const actions = [];
+    g.cells.forEach((cell, j) => actions[cell] = Number(row.actions[j]));
+    const grid = panel.querySelector('.grid');
+    grid.parentElement.style.setProperty('--w', g.w);
+    grid.replaceChildren();
+    for (let i = 0; i < g.dist.length; i++) {
+      const btn = document.createElement('button');
+      const isGoal = g.dist[i] === 0;
+      let label;
+      if (isGoal || i === g.trap) {
+        btn.disabled = true;
+        btn.className = isGoal ? 'cell goal' : 'cell trap';
+        btn.innerHTML = isGoal ? '<b>G</b>' : '<b>×</b>';
+        label = isGoal ? '目标' : '陷阱';
+      } else {
+        const result = trace(g, actions, i);
+        btn.className = 'cell ' + result.kind;
+        btn.innerHTML = '<span>' + result.mark + '</span>';
+        btn.setAttribute('aria-pressed', i === start);
+        label = result.label + '，' + (result.path.length - 1) + ' 步，最短 ' + g.dist[i] + ' 步';
+        btn.onclick = () => changeStart(i, panel);
+      }
+      btn.title = coord(i, g.w) + ' ' + label;
+      btn.setAttribute('aria-label', btn.title);
+      grid.append(btn);
+    }
+    const actual = trace(g, actions, start), best = shortest(g, start);
+    const points = (path, offset) => path.map(i =>
+      [i % g.w + offset, Math.floor(i / g.w) + offset].join(',')).join(' ');
+    const route = path => path.map(i => coord(i, g.w)).join(' → ');
+    panel.querySelector('svg').setAttribute('viewBox', '0 0 ' + g.w + ' ' + g.h);
+    panel.querySelector('.reference').setAttribute('points', points(best, .30));
+    panel.querySelector('.route').setAttribute('points', points(actual.path, .5));
+    panel.querySelector('.actual').textContent = '选中策略　' + route(actual.path);
+    panel.querySelector('.optimal').textContent = '最短路　' + route(best);
+    return {...actual, actions};
+  }
+
+  function policy(panel, run, current, start) {
+    const g = board(), method = panel.querySelector('select').value;
+    const row = selected(run, current, method), fallback = current.fallback[method];
+    const result = draw(panel, g, row, start);
+    const state = fallback ? '<span class="warning">回退到最新</span>'
+      : method === 'latest' ? '<span>当前</span>' : '<span>合格</span>';
+    panel.querySelector('.status').innerHTML = '选中 <b>' + fmt(row.updates) + '</b>' + state;
+    panel.querySelector('.metric').innerHTML = '<strong>' + (result.path.length - 1) +
+      '</strong>步 <b>' + result.label + '</b><small>残差 ' + row.residual.toPrecision(5) + '</small>';
+    const n = g.cells.length, extra = row.max_extra_steps;
+    panel.querySelector('.stats').innerHTML =
+      '<span>最短路起点<b>' + row.shortest + '/' + n + '</b></span>' +
+      '<span>到达目标的起点<b>' + row.successes + '/' + n + '</b></span>' +
+      '<span>最大绕路步数<b>' + (extra ?? '—') + '</b></span>';
+    panel.querySelector('.reason p').textContent = fallback ? '至今无合格模型，使用当前模型。'
+      : method === 'latest' ? '直接使用当前检查点。' : '在合格模型中选残差最小者。';
+    const jump = panel.querySelector('.worst');
+    jump.hidden = extra === 0;
+    jump.textContent = extra === null ? '查看失败起点' : '查看最大绕路';
+    jump.onclick = () => changeStart(worst(row, g.w), panel);
+    return {side: panel.id, method, row, fallback, result};
+  }
+
+  function download(current, routes) {
+    // Only fixed study identifiers and numbers enter the CSV. Include the first repeated state.
+    const g = board();
+    const lines = ['layout,seed,alpha,schedule,updates,side,method,picked,fallback,step,row,col,action,distance,state'];
+    for (const {side, method, row, fallback, result} of routes) {
+      const prefix = [row.layout, row.seed, row.alpha, row.schedule, current.updates,
+                      side, method, row.updates, Number(fallback)];
+      result.path.forEach((cell, i) => {
+        const last = i === result.path.length - 1;
+        const outcome = cell === g.trap ? 'trap' : g.dist[cell] === 0 ? 'goal' : 'cycle';
+        const state = last ? outcome : i === 0 ? 'start' : 'move';
+        lines.push([...prefix, i, Math.floor(cell / g.w) + 1, cell % g.w + 1,
+                    last ? '' : result.actions[cell], g.dist[cell], state].join(','));
+      });
+    }
+    const file = new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv;charset=utf-8'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'gridworld-' + current.layout + '-' + current.seed + '-' + current.updates + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function overview(row) {
+    $('group').textContent = ['layout','schedule','alpha'].map(id => $(id).selectedOptions[0].text).join(' · ');
+    const matching = cohorts.filter(c => c.layout === row.layout && c.schedule === row.schedule &&
+      c.alpha === row.alpha);
+    $('cohorts').innerHTML = matching.map(c =>
+      '<tr><td>' + methods[c.method] + '</td><td>' + c.perfect + '/' + c.checks +
+      '</td><td>' + c.all_reached + '/' + c.checks + '</td><td>' + c.fallback +
+      '</td><td>' + c.used_older + '</td></tr>').join('');
+  }
+
+  function render() {
+    const run = runs.get(controls.map(id => $(id).value).join('/'));
+    const j = Number($('updates').value), row = run[j], start = Number($('start').value);
+    $('step').textContent = fmt(row.updates);
+    $('updates').setAttribute('aria-valuetext', row.updates + ' 次更新');
+    $('previous').disabled = j === 0;
+    $('next').disabled = j === run.length - 1;
+    $('phase').textContent = (row.evaluation ? '评测期' : '候选期') + ' · ' + (j + 1) + '/' + run.length;
+    $('distance').textContent = '起点 ' + coord(start, board().w) + ' · 最短 ' + board().dist[start] + ' 步';
+    const routes = pair.map(panel => policy(panel, run, row, start));
+    $('download').onclick = () => download(row, routes);
+    overview(row);
+    for (const [id, cases] of Object.entries(examples)) {
+      const i = cases.indexOf(row);
+      $(id).setAttribute('aria-pressed', i >= 0);
+      $(id).textContent = exampleNames[id] + ' ' + (i >= 0 ? (i + 1) + '/' : '') + cases.length;
+      $(id).onclick = () => load(cases[(i + 1) % cases.length]);
+    }
+  }
+
+  function starts() {
+    $('start').replaceChildren();
+    for (const i of board().cells) $('start').add(new Option(coord(i, board().w), i));
+  }
+
+  function load(row) {
+    for (const id of controls) $(id).value = row[id];
+    const run = runs.get(key(row));
+    $('updates').max = run.length - 1;
+    $('updates').value = run.indexOf(row);
+    starts();
+    $('start').value = worst(selected(run, row, 'graph'), board().w);
+    pair[0].querySelector('select').value = 'graph';
+    pair[1].querySelector('select').value = 'bounded_0';
+    render();
+  }
+
+  for (const [name, g] of Object.entries(maps)) {
+    const trap = name.endsWith('gate') ? '目标旁' : '中部';
+    $('layout').add(new Option(g.h + ' × ' + g.w + ' · ' + trap, name));
+  }
+  for (const seed of new Set(rows.map(r => r.seed))) $('seed').add(new Option(seed, seed));
+  for (const panel of pair) {
+    panel.append($('panel').content.cloneNode(true));
+    const select = panel.querySelector('select');
+    select.setAttribute('aria-label', panel.getAttribute('aria-label') + ' 选点规则');
+    for (const [method, label] of Object.entries(methods)) select.add(new Option(label, method));
+    select.onchange = render;
+  }
+  for (const id of Object.keys(examples)) {
+    $(id).disabled = !examples[id].length;
+    $(id).title = '点击切换到下一例，比较图筛选和零步预算';
+  }
+  $('layout').onchange = () => { starts(); render() };
+  for (const id of ['schedule', 'alpha', 'seed', 'start']) $(id).onchange = render;
+  $('updates').oninput = render;
+  $('previous').onclick = () => { $('updates').stepDown(); render() };
+  $('next').onclick = () => { $('updates').stepUp(); render() };
+  $('showReference').onchange = () =>
+    document.querySelector('.pair').classList.toggle('hide-reference', !$('showReference').checked);
+  load(examples.change[0] ?? examples.strict[0] ?? examples.fallback[0] ?? evaluated[0]);
+</script>
+</body>
+</html>
