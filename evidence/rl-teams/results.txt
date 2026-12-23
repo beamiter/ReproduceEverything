@@ -1,0 +1,29 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/cooperative_control.jl
+VDN correct=8/8 max_joint_gap=0 Q_mae=0.12502974
+QMIX correct=8/8 max_joint_gap=0 Q_mae=0.012900052
+
+julia -O0 --startup-file=no --project=rl examples/imitation.jl
+rounds=240 episodes_per_round=64 expert_episodes=64
+exact P(actions=(2,1)) initial=0.25 SQIL=0.9932268 GAIL=0.9908592
+
+julia -O0 --startup-file=no --project=rl examples/discrete_actor_critic.jl
+transitions=8 full_batch_updates=300 logged_fraction(action=2)=0.25
+sac P(action=2)=Float32[0.71386576, 0.88079697] exact=[0.7138660353053603, 0.8807970779778823] policy_error=2.7831683491186254e-7 Q_error=5.242808611694016e-7
+awac P(action=2)=Float32[0.3061053, 0.71123445] exact=[0.3061055209913916, 0.7112345942275939] policy_error=2.3510844177065948e-7 Q_error=5.228892462350032e-7
+
+julia -O0 --startup-file=no --project=rl examples/td3_bc.jl
+alpha=TD3 action_at_1=0.98062783 mean_reward=0.7689969
+alpha=0.25 action_at_1=0.6123556 mean_reward=0.9873762
+alpha=0.0 action_at_1=0.5000088 mean_reward=1.0
+
+julia -O0 --startup-file=no --project=rl examples/curiosity.jl
+before=0.8333333333333334 familiar=0.0001771539386652421 reversed=11.37714629981835 inverse_correct=6/6
+
+julia -O0 --startup-file=no --project=rl examples/gridworld_sweeping.jl
+observed=56 swept_backups=56
+one_pass reached=5/14 shortest=5/14 traps=0 cutoff=9 Q_mae=0.60564647 Q_max_error=0.89999998
+sweeping reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=1.8102194e-08 Q_max_error=3.2620741e-08
+double_Q_updates=[1143, 1097]
+double_Q reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=1.8102194e-08 Q_max_error=3.2620741e-08

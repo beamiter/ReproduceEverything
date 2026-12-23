@@ -4,6 +4,19 @@
 
 `rl` 原有 21 个算法文件都是可交互的 Pluto 教学 notebook。算法覆盖较全，但每个文件都重复维护环境、采样、经验回放和训练循环，而且内嵌完整 Manifest；算法正文约占总代码的五分之一。继续逐份复制修补会让实现再次分叉，因此使用 `rl_final.jl` 把可复用且可测试的算法内核统一为一个模块，并删除旧 notebook；旧实现仍可从 Git 历史查阅。
 
+## Batch AX 协作、离线控制与模仿学习
+
+[实验指南和复现命令](../examples/RL_TEAMS.md)与[六个脚本的输出](../evidence/rl-teams/results.txt)覆盖下列方法。所有公开接口均通过 `JuliaFunRL` 加载，无新增依赖。
+
+| 实现 | 重点核对 |
+| --- | --- |
+| [VDN、QMIX](value_decomposition.jl) | 联合动作穷举、混合器单调性、集中训练与分散执行、逐样本多步目标 |
+| [离散 SAC 与 AWAC](discrete_actor_critic.jl) | 逐动作双 Q 最小值、精确策略期望、优势权重梯度隔离、策略概率解析解 |
+| [Soft Q、SQIL 与 GAIL](imitation.jl) | 稳定的软价值计算、等量重标、判别器更新后的奖励、回合边界 |
+| [TD3+BC](td3.jl) | 延迟策略更新、行为克隆损失、阻断 Q 缩放系数的梯度 |
+| [ICM](icm.jl) | 逆向分类、前向特征预测、切断前向目标的梯度、更新前的内在奖励 |
+| [双表 Q 学习](double_q.jl) 与[优先扫描](sweeping.jl) | 跨表选动作和估值、前驱重定向、自环、阈值、更新预算与溢出检查 |
+
 ## Batch AW 策略优化、风险与探索
 
 [六个新增示例](../examples/RL_EXPLORATION.md)使用原有 Julia 与 Flux 环境，所有接口均由 `JuliaFunRL` 导出。

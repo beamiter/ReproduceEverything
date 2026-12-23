@@ -1676,3 +1676,26 @@ targeted suites passed 914 checks with verified inputs and logs. The
      Distillation](examples/rnd_novelty.jl) checks novelty against the
      analytic decay of a linear predictor. The [experiment guide](examples/RL_EXPLORATION.md)
      includes all six commands and their evaluation criteria.
+
+## Batch AX — cooperative control, imitation and planning
+
+302. **Cooperative decisions.** [VDN and QMIX](examples/cooperative_control.jl)
+     chose the optimal joint action in all eight states. The shared agent
+     network receives no agent ID. The [experiment guide](examples/RL_TEAMS.md)
+     derives the resulting lower bound of 0.125 on VDN's mean absolute Q error.
+303. **Imitation.** [SQIL with Soft Q-Learning and GAIL](examples/imitation.jl)
+     learned a two-action sequence with zero environment reward. Its exact
+     probability rose from 0.25 to 0.9932 and 0.9909, respectively.
+304. **Discrete actor-critic.** [SAC and AWAC](examples/discrete_actor_critic.jl)
+     trained on the same eight transitions. The learned action probabilities
+     matched their respective analytical solutions within 3 × 10⁻⁷.
+305. **Offline continuous control.** [TD3+BC](examples/td3_bc.jl) uses a
+     critic that fits logged actions exactly but overestimates unseen ones.
+     Adding a cloning penalty raised mean reward from 0.7690 to 0.9874.
+306. **Intrinsic reward.** [ICM](examples/curiosity.jl) identified all six
+     observed actions. Reversing the dynamics after training increased the
+     mean prediction bonus from 0.00018 to 11.377.
+307. **Planning.** [Prioritized sweeping and Double Q-Learning](examples/gridworld_sweeping.jl)
+     recovered the shortest path from all 14 starts using 56 model updates
+     and 2,240 direct updates, respectively. The [recorded outputs](evidence/rl-teams/results.txt)
+     include the one-pass Q-Learning baseline.

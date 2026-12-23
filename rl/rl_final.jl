@@ -21,6 +21,12 @@ export GridWorld,
     expected_sarsa_update!,
     DynaQModel,
     dyna_q_update!,
+    DoubleQAgent,
+    double_q_values,
+    double_q_update!,
+    SweepingModel,
+    prioritized_sweeping_update!,
+    sweep!,
     TraceControl,
     sarsa_lambda_update!,
     watkins_q_lambda_update!,
@@ -84,6 +90,23 @@ export GridWorld,
     expectile_loss,
     iql_loss,
     iql_update!,
+    soft_q_targets,
+    soft_q_update!,
+    sqil_batch,
+    sqil_update!,
+    gail_rewards,
+    gail_update!,
+    VDNMixer,
+    QMIXMixer,
+    agent_values,
+    decentralized_actions,
+    joint_action_values,
+    value_decomposition_targets,
+    value_decomposition_update!,
+    discrete_sac_loss,
+    discrete_sac_update!,
+    awac_loss,
+    awac_update!,
     discounted_returns,
     n_step_returns,
     normalize_advantages,
@@ -106,6 +129,8 @@ export GridWorld,
     continuous_ppo_update!,
     rnd_bonus,
     rnd_update!,
+    icm_bonus,
+    icm_update!,
     retrace_targets,
     acer_loss,
     OUNoise,
@@ -117,6 +142,8 @@ export GridWorld,
     td3_action,
     td3_targets,
     td3_update!,
+    td3_bc_loss,
+    td3_bc_update!,
     SACAgent,
     sac_action,
     sac_sample,
@@ -256,7 +283,8 @@ end
 # TD error in Float64 because two finite Float32 endpoints can be farther
 # apart than the Float32 range. Validate before inserting or mutating rows.
 function _tabular_update!(agent::TabularAgent{S}, state::S, action, reward,
-                          next_state, next_action, terminated; expected=false) where {S}
+                          next_state, next_action, terminated;
+                          expected=false, evaluation=agent.q) where {S}
     action isa Bool && throw(ArgumentError("action must be a non-Boolean integer"))
     checkbounds(1:agent.n_actions, action)
     target = Float64(_finite_float32("reward",reward))
@@ -270,7 +298,7 @@ function _tabular_update!(agent::TabularAgent{S}, state::S, action, reward,
             next_action isa Bool && throw(ArgumentError("next action must be a non-Boolean integer"))
             checkbounds(1:agent.n_actions,next_action)
         end
-        row = get(agent.q,next_state,nothing)
+        row = get(evaluation,next_state,nothing)
         if row !== nothing
             value = if expected
                 # Uniform exploration and equal-probability greedy ties.
@@ -1648,5 +1676,11 @@ include("iqn.jl")
 include("bcq.jl")
 include("continuous_ppo.jl")
 include("rnd.jl")
+include("double_q.jl")
+include("sweeping.jl")
+include("icm.jl")
+include("discrete_actor_critic.jl")
+include("imitation.jl")
+include("value_decomposition.jl")
 
 end # module

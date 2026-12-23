@@ -6,6 +6,7 @@
 
 - [连续控制、离线决策与规划](../examples/RL_CONTROL.md)用五个 CPU 示例复现 SAC、TD3、CQL、IQL、QR-DQN、Rainbow、Expected SARSA 和 Dyna-Q。
 - [策略优化、风险与探索](../examples/RL_EXPLORATION.md)用六个 CPU 示例检验连续 PPO、IQN、离散 BCQ、行为克隆、两种资格迹更新、三种多臂老虎机策略和 RND。
+- [多智能体协作与模仿学习](../examples/RL_TEAMS.md)用六个 CPU 示例核对 VDN、QMIX、SQIL、GAIL、Soft Q、离散 SAC、离散 AWAC、TD3+BC、ICM、双表 Q 学习和优先扫描。
 
 ## 已实现的算法
 
@@ -28,6 +29,9 @@
 - **SARSA(λ)** 和 **Watkins Q(λ)**（[累积资格迹](traces.jl)）
   - `TraceControl` 为一条轨迹保存状态动作对的权重。Watkins Q(λ) 会在后继行为偏离贪心策略时清空资格迹。
   - 两种更新均在时间截断后清空资格迹，同时保留最后一个有效状态的自举值。
+
+- [**Double Q-Learning**](double_q.jl) 用两张 Q 表分开选择和评估后继动作，行为策略读取两表均值。
+- [**Prioritized Sweeping**](sweeping.jl) 按绝对 Bellman 残差安排确定性模型的更新，每次更新后重算已知前驱的优先级。
 
 #### 2. 深度Q网络系列 (DQN Family)
 - **DQN** (`dqn.jl`)
@@ -114,6 +118,8 @@
 
 ### 四、Off-Policy Actor-Critic
 
+- [**离散 SAC 与 AWAC**](discrete_actor_critic.jl) 用双 Q 对分类策略精确求期望。SAC 使用固定温度的熵正则，AWAC 用截断的指数优势权重拟合日志动作。
+
 - **ACER** (`acer.jl`)
   - Actor-Critic with Experience Replay
   - 截断重要性采样 + 偏差修正
@@ -146,7 +152,11 @@
 - **TD3**（[双评论家与延迟策略](td3.jl)）
   - 目标动作平滑、双 Q 取小、延迟更新策略和三个目标网络。
 
+- [**TD3+BC**](td3.jl) 复用 `TD3Agent`，在延迟的策略更新中加入连续动作克隆误差和按 Q 幅值调整的价值项。
+
 ### 六、离线强化学习与模仿学习
+
+- [**Soft Q-Learning、SQIL 与 GAIL**](imitation.jl) 支持离散软价值自举、专家和学习者样本的均衡重标，以及判别器和 REINFORCE 策略的交替更新。
 
 - **行为克隆 BC** 和 **离散 BCQ**（[行为模型与受限动作选择](bcq.jl)）
   - `bc_update!` 用状态和动作做监督学习。`bcq_update!` 联合训练行为网络和 Q 网络，按相对行为概率筛选自举动作。
@@ -175,6 +185,11 @@
 
 - [UCB1、Bernoulli Thompson Sampling 和 EXP3](bandits.jl) 共用 `select_action` 和 `bandit_update!`，支持逐步反馈。
 - [随机网络蒸馏 RND](rnd.jl) 用固定随机特征的预测误差生成内在奖励，`rnd_update!` 仅更新预测器。
+- [内在好奇心模块 ICM](icm.jl) 以逆动力学学习动作相关特征，用前向模型的预测误差产生奖励。
+
+### 九、多智能体协作
+
+- [VDN 和 QMIX](value_decomposition.jl) 共用前馈局部网络和联合 TD 更新。VDN 直接相加，QMIX 通过全局状态产生非负混合权重。执行时每名智能体只使用本地观测。
 
 ---
 
@@ -224,10 +239,6 @@
   - Multi-Agent DDPG
   - 中心化训练、去中心化执行
 
-- **QMIX**
-  - 价值分解网络
-  - 单调性约束
-
 - **MAPPO**
   - Multi-Agent PPO
   - 参数共享或独立策略
@@ -256,18 +267,15 @@
 
 ### 七、Imitation Learning
 
-- **GAIL** (Generative Adversarial Imitation Learning)
-
-- **SQIL** (Soft Q Imitation Learning)
+- 连续动作 GAIL 和 SQIL
 
 ### 八、Exploration策略扩展
 
-- **ICM** (Intrinsic Curiosity Module)
 - **NGU** (Never Give Up)
 
 ### 九、Offline RL
 
-- **AWAC** (Advantage-Weighted Actor-Critic)
+- 连续动作 AWAC
 - **Decision Transformer**
 
 ### 十、其他现代算法
@@ -288,12 +296,15 @@
 | 任务 | 入口 |
 | --- | --- |
 | 表格方法和模型规划 | [Q-Learning、Expected SARSA、Dyna-Q](../examples/gridworld_planning.jl) |
+| 双表更新与优先规划 | [Double Q-Learning 和优先扫描](../examples/gridworld_sweeping.jl) |
+| 多智能体协作 | [VDN 与 QMIX](../examples/cooperative_control.jl) |
+| 模仿学习 | [Soft Q、SQIL 与 GAIL](../examples/imitation.jl) |
 | 延迟奖励 | [SARSA(λ) 与 Watkins Q(λ)](../examples/delayed_credit.jl) |
-| 探索与内在奖励 | [三种多臂老虎机策略](../examples/bandit_exploration.jl)、[RND](../examples/rnd_novelty.jl) |
+| 探索与内在奖励 | [三种多臂老虎机策略](../examples/bandit_exploration.jl)、[RND](../examples/rnd_novelty.jl)、[ICM](../examples/curiosity.jl) |
 | 离散价值学习 | [DQN](../examples/gridworld_dqn.jl)、[多种回放](../examples/gridworld_replay.jl) |
 | 学习回报分布 | [QR-DQN](../examples/gridworld_quantile.jl)、[Rainbow](../examples/gridworld_rainbow.jl)、[IQN](../examples/iqn.jl) |
 | 固定离线数据 | [CQL 与 IQL](../examples/gridworld_offline.jl)、[BC 与 BCQ](../examples/gridworld_bcq.jl) |
-| 连续动作 | [SAC 与 TD3](../examples/continuous_control.jl)、[连续 PPO](../examples/continuous_ppo.jl) |
-| 离散策略优化 | [PPO](../examples/gridworld_ppo.jl) |
+| 连续动作 | [SAC 与 TD3](../examples/continuous_control.jl)、[连续 PPO](../examples/continuous_ppo.jl)、[TD3+BC](../examples/td3_bc.jl) |
+| 离散策略优化 | [PPO](../examples/gridworld_ppo.jl)、[离散 SAC 与 AWAC](../examples/discrete_actor_critic.jl) |
 
 用 `julia --startup-file=no --project=rl rl/rl_final_test.jl` 运行模块测试。测试包含可手算目标、数值梯度、优化器更新、终止与截断处理以及回放边界。详见[训练与验证](../examples/RL_CONTROL.md)。
