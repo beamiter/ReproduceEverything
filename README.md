@@ -19,7 +19,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 | 几何与车辆运动 | [轻量 API 和多段车辆推演](core/README.md) · [带约束的轨迹优化](bicycle/OPTIMIZATION_REPORT.md) |
 | 运动规划 | [多轴轨迹、连续时间统计](traj/OPTIMIZATION_REPORT.md) · [A*](astar/OPTIMIZATION_REPORT.md) · [接触检测实验](examples/MOTION_LAB.md) |
 | 流匹配和数值积分 | [自适应容差与训练](diffusion/OPTIMIZATION_REPORT.md) · [跨模块采样](docs/FLOW_SAMPLING.md) |
-| 序列建模与强化学习 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [强化学习算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [八种算法的训练示例](examples/RL_CONTROL.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
+| 序列建模与强化学习 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [强化学习算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [连续控制与离线学习](examples/RL_CONTROL.md) · [策略优化、风险与探索](examples/RL_EXPLORATION.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
 | 车辆视觉闭环 | [E2E](e2e/OPTIMIZATION_REPORT.md) · [CARLA 交付说明](docs/CARLA_BASELINE_DELIVERY.md) |
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
 | 复核和查阅 | [离线回归](docs/OFFLINE_REGRESSION.md) · [Pluto 索引](docs/NOTEBOOKS.md) · [升级记录](UPGRADE_ROUNDS.md) |
@@ -89,6 +89,18 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch AW 连续 PPO、风险决策与探索
+
+[六个 CPU 实验](examples/RL_EXPLORATION.md)覆盖连续动作 PPO、IQN、离散 BCQ、行为克隆、SARSA(λ)、Watkins Q(λ)、UCB1、Thompson Sampling、EXP3 和随机网络蒸馏。每个示例生成自己的训练数据，并核对学到的策略或估值。
+
+在同一张 4 × 4 网格中，日志从未记录向上动作，向下动作最常见。行为克隆能从 3 个起点走出最短路。固定训练后的 BCQ 网络，把推理时的相对概率阈值依次设为 0、0.3 和 1，走出最短路的起点数分别是 0、14 和 3。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl examples/gridworld_bcq.jl
+julia -O0 --startup-file=no --project=rl examples/continuous_ppo.jl --smoke
+```
 
 ### Batch AV 八种强化学习算法与五个 CPU 实验
 

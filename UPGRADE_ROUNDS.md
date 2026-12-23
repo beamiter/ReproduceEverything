@@ -1654,3 +1654,25 @@ targeted suites passed 914 checks with verified inputs and logs. The
      compare policy expectations and planning on the same transition table.
      The [experiment guide](examples/RL_CONTROL.md) separates observed
      transitions from model updates and explains the evaluation limits.
+
+## Batch AW — policy optimization, risk and exploration
+
+297. **Continuous actions.** [Continuous PPO](examples/continuous_ppo.jl)
+     stores the Gaussian sample before tanh to evaluate the updated policy
+     at the original action. Three runs averaged 0.074091 on the two-step
+     regulator with an analytic optimum of 0.073568.
+298. **Return distributions.** [Double IQN](examples/iqn.jl) estimates the
+     value of waiting for a random payoff. The trained policy preferred
+     waiting on average and taking the fixed reward for the lower fifth
+     of the return distribution.
+299. **Offline control.** [Discrete BCQ and behavior cloning](examples/gridworld_bcq.jl)
+     share the same 56 observations. Holding BCQ weights fixed, thresholds
+     of 0, 0.3 and 1 produced 0, 14 and 3 shortest routes out of 14.
+300. **Delayed rewards.** [SARSA(λ) and Watkins Q(λ)](examples/delayed_credit.jl)
+     agree on a greedy path. An exploratory action cuts the earlier
+     Watkins traces and changes which states receive the final reward.
+301. **Exploration.** [UCB1, Thompson sampling and EXP3](examples/bandit_exploration.jl)
+     use paired potential rewards over 100 trials. [Random Network
+     Distillation](examples/rnd_novelty.jl) checks novelty against the
+     analytic decay of a linear predictor. The [experiment guide](examples/RL_EXPLORATION.md)
+     includes all six commands and their evaluation criteria.

@@ -48,6 +48,11 @@ sum over predicted quantiles and average over target samples. The Huber
 term is divided by `delta`. Sample weights are normalized to sum to one.
 """
 function quantile_huber_loss(predictions, targets; delta::Real=1, weights=nothing)
+    return _quantile_huber_loss(predictions, targets, nothing, delta, weights)
+end
+
+# QR-DQN uses fixed midpoints. IQN supplies a validated N × batch fraction matrix.
+function _quantile_huber_loss(predictions, targets, fractions, delta, weights)
     predictions isa AbstractMatrix{<:Real} && targets isa AbstractMatrix{<:Real} &&
         !isempty(predictions) && !isempty(targets) && size(predictions,2) == size(targets,2) ||
         throw(DimensionMismatch("expected nonempty quantile matrices of equal batch width"))
@@ -59,7 +64,12 @@ function quantile_huber_loss(predictions, targets; delta::Real=1, weights=nothin
         throw(ArgumentError("delta must be finite and positive"))
     n, batch = size(predictions)
     normalized = _quantile_weights(weights, batch)
-    τ = reshape(((1:n) .- 0.5) ./ n, n, 1, 1)
+    τ = if fractions === nothing
+        reshape(((1:n) .- 0.5) ./ n, n, 1, 1)
+    else
+        size(fractions) == (n, batch) || throw(DimensionMismatch("fractions must match predictions"))
+        reshape(Float64.(fractions), n, 1, batch)
+    end
     # (predicted index, target index, transition). Crossing samples would
     # mix unrelated returns, even if the two quantile counts happen to match.
     u = reshape(Float64.(targets), 1, :, batch) .- reshape(Float64.(predictions), n, 1, batch)

@@ -1,0 +1,34 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/delayed_credit.jl
+greedy lambda=0.0 Q=Float32[0.0, 0.0, 0.0, 0.0, 1.0]
+greedy lambda=0.5 Q=Float32[0.041006245, 0.09112499, 0.20249999, 0.45, 1.0]
+greedy lambda=1.0 Q=Float32[0.6560999, 0.7289999, 0.80999994, 0.9, 1.0]
+non_greedy SARSA=Float32[0.6560999, 0.7289999, 0.80999994, 0.9, 1.0] Watkins=Float32[0.0, 0.0, 0.80999994, 0.9, 1.0]
+
+julia -O0 --startup-file=no --project=rl examples/bandit_exploration.jl
+trials=100 horizon=1000 probabilities=[0.1, 0.3, 0.55, 0.8] expected_uniform_regret=362.5
+UCB1 mean_reward=0.74368 best_fraction=0.84833 mean_pseudo_regret=56.684
+BernoulliThompson mean_reward=0.78768 best_fraction=0.966 mean_pseudo_regret=12.5445
+EXP3 mean_reward=0.70512 best_fraction=0.76193 mean_pseudo_regret=94.115
+
+julia -O0 --startup-file=no --project=rl examples/rnd_novelty.jl
+visits=[0, 1, 5, 20] bonus=[1.0, 0.81, 0.348678, 0.014781]
+max_error=1.3643884522185346e-8
+
+julia -O0 --startup-file=no --project=rl examples/gridworld_bcq.jl
+transitions=56 starts=14 updates=300
+BC (unsupported = 0, reached = 3, shortest = 3)
+BCQ threshold=0 (unsupported = 14, reached = 0, shortest = 0)
+BCQ threshold=0.3 (unsupported = 0, reached = 14, shortest = 14)
+BCQ threshold=1 (unsupported = 0, reached = 3, shortest = 3)
+
+julia -O0 --startup-file=no --project=rl examples/iqn.jl
+mean safe=0.09898 lottery=0.43474 reference=(0.10,0.45) action=2
+lower_20pct safe=0.09406 lottery=-0.85756 reference=(0.10,-0.90) action=1
+
+julia -O0 --startup-file=no --project=rl examples/continuous_ppo.jl
+Julia=1.12.6 Flux=0.16.10 optimal=0.0735679
+(seed = 9840, rounds = 48, episodes = 6144, updates = 288, initial = 0.16046883f0, final = 0.07406716f0)
+(seed = 9841, rounds = 48, episodes = 6144, updates = 286, initial = 0.16046883f0, final = 0.0742281f0)
+(seed = 9842, rounds = 48, episodes = 6144, updates = 288, initial = 0.16046883f0, final = 0.07397898f0)

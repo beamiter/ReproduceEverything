@@ -21,6 +21,14 @@ export GridWorld,
     expected_sarsa_update!,
     DynaQModel,
     dyna_q_update!,
+    TraceControl,
+    sarsa_lambda_update!,
+    watkins_q_lambda_update!,
+    UCB1,
+    BernoulliThompson,
+    EXP3,
+    bandit_update!,
+    bandit_probabilities,
     Transition,
     ReplayBuffer,
     PrioritizedReplayBuffer,
@@ -60,6 +68,17 @@ export GridWorld,
     quantile_dqn_targets,
     quantile_dqn_loss,
     quantile_dqn_update!,
+    IQNNetwork,
+    iqn_values,
+    iqn_loss,
+    iqn_targets,
+    iqn_update!,
+    bc_loss,
+    bc_actions,
+    bc_update!,
+    bcq_actions,
+    bcq_targets,
+    bcq_update!,
     cql_loss,
     cql_update!,
     expectile_loss,
@@ -81,6 +100,12 @@ export GridWorld,
     actor_critic_loss,
     ppo_loss,
     ppo_update!,
+    continuous_ppo_sample,
+    continuous_ppo_logprobs,
+    continuous_ppo_loss,
+    continuous_ppo_update!,
+    rnd_bonus,
+    rnd_update!,
     retrace_targets,
     acer_loss,
     OUNoise,
@@ -275,6 +300,8 @@ function sarsa_update!(agent::TabularAgent, state, action::Integer, reward::Real
 end
 
 include("planning.jl")
+include("traces.jl")
+include("bandits.jl")
 
 struct Transition{S}
     state::S
@@ -1617,5 +1644,9 @@ include("quantile_dqn.jl")
 include("offline_rl.jl")
 include("rainbow_network.jl")
 include("rainbow.jl")
+include("iqn.jl")
+include("bcq.jl")
+include("continuous_ppo.jl")
+include("rnd.jl")
 
 end # module

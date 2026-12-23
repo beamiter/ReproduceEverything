@@ -4,7 +4,8 @@
 
 从 [JuliaFunRL](rl_final.jl) 加载全部接口。带链接的文件是当前实现，括号中未链接的文件名仅记录旧 Pluto notebook 的来源。部分旧方法只提供损失或求解器，可用接口见[模块报告](OPTIMIZATION_REPORT.md)。
 
-[八种新增算法的训练与验证](../examples/RL_CONTROL.md)提供五个可独立运行的 CPU 示例，覆盖连续控制、离线决策、回报分布和表格规划。
+- [连续控制、离线决策与规划](../examples/RL_CONTROL.md)用五个 CPU 示例复现 SAC、TD3、CQL、IQL、QR-DQN、Rainbow、Expected SARSA 和 Dyna-Q。
+- [策略优化、风险与探索](../examples/RL_EXPLORATION.md)用六个 CPU 示例检验连续 PPO、IQN、离散 BCQ、行为克隆、两种资格迹更新、三种多臂老虎机策略和 RND。
 
 ## 已实现的算法
 
@@ -23,6 +24,10 @@
 - **Expected SARSA** 和 **Dyna-Q**（[表格更新与规划](planning.jl)）
   - `expected_sarsa_update!` 对 ε-greedy 策略求期望，无须抽取下一动作。
   - `DynaQModel` 保存每个状态动作对最近一次观测，`dyna_q_update!` 结合真实转移和模型规划。
+
+- **SARSA(λ)** 和 **Watkins Q(λ)**（[累积资格迹](traces.jl)）
+  - `TraceControl` 为一条轨迹保存状态动作对的权重。Watkins Q(λ) 会在后继行为偏离贪心策略时清空资格迹。
+  - 两种更新均在时间截断后清空资格迹，同时保留最后一个有效状态的自举值。
 
 #### 2. 深度Q网络系列 (DQN Family)
 - **DQN** (`dqn.jl`)
@@ -65,6 +70,9 @@
 
 - **QR-DQN**（[分位数回归](quantile_dqn.jl)）
   - `quantile_dqn_update!` 支持 Double 动作选择、多步目标和带权分位数 Huber 损失。
+
+- **IQN**（[隐式分位数网络](iqn.jl)）
+  - `IQNNetwork` 用余弦特征表示分位点。`iqn_update!` 为动作选择、目标估计和当前预测分别抽样，`iqn_values` 对调用者传入的分位点取均值。
 
 - **Rainbow DQN**（[网络](rainbow_network.jl) · [训练](rainbow.jl)）
   - `RainbowNetwork` 在每个原子上分离价值和优势，使用因子化噪声层。
@@ -121,6 +129,9 @@
 
 ### 五、连续动作空间
 
+- **连续 PPO**（[tanh 高斯策略](continuous_ppo.jl)）
+  - `continuous_ppo_sample` 保存压缩前动作和旧策略密度。`continuous_ppo_update!` 支持带填充的轨迹、多轮小批更新、价值裁剪和 KL 提前停止。
+
 - **DDPG** (`ddpg.jl`)
   - Deep Deterministic Policy Gradient
   - 确定性策略
@@ -135,7 +146,10 @@
 - **TD3**（[双评论家与延迟策略](td3.jl)）
   - 目标动作平滑、双 Q 取小、延迟更新策略和三个目标网络。
 
-### 六、离线强化学习
+### 六、离线强化学习与模仿学习
+
+- **行为克隆 BC** 和 **离散 BCQ**（[行为模型与受限动作选择](bcq.jl)）
+  - `bc_update!` 用状态和动作做监督学习。`bcq_update!` 联合训练行为网络和 Q 网络，按相对行为概率筛选自举动作。
 
 - **离散 CQL** 和 **离散 IQL**（[训练接口](offline_rl.jl)）
   - `cql_update!` 在 DQN 目标上增加对未记录动作高估的惩罚。
@@ -157,6 +171,11 @@
   - 参考策略防止过度偏离
   - β=0.1控制KL惩罚强度
 
+### 八、探索与内在奖励
+
+- [UCB1、Bernoulli Thompson Sampling 和 EXP3](bandits.jl) 共用 `select_action` 和 `bandit_update!`，支持逐步反馈。
+- [随机网络蒸馏 RND](rnd.jl) 用固定随机特征的预测误差生成内在奖励，`rnd_update!` 仅更新预测器。
+
 ---
 
 ## 未实现的常见算法
@@ -165,10 +184,6 @@
 
 #### 1. 回报分布建模
 
-- **IQN** (Implicit Quantile Networks)
-  - 隐式分位数网络
-  - 更灵活的分布表示
-  
 - **FQF** (Fully parameterized Quantile Function)
   - 可学习的分位数位置
 
@@ -183,9 +198,7 @@
 
 ### 二、连续控制算法
 
-- **Continuous PPO**
-  - 当前PPO可能只针对离散动作
-  - 连续版本使用高斯策略
+- 连续动作版本的 BCQ、CQL 和 IQL
 
 ### 三、Model-Based方法
 
@@ -243,25 +256,17 @@
 
 ### 七、Imitation Learning
 
-- **Behavioral Cloning**
-  - 监督学习模仿
-
 - **GAIL** (Generative Adversarial Imitation Learning)
 
 - **SQIL** (Soft Q Imitation Learning)
 
 ### 八、Exploration策略扩展
 
-- **UCB** (Upper Confidence Bound)
-- **Thompson Sampling**
-- **RND** (Random Network Distillation)
-  - 基于好奇心的内在奖励
 - **ICM** (Intrinsic Curiosity Module)
 - **NGU** (Never Give Up)
 
 ### 九、Offline RL
 
-- **BCQ** (Batch-Constrained Q-Learning)
 - **AWAC** (Advantage-Weighted Actor-Critic)
 - **Decision Transformer**
 
@@ -283,10 +288,12 @@
 | 任务 | 入口 |
 | --- | --- |
 | 表格方法和模型规划 | [Q-Learning、Expected SARSA、Dyna-Q](../examples/gridworld_planning.jl) |
+| 延迟奖励 | [SARSA(λ) 与 Watkins Q(λ)](../examples/delayed_credit.jl) |
+| 探索与内在奖励 | [三种多臂老虎机策略](../examples/bandit_exploration.jl)、[RND](../examples/rnd_novelty.jl) |
 | 离散价值学习 | [DQN](../examples/gridworld_dqn.jl)、[多种回放](../examples/gridworld_replay.jl) |
-| 学习回报分布 | [QR-DQN](../examples/gridworld_quantile.jl)、[Rainbow](../examples/gridworld_rainbow.jl) |
-| 固定离线数据 | [CQL 与 IQL](../examples/gridworld_offline.jl) |
-| 连续动作 | [SAC 与 TD3](../examples/continuous_control.jl) |
+| 学习回报分布 | [QR-DQN](../examples/gridworld_quantile.jl)、[Rainbow](../examples/gridworld_rainbow.jl)、[IQN](../examples/iqn.jl) |
+| 固定离线数据 | [CQL 与 IQL](../examples/gridworld_offline.jl)、[BC 与 BCQ](../examples/gridworld_bcq.jl) |
+| 连续动作 | [SAC 与 TD3](../examples/continuous_control.jl)、[连续 PPO](../examples/continuous_ppo.jl) |
 | 离散策略优化 | [PPO](../examples/gridworld_ppo.jl) |
 
 用 `julia --startup-file=no --project=rl rl/rl_final_test.jl` 运行模块测试。测试包含可手算目标、数值梯度、优化器更新、终止与截断处理以及回放边界。详见[训练与验证](../examples/RL_CONTROL.md)。
