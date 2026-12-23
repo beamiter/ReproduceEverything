@@ -8,12 +8,12 @@ julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
 julia --startup-file=no --project=rl examples/gridworld_planning.jl
 julia --startup-file=no --project=rl examples/gridworld_offline.jl
 julia --startup-file=no --project=rl examples/gridworld_quantile.jl
-julia --startup-file=no --project=rl examples/gridworld_rainbow.jl
+julia -O0 --startup-file=no --project=rl examples/gridworld_rainbow.jl
 julia --startup-file=no --project=rl examples/continuous_control.jl
 julia --startup-file=no --project=rl rl/rl_final_test.jl
 ```
 
-[五个示例的终端输出](../evidence/rl-control/results.txt)保留每个种子的代价、每个策略的路线统计与各项误差。浮点末位可能随平台或 BLAS 实现变化。每个脚本会自动检查关键结果，失败时返回非零退出码。
+[五个示例的终端输出](../evidence/rl-control/results.txt)保留每个种子的代价、每个策略的路线统计与各项误差。浮点结果可能随编译优化级别、平台或 BLAS 实现变化。每个脚本会自动检查关键结果，失败时返回非零退出码。Rainbow 的记录使用 Julia 的 `-O0` 选项，训练 800 步。加上 `--smoke` 可运行 400 步的快速检查。
 
 | 想解决的问题 | 算法 | 示例 |
 | --- | --- | --- |
@@ -70,6 +70,8 @@ v = sac_action(sac,s; deterministic=true)
 
 三次训练后的均值分别为 0.074596 和 0.074031，比解析最优高 1.40% 和 0.63%。两种方法各自都优于零动作和初始策略。这个小实验用于核对控制律，三个种子不足以判断两种算法在其他环境中的优劣。`examples/continuous_control.jl --smoke` 只跑种子 9840。
 
+用 `julia -O0 --startup-file=no --project=rl examples/continuous_control.jl` 复测时，TD3 和 SAC 的平均代价分别为 0.074593 和 0.074030。按相同算法和种子配对，六个终值与主实验记录的最大绝对差为 0.00001746。两套设置均通过脚本中的解析下界、零动作和初始策略检查。
+
 ## 离散动作与固定数据集
 
 其余实验共用 [4 × 4 GridWorld](gridworld_dqn.jl)，目标是 (4,4)，陷阱是 (2,2)，动作 1–4 对应上、下、左、右。按列遍历 14 个非终止起点。训练只读取观测转移，验收时才用独立广度优先搜索核对最短距离。不同示例的样本和计算量不同。
@@ -118,7 +120,7 @@ Q 误差以第一步后立即采取最优动作的解析值为参照。训练记
 
 | 方法 | 论文或教材 | 本仓库的实验范围 |
 | --- | --- | --- |
-| Expected SARSA、Dyna-Q | Sutton 与 Barto，[Reinforcement Learning, An Introduction](http://incompleteideas.net/book/the-book-2nd.html)，第二版第 6.6 和 8.2 节 | ε-greedy 策略、确定性转移表 |
+| Expected SARSA、Dyna-Q | Sutton 与 Barto，[强化学习导论](http://incompleteideas.net/book/the-book-2nd.html)，第二版第 6.6 和 8.2 节 | ε-greedy 策略、确定性转移表 |
 | TD3 | Fujimoto 等，[Addressing Function Approximation Error in Actor-Critic Methods](https://arxiv.org/abs/1802.09477) | 双 Q、延迟策略更新、目标策略平滑 |
 | SAC | Haarnoja 等，[Soft Actor-Critic Algorithms and Applications](https://arxiv.org/abs/1812.05905) | 无独立 V 网络，支持自动温度 |
 | CQL | Kumar 等，[Conservative Q-Learning for Offline Reinforcement Learning](https://arxiv.org/abs/2006.04779) | 离散动作精确求和，固定惩罚系数 |

@@ -22,7 +22,7 @@ examples/gridworld_quantile.jl
 QR-DQN quantiles=8 updates=240 max_quantile_error=1.8718677e-05
 Double QR-DQN reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=1.2572934e-06 Q_max_error=5.4752699e-06
 
-examples/gridworld_rainbow.jl
+examples/gridworld_rainbow.jl (Julia -O0)
 Rainbow seed=9601 transitions=152 batch=32 atoms=51 updates=800
 before reached=3/14 shortest=3/14 traps=1 cutoff=10 Q_mae=0.69946507 Q_max_error=1.0141234
 after reached=14/14 shortest=14/14 traps=0 cutoff=0 Q_mae=0.15076402 Q_max_error=1.5781868
@@ -36,3 +36,12 @@ Julia=1.12.6 Flux=0.16.10 optimal=0.07356791 zero_action=0.16046883
 (kind = :sac, seed = 9840, steps = 1000, initial = 0.3685163f0, final = 0.07405901f0)
 (kind = :sac, seed = 9841, steps = 1000, initial = 0.34282097f0, final = 0.07389095f0)
 (kind = :sac, seed = 9842, steps = 1000, initial = 0.09771649f0, final = 0.07414366f0)
+
+examples/continuous_control.jl (Julia -O0)
+Julia=1.12.6 Flux=0.16.10 optimal=0.0735679 zero_action=0.16046883
+(kind = :td3, seed = 9840, steps = 1000, initial = 0.3429973f0, final = 0.07546283f0)
+(kind = :td3, seed = 9841, steps = 1000, initial = 0.20584667f0, final = 0.07402795f0)
+(kind = :td3, seed = 9842, steps = 1000, initial = 0.26220298f0, final = 0.07428866f0)
+(kind = :sac, seed = 9840, steps = 1000, initial = 0.36851636f0, final = 0.07407418f0)
+(kind = :sac, seed = 9841, steps = 1000, initial = 0.34282097f0, final = 0.07389038f0)
+(kind = :sac, seed = 9842, steps = 1000, initial = 0.09771651f0, final = 0.0741262f0)
