@@ -45,6 +45,32 @@
     @test p.index == p.base.age == 0
     @test iszero(p.prior) && iszero(p.brake_prior)
 
+    # A pull-away request never skips the brake or the standing interval.
+    # The original policy and its independent copies retain separate states.
+    @test_throws ArgumentError SettledGait(p,-1)
+    for dwell in (0,3)
+        settled = SettledGait(p,dwell)
+        @test settled.gait !== p && settled.gait.base !== p.base
+        @test all(iszero(gait_action!(settled,obs,1)) for _ in 1:50)
+        step(command) = gait_action!(settled,obs,command)[2]
+        @test [step(c) for c in (1,0,0,0,1)] == [1,2,3,7,8]
+        @test settled.remaining == dwell
+        @test_throws ArgumentError step(2)
+        @test_throws DimensionMismatch gait_action!(settled,obs[2:end],1)
+        @test settled.remaining == dwell
+        if dwell > 0
+            @test [step(c) for c in (0,1,0)] == [0,0,0]
+            @test settled.remaining == 0 && settled.delayed == 1
+            @test step(0) == 0  # no queued command
+        end
+        @test step(1) == 1
+        @test [step(0) for _ in 1:4] == [2,3,7,8]
+        @test settled.remaining == dwell
+        @test SVM._reset_policy!(settled) === settled
+        @test settled.remaining == settled.delayed == settled.gait.index == settled.gait.base.age == 0
+        @test p.index == p.base.age == 0
+    end
+
     # Lateral feedback applies to both initial commands. It is not
     # re-applied during subsequent stops or arbitrary stand intervals.
     p.landing[[3,7,11]] .= [1.,2.,3.]

@@ -69,7 +69,48 @@ function gait_action!(p::GaitLQRPolicy,obs::AbstractVector,command::Integer)
     (angles .- p.base.neutral) ./ p.base.standing.scale
 end
 
-function policy_action(p::GaitLQRPolicy,history::AbstractMatrix,depth::AbstractVector,command::Integer)
+"""
+    SettledGait(policy::GaitLQRPolicy, dwell::Int)
+
+Run a fresh copy of `policy`, holding its standing controller for at least
+`dwell` control steps after each completed brake. Time already spent standing
+counts toward this interval. No future commands are consulted. Short forward
+requests during the hold are discarded, never queued. Initial launch and
+continuous walking are unchanged.
+"""
+mutable struct SettledGait
+    const gait::GaitLQRPolicy
+    const dwell::Int
+    remaining::Int
+    delayed::Int
+
+    function SettledGait(policy::GaitLQRPolicy,dwell::Int)
+        dwell >= 0 || throw(ArgumentError("dwell must be nonnegative"))
+        new(reset!(deepcopy(policy)),dwell,0,0)
+    end
+end
+
+function reset!(p::SettledGait)
+    reset!(p.gait)
+    p.remaining = p.delayed = 0
+    p
+end
+_reset_policy!(p::SettledGait) = reset!(p)
+
+function gait_action!(p::SettledGait,obs::AbstractVector,command::Integer)
+    was_tracking = p.gait.index != 0
+    hold = p.remaining > 0 && command == 1
+    action = gait_action!(p.gait,obs,hold ? 0 : command)
+    if was_tracking && p.gait.index == 0
+        p.remaining = p.dwell
+    elseif p.remaining > 0
+        p.remaining -= 1
+        p.delayed += hold
+    end
+    action
+end
+
+function policy_action(p::Union{GaitLQRPolicy,SettledGait},history::AbstractMatrix,depth::AbstractVector,command::Integer)
     size(history)==(93,10) || throw(DimensionMismatch("expected 93 × 10 history"))
     gait_action!(p,view(history,:,10),command)
 end

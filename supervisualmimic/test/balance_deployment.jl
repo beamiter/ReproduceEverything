@@ -39,6 +39,18 @@
             finally
                 close(tracked)
             end
+            settled = Player(;policy=SettledGait(lqr,65))
+            try
+                plan = TimingCLI.timing_plan(1,1)
+                row = TimingCLI.stress_trial!(settled,start,:timing,1;plan)
+                @test length(row.segments) == 2 && row.segments[1].passed
+                @test settled.policy.delayed == mod(-first(plan.walks),lqr.period)
+                @test isempty(only(settled.images))
+                reset!(settled,start)
+                @test settled.policy.remaining == settled.policy.delayed == 0
+            finally
+                close(settled)
+            end
         finally
             close(player)
         end

@@ -132,12 +132,13 @@ function balance_stats(rows)
       max_drift=maximum(r.max_drift for r in rows),max_lateral=maximum(r.max_lateral for r in rows))
 end
 
-function balance_trials(trial!,file,output,seeds,modes;with_index=false)
+function balance_trials(trial!,file,output,seeds,modes;with_index=false,prepare=identity)
     seeds > 0 || throw(ArgumentError("seed count must be positive"))
     ispath(output) && samefile(file,output) && throw(ArgumentError("choose a separate output file"))
     policy,policy_sha256 = open(file) do io
         (endswith(lowercase(file),".json") ? load_gait(io) : deserialize(io)), bytes2hex(sha256(seekstart(io)))
     end
+    policy = prepare(policy)
     dir = joinpath(BalanceSVM.asset_root(),"php_g1_npz_split","test")
     paths = filter(x->startswith(basename(x),"low_step__") && endswith(x,".npz"),
                    readdir(dir;join=true))

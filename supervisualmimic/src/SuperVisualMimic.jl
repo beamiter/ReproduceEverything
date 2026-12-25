@@ -7,7 +7,7 @@ import ChainRulesCore: ignore_derivatives
 import SpecialFunctions, NPZ, ZipArchives, Zygote
 
 export GaitPolicy, gait_action!, fit_gait, load_gait, save_gait
-export GaitLQRPolicy, fit_gait_lqr
+export GaitLQRPolicy, SettledGait, fit_gait_lqr
 export StandingPolicy, standing_action, fit_standing
 export save_checkpoint, load_checkpoint, training_manifest
 export diagnose!, compare_policies!

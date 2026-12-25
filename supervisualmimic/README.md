@@ -87,6 +87,24 @@ julia --project=. scripts/film_balance.jl runs/php5/vision.jls runs/balance/gait
 
 训练脚本还会保留 `standing.jls`、`nominal.jls` 和每五代的 `robust-*.jls`。三个评测脚本都接受 `gait.json` 或可信的 `.jls`。部署时给每个机器人单独创建 `Player(;policy=load_gait(path))`，或通过 `Serialization.deserialize` 加载 LQR。每次重置会清空步态相位和观测器状态。控制周期为 20 ms，按当前指令调用 `step!(player,command)`。直接处理传感器时，可调用 `gait_action!(policy,obs,command)`，输入与 `proprioception` 一致的 93 维读数，返回 29 维原始动作，开始新回合前调用 `reset!(policy)`。
 
+### 比较制动后的重启时机
+
+随机时长走停时，周期 LQR 会先完成当前步态周期再制动。同样的停步指令可能留下不同长度的原地站立时间。可用 `SettledGait(lqr,65)` 包装已加载的 `GaitLQRPolicy`。它在每次制动结束后至少站立 65 个控制步，再根据当时的指令决定是否前进。原地站立时间计入这 65 步，期间的短前进指令不会排队。包装器独立复制并重置策略，不改变首次起步和连续直行。原控制器保持不变。
+
+`balance_timing.jl` 的最后一个可选参数为最短站立步数，默认 0。两次评测复用上方拟合的一份本地权重，原来的行走时长和通过阈值保持不变。每局 `delayed` 记录因等待而改发站立指令的控制步数。
+
+```bash
+julia -O0 --project=. scripts/balance_timing.jl runs/balance/gait-lqr.jls runs/balance/before.json 21
+julia -O0 --project=. scripts/balance_timing.jl runs/balance/gait-lqr.jls runs/balance/after.json 21 65
+julia -O0 --project=. scripts/compare_timing.jl runs/balance/before.json runs/balance/after.json 12 21
+```
+
+也可直接读取仓库的[逐局配对实验](results/balance/README.md#制动后的重启时机)，只需要 JSON3。选择种子 2–11 复查原有扰动，12–21 复查追加扰动。省略两个种子参数时统计除种子 1 外的全部回合。
+
+```bash
+julia -O0 --project=. scripts/compare_timing.jl results/balance/restart-timing.json results/balance/settled-timing.json 2 11
+```
+
 ## 训练
 
 ```bash
