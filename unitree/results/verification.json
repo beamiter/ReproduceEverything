@@ -1,0 +1,58 @@
+{
+    "julia": "1.12.6",
+    "upstream": "276801e46c5d433564f24658bac64f254b7d2d4b",
+    "reference_sha256": "bbe1eef1b57594947f4a943c92659d925486e2611c59f46a4b85f460aad1a62c",
+    "models": [
+        {
+            "robot": "g1",
+            "sha256": "cf668f75b90d1abf73d2b87612a6e76bccc61ff7e083b63582d3f6aaa3c1759d",
+            "frames": 160,
+            "actions": 1920,
+            "max_abs": {
+                "feedback_observation": 9.5367431640625e-7,
+                "pd_torque": 0,
+                "decoded_target": 0,
+                "feedback_action": 9.5367431640625e-7,
+                "cell": 9.5367431640625e-7,
+                "action": 8.940696716308594e-7,
+                "observation": 0,
+                "target": 2.384185791015625e-7,
+                "hidden": 1.1920928955078125e-7
+            }
+        },
+        {
+            "robot": "h1",
+            "sha256": "44a0fbceb81f3877833ae9a398d039bea1759cb0d3c8188181013885f70589eb",
+            "frames": 160,
+            "actions": 1600,
+            "max_abs": {
+                "feedback_observation": 1.6093254089355469e-6,
+                "pd_torque": 0,
+                "decoded_target": 0,
+                "feedback_action": 1.6093254089355469e-6,
+                "cell": 9.5367431640625e-7,
+                "action": 9.5367431640625e-7,
+                "observation": 0,
+                "target": 3.8743019104003906e-7,
+                "hidden": 1.7881393432617188e-7
+            }
+        },
+        {
+            "robot": "h1_2",
+            "sha256": "ea3003268d5d2e4b5004eb26d0969fbfdedced265ceeec7bf0b335309259cc80",
+            "frames": 160,
+            "actions": 1920,
+            "max_abs": {
+                "feedback_observation": 1.430511474609375e-6,
+                "pd_torque": 0,
+                "decoded_target": 0,
+                "feedback_action": 1.430511474609375e-6,
+                "cell": 1.1920928955078125e-6,
+                "action": 9.5367431640625e-7,
+                "observation": 0,
+                "target": 3.5762786865234375e-7,
+                "hidden": 1.7881393432617188e-7
+            }
+        }
+    ]
+}

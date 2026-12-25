@@ -1,0 +1,14 @@
+UnitreeRLGym.jl
+Upstream project   https://github.com/unitreerobotics/unitree_rl_gym
+Revision           276801e46c5d433564f24658bac64f254b7d2d4b
+
+The native Julia implementation follows deploy/deploy_mujoco/deploy_mujoco.py
+and its configs/{g1,h1,h1_2}.yaml. The files models/{g1,h1,h1_2}.pt are
+unmodified copies of deploy/pre_train/{g1,h1,h1_2}/motion.pt from that
+revision. The corresponding original copyright notice and BSD 3-Clause
+conditions are reproduced in LICENSE. scripts/assets.jl exports the original
+MJCF scenes and their referenced meshes with a copy of the same notice.
+
+The optional binary bundle includes the Linux x86-64 MuJoCo 3.3.7 library.
+See lib/LICENSE and lib/LICENSES_THIRD_PARTY.md in that bundle. The simulation
+experiments and optional guidance mode are independent of Unitree Robotics.
