@@ -1,0 +1,2156 @@
+{
+  "julia": "1.12.6",
+  "mujoco": "3.3.7",
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "fps": 60,
+  "training": [
+    {
+      "name": "left.npz",
+      "sha256": "f88e92479c8323cd10a8774c3fc3a9dcc58fbd2caf604c1e01dda084541ea671"
+    },
+    {
+      "name": "right.npz",
+      "sha256": "4e9709287b74e6bd5f2fe6deeeb4d50f5dee7c7aa1e6715faa344dceb30d5dbf"
+    }
+  ],
+  "validation": [
+    {
+      "name": "both.npz",
+      "sha256": "c3b85b3a50dc85705d500dcf5368c8e38544b875437a8eb06ff56af1d94f3edf"
+    },
+    {
+      "name": "repeated.npz",
+      "sha256": "16b3e9d3c257c3153ea18791870e8c60585f9950c6d4f78e383402ca797f6427"
+    }
+  ],
+  "test": [
+    {
+      "name": "relay.npz",
+      "sha256": "645d3f5a0206b6ecb1d71f7d43e9c7bac3e73aa445c20c0976f02d243de146fd"
+    },
+    {
+      "name": "wave.npz",
+      "sha256": "36518de613467ff1e9f898dbf585eda2c8a0d6169a375bd2f4195d78053a67b5"
+    },
+    {
+      "name": "offset.npz",
+      "sha256": "0f4474ec469c001b508374cf057c0c071c850e6f4a26a382f9769ef79c18abc6"
+    }
+  ],
+  "selection_engine": "native",
+  "every": 3,
+  "updates": 60,
+  "candidates_per_run": 41,
+  "distinct_replays": 228,
+  "first_30_distinct_replays": 96,
+  "training_consistency": {
+    "training_engine": "native",
+    "seed": 2,
+    "updates": 6,
+    "rank": "worst",
+    "best_iteration": 0,
+    "checkpoint_sha256": "b23849c5e7d90541e5a918484746942e876eb1ed3c76fe5582624b27d40d2db4",
+    "compared_snapshots": 12
+  },
+  "runs": [
+    {
+      "training_engine": "native",
+      "seed": 1,
+      "report_sha256": "e0bbfaa13bc272a1604bba2a71df08ec8cca4758413f99177140b6a7e215d229",
+      "selection_sha256": "d5596449ad3d0c98a0e92fac915b3bc75e0ef324316f07f615970f38fabb92da",
+      "replay_sha256": "e715e36a31a36fc7d64b3a5f42ec9babfa19cb19415ba9c6d969e0f56bf32068",
+      "validation_failures": [
+        {
+          "iteration": 6,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 347
+        }
+      ],
+      "supplementary": {
+        "selection_sha256": "17ef5f77336926d6fc0f45c59a9f1c7aa883a566cebee53ad6ab0f249e12e3d5",
+        "replay_sha256": "9a9d1771c6ce6ecd92d0d3b2c5c766b81c97ad7382ea24e631f2424c32fe2e61"
+      },
+      "unique_policies": 7,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "3aa2c9f998debdfe98d88dde94555a7ec830bced95093f6f8e9f0a92a3c58a00",
+          "validation": [
+            0.98696136,
+            0.9980966
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.995329757531484,
+            "worst": 0.9913036,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9937396248181661,
+            "worst": 0.9914468,
+            "failures": []
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "cf7d1143b1c8ae06e930c835aa22d82deed75a2a655baf9513a845fcd5a761ab",
+          "validation": [
+            0.99125016,
+            0.9883897
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9895943800608317,
+            "worst": 0.982052,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.985965371131897,
+            "worst": 0.9721611,
+            "failures": []
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "de6597718d4f87abd778e1ae56e35e515506643be10653346dd673d53102633e",
+          "validation": [
+            0.99126977,
+            0.99003726
+          ],
+          "native": {
+            "completed": 2,
+            "mean": 0.9233845869700114,
+            "worst": 0.78351647,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 619
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.8895642360051473,
+            "worst": 0.69250846,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 549
+              }
+            ]
+          }
+        },
+        "original": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "5a8e3a3aa29d09e18c7267e432bc18a996a8032e9fc3ba6b86229ee96f092bc4",
+          "validation": [
+            0.9914276,
+            0.9976777
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9946023027102152,
+            "worst": 0.99297553,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9932990272839864,
+            "worst": 0.9886027,
+            "failures": []
+          }
+        },
+        "short": {
+          "iteration": 18,
+          "weights": "online",
+          "sha256": "0ca665f1ba669e5dd7863592e7bc097237ad0af77d6a1a9b6b6a1bc1239ada68",
+          "validation": [
+            0.9926062,
+            0.99612576
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9945154190063477,
+            "worst": 0.9921977,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9937329888343811,
+            "worst": 0.9924339,
+            "failures": []
+          }
+        },
+        "mean": {
+          "iteration": 15,
+          "weights": "online",
+          "sha256": "562dacd6e1c21feaf050ef858bbc741148e3d75d21ff1c3c8853b54e8f329f62",
+          "validation": [
+            0.9924061,
+            0.99761796
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9961150487263998,
+            "worst": 0.9935993,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9960377812385559,
+            "worst": 0.9938036,
+            "failures": []
+          }
+        },
+        "worst": {
+          "iteration": 18,
+          "weights": "online",
+          "sha256": "0ca665f1ba669e5dd7863592e7bc097237ad0af77d6a1a9b6b6a1bc1239ada68",
+          "validation": [
+            0.9926062,
+            0.99612576
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9945154190063477,
+            "worst": 0.9921977,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9937329888343811,
+            "worst": 0.9924339,
+            "failures": []
+          }
+        },
+        "deployment_short": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "5a8e3a3aa29d09e18c7267e432bc18a996a8032e9fc3ba6b86229ee96f092bc4",
+          "validation": [
+            0.9914276,
+            0.9976777
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9946023027102152,
+            "worst": 0.99297553,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9932990272839864,
+            "worst": 0.9886027,
+            "failures": []
+          }
+        },
+        "deployment_mean": {
+          "iteration": 36,
+          "weights": "policy",
+          "sha256": "40c1726fa441c544e2a9fd58cf609a757c631b2d6235f07aede86f1bc33db06b",
+          "validation": [
+            0.9913622,
+            0.99778813
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9963355660438538,
+            "worst": 0.994259,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9957944750785828,
+            "worst": 0.99435747,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "5a8e3a3aa29d09e18c7267e432bc18a996a8032e9fc3ba6b86229ee96f092bc4",
+          "validation": [
+            0.9914276,
+            0.9976777
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9946023027102152,
+            "worst": 0.99297553,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9932990272839864,
+            "worst": 0.9886027,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "a3452fda60575c56d9024df78ce2d5f5eef3029a8049fce5d1576adfdbfbbe6d",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "e341865f528b3db72b1495f8122eb3a9f2d32e0cf9b4125a7d06d1e57b55e78a",
+            "validation": [
+              0.99086463,
+              0.9944224
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9921262462933859,
+              "worst": 0.99029595,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9902968804041544,
+              "worst": 0.9860904,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "b01a9d6ab5b3d376103144591b032b84625b82292f54aa998c8af76b38593340",
+            "validation": [
+              0.991053,
+              0.99745405
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959336916605631,
+              "worst": 0.9930445,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9959815939267477,
+              "worst": 0.9930376,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "b01a9d6ab5b3d376103144591b032b84625b82292f54aa998c8af76b38593340",
+            "validation": [
+              0.991053,
+              0.99745405
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959336916605631,
+              "worst": 0.9930445,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9959815939267477,
+              "worst": 0.9930376,
+              "failures": []
+            }
+          },
+          "mean": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "b01a9d6ab5b3d376103144591b032b84625b82292f54aa998c8af76b38593340",
+            "validation": [
+              0.991053,
+              0.99745405
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959336916605631,
+              "worst": 0.9930445,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9959815939267477,
+              "worst": 0.9930376,
+              "failures": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "training_engine": "native",
+      "seed": 2,
+      "report_sha256": "fe104b73fcf11b06efdea4a0225608bf023d9437525035c0b1c3167c7d248b82",
+      "selection_sha256": "5c70bef80a076f5f49c79036b8e5a5d71e3a00aa001f16f10d2facf5ec06f0ee",
+      "replay_sha256": "beb93eb8daa9c45b871411d1e69a1b201dc8e548c795e5518b8f16c33cb876b4",
+      "validation_failures": [],
+      "supplementary": {
+        "selection_sha256": "6ed2a27aeefcccb06f850e887a58521625056d7964fbd3a42c8c4753e5217c5e",
+        "replay_sha256": "069d1b893fc32392d21fc58e944ff1158a6c835ccf51ea2b2ec1473f6ae3f77f"
+      },
+      "unique_policies": 7,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "b23849c5e7d90541e5a918484746942e876eb1ed3c76fe5582624b27d40d2db4",
+          "validation": [
+            0.98673743,
+            0.9980896
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9955832759539286,
+            "worst": 0.9915949,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9954831202824911,
+            "worst": 0.9917299,
+            "failures": []
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "9584355c849aae8de49380514d943f4c37013dd2c35625a1f609e5218c7d225d",
+          "validation": [
+            0.99467707,
+            0.9670307
+          ],
+          "native": {
+            "completed": 1,
+            "mean": 0.8298122684160868,
+            "worst": 0.6155726,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 474
+              },
+              {
+                "clip": "offset",
+                "steps": 490
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 1,
+            "mean": 0.7135387559731802,
+            "worst": 0.47867653,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 374
+              },
+              {
+                "clip": "offset",
+                "steps": 386
+              }
+            ]
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "9255e4bf1bd03dc6d0fc4ee83fbd02599a40c9c8770e060b2ba36feed95da866",
+          "validation": [
+            0.99327177,
+            0.9911945
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9874680836995443,
+            "worst": 0.98436505,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.969123363494873,
+            "worst": 0.93779397,
+            "failures": []
+          }
+        },
+        "original": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "9255e4bf1bd03dc6d0fc4ee83fbd02599a40c9c8770e060b2ba36feed95da866",
+          "validation": [
+            0.99327177,
+            0.9911945
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9874680836995443,
+            "worst": 0.98436505,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.969123363494873,
+            "worst": 0.93779397,
+            "failures": []
+          }
+        },
+        "short": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "9584355c849aae8de49380514d943f4c37013dd2c35625a1f609e5218c7d225d",
+          "validation": [
+            0.99467707,
+            0.9670307
+          ],
+          "native": {
+            "completed": 1,
+            "mean": 0.8298122684160868,
+            "worst": 0.6155726,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 474
+              },
+              {
+                "clip": "offset",
+                "steps": 490
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 1,
+            "mean": 0.7135387559731802,
+            "worst": 0.47867653,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 374
+              },
+              {
+                "clip": "offset",
+                "steps": 386
+              }
+            ]
+          }
+        },
+        "mean": {
+          "iteration": 48,
+          "weights": "online",
+          "sha256": "ede911bf5cbf6d93f1016514b29ad1e41095a4603e323dbe8eb7b0e67204f9ca",
+          "validation": [
+            0.9934243,
+            0.99748176
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9810327887535095,
+            "worst": 0.97214645,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.8690047264099121,
+            "worst": 0.66746426,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 529
+              }
+            ]
+          }
+        },
+        "worst": {
+          "iteration": 51,
+          "weights": "online",
+          "sha256": "da7064c8a8eb4378510e5422033c02524e41a394f0bf6c0602bad576072aaac6",
+          "validation": [
+            0.9939133,
+            0.9935714
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.982112983862559,
+            "worst": 0.97232676,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.897978146870931,
+            "worst": 0.7714175,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 606
+              }
+            ]
+          }
+        },
+        "deployment_short": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "9255e4bf1bd03dc6d0fc4ee83fbd02599a40c9c8770e060b2ba36feed95da866",
+          "validation": [
+            0.99327177,
+            0.9911945
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9874680836995443,
+            "worst": 0.98436505,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.969123363494873,
+            "worst": 0.93779397,
+            "failures": []
+          }
+        },
+        "deployment_mean": {
+          "iteration": 45,
+          "weights": "policy",
+          "sha256": "4095d315ee30c85be7bf587b91781e110a2c52caa12ba2aa3b1d7503c13ac08a",
+          "validation": [
+            0.9905044,
+            0.99833655
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9960853457450867,
+            "worst": 0.992301,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9958492716153463,
+            "worst": 0.99177456,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 57,
+          "weights": "policy",
+          "sha256": "06eabc9cf570e66ad84c3e46c83d3fa4f31f33e02f07e02795ec9ff9339ad86b",
+          "validation": [
+            0.99267685,
+            0.99400735
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9900291760762533,
+            "worst": 0.98864174,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9842601815859476,
+            "worst": 0.97929347,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "0fca6d7fca52e03ce78f7c5f839aa289ffee0d246f8d22f6efc181536d305630",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "7965cd0b47660905f855414eacec6255ac69030c9f8d952d56df0ee18f305c23",
+            "validation": [
+              0.98943216,
+              0.99645716
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9927076896031698,
+              "worst": 0.9888128,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9907272259394327,
+              "worst": 0.9879915,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "ff2a2aa1f1c801db70c9f13e347909b1ba6cd46ccdaaa5891f0cd4dfba4ce10b",
+            "validation": [
+              0.98764193,
+              0.9980892
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959111213684082,
+              "worst": 0.99173546,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9958318670590719,
+              "worst": 0.9916798,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "ff2a2aa1f1c801db70c9f13e347909b1ba6cd46ccdaaa5891f0cd4dfba4ce10b",
+            "validation": [
+              0.98764193,
+              0.9980892
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959111213684082,
+              "worst": 0.99173546,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9958318670590719,
+              "worst": 0.9916798,
+              "failures": []
+            }
+          },
+          "mean": {
+            "iteration": 27,
+            "weights": "policy",
+            "sha256": "6c70479c97d6d1bbc70cef6e233a03a95771d4f90402f6fcd4ed2dceecc01b4d",
+            "validation": [
+              0.9874611,
+              0.99829364
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9960719545682272,
+              "worst": 0.99186647,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9960309465726217,
+              "worst": 0.99183434,
+              "failures": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "training_engine": "native",
+      "seed": 3,
+      "report_sha256": "556eaf2a023ac9d8808b366f039ab16df7ba0ab1c42318882ae19ab3ee41a7a7",
+      "selection_sha256": "65022b799e826eb21cb0bcd5b64a5b320c8e8490acd6f062fc72ab2e83dd1d68",
+      "replay_sha256": "db69d207e6958e1655d27af6b5f49d8d69fcd396052b4ef159f214d38be5c41c",
+      "validation_failures": [
+        {
+          "iteration": 3,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 317
+        },
+        {
+          "iteration": 6,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 354
+        }
+      ],
+      "supplementary": {
+        "selection_sha256": "3127ca2b497e0c8ee922f693098619b0f77ef1ba8290a0c3af134c612c3a094e",
+        "replay_sha256": "4d15fbea15ee02ad84fd7b2795718bb47b6e00555ddeaed315eb36d0676653d5"
+      },
+      "unique_policies": 6,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "388243f43c4abaf339e52c4fd849f473362118a14892894383f61f1ba663a623",
+          "validation": [
+            0.986839,
+            0.973201
+          ],
+          "native": {
+            "completed": 1,
+            "mean": 0.8353432218233744,
+            "worst": 0.6630784,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 468
+              },
+              {
+                "clip": "offset",
+                "steps": 524
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 0,
+            "mean": 0.7522485653559366,
+            "worst": 0.57169926,
+            "failures": [
+              {
+                "clip": "relay",
+                "steps": 479
+              },
+              {
+                "clip": "wave",
+                "steps": 421
+              },
+              {
+                "clip": "offset",
+                "steps": 456
+              }
+            ]
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "266d048d260e9541c63240dccc8db1a831d171aca2be46d295bfd50141a49041",
+          "validation": [
+            0.99154204,
+            0.9920341
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9912281235059103,
+            "worst": 0.98866475,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9909478425979614,
+            "worst": 0.98839855,
+            "failures": []
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "a7a9c4e0cff30630cdfc266a99e31c40b8825a21d2e26de098fbdad64357b7f8",
+          "validation": [
+            0.9895866,
+            0.99487233
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9925284584363302,
+            "worst": 0.9900281,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9919362266858419,
+            "worst": 0.9890081,
+            "failures": []
+          }
+        },
+        "original": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "a7a9c4e0cff30630cdfc266a99e31c40b8825a21d2e26de098fbdad64357b7f8",
+          "validation": [
+            0.9895866,
+            0.99487233
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9925284584363302,
+            "worst": 0.9900281,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9919362266858419,
+            "worst": 0.9890081,
+            "failures": []
+          }
+        },
+        "short": {
+          "iteration": 57,
+          "weights": "online",
+          "sha256": "79854b5dda41f5bbeaef0928749b4a7893a17d332950e9c987a22d6e63c3ebf4",
+          "validation": [
+            0.99181956,
+            0.99039304
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9894171158472697,
+            "worst": 0.98522156,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9887061913808187,
+            "worst": 0.98518026,
+            "failures": []
+          }
+        },
+        "mean": {
+          "iteration": 12,
+          "weights": "online",
+          "sha256": "305844bdc8d185c18f858abd80bdf7b562747ede9c29a2cebe6904bfff70adeb",
+          "validation": [
+            0.988956,
+            0.99747354
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9947521885236105,
+            "worst": 0.9906785,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9947038491566976,
+            "worst": 0.99048394,
+            "failures": []
+          }
+        },
+        "worst": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "266d048d260e9541c63240dccc8db1a831d171aca2be46d295bfd50141a49041",
+          "validation": [
+            0.99154204,
+            0.9920341
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9912281235059103,
+            "worst": 0.98866475,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9909478425979614,
+            "worst": 0.98839855,
+            "failures": []
+          }
+        },
+        "deployment_short": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "a7a9c4e0cff30630cdfc266a99e31c40b8825a21d2e26de098fbdad64357b7f8",
+          "validation": [
+            0.9895866,
+            0.99487233
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9925284584363302,
+            "worst": 0.9900281,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9919362266858419,
+            "worst": 0.9890081,
+            "failures": []
+          }
+        },
+        "deployment_mean": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "646d85f3e265f3db497230f05f296b1718c93a1fcfb7d7a2785fe7cb23e60c88",
+          "validation": [
+            0.9891561,
+            0.9967624
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9945558309555054,
+            "worst": 0.9926381,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9944767355918884,
+            "worst": 0.9924838,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "a7a9c4e0cff30630cdfc266a99e31c40b8825a21d2e26de098fbdad64357b7f8",
+          "validation": [
+            0.9895866,
+            0.99487233
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9925284584363302,
+            "worst": 0.9900281,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9919362266858419,
+            "worst": 0.9890081,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "5ceec95cc3acdff3f921dde3a9241e80e6640b872c6158abf1ac6c44f8c08c9f",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "d2e62feb998db5986fccae65327bca999e2f78f9526f6c56cb0d3ee538661618",
+            "validation": [
+              0.9864613,
+              0.9942731
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9933678110440572,
+              "worst": 0.99020755,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9931750297546387,
+              "worst": 0.98984945,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "f9c8a94e105a104b3f1a945bd8e2893c03488b11ea3b4aa71fea0f7f50427a80",
+            "validation": [
+              0.98774827,
+              0.9966368
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9942306280136108,
+              "worst": 0.99038774,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9923045039176941,
+              "worst": 0.9890852,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 15,
+            "weights": "policy",
+            "sha256": "076728088409984afced3e264e3afd646149442b154cb32a879f1888efeb68b7",
+            "validation": [
+              0.9880194,
+              0.992943
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9771386384963989,
+              "worst": 0.9670149,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 2,
+              "mean": 0.9191189606984457,
+              "worst": 0.82399625,
+              "failures": [
+                {
+                  "clip": "offset",
+                  "steps": 639
+                }
+              ]
+            }
+          },
+          "mean": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "f9c8a94e105a104b3f1a945bd8e2893c03488b11ea3b4aa71fea0f7f50427a80",
+            "validation": [
+              0.98774827,
+              0.9966368
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9942306280136108,
+              "worst": 0.99038774,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9923045039176941,
+              "worst": 0.9890852,
+              "failures": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 1,
+      "report_sha256": "18e2c2b97dca4fa6c8d107c6be27ee322cdbc08599a8fedf226b8071f7a70533",
+      "selection_sha256": "df30a923ef03ad0c86a6a248ca658fc21a7fd07314e35da21fab3eba84e1d6bf",
+      "replay_sha256": "f886df502227c5b94cc0c5baafff8e923ace312ee3f191d9c47cc0bcd60e10f3",
+      "validation_failures": [
+        {
+          "iteration": 6,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 348
+        }
+      ],
+      "supplementary": {
+        "selection_sha256": "c84c5ed2bce41e2abe5d5667f58e3c621db9091f7db4f6c9f7583b735d55138b",
+        "replay_sha256": "4897981978c42c0f240fee7579054bcff413f747ac6e202770396eb579f29074"
+      },
+      "unique_policies": 6,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "3ee1aa6bf56c1c4208e914ad45e62c1d088d10b0c6782cbe3288c1400364709c",
+          "validation": [
+            0.98695534,
+            0.9980017
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9952858090400696,
+            "worst": 0.9912585,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9939889907836914,
+            "worst": 0.9913626,
+            "failures": []
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "536916dfb3ed4bef19ea378420b1ebc6992a2b40ddad1646bfafb3a46be1b0ae",
+          "validation": [
+            0.9921673,
+            0.9951728
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9922781785329183,
+            "worst": 0.98757344,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9900123675664266,
+            "worst": 0.9822463,
+            "failures": []
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "94f2cab873afa13859932fa38dc7e5cd7bca1068efef43a204c13d861160b007",
+          "validation": [
+            0.9917866,
+            0.9971693
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9954347610473633,
+            "worst": 0.99251354,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9946015079816183,
+            "worst": 0.9904502,
+            "failures": []
+          }
+        },
+        "original": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "729cb16cca794c99ce2764ce25d704e7c44d6306fc340183324e71ffcf47d36e",
+          "validation": [
+            0.9919614,
+            0.9968396
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.994861920674642,
+            "worst": 0.99114215,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9929397702217102,
+            "worst": 0.9869938,
+            "failures": []
+          }
+        },
+        "short": {
+          "iteration": 15,
+          "weights": "online",
+          "sha256": "ca7b9975d9f1dbb49c647f522c84b7221c705d823d4759c811afb51fabcc7a39",
+          "validation": [
+            0.9924159,
+            0.99754167
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9960856437683105,
+            "worst": 0.9934228,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9961022535959879,
+            "worst": 0.9935483,
+            "failures": []
+          }
+        },
+        "mean": {
+          "iteration": 15,
+          "weights": "online",
+          "sha256": "ca7b9975d9f1dbb49c647f522c84b7221c705d823d4759c811afb51fabcc7a39",
+          "validation": [
+            0.9924159,
+            0.99754167
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9960856437683105,
+            "worst": 0.9934228,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9961022535959879,
+            "worst": 0.9935483,
+            "failures": []
+          }
+        },
+        "worst": {
+          "iteration": 15,
+          "weights": "online",
+          "sha256": "ca7b9975d9f1dbb49c647f522c84b7221c705d823d4759c811afb51fabcc7a39",
+          "validation": [
+            0.9924159,
+            0.99754167
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9960856437683105,
+            "worst": 0.9934228,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9961022535959879,
+            "worst": 0.9935483,
+            "failures": []
+          }
+        },
+        "deployment_short": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "729cb16cca794c99ce2764ce25d704e7c44d6306fc340183324e71ffcf47d36e",
+          "validation": [
+            0.9919614,
+            0.9968396
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.994861920674642,
+            "worst": 0.99114215,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9929397702217102,
+            "worst": 0.9869938,
+            "failures": []
+          }
+        },
+        "deployment_mean": {
+          "iteration": 54,
+          "weights": "policy",
+          "sha256": "8e1fc747da98ae8a8b773ed737198edaa10f462db3cfc0d6de2c8f42128bba92",
+          "validation": [
+            0.9918175,
+            0.9972688
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9956366419792175,
+            "worst": 0.99276954,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9947076241175333,
+            "worst": 0.99050254,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 51,
+          "weights": "policy",
+          "sha256": "729cb16cca794c99ce2764ce25d704e7c44d6306fc340183324e71ffcf47d36e",
+          "validation": [
+            0.9919614,
+            0.9968396
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.994861920674642,
+            "worst": 0.99114215,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9929397702217102,
+            "worst": 0.9869938,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "0fb65efc5cfcbfa20cfcfe4f1dfb1b843ec953ca0abc39ec59023cc31725dec9",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "c599314ff7b8d1b5d90204f95073e1710ffbbfc91e5f006ac5a30caa07ce4fe2",
+            "validation": [
+              0.9907301,
+              0.9952749
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9936505754788717,
+              "worst": 0.99165976,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9893001119295756,
+              "worst": 0.9871601,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "694ba12901e22efedb08760264c7f367782fe9bd6410a2e15078e72a80452a95",
+            "validation": [
+              0.9910595,
+              0.9959551
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9939634998639425,
+              "worst": 0.9905402,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9916810790697733,
+              "worst": 0.98799163,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "694ba12901e22efedb08760264c7f367782fe9bd6410a2e15078e72a80452a95",
+            "validation": [
+              0.9910595,
+              0.9959551
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9939634998639425,
+              "worst": 0.9905402,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9916810790697733,
+              "worst": 0.98799163,
+              "failures": []
+            }
+          },
+          "mean": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "694ba12901e22efedb08760264c7f367782fe9bd6410a2e15078e72a80452a95",
+            "validation": [
+              0.9910595,
+              0.9959551
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9939634998639425,
+              "worst": 0.9905402,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9916810790697733,
+              "worst": 0.98799163,
+              "failures": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 2,
+      "report_sha256": "e987ed5e014cf1a6270fd09be284bcd4defb50696f6e1a0b1c02a5416a4afe80",
+      "selection_sha256": "048f57f1707a27a234556dcf73e240f70fbdb8e8623507027d6b19f658566fd2",
+      "replay_sha256": "c58b2a36ea0264ea48f14a74b853ccf693e0e4f81dd3a2ee93e3614205f53464",
+      "validation_failures": [
+        {
+          "iteration": 57,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 342
+        },
+        {
+          "iteration": 60,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 343
+        }
+      ],
+      "supplementary": {
+        "selection_sha256": "9d1fa4d3348785e67d6cdfcf8c31e501b749ab46c455239a6b86dc76ff43c88b",
+        "replay_sha256": "3c540e2571c00c74a4b6b658e5e1eb58344e01ad956f90f5612616b71c0d391e"
+      },
+      "unique_policies": 7,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "c7d2893daf3521879277f085ee1c6cfcf7bae82e4e352a7df51bfa65f1f680ce",
+          "validation": [
+            0.98672867,
+            0.9982094
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9956975976626078,
+            "worst": 0.9916094,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9955700635910034,
+            "worst": 0.9917673,
+            "failures": []
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "ce41094d6ba1f2e4e045d35ed9a83c14a71bb7f8325f956e72cba86517a572eb",
+          "validation": [
+            0.9920887,
+            0.8418639
+          ],
+          "native": {
+            "completed": 1,
+            "mean": 0.6801782647768656,
+            "worst": 0.47147733,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 335
+              },
+              {
+                "clip": "offset",
+                "steps": 384
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 0,
+            "mean": 0.5210095942020416,
+            "worst": 0.35775903,
+            "failures": [
+              {
+                "clip": "relay",
+                "steps": 360
+              },
+              {
+                "clip": "wave",
+                "steps": 300
+              },
+              {
+                "clip": "offset",
+                "steps": 297
+              }
+            ]
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "824106b1c5d607cff33a234b99832c112b530a271a7a42ce1af8d9298050fbf3",
+          "validation": [
+            0.9925306,
+            0.98263
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9799768129984537,
+            "worst": 0.97180086,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.8701198101043701,
+            "worst": 0.6642495,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 526
+              }
+            ]
+          }
+        },
+        "original": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "824106b1c5d607cff33a234b99832c112b530a271a7a42ce1af8d9298050fbf3",
+          "validation": [
+            0.9925306,
+            0.98263
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9799768129984537,
+            "worst": 0.97180086,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.8701198101043701,
+            "worst": 0.6642495,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 526
+              }
+            ]
+          }
+        },
+        "short": {
+          "iteration": 48,
+          "weights": "online",
+          "sha256": "cdfebd93756560975205ca8d347efd9e7894fb68041a6025765faec3d4feef19",
+          "validation": [
+            0.99253905,
+            0.9859937
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9828904271125793,
+            "worst": 0.97484016,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.927522083123525,
+            "worst": 0.8168917,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 642
+              }
+            ]
+          }
+        },
+        "mean": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "300e9322cfa4fb34c2b0f6c495f2ec1a34ecf884360e7ae130735b584b9408c0",
+          "validation": [
+            0.9904621,
+            0.99777687
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9958750009536743,
+            "worst": 0.9940065,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9957047899564108,
+            "worst": 0.9939995,
+            "failures": []
+          }
+        },
+        "worst": {
+          "iteration": 39,
+          "weights": "online",
+          "sha256": "fc32f3d3c97d744fe504d9f84fd1d3c8028a7bacce0874057616098a31f43ba6",
+          "validation": [
+            0.9921976,
+            0.99470705
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9918519059816996,
+            "worst": 0.9884926,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9868321021397909,
+            "worst": 0.9762469,
+            "failures": []
+          }
+        },
+        "deployment_short": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "824106b1c5d607cff33a234b99832c112b530a271a7a42ce1af8d9298050fbf3",
+          "validation": [
+            0.9925306,
+            0.98263
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9799768129984537,
+            "worst": 0.97180086,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.8701198101043701,
+            "worst": 0.6642495,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 526
+              }
+            ]
+          }
+        },
+        "deployment_mean": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "300e9322cfa4fb34c2b0f6c495f2ec1a34ecf884360e7ae130735b584b9408c0",
+          "validation": [
+            0.9904621,
+            0.99777687
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9958750009536743,
+            "worst": 0.9940065,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9957047899564108,
+            "worst": 0.9939995,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 54,
+          "weights": "policy",
+          "sha256": "bf2ff10ccfb9c9bb5b71d5ac4cd102368cffacce0cc98fa7563ac8f4b49a5713",
+          "validation": [
+            0.9916022,
+            0.9935606
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9912800788879395,
+            "worst": 0.9871851,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9858442544937134,
+            "worst": 0.9743405,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "cf1ae04acdd25cfe8333a57d15b330c947d158466483987ef232f085ccece207",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "40360fb9e0c0e2f230ab73f4b7f4b09e72649be4864c594fe7094c4b61a97e8d",
+            "validation": [
+              0.98853594,
+              0.99786067
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9949173529942831,
+              "worst": 0.99066657,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9950205286343893,
+              "worst": 0.99072635,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "8e8aeedd9066492a113083dd78b5e92acba3534d8754e616e56df3fe95ceab00",
+            "validation": [
+              0.987629,
+              0.997789
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959569573402405,
+              "worst": 0.99208736,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9959888855616251,
+              "worst": 0.9921328,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "8e8aeedd9066492a113083dd78b5e92acba3534d8754e616e56df3fe95ceab00",
+            "validation": [
+              0.987629,
+              0.997789
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9959569573402405,
+              "worst": 0.99208736,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9959888855616251,
+              "worst": 0.9921328,
+              "failures": []
+            }
+          },
+          "mean": {
+            "iteration": 27,
+            "weights": "policy",
+            "sha256": "567d44d4a3c36eeff5acf519d8f9a56dd805456f7cec632e1550f1a7135e562f",
+            "validation": [
+              0.9874496,
+              0.9980015
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9960444569587708,
+              "worst": 0.9921074,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9960612456003824,
+              "worst": 0.99216443,
+              "failures": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 3,
+      "report_sha256": "191a66adce18e47b7c87e42ffa809ff33294e471bf8f591b578517833d5cc233",
+      "selection_sha256": "baaddd80e26073e040a753779e7321e6c6412d54e86cd98acd663058eefcd89b",
+      "replay_sha256": "7a33fbf523680c98e2b0788d1b51789bb574d076b51e06020a4ce5459b4fa46f",
+      "validation_failures": [
+        {
+          "iteration": 3,
+          "weights": "online",
+          "clip": "repeated",
+          "steps": 302
+        }
+      ],
+      "supplementary": {
+        "selection_sha256": "71e39148bb8e5d3d4db7761f32a8302c8ca0f429c3b7442d1efa83780ff1918c",
+        "replay_sha256": "adc1da31a7a7f86e164a167552724368db54c80cfb23a2de25a7cf3215fb17ff"
+      },
+      "unique_policies": 5,
+      "strategies": {
+        "initial": {
+          "iteration": 0,
+          "weights": "initial",
+          "sha256": "0f99f60f48e9a86785e626960f7376eb4529221563fcac76f2cd64920696fdc5",
+          "validation": [
+            0.9868653,
+            0.9752286
+          ],
+          "native": {
+            "completed": 1,
+            "mean": 0.8490451773007711,
+            "worst": 0.68845206,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 474
+              },
+              {
+                "clip": "offset",
+                "steps": 543
+              }
+            ]
+          },
+          "mujoco": {
+            "completed": 1,
+            "mean": 0.7662299871444702,
+            "worst": 0.58204955,
+            "failures": [
+              {
+                "clip": "wave",
+                "steps": 427
+              },
+              {
+                "clip": "offset",
+                "steps": 464
+              }
+            ]
+          }
+        },
+        "online": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "923bf1b0ce7d084f17b5f4f56388f2bb8394e91251f498f00be2beaf74341d5c",
+          "validation": [
+            0.99052596,
+            0.9931585
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9834503332773844,
+            "worst": 0.97012645,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.9465970198313395,
+            "worst": 0.8578809,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 673
+              }
+            ]
+          }
+        },
+        "final": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "f812d313467117b4ef115f206b6341b606c5a78d4142126623c6bcd56e922598",
+          "validation": [
+            0.98849684,
+            0.9943766
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9886375268300375,
+            "worst": 0.9799998,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9871924519538879,
+            "worst": 0.97537917,
+            "failures": []
+          }
+        },
+        "original": {
+          "iteration": 60,
+          "weights": "policy",
+          "sha256": "f812d313467117b4ef115f206b6341b606c5a78d4142126623c6bcd56e922598",
+          "validation": [
+            0.98849684,
+            0.9943766
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9886375268300375,
+            "worst": 0.9799998,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9871924519538879,
+            "worst": 0.97537917,
+            "failures": []
+          }
+        },
+        "short": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "923bf1b0ce7d084f17b5f4f56388f2bb8394e91251f498f00be2beaf74341d5c",
+          "validation": [
+            0.99052596,
+            0.9931585
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9834503332773844,
+            "worst": 0.97012645,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.9465970198313395,
+            "worst": 0.8578809,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 673
+              }
+            ]
+          }
+        },
+        "mean": {
+          "iteration": 12,
+          "weights": "online",
+          "sha256": "cd059482fca152b31ccac233e34f2ec01b5c07f4d3dff839c6d7c17d9c27c0ef",
+          "validation": [
+            0.98912394,
+            0.9979198
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9953892628351847,
+            "worst": 0.99140537,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.9953304330507914,
+            "worst": 0.99127644,
+            "failures": []
+          }
+        },
+        "worst": {
+          "iteration": 60,
+          "weights": "online",
+          "sha256": "923bf1b0ce7d084f17b5f4f56388f2bb8394e91251f498f00be2beaf74341d5c",
+          "validation": [
+            0.99052596,
+            0.9931585
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9834503332773844,
+            "worst": 0.97012645,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 2,
+            "mean": 0.9465970198313395,
+            "worst": 0.8578809,
+            "failures": [
+              {
+                "clip": "offset",
+                "steps": 673
+              }
+            ]
+          }
+        },
+        "deployment_short": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "1cb39c1eb8e4bb8b64baafbd4cca3ee93df49b4c83f5d76e2997d6c9caa25885",
+          "validation": [
+            0.9885902,
+            0.99588716
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9891124169031779,
+            "worst": 0.97906363,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.984846313794454,
+            "worst": 0.9664586,
+            "failures": []
+          }
+        },
+        "deployment_mean": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "1cb39c1eb8e4bb8b64baafbd4cca3ee93df49b4c83f5d76e2997d6c9caa25885",
+          "validation": [
+            0.9885902,
+            0.99588716
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9891124169031779,
+            "worst": 0.97906363,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.984846313794454,
+            "worst": 0.9664586,
+            "failures": []
+          }
+        },
+        "deployment_worst": {
+          "iteration": 48,
+          "weights": "policy",
+          "sha256": "1cb39c1eb8e4bb8b64baafbd4cca3ee93df49b4c83f5d76e2997d6c9caa25885",
+          "validation": [
+            0.9885902,
+            0.99588716
+          ],
+          "native": {
+            "completed": 3,
+            "mean": 0.9891124169031779,
+            "worst": 0.97906363,
+            "failures": []
+          },
+          "mujoco": {
+            "completed": 3,
+            "mean": 0.984846313794454,
+            "worst": 0.9664586,
+            "failures": []
+          }
+        }
+      },
+      "first_30": {
+        "replay_sha256": "cd5475f8dfaccd6ae7c118f3eb0ca4ccbd0aeac2216f580f6bc92ece21878e88",
+        "strategies": {
+          "online": {
+            "iteration": 30,
+            "weights": "online",
+            "sha256": "63c2c3eb301417e7a1c9665ca3561c029016a41c18c7a03fb84fc810dc9623d9",
+            "validation": [
+              0.9843533,
+              0.99297035
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.9930195212364197,
+              "worst": 0.9909643,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.9908992052078247,
+              "worst": 0.9887266,
+              "failures": []
+            }
+          },
+          "ema": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "c018d186ebfc740562dd991e59dfea60665c922d1ca2756a3003a707fb54b8d1",
+            "validation": [
+              0.98651004,
+              0.99606615
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.994378666083018,
+              "worst": 0.9911337,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.993428647518158,
+              "worst": 0.990445,
+              "failures": []
+            }
+          },
+          "short": {
+            "iteration": 15,
+            "weights": "policy",
+            "sha256": "c68c5a1266b66389e1d43f589d666fdae136695eb4f066b61d63dbf27e6fcbe9",
+            "validation": [
+              0.98758334,
+              0.98771024
+            ],
+            "native": {
+              "completed": 2,
+              "mean": 0.9433470765749613,
+              "worst": 0.87373334,
+              "failures": [
+                {
+                  "clip": "offset",
+                  "steps": 677
+                }
+              ]
+            },
+            "mujoco": {
+              "completed": 2,
+              "mean": 0.8827828168869019,
+              "worst": 0.74580276,
+              "failures": [
+                {
+                  "clip": "offset",
+                  "steps": 581
+                }
+              ]
+            }
+          },
+          "mean": {
+            "iteration": 30,
+            "weights": "policy",
+            "sha256": "c018d186ebfc740562dd991e59dfea60665c922d1ca2756a3003a707fb54b8d1",
+            "validation": [
+              0.98651004,
+              0.99606615
+            ],
+            "native": {
+              "completed": 3,
+              "mean": 0.994378666083018,
+              "worst": 0.9911337,
+              "failures": []
+            },
+            "mujoco": {
+              "completed": 3,
+              "mean": 0.993428647518158,
+              "worst": 0.990445,
+              "failures": []
+            }
+          }
+        }
+      }
+    }
+  ]
+}

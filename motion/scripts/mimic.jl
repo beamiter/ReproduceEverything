@@ -7,7 +7,7 @@ const methods_by_name = Dict("instanttrack"=>Mimic.InstantTrack, "blinkmimic"=>M
 
 function tracking_options(args)
     engine = objective = target_rms = exploration = seed = nothing
-    every = save_every = policy_ema = nothing
+    every = save_every = policy_ema = rank = nothing
     adapt_every = nothing
     uniform_share = nothing
     validation = String[]
@@ -16,7 +16,7 @@ function tracking_options(args)
     while i <= length(args)
         arg = args[i]
         if arg in ("--engine", "--actor-objective", "--target-rms", "--exploration", "--seed",
-                   "--select-every", "--validation", "--adapt-every", "--uniform-share",
+                   "--select-every", "--select-rank", "--validation", "--adapt-every", "--uniform-share",
                    "--policy-ema", "--save-every")
             i += 1
             i <= length(args) && !startswith(args[i], "--") || error("missing value for $arg")
@@ -52,6 +52,10 @@ function tracking_options(args)
                 isnothing(every) || error("duplicate --select-every")
                 every = parse(Int, args[i])
                 every > 0 || error("--select-every must be positive")
+            elseif arg == "--select-rank"
+                isnothing(rank) || error("duplicate --select-rank")
+                args[i] in ("mean","worst") || error("--select-rank expects mean or worst")
+                rank = Symbol(args[i])
             elseif arg == "--adapt-every"
                 isnothing(adapt_every) || error("duplicate --adapt-every")
                 adapt_every = parse(Int, args[i])
@@ -69,11 +73,12 @@ function tracking_options(args)
         end
         i += 1
     end
+    !isnothing(rank) && isnothing(every) && error("--select-rank requires --select-every")
     !isempty(validation) && isnothing(every) && error("--validation requires --select-every")
     !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
     balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
     return (; argv, engine=something(engine,"mujoco"), balance="--g1-balance" in args,
-            every, validation, balance_clips, adapt_every, objective, target_rms, exploration, seed, policy_ema, save_every,
+            every, rank=something(rank,:mean), validation, balance_clips, adapt_every, objective, target_rms, exploration, seed, policy_ema, save_every,
             uniform_share=something(uniform_share,0.2))
 end
 
@@ -82,9 +87,9 @@ function main(args)
     pilot = "--pilot" in args
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
-    (; argv, engine, balance, every, validation, balance_clips, adapt_every, uniform_share,
+    (; argv, engine, balance, every, rank, validation, balance_clips, adapt_every, uniform_share,
        objective, target_rms, exploration, seed, policy_ema, save_every) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--actor-objective window|bootstrap] [--target-rms RAD] [--exploration STD] [--seed N] [--policy-ema D] [--save-every N] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--actor-objective window|bootstrap] [--target-rms RAD] [--exploration STD] [--seed N] [--policy-ema D] [--save-every N] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--select-rank mean|worst] [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -136,6 +141,10 @@ function main(args)
         lib = SM.MotionLibrary([SM.load_motion(f, env; joint_order) for f in argv[6:end]])
         selection_lib = isempty(validation) ? lib :
             SM.MotionLibrary([SM.load_motion(f, env; joint_order) for f in validation])
+        if !isempty(validation)
+            allunique(selection_lib.clips) && isdisjoint(lib.clips,selection_lib.clips) ||
+                error("validation motions must be distinct from each other and from training motions")
+        end
         feet = [only(findall(==(side * "_ankle_roll_link"), SM.G1_TRACKED_BODIES)) for side in ("left","right")]
         tracker = Mimic.Tracker(recipe, envs[1:2], lib; config, feet, rng=MersenneTwister(seed), joint_names=env.joint_names, balance)
         mkpath(out)
@@ -165,7 +174,7 @@ function main(args)
                 online = Mimic.evaluate_library!(probe, Mimic.deploy(tracker; online=true), selection_lib)
                 push!(online_candidates, (; iteration, online...))
             end
-            if best == 0 || Mimic._prefer_candidate(score, candidates[best])
+            if best == 0 || Mimic._prefer_candidate(score, candidates[best]; rank)
                 best = length(candidates)
                 Mimic.save_policy(best_path, snapshot)
             end
@@ -205,9 +214,10 @@ function main(args)
             check = Mimic.evaluate_library!(probe, saved, selection_lib)
             check.evaluations == candidates[best].evaluations ||
                 error("best checkpoint reload changed deterministic evaluation")
-            (; every, source=isempty(validation) ? "training" : "validation",
-               clips=basename.(isempty(validation) ? argv[6:end] : validation),
-               candidates, best_iteration=candidates[best].iteration, reload_matches=true)
+            record = (; every, source=isempty(validation) ? "training" : "validation",
+                       clips=basename.(isempty(validation) ? argv[6:end] : validation),
+                       candidates, best_iteration=candidates[best].iteration, reload_matches=true)
+            rank === :mean ? record : (; record..., rank)
         end
         report = (; name, smoke, pilot, fps=hz, threads=Threads.nthreads(), balance_clips, selection,
             warmup, history, before, prefix, evaluations,

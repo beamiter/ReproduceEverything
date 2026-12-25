@@ -1941,3 +1941,22 @@ targeted suites passed 914 checks with verified inputs and logs. The
      cover three seeds per simulator and distinguish training, validation
      and held-out clips. The [Python audit](motion/scripts/verify_mimic_runs.py)
      checks both validation schedules and the intermediate checkpoint files.
+
+## Batch BI — NablaMimic multi-clip checkpoint selection
+
+357. **Validation ranking.** [Training](motion/scripts/mimic.jl) supports
+     ranking by the lowest clip return after comparing completion counts.
+     Mean return remains the default. Compare decoded motions to reject
+     duplicate validation clips and copies of training clips.
+358. **Offline selection.** The [Julia selector](motion/scripts/nabla_select.jl)
+     replays existing online and deployment checkpoints using the native
+     engine. It copies the winning file and repeats the evaluation before
+     publishing its report. [Python verification](motion/scripts/verify_nabla_selection.py)
+     recomputes the ranking and checks the original and selected file hashes.
+359. **Longer motions.** The [reference generator](motion/scripts/nabla_references.jl)
+     adds relay, synchronized variable-duration reaches and offset cycles.
+     These trials last eight to twelve seconds.
+360. **Independent replay.** [Selection comparisons](motion/notes/selection.md)
+     use six saved 60-update runs. Validation covers a short reach and a
+     six-second sequence. Both engines evaluate the three new test clips.
+     A separate comparison limits selection to the first 30 updates.

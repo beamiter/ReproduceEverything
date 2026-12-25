@@ -49,6 +49,8 @@ julia -O0 --startup-file=no --project=. scripts/nabla_trace.jl \
 
 NablaMimic 还可以通过 `--policy-ema 0.95` 单独平滑部署权重，同时保留 `online.jls` 用于比较。默认关闭。加上 `--save-every 1` 后，训练结束也能用不同的系数离线重建策略。见[60 轮对照和分轮保存](averaging.md)。
 
+配合 `--select-every` 可重复指定 `--validation`。默认先比完成片段数，再比均值。加入 `--select-rank worst` 后，完成数相同时先比最差片段。已有权重也可用[原生 Julia 选择器](selection.md)重新回放，无需重新训练。
+
 ### NPZ 参考动作
 
 使用 `NablaEngine.Env` 时，[`SuperMimic.load_motion(path, env)`](../src/nablaengine/motion.jl) 默认用 Julia 解码，返回 71 行、每列一帧的 G1 状态矩阵。归档需要 `fps`、`joint_pos`、`joint_vel` 和世界系根状态。可以直接提供 `root_pos_w`、`root_quat_w`、`root_lin_vel_w`、`root_ang_vel_w`，也可以使用 mjlab 对应的 `body_*` 数组，此时第一个刚体必须是浮动根。四元数顺序为 wxyz。帧率须与控制频率匹配，加载时不重采样。

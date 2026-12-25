@@ -189,6 +189,13 @@ def audit_commands(report):
     return dict(**cfg, elapsed=elapsed, switches=switches)
 
 
+def selection_key(score, rank):
+    """Order recomputed full-clip scores, always giving priority to completions."""
+    require(rank in ("mean", "worst"), "unknown checkpoint ranking")
+    completed, mean, worst, completion = score
+    return score if rank == "mean" else (completed, worst, mean, completion)
+
+
 def audit_selection(selection, directory, iterations):
     """Recompute the ranking from full-clip rollouts, including iteration zero."""
     every = selection["every"]
@@ -199,6 +206,7 @@ def audit_selection(selection, directory, iterations):
     require(isinstance(clips, list) and clips and all(isinstance(c, str) and c for c in clips),
             "missing validation clips")
     candidates = selection["candidates"]
+    rank = selection.get("rank", "mean")
     schedule = [*range(0, iterations, every), iterations]
     require(all(type(c["iteration"]) is int for c in candidates) and
             [c["iteration"] for c in candidates] == schedule, "incomplete validation schedule")
@@ -210,11 +218,15 @@ def audit_selection(selection, directory, iterations):
         horizons = [row["requested"] for row in rows]
         require(plan is None or horizons == plan, "validation horizons changed")
         plan = horizons
-        scores.append(audit_score(candidate))
+        scores.append(selection_key(audit_score(candidate), rank))
     best = max(range(len(scores)), key=scores.__getitem__)
-    require(schedule[best] == selection["best_iteration"], "incorrect winning checkpoint")
-    return dict(source=selection["source"], clips=clips, best_iteration=schedule[best],
-                checkpoint_sha256=checkpoint_hash(directory / "best.jls"), candidates=candidates)
+    require(type(selection.get("best_iteration")) is int and schedule[best] == selection["best_iteration"],
+            "incorrect winning checkpoint")
+    result = dict(source=selection["source"], clips=clips, best_iteration=schedule[best],
+                  checkpoint_sha256=checkpoint_hash(directory / "best.jls"), candidates=candidates)
+    if "rank" in selection:
+        result["rank"] = rank
+    return result
 
 
 def audit_native(report):
