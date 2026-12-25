@@ -27,6 +27,8 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
+[SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
+
 [UnitreeRLGym.jl](unitree/README.md) 用 Julia 直接加载宇树 G1、H1 和 H1-2 的官方 LSTM 权重。离线回放 480 帧，或在 MuJoCo 比较[原始直行与循线反馈](unitree/results/paths.svg)的 60 秒轨迹。
 
 [RPL.jl](rpl/README.md) 独立复现 Amazon FAR RPL。Julia 可直接加载 G1 官方教师和双相机学生，训练 PPO-MA、运行 DAgger 蒸馏并在 MuJoCo 中闭环评估。[踏石跌倒对照](rpl/results/stones/README.md) 分别检验足底接触和跨地块行走。

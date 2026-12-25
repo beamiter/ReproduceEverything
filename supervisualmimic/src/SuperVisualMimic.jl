@@ -1,0 +1,34 @@
+module SuperVisualMimic
+
+using LinearAlgebra, StaticArrays, JSON3, SHA, NNlib
+using Statistics: mean
+using Random, Libdl, Serialization
+import ChainRulesCore: ignore_derivatives
+import SpecialFunctions, NPZ, ZipArchives, Zygote
+
+export terrain_features, ReturnSampler, sample_start, record_return!, record_step!
+export DepthNoise, noisy_depth, training_task, TrainingConfig, Trainer, train_iteration!, vision_policy, gae_returns
+export policy_features, TerrainProbe, probe_features, init_actor, mixed_action
+export DepthCamera, render_depth, load_policy, policy_action,
+       Commander, Crossings, steer!, update!, commands_of, route_command!,
+       Simulator, reset!, sim_state, apply!, proprioception, depth, Player,
+       load_tables, play!, step!, verify, load_clip
+
+include("policy.jl")
+include("depth.jl")
+include("commander.jl")
+include("simulator.jl")
+include("player.jl")
+include("clips.jl")
+include("probe.jl")
+include("actor.jl")
+include("noise.jl")
+# Shared differentiable state integration and kinematics, with no simulator backend.
+include("../../motion/src/supermimic/gencoord.jl")
+include("skeleton.jl")
+include("optimizer.jl")
+include("learning.jl")
+include("sampling.jl")
+include("training.jl")
+
+end
