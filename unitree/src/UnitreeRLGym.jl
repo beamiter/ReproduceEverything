@@ -21,6 +21,7 @@ end
 include("control.jl")
 include("policy.jl")
 include("simulator.jl")
+include("tracking.jl")
 include("rollout.jl")
 
 end

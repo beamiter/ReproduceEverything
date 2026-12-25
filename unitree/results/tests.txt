@@ -1,23 +1,27 @@
 Julia 1.12.6, Linux x86-64, single-threaded Julia and BLAS
 
-Pkg.test without MuJoCo or external assets
-Test Summary:                                   | Pass  Total   Time
-Unitree RL Gym                                  |  218    218  18.2s
-  Unitree MuJoCo observation and PD conventions |   82     82   5.9s
-  Released policy archives                      |    3      3   1.8s
-  Independent recurrent policy streams          |   67     67   2.9s
-  Upstream CPU TorchScript sequences            |   30     30   2.4s
-  Offline inference and episode boundaries      |   36     36   1.4s
-     Testing UnitreeRLGym tests passed
+Without MuJoCo or external assets
+julia --startup-file=no --compiled-modules=existing --project=. test/runtests.jl
+Test Summary:                                       | Pass  Total   Time
+Unitree RL Gym                                      |  237    237  21.1s
+  Unitree MuJoCo observation and PD conventions     |   82     82   6.2s
+  Released policy archives                          |    3      3   1.2s
+  Independent recurrent policy streams              |   67     67   2.3s
+  Analytic command trajectory and position feedback |   19     19   0.9s
+  Upstream CPU TorchScript sequences                |   30     30   2.5s
+  Offline inference and episode boundaries          |   36     36   1.4s
 
 Complete suite with pinned scenes and double-precision MuJoCo 3.3.7
-Test Summary:                                            | Pass  Total   Time
-Unitree RL Gym                                           |  417    417  47.3s
-  Unitree MuJoCo observation and PD conventions          |   82     82   2.7s
-  Released policy archives                               |    3      3   1.1s
-  Independent recurrent policy streams                   |   67     67   1.6s
-  Upstream CPU TorchScript sequences                     |   30     30   1.7s
-  Offline inference and episode boundaries               |   36     36   0.8s
-  Unitree MuJoCo deployment scenes                       |  103    103   7.9s
-  PD schedule, guidance and replay                       |   28     28   4.0s
-  Three robots, 60 seconds each, three guidance settings |   68     68  25.4s
+julia --startup-file=no --compiled-modules=existing --project=. test/runtests.jl
+Test Summary:                                            | Pass  Total     Time
+Unitree RL Gym                                           |  534    534  2m24.5s
+  Unitree MuJoCo observation and PD conventions          |   82     82     8.7s
+  Released policy archives                               |    3      3     3.3s
+  Independent recurrent policy streams                   |   67     67     5.2s
+  Analytic command trajectory and position feedback      |   19     19     2.1s
+  Upstream CPU TorchScript sequences                     |   30     30     6.0s
+  Offline inference and episode boundaries               |   36     36     2.6s
+  Unitree MuJoCo deployment scenes                       |  103    103    16.0s
+  PD schedule, guidance and replay                       |   41     41    22.2s
+  Three robots, 60 seconds each, three guidance settings |   68     68    51.8s
+  Timed figure-eight tracking with released policies     |   85     85    16.6s

@@ -82,22 +82,34 @@ end
 _tilt(q) = acosd(clamp(1-2*(q[5]^2+q[6]^2),-1,1))
 
 """
-    rollout(sim, controller; ticks=3000, command=controller.cfg.cmd_init, heading_gain=0, lookahead=0, sample=nothing)
+    rollout(sim, controller; ticks=3000, command=controller.cfg.cmd_init, heading_gain=0,
+            lookahead=0, position_gain=0, sample=nothing)
 
 Reset both states and run `ticks` control cycles. A command is a constant
 (vx,vy,yaw_rate) or a function of the one-based cycle. A nonzero heading
 gain adds a bounded yaw-rate correction to the nominal command. For a constant
 forward command, a positive lookahead in metres aims at a point on the initial
-line using the simulator's world position. Both extensions are off by default.
+line using the simulator's world position. Alternatively, `position_gain`
+(1/s) corrects forward and lateral commands toward the time-indexed trajectory
+by at most 0.25 m/s in total. All feedback is off by default.
+
+Position and heading errors are sampled against the integrated nominal
+commands at the same time as the measured pose. The first PD interval uses
+the initial posture, so tick t is scored after commands 1 through t-1.
+`applied_velocity_rmse` compares the measured body velocity to the previous
+nominal command on ticks 2 through N (nothing if N=1). For historical
+comparisons, `velocity_rmse` uses the newly issued command on every tick.
 `sample(tick,state,controller)` runs after inference. Copy controller buffers
 if retaining them beyond this callback.
 """
 function rollout(s::Simulator,c::Controller; ticks::Int=3000,command=c.cfg.cmd_init,
-                 heading_gain::Real=0,lookahead::Real=0,sample=nothing)
+                 heading_gain::Real=0,lookahead::Real=0,position_gain::Real=0,sample=nothing)
     ticks > 0 || throw(ArgumentError("expected positive tick count"))
     isfinite(heading_gain) && heading_gain >= 0 || throw(ArgumentError("invalid heading gain"))
     isfinite(lookahead) && lookahead >= 0 || throw(ArgumentError("invalid lookahead"))
+    isfinite(position_gain) && position_gain >= 0 || throw(ArgumentError("invalid position gain"))
     if lookahead > 0
+        iszero(position_gain) || throw(ArgumentError("choose line or trajectory tracking"))
         heading_gain > 0 && command isa Union{Tuple,AbstractVector} && length(command)==3 &&
             command[1] > 0 && iszero(command[2]) && iszero(command[3]) ||
             throw(ArgumentError("line tracking requires heading feedback and a constant forward command"))
@@ -109,10 +121,13 @@ function rollout(s::Simulator,c::Controller; ticks::Int=3000,command=c.cfg.cmd_i
     q = sim_state(s).qpos
     start = q[1:3]
     min_z,peak_tilt = q[3],_tilt(q)
-    yaw = reference = _yaw(q)
+    yaw = _yaw(q)
+    reference = (q[1],q[2],yaw)
     sin0,cos0 = sincos(yaw)
     lateral(q) = cos0*(q[2]-start[2])-sin0*(q[1]-start[1])
     squared = distance = turn = max_lateral = 0.0
+    position_sq = heading_sq = max_position_error = applied_sq = 0.0
+    previous_vx = previous_vy = 0.0
     for t in 1:ticks
         cmd = command isa Function ? command(t) : command
         # Use the same post-physics sample for guidance and policy input.
@@ -122,26 +137,41 @@ function rollout(s::Simulator,c::Controller; ticks::Int=3000,command=c.cfg.cmd_i
         ψ = _yaw(q)
         turn += rem2pi(ψ-yaw,RoundNearest)
         yaw = ψ
-        actual = if iszero(heading_gain)
+        dx,dy = reference[1]-q[1],reference[2]-q[2]
+        position_sq += dx^2+dy^2
+        max_position_error = max(max_position_error,hypot(dx,dy))
+        heading_sq += rem2pi(reference[3]-yaw,RoundNearest)^2
+        actual = if iszero(heading_gain) && iszero(position_gain)
             cmd
         else
             offset = iszero(lookahead) ? 0.0 : atan(-lateral(q),lookahead)
-            yaw_error = rem2pi(reference+offset-yaw,RoundNearest)
-            (cmd[1],cmd[2],cmd[3]+clamp(heading_gain*yaw_error,-0.5,0.5))
+            yaw_error = rem2pi(reference[3]+offset-yaw,RoundNearest)
+            dvx,dvy = _position_feedback(dx,dy,yaw,position_gain)
+            (cmd[1]+dvx,cmd[2]+dvy,cmd[3]+clamp(heading_gain*yaw_error,-0.5,0.5))
         end
         update!(c,q,state.qvel,actual)
-        reference += cmd[3]*dt
+        t < ticks && (reference = reference_step(reference,cmd,dt))
         max_lateral = max(max_lateral,abs(lateral(q)))
         min_z = min(min_z,q[3])
         peak_tilt = max(peak_tilt,_tilt(q))
         distance += hypot(q[1]-prev[1],q[2]-prev[2])
         sn,cs = sincos(yaw)
         vx,vy = state.qvel[1],state.qvel[2]
-        squared += (cs*vx+sn*vy-cmd[1])^2 + (cs*vy-sn*vx-cmd[2])^2
+        forward,sideways = cs*vx+sn*vy,cs*vy-sn*vx
+        squared += (forward-cmd[1])^2 + (sideways-cmd[2])^2
+        if t > 1
+            applied_sq += (forward-previous_vx)^2 + (sideways-previous_vy)^2
+        end
+        # A function may return the same mutable command buffer each time.
+        previous_vx,previous_vy = cmd[1],cmd[2]
         isnothing(sample) || sample(t,state,c)
     end
     return (;robot=s.robot,ticks,physics_steps=c.counter,seconds=sim_time(s),
             start,finish=q[1:3],displacement=q[1:3]-start,distance,
             min_z,peak_tilt_deg=peak_tilt,turn_rad=turn,velocity_rmse=sqrt(squared/ticks),
-            max_lateral,heading_gain,lookahead)
+            applied_velocity_rmse=ticks > 1 ? sqrt(applied_sq/(ticks-1)) : nothing,
+            max_lateral,heading_gain,lookahead,position_gain,reference_finish=reference,
+            position_rmse=sqrt(position_sq/ticks),max_position_error,
+            end_position_error=hypot(reference[1]-q[1],reference[2]-q[2]),
+            heading_rmse_rad=sqrt(heading_sq/ticks))
 end

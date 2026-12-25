@@ -11,6 +11,7 @@ include("../scripts/paths.jl")
 @testset "Unitree RL Gym" verbose=true begin
     include("control.jl")
     include("policy.jl")
+    include("tracking.jl")
 
     @testset "Upstream CPU TorchScript sequences" begin
         report = UnitreeVerify.verify()
