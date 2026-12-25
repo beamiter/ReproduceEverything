@@ -28,6 +28,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Test offline regression reporting and process cleanup
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - name: Check paired robotics experiments and standalone HTML export
+        run: python3 examples/test_robotics_lab.py
 
   test:
     runs-on: ubuntu-latest
@@ -84,7 +86,9 @@ jobs:
           - module: rl
             test: rl_final_test.jl
           - module: motion
-            test: test/runtests.jl
+          - module: unitree
+          - module: rpl
+          - module: supervisualmimic
           - module: dl
             test: transformer_final_test.jl
           - module: exp
@@ -102,11 +106,23 @@ jobs:
       - name: Instantiate the selected module environment
         run: julia --startup-file=no --project=${{ matrix.module }} -e 'using Pkg; Pkg.instantiate()'
       - name: Test the current module on CPU
+        if: matrix.test
         env:
           JULIA_NUM_THREADS: '1'
           OPENBLAS_NUM_THREADS: '1'
           GKSwstype: '100'
         run: julia --startup-file=no --project=${{ matrix.module }} ${{ matrix.module }}/${{ matrix.test }}
+      - name: Run the offline robotics suite and verify its log
+        if: matrix.test == ''
+        env:
+          SUITE: ${{ matrix.module }}
+        run: |
+          out="$RUNNER_TEMP/robotics"
+          python3 scripts/check_all.py --only "$SUITE" --output "$out" || {
+            cat "$out/$SUITE.log"
+            exit 1
+          }
+          python3 scripts/check_report.py --current "$out"
       - name: Check adaptive integration against analytic flows
         if: matrix.module == 'diffusion'
         env:

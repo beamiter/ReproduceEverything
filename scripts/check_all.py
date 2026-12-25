@@ -29,8 +29,9 @@ PROFILES = {
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
         'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
         'gridworld_stability', 'gridworld_scale', 'gridworld_refresh', 'checkpoint_selection',
-        'gridworld_transfer', 'gridworld_picker', 'gridworld_budget',
+        'gridworld_transfer', 'gridworld_picker', 'gridworld_budget', 'robotics_lab',
     ),
+    'robotics': ('motion', 'unitree', 'rpl', 'supervisualmimic', 'robotics_lab'),
 }
 
 
@@ -47,6 +48,9 @@ def commands(julia, *, fast_e2e=False):
         ('gridworld_picker', 'core', 'examples/test_gridworld_picker.jl'),
         ('rl', 'rl', 'rl/rl_final_test.jl'),
         ('motion', 'motion', 'motion/test/runtests.jl'),
+        ('unitree', 'unitree', 'unitree/test/runtests.jl'),
+        ('rpl', 'rpl', 'rpl/test/runtests.jl'),
+        ('supervisualmimic', 'supervisualmimic', 'supervisualmimic/test/runtests.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
         ('bicycle', 'bicycle', 'bicycle/bicycle_final_test.jl'),
@@ -55,11 +59,12 @@ def commands(julia, *, fast_e2e=False):
     rows = [
         (name, [julia, '--startup-file=no']
          + (['--compiled-modules=existing'] if name == 'bicycle' else [])
-         + (['-O0'] if name == 'full_e2e' and fast_e2e else [])
+         + (['-O0'] if name in ('rpl', 'supervisualmimic') or (name == 'full_e2e' and fast_e2e) else [])
          + ['--project=' + str(ROOT / project), wrap, str(ROOT / script)])
         for name, project, script in entries
     ]
     rows += [
+        ('robotics_lab', [sys.executable, 'examples/test_robotics_lab.py']),
         ('flow_consistency', [julia, '--startup-file=no', '--project=e2e',
                               'benchmarks/flow_consistency.jl']),
         ('adaptive_flow', [julia, '--startup-file=no', '--project=diffusion',
@@ -155,6 +160,14 @@ INPUT_PROFILE = 'juliafun-offline-v1'
 _INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot',
                              '__pycache__', '.cuda-toolkit', 'artifacts'))
 _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'motion/xla/releases.json',
+                             'unitree/models/g1.pt', 'unitree/models/h1.pt', 'unitree/models/h1_2.pt',
+                             'unitree/test/data/reference.zip', 'unitree/test/data/upstream.json',
+                             'unitree/examples/commands.json', 'unitree/examples/turns.json',
+                             'supervisualmimic/results/balance/gait.json',
+                             'supervisualmimic/results/balance/timing.json',
+                             'examples/robotics_lab.html', 'unitree/results/turns.json',
+                             'supervisualmimic/results/balance/restart-timing.json',
+                             'supervisualmimic/results/balance/settled-timing.json',
                              'e2e/carla/baseline_config.json', 'examples/motion_lab.html',
                              'examples/drive_lab.html', 'examples/gridworld_stability.html',
                              'examples/gridworld_scale.html', 'evidence/gridworld-scale/summary.csv',
@@ -174,7 +187,9 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
     f'evidence/gridworld-stability/{mode}/{name}.csv'
     for mode in ('native', 'controlled') for name in ('summary', 'policy')) | frozenset(
     f'evidence/gridworld-transfer/{size}-{layout}.f32.gz'
-    for size in ('4x4','5x6','8x9') for layout in ('center','gate'))
+    for size in ('4x4','5x6','8x9') for layout in ('center','gate')) | frozenset(
+    f'rpl/results/stones/crossing/{policy}-{direction}.json'
+    for policy in ('teachers', 'holosoma', 'original') for direction in ('forward', 'backward'))
 
 
 def file_sha256(path):
@@ -207,10 +222,12 @@ def source_snapshot(root):
     try:
         for directory, children, names in os.walk(root, onerror=fail):
             children[:] = [d for d in children if d not in _INPUT_EXCLUDES]
-            # Motion experiments keep their downloaded simulators, wheel caches
-            # and virtual environments under this gitignored output directory.
-            if pathlib.Path(directory) == pathlib.Path(root) / 'motion' and 'runs' in children:
+            # Prune only package-local checkouts and runs, as in repository_walk.jl.
+            package = pathlib.Path(directory).relative_to(root).as_posix()
+            if package == 'motion' and 'runs' in children:
                 children.remove('runs')
+            elif package in ('unitree', 'rpl', 'supervisualmimic'):
+                children[:] = [d for d in children if d not in ('assets', 'runs', 'lib')]
             for name in names:
                 path = pathlib.Path(directory) / name
                 relative = path.relative_to(root).as_posix()
@@ -421,7 +438,7 @@ _JULIA_TOTALS = re.compile(
 _PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
 _PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
 _COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
-_PYTHON_SUITES = {'python', 'runner', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
+_PYTHON_SUITES = {'python', 'runner', 'robotics_lab', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
                   'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer', 'gridworld_budget'}
 _JULIA_SUITES = {name for name, command in commands('julia')
                  if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
@@ -557,6 +574,22 @@ def stop_process(child, grace_seconds=5):
             child.wait()
 
 
+def suite_environment(name, out, env):
+    if name in ('astar', 'traj'):
+        # Never reuse tracked plots or overwrite them during a regression.
+        return dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
+    if name in ('unitree', 'rpl', 'supervisualmimic'):
+        # Direct package tests may opt into local simulation and training.
+        # Keep the unified run independent of those assets and shared libraries.
+        child = env.copy()
+        for key in ('UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_TRAIN_TEST'):
+            child.pop(key, None)
+        # Unsetting SVM_ROOT would auto-detect supervisualmimic/assets/model.mjb.
+        child['SVM_ROOT'] = str(out / 'no-simulator')
+        return child
+    return env
+
+
 def run_suite(name, command, out, env, timeout):
     start = time.monotonic()
     child = None
@@ -623,8 +656,7 @@ def run_parallel(rows, out, env, limits, report, summary, jobs):
                               status='running', seconds=0.0, log=str(out / (name + '.log')))
                 results[index] = result
                 print('starting ' + name, flush=True)
-                suite_env = (dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
-                             if name in ('astar', 'traj') else env)
+                suite_env = suite_environment(name, out, env)
                 child = None
                 try:
                     with pathlib.Path(result['log']).open('w') as log:
@@ -765,11 +797,7 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1, shard=None):
     try:
         for name, command in rows:
             print('starting ' + name, flush=True)
-            # Use fresh plot directories so stale tracked images cannot pass
-            # file checks or get overwritten by a regression run.
-            suite_env = env
-            if name in ('astar', 'traj'):
-                suite_env = dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
+            suite_env = suite_environment(name, out, env)
             result = run_suite(name, command, out, suite_env, limits[name])
             record_log(result)
             report['results'].append(result)
@@ -818,7 +846,8 @@ def main(argv=None):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--only', help='comma-separated affected suites; default: full matrix')
     selection.add_argument('--profile', choices=PROFILES,
-                           help='portable uses stock Julia 1.12.6, Python standard library and gzip on Linux')
+                           help='portable uses stock Julia 1.12.6, Python standard library and gzip on Linux. '
+                                'robotics runs four CPU suites and the lab audit without MuJoCo')
     selection.add_argument('--retry-from', metavar='REPORT',
                            help='retry unsuccessful or unverified suites from a run directory or summary.json')
     parser.add_argument('--shard', metavar='INDEX/COUNT',

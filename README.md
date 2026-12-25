@@ -27,6 +27,25 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
+使用 Python 3 标准库从仓库里的实测记录生成[离线运控实验室](examples/robotics_lab.py)，用浏览器打开新文件即可查看。生成器会复算双环参考路线、匹配走停回合并核对踏石承重记录，无需 Julia、MuJoCo 或额外下载。
+
+```sh
+python3 examples/robotics_lab.py robotics.html
+```
+
+<details>
+<summary>查看实验室截图</summary>
+
+![G1 双环转向实验，三组实际路线与参考轨迹对照](examples/robotics_lab.png)
+
+</details>
+
+- **双环转向**　拖动时间轴，查看 G1、H1 和 H1-2 的 8 字轨迹。G1 在 40 秒路线上的位置均方根误差从原始指令的 2.378 米降至仅航向反馈的 0.153 米，再降至航向和位置反馈的 0.051 米。[指令与九次仿真](unitree/README.md#8-字转弯实验)
+- **走停重启**　制动后增加等待，在原有扰动中从 35/60 提高到 36/60，在新增扰动中从 40/60 降到 33/60。逐回合查看延迟帧数和跌倒时刻。[随机走停实测](supervisualmimic/results/balance/README.md#制动后的重启时机)
+- **踏石跨区**　同样四个起点，三种策略分别前进和后退。教师后退时有一局走满 10 秒、骨盆越界，但只测到一只脚在界外承重。[双向跨地块评估](rpl/results/stones/crossing/README.md)
+
+要运行四个 Julia 包的 CPU 测试和报告校验，按[运控回归说明](docs/OFFLINE_REGRESSION.md#g1-运控回归)安装各包依赖后使用 `python3 scripts/check_all.py --profile robotics --jobs 2 --output ../robotics-tests`。这些检查可离线运行，重跑闭环仿真需要按各包说明另备场景和动态库。
+
 [SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。新增[平地站立、行走与重启实验](supervisualmimic/results/balance/README.md)，包括从零训练的本体反馈步态和周期 LQR。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
 
 [UnitreeRLGym.jl](unitree/README.md) 用 Julia 直接加载宇树 G1、H1 和 H1-2 的官方 LSTM 权重。离线回放 480 帧，或在 MuJoCo 比较[原始直行与循线反馈](unitree/results/paths.svg)的 60 秒轨迹。
@@ -61,15 +80,15 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
+CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、unitree、rpl、supervisualmimic、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
 
 ### 统一离线回归
 
-在 Linux 上使用 Julia 1.12.6、Python 3 标准库和系统 gzip 即可跑 31 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
+在 Linux 上使用 Julia 1.12.6、Python 3 标准库和系统 gzip 即可跑 32 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
 
 ```sh
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
-python3 scripts/check_report.py --current /tmp/reproduce-portable
+python3 scripts/check_report.py --current --require-profile portable /tmp/reproduce-portable
 python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
 ```
 
@@ -88,7 +107,7 @@ python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --out
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 48 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 52 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
 
 最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
 

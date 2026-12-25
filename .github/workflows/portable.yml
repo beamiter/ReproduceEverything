@@ -52,4 +52,4 @@ jobs:
           path: ${{ runner.temp }}/reports
       - name: Check coverage, source inputs and logs
         run: |
-          python3 scripts/check_report.py --current --require-shards "${{ runner.temp }}"/reports/part-*
+          python3 scripts/check_report.py --current --require-profile portable --require-shards "${{ runner.temp }}"/reports/part-*

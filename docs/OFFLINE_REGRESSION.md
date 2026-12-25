@@ -10,9 +10,9 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 48 套检查。在 Linux 上使用官方 Julia 1.12.6、Python 3 标准库和系统 gzip 即可
-运行其中 31 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
-固定端点 jerk 投影、并联踝、DesktopVisual 和回归工具本身。
+完整矩阵包含 52 套检查。在 Linux 上使用官方 Julia 1.12.6、Python 3 标准库和系统 gzip 即可
+运行其中 32 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+固定端点 jerk 投影、并联踝、DesktopVisual、运控实验记录核对和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
 若该项失败，可用 `--only desktop_visual` 在独立目录中复测，并保留原始日志。
@@ -20,7 +20,7 @@ DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编
 ```sh
 python3 scripts/check_all.py --profile portable --list
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/juliafun-portable
-python3 scripts/check_report.py --current /tmp/juliafun-portable
+python3 scripts/check_report.py --current --require-profile portable /tmp/juliafun-portable
 ```
 
 `portable` 未覆盖需要额外安装包的绘图、Flux、Lux、WaterLily 或 CARLA
@@ -55,7 +55,7 @@ python3 scripts/check_report.py --current --json /tmp/juliafun-portable > report
 python3 scripts/check_all.py --profile portable --shard 1/2 --list
 python3 scripts/check_all.py --profile portable --shard 1/2 --output /tmp/part-1
 python3 scripts/check_all.py --profile portable --shard 2/2 --output /tmp/part-2
-python3 scripts/check_report.py --current --require-shards /tmp/part-1 /tmp/part-2
+python3 scripts/check_report.py --current --require-profile portable --require-shards /tmp/part-1 /tmp/part-2
 ```
 
 如果各套件耗时相差较大，所有作业可追加相同的
@@ -67,8 +67,8 @@ python3 scripts/check_report.py --current --require-shards /tmp/part-1 /tmp/part
 
 每份 `summary.json` 在 `shard` 下记录编号、总数、分片前的套件顺序和
 可选的历史耗时。读取时重新计算分配，核对实际选择。
-`--require-shards` 要求同一计划的每份报告各出现一次。它可检查
-`portable` 等子集，检查完整矩阵时再加 `--require-all`。若随后用
+`--require-shards` 要求同一计划的每份报告各出现一次。加上
+`--require-profile portable` 可进一步防止分片计划本身漏选套件。检查完整矩阵时使用 `--require-all`。若随后用
 `--retry-from` 补测失败套件，按普通合并方式核对原报告与补测报告，
 省略 `--require-shards`。
 
@@ -84,7 +84,7 @@ python3 scripts/check_report.py --current --require-shards /tmp/part-1 /tmp/part
 Julia depot 和 Python 环境。核心包直接由项目目录加载，不必初始化仓库根环境。
 
 ```sh
-for project in astar traj embedding diffusion rl motion dl exp e2e bicycle waterlily
+for project in astar traj embedding diffusion rl motion unitree rpl supervisualmimic dl exp e2e bicycle waterlily
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)' || break
 done
@@ -98,6 +98,28 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 `--only astar,traj` 核对绘图环境。
 
 ## G1 运控回归
+
+`robotics` 包含四个 Julia 项目和一套 Python 标准库检查。使用 Julia 1.12.6 首次联网初始化后，回归不需要 GPU、MuJoCo、外部权重或数据集。在仓库根目录运行，输出目录必须尚不存在。
+
+```sh
+for project in motion unitree rpl supervisualmimic
+do
+    julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate()' || exit 1
+done
+python3 scripts/check_all.py --profile robotics --jobs 2 --output ../robotics-tests
+python3 scripts/check_report.py --current --require-profile robotics ../robotics-tests
+```
+
+`--require-profile` 按当前定义核对所有来源保留的套件，允许同时包含其他检查。缺项会使命令失败，JSON 中可查看 `coverage.profile.missing`。顶层 `coverage.complete` 仍表示是否覆盖完整矩阵。补测时把新报告放在旧报告之后。
+
+| 套件 | 离线覆盖范围 |
+| --- | --- |
+| [unitree](../unitree/README.md) | 随仓库提供的三款策略和 480 帧参考回放、分段指令积分、位置反馈计算与记忆重置 |
+| [rpl](../rpl/README.md) | 观测、地形、训练更新、跨地块支撑条件和配对报告核验 |
+| [supervisualmimic](../supervisualmimic/README.md) | 合成深度和训练、步态与制动、随机走停实测记录配对、检查点 |
+| [robotics_lab](../examples/robotics_lab.py) | 仅读取十份仓库内 JSON，核对双环几何、走停回合、踏石跨区统计和离线页面导出。也包含在 `portable` 中 |
+
+直接运行各机器人包的 Julia 测试入口时，本地的环境变量和资源可能开启仿真。统一回归对 `unitree`、`rpl`、`supervisualmimic` 隔离 `UNITREE_ROOT`、`RPL_ROOT`、`MUJOCO_LIBRARY`、`SVM_ROOT` 和 `SVM_TRAIN_TEST`。要重跑仿真，请按各模块说明使用独立入口。RPL 和 SuperVisualMimic 沿用模块文档中的 `-O0`。
 
 `motion` 运行 [MotionControl](../motion/README.md) 的 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。[Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。
 
@@ -153,6 +175,7 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-r
 | 对照同一输入下的多份报告 | `--verify` | 所有保留套件都有可核对的日志，运行前后输入未变化，各份报告的输入一致 |
 | 确认当前检出的代码能对应结果 | `--current` | 包含 `--verify`，并要求输入与当前仓库匹配 |
 | 检查完整覆盖 | `--require-all` | 所选套件集合与当前 `check_all.py --list` 完全相同 |
+| 检查指定子集 | `--require-profile robotics` | 覆盖指定子集的所有套件，允许额外套件。也可指定 `portable` |
 | 检查分片覆盖 | `--require-shards` | 同一分片计划下的所有编号恰好各一份，没有混入其它报告 |
 | 供其它程序读取 | `--json` | 输出结构化结果，退出条件不变 |
 
@@ -190,8 +213,9 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
 - 踝关节验证配置、`docs/NOTEBOOKS.md`、CARLA 基线配置、
   场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、[G1 训练与评测版本](../motion/xla/releases.json)、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
+- 运控实验室 HTML 模板及十份 JSON 输入，Unitree 三份策略、参考回放及指令样例，SuperVisualMimic 的步态参数和原始走停记录。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
-  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
+  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/` 和 `supervisualmimic/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
 
 每套退出后记录其日志摘要，整个矩阵结束时重新核对。若成功套件的日志
 在本轮结束前已经变化，运行器会报告 `log_error`。移动报告时请把日志
@@ -240,7 +264,7 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
 一致。使用相同实验源码复测，DQN、PPO 和 15 组错位替换训练的完整
 输出在上表中的两种环境之间也完全一致。这一结果只覆盖这些 CPU 实验。
 
-核心测试会核对七份 Julia 1.12 清单的格式、直接依赖 UUID、依赖是否
+核心测试会核对[各模块 Julia 1.12 清单](../core/test/test_environments.jl)的格式、直接依赖 UUID、依赖是否
 齐全和路径可移植性。该结构检查不代替 Pkg 的解析。E2E 原清单含额外
 GPU 依赖，初始化时仍可能显示项目哈希警告，原因及保留范围见
 [E2E 环境说明](../e2e/OPTIMIZATION_REPORT.md)。
@@ -281,7 +305,7 @@ JULIAFUN_E2E_ISOLATED=1 python3 scripts/check_all.py --only full_e2e --timeout 3
 
 核心语法检查和 Pluto 索引使用[相同的目录过滤规则](../scripts/repository_walk.jl)
 跳过本地依赖、`.upgrade_loop`、`motion/runs` 等生成目录。这样保存历史代码
-快照不会改变当前检出的测试数量。其它模块名为 `runs` 的目录仍参与扫描。
+快照不会改变当前检出的测试数量。四个运控模块以外名为 `runs` 的目录仍参与扫描。
 笔记本清单还会单独跳过普通包、测试与示例目录。
 
 ## 跨地图选点检查

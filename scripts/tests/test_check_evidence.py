@@ -97,6 +97,43 @@ class EvidenceTests(unittest.TestCase):
         inventory = self.run_fixtures(('inventory',))
         self.assertTrue(self.read('--verify', out, fresh, inventory)['verification']['verified'])
 
+    def test_robotics_profile_requires_all_suites_across_reports(self):
+        first = self.run_fixtures(('unitree', 'motion', 'robotics_lab', 'inventory'))
+        second = self.run_fixtures(('rpl', 'supervisualmimic'))
+        flags = ('--current', '--require-profile', 'robotics')
+        partial = self.read(*flags, first, code=1)
+        self.assertEqual(partial['coverage']['profile']['missing'], ['rpl', 'supervisualmimic'])
+        merged = self.read(*flags, first, second)
+        self.assertTrue(merged['coverage']['profile']['complete'])
+        self.assertFalse(merged['coverage']['complete'])
+        self.assertEqual(merged['test_counts']['passed'], 38)
+        (second / 'rpl.log').unlink()
+        self.assertEqual(self.read(*flags, first, second, code=1)['verification']['logs']['missing'], ['rpl'])
+
+    def test_robotics_inputs_include_fixtures_but_exclude_external_assets(self):
+        inputs = ['unitree/models/g1.pt', 'unitree/models/h1.pt', 'unitree/models/h1_2.pt',
+                  'unitree/test/data/reference.zip', 'unitree/examples/turns.json',
+                  'supervisualmimic/results/balance/gait.json',
+                  'supervisualmimic/results/balance/timing.json',
+                  'supervisualmimic/results/balance/restart-timing.json', 'rpl/src/lib/source.jl',
+                  'examples/robotics_lab.html', 'unitree/results/turns.json',
+                  'rpl/results/stones/crossing/teachers-backward.json']
+        external = [f'{package}/{folder}/external.xml'
+                    for package in ('unitree', 'rpl', 'supervisualmimic')
+                    for folder in ('assets', 'runs', 'lib')]
+        for name in inputs + external:
+            path = self.checkout / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('fixture')
+        out = self.run_fixtures(('unitree',))
+        tracked = json.loads((out / 'summary.json').read_text())['inputs']['files']
+        self.assertTrue(set(inputs) <= set(tracked))
+        self.assertFalse(set(external) & set(tracked))
+        (self.checkout / inputs[0]).write_text('other weights')
+        self.assertEqual(self.retry(out, '--list'), ['unitree'])
+        changed = self.read('--current', out, code=1)['verification']['sources'][0]
+        self.assertEqual(changed['different_files'], inputs[:1])
+
     def test_old_reports_are_readable_but_unverified(self):
         out = self.run_fixtures()
         summary = out / 'summary.json'

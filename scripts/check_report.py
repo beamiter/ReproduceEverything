@@ -158,6 +158,8 @@ def main(argv=None):
                         help='also require matching inputs in this checkout (implies --verify)')
     parser.add_argument('--require-all', action='store_true',
                         help='require the exact current suite list, including across merged reports')
+    parser.add_argument('--require-profile', choices=runner.PROFILES,
+                        help='require coverage of every suite in this profile, allowing extra suites')
     parser.add_argument('--require-shards', action='store_true',
                         help='require exactly one report for each shard of one selection plan')
     args = parser.parse_args(argv)
@@ -166,12 +168,19 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         parser.error(str(error))
     missing_shards = args.require_shards and not report.get('shards', {}).get('complete')
+    missing_profile = []
+    if args.require_profile:
+        missing_profile = sorted(set(runner.PROFILES[args.require_profile]) - set(report['selected']))
+        report['coverage']['profile'] = dict(name=args.require_profile, missing=missing_profile,
+                                             complete=not missing_profile)
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         print_table(report)
         if missing_shards:
             print('Expected one report per shard of the same plan.')
+        if missing_profile:
+            print(f'Missing suites for {args.require_profile}: ' + ', '.join(missing_profile))
         if (args.verify or args.current) and not report['verification']['verified']:
             print('Verification failed. Check input and log statuses above.')
         if args.require_all and not report['coverage']['complete']:
@@ -183,7 +192,7 @@ def main(argv=None):
                verification['inputs'] == 'invalid')
     return int(report['status'] != 'passed' or bool(report['test_counts']['unavailable'])
                or bool(damaged) or ((args.verify or args.current) and not verification['verified'])
-               or missing_shards or (args.require_all and not report['coverage']['complete']))
+               or missing_shards or bool(missing_profile) or (args.require_all and not report['coverage']['complete']))
 
 
 if __name__ == '__main__':

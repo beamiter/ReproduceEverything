@@ -80,6 +80,37 @@ class RunnerTests(unittest.TestCase):
         for name in ('requirements-export.txt', 'requirements-mujoco.txt'):
             self.assertTrue(runner._source_file('motion/' + name, name))
 
+    def test_robotics_profile_uses_independent_projects_and_counted_entrypoints(self):
+        names = ('motion', 'unitree', 'rpl', 'supervisualmimic')
+        self.assertEqual(runner.PROFILES['robotics'], names + ('robotics_lab',))
+        self.assertIn('robotics_lab', runner.PROFILES['portable'])
+        self.assertIn('robotics_lab', runner._PYTHON_SUITES)
+        self.assertFalse(set(names) & set(runner.PROFILES['portable']))
+        rows = runner.select_commands(runner.commands('/selected/julia'), ','.join(names))
+        self.assertEqual([name for name, _ in rows], list(names))
+        for name, command in rows:
+            self.assertIn(name, runner._JULIA_SUITES)
+            self.assertEqual(command[:2], ['/selected/julia', '--startup-file=no'])
+            self.assertEqual(command[-3:], ['--project=' + str(runner.ROOT / name),
+                                             str(runner.ROOT / 'scripts/test_entry.jl'),
+                                             str(runner.ROOT / name / 'test/runtests.jl')])
+
+    def test_robotics_runs_ignore_local_simulators_without_changing_other_children(self):
+        keys = ['UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_ROOT', 'SVM_TRAIN_TEST']
+        parent = dict.fromkeys(keys, '1')
+        env = dict(os.environ, **parent)
+        program = f'import os,json; print(json.dumps({{k:os.environ[k] for k in {keys!r} if k in os.environ}}))'
+        names = ['unitree', 'rpl', 'supervisualmimic', 'other']
+        rows = [(name, [sys.executable, '-c', program]) for name in names]
+        for jobs in (1, 2):
+            with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+                out = pathlib.Path(directory) / 'run'
+                self.assertEqual(runner.run_matrix(rows, out, env, 10, full_run=False, jobs=jobs), 0)
+                for name in names:
+                    child = json.loads((out / f'{name}.log').read_text())
+                    self.assertEqual(child, parent if name == 'other' else {'SVM_ROOT': str(out / 'no-simulator')})
+                self.assertFalse((out / 'no-simulator').exists())
+
     def test_stability_inputs_include_policies_and_reference(self):
         for mode in ('native', 'controlled'):
             for name in ('summary.csv', 'policy.csv'):
@@ -180,7 +211,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_shards_partition_every_profile_in_matrix_order(self):
         rows = runner.commands('/chosen/julia')
-        for suites in (rows, runner.select_commands(rows, ','.join(runner.PROFILES['portable']))):
+        for suites in [rows] + [runner.select_commands(rows, ','.join(p)) for p in runner.PROFILES.values()]:
             for count in range(1, len(suites)+1):
                 for index in range(1, count+1):
                     selected, plan = runner.shard_commands(suites, f'{index}/{count}', None)

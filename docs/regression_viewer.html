@@ -209,6 +209,9 @@ function validate(d) {
       ![t?.counted,t?.other,t?.unavailable,c?.missing,c?.unexpected,v?.sources].every(Array.isArray) ||
       typeof v?.verified !== 'boolean' || typeof v.current !== 'boolean' ||
       typeof c?.complete !== 'boolean' || typeof d.status !== 'string' ||
+      (c.profile !== undefined && (typeof c.profile?.name !== 'string' ||
+        !Array.isArray(c.profile.missing) || !c.profile.missing.every(s => typeof s === 'string') ||
+        c.profile.complete !== (c.profile.missing.length === 0))) ||
       !validCounts(t) || !v.sources.every(s => s && Number.isInteger(s.source)) ||
       ![...c.unexpected,...t.counted,...t.other,...t.unavailable].every(k => typeof k === 'string') ||
       new Set(d.results.map(r => r?.suite)).size !== d.results.length ||
@@ -230,6 +233,8 @@ function render(d, name) {
   if (!v.verified) alerts.push('源码或日志未通过完整核验');
   if (t.unavailable.length) alerts.push('缺少断言统计的套件有 ' + t.unavailable.join('、'));
   if (c.unexpected.length) alerts.push('矩阵外的套件有 ' + c.unexpected.join('、'));
+  if (c.profile && !c.profile.complete)
+    alerts.push(c.profile.name + ' 子集缺少 ' + c.profile.missing.join('、'));
   // The CLI requires a separate invocation for a pure shard plan. A merged
   // report can also contain unrelated jobs or individual suite retries.
   const mixed = d.shards && d.shards.indices.length < d.sources.length;
@@ -243,6 +248,7 @@ function render(d, name) {
     (v.current ? '已对照汇总时的检出目录。' : '只在各来源之间比对。'));
   line('记录的 broken 项共 ' + t.broken + '，跳过 ' + t.skipped + '，预期失败 ' + t.expected_failures + '。');
   if (c.missing.length) line('未选入的套件有 ' + c.missing.join('、'));
+  if (c.profile) line(c.profile.name + (c.profile.complete ? ' 子集已覆盖。' : ' 子集覆盖不完整。'));
   if (d.shards) line('分片编号为 ' + d.shards.indices.join('、') + '，计划共 ' + d.shards.count +
     ' 片。' + (mixed ? '汇总还包含独立报告。请只对分片目录运行 --require-shards 核验分片计划。'
       : d.shards.complete ? '已集齐。' : '请核对分片。'));

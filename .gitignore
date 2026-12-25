@@ -13,3 +13,8 @@ __pycache__/
 !waterlily/Manifest.toml
 /waterlily/LocalPreferences.toml
 /waterlily/.cuda-toolkit/
+
+# Local Unitree scenes, MuJoCo libraries and simulation output
+/unitree/assets/
+/unitree/lib/
+/unitree/runs/
