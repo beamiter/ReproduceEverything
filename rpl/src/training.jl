@@ -7,7 +7,19 @@ struct WorldSetup
     dynamics_rng::AbstractRNG
 end
 
-_course_tile(kind,c) = Terrain(kind;difficulty=c.level/10,rng=Xoshiro(c.seed+UInt64(c.level)))
+_training_tile(kind;difficulty,rng) =
+    Terrain(kind;difficulty,rng,neighbors=kind === :stepping_stones_columns)
+
+function _course_tile(kind,c)
+    rng = Xoshiro(c.seed+UInt64(c.level))
+    difficulty = c.level/10
+    # Cross a boundary into the same stones that a promotion or demotion
+    # will later put at the centre of the training world.
+    if kind === :stepping_stones_columns
+        return Terrain(kind;difficulty,rng,neighbors=true,course_seed=c.seed)
+    end
+    return Terrain(kind;difficulty,rng)
+end
 
 """One training tile and all of its episode-local histories. Owns a Simulator."""
 mutable struct TrainingEnv{R,S,F}
@@ -39,7 +51,7 @@ function TrainingEnv(root,kind; preset=:expert, difficulty=0.2, motion=nothing, 
     max_steps > 0 || throw(ArgumentError("invalid episode length"))
     course = difficulty === :auto ? TerrainCourse(rng) : nothing
     terrain_rng = copy(rng)
-    terrain = isnothing(course) ? Terrain(kind;difficulty,rng) : _course_tile(kind,course)
+    terrain = isnothing(course) ? _training_tile(kind;difficulty,rng) : _course_tile(kind,course)
     commands = CommandSampler(kind;rng,preset,motion)
     forces = ForceManager(;preset,rng)
     setup = WorldSetup(abspath(root),library,isnothing(course) ? difficulty : course.level/10,terrain_rng,copy(rng))
@@ -102,8 +114,9 @@ function reset_training!(e::TrainingEnv)
     # of the tile's central square [-0.5,0.5)², before applying XY jitter.
     # The sim2sim deployment scene uses its own fixed initial pose.
     radius = round(Int,0.5/_CELL)
-    center = (1+_TILE÷2-radius):(_TILE÷2+radius)
-    x[3] = 0.8 + maximum(view(sim.terrain.heights,center,center))
+    center(n) = (1+n÷2-radius):(n÷2+radius)
+    h = sim.terrain.heights
+    x[3] = 0.8 + maximum(view(h,center(size(h,1)),center(size(h,2))))
     if e.randomize
         x[1] = rand(rng)*1.5 - 0.75
         x[2] = (rand(rng)-0.5) * (sim.terrain.kind == :stepping_stones_columns ? 0.5 : 1.5)

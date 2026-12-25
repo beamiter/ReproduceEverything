@@ -29,6 +29,12 @@ end
     b = report(merge(row,(;state_sha256="y")))
     @test_throws ArgumentError RPLAssess.compare(a,b)
     @test RPLAssess.compare(a,a).state_verified
+    expanded = report(merge(only(a.rows),(;terrain_sha256="extended",center_sha256="a")))
+    @test_throws ArgumentError RPLAssess.compare(a,expanded)
+    @test RPLAssess.compare(a,expanded;center_only=true).changed_maps == 1
+    @test_throws ArgumentError RPLAssess.compare(b,expanded;center_only=true)
+    wrong = report(merge(only(expanded.rows),(;center_sha256="other")))
+    @test_throws ArgumentError RPLAssess.compare(a,wrong;center_only=true)
     @test !RPLAssess.compare(report(row),a).state_verified
     mixed = merge(a,(;rows=[row,only(a.rows)]))
     @test_throws ArgumentError RPLAssess.compare(mixed,mixed)

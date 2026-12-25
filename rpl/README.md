@@ -104,22 +104,36 @@ julia --project=. scripts/eval_teacher.jl "$RPL_ROOT" 500 1 0.2
 
 - 官方场景中的 PD 控制为 200 Hz，策略为 50 Hz，前后深度相机为 10 Hz。用 `mj_multiRay` 采样像素中心。仿真深度延迟 1 帧，蒸馏训练延迟 2 帧。每个学生分别测试站立、前进、后退、平台站立。8 次各 100 步全部完成。Holosoma 的前后位移为 +0.409 / −0.598 米，Original 为 +0.364 / −0.662 米。详见 [sim2sim.json](results/sim2sim.json)。每次 2 秒，未据此判断完整障碍赛道的通过率。
 - [gamepad.json](examples/gamepad.json) 中每项表示连续若干个 50 Hz 周期的手柄状态，`key` 表示组合键，`ly`、`rx` 表示摇杆值。可调用 `RPL.operator_step!` 逐步输入事件。控制器在待机期间仍更新历史，按 30 Hz 解算双臂 IK，并根据启停状态选择伺服目标。异步来源可以传入最近的深度图和 `stale_s`、`failed`。深度失效或超过 0.5 秒时退出策略控制，须重新启动。示例执行记录见 [teleop.json](results/teleop.json)。
-- [teachers.json](results/teachers.json) 记录四路教师在蒸馏环境的 2,000 个控制步。种子 1，固定地形难度 0.2。8 个结束回合平均 205.75 步，其中 5 次动作片段到尾、1 次倾斜超限、2 次高度过低。另有 354 步来自统计结束时尚未完成的回合。该脚本在 4 个环境中连续运行，回合结束后自动重置。下方配对评估采用独立起始条件，两种统计口径不同。
+- [teachers.json](results/teachers.json) 记录旧版 `c716b96` 四路教师在蒸馏环境的 2,000 个控制步。种子 1，固定地形难度 0.2。8 个结束回合平均 205.75 步，其中 5 次动作片段到尾、1 次倾斜超限、2 次高度过低。另有 354 步来自统计结束时尚未完成的回合。该脚本在 4 个环境中连续运行，回合结束后自动重置。下方配对评估采用独立起始条件，两种统计口径不同。
+
+## 踏石跌倒与跨地块行走
+
+训练场景里的 G1 每只脚有四个半径 5 毫米的接触球。原先球心陷入高度场后，即使脚在起始平台回弹，接触力也可能向下。现在从同一份高度样本生成带垂直侧壁的实体碰撞箱。只有四角都高于坑底的网格才支撑脚底。先生成一整块起始平台，再合并周围共面的区域，避免每 5 厘米一条碰撞接缝。每个场景的坑底、过渡带和石面使用同一份随机摩擦系数。
+
+`TrainingEnv` 在踏石上沿前后方向各加载一块相邻地形，地块中心相距 9 米，中间保留官方的 1 米平地。物理碰撞、教师高度扫描、双相机深度和足底奖励共用这张局部地图。单独构造 `RPL.Terrain(:stepping_stones_columns)` 仍得到 8 米见方的地块，加 `neighbors=true` 可得到 520 × 160 的连续网格。坡道、楼梯和官方演示场景保持原有碰撞设置。
+
+在[踏石配对评估](results/stones/README.md)中，原先的 12 组教师回合从跌倒 7 次降到 0 次。另取 32 组未用于选方案的种子，难度 0.2，跌倒从 22 次降到 0 次。11 组在平台外承重后正常结束。其余样本包括零速指令和较短的动作片段，不能把未跌倒率当作整段地形通过率。
+
+```bash
+julia -O0 --project=. scripts/assess.jl "$RPL_ROOT" teachers 12 1 0.2 stepping_stones_columns > stones.json
+julia -O0 --project=. scripts/assess.jl --compare results/stones/course/teachers-12-1-0.2.json stones.json
+julia -O0 --project=. scripts/assess.jl --compare-centers results/stones/heightfield/teachers-12-1-0.2.json stones.json
+```
 
 ## 教师策略的配对评估
 
 ```bash
 julia -O0 --project=. scripts/assess.jl "$RPL_ROOT" teachers 8 1 0.2 > current.json
-julia -O0 --project=. scripts/assess.jl --compare results/paired/baseline.json current.json
+julia -O0 --project=. scripts/assess.jl --compare-centers results/paired/baseline.json current.json
 julia -O0 --project=. scripts/assess.jl "$RPL_ROOT" teachers 4 33 0.2 > holdout.json
-julia -O0 --project=. scripts/assess.jl --compare results/paired/baseline-holdout.json holdout.json
+julia -O0 --project=. scripts/assess.jl --compare-centers results/paired/baseline-holdout.json holdout.json
 ```
 
-`assess.jl` 每次独立启动一个随机环境，只记录首个回合。参数依次为资源目录、模型、每种地形的回合数、起始种子、难度。可将 `teachers` 替换为 `holosoma`、`original` 或 Julia 导出的学生 ONNX。对照脚本核对地形和动作片段哈希、片段起点、指令及随机种子，遇到不匹配的数据直接报错。脚本按原顺序比较。达到时间上限或自然到达动作片段末尾记为未跌倒，完成一段短动作不代表走完 500 步或跨越整片地形。
+`assess.jl` 每次独立启动一个随机环境，只记录首个回合。参数依次为资源目录、模型、每种地形的回合数、起始种子、难度、可选地形名。筛选地形后，路由和种子保留四地形评估中的原位置。可将 `teachers` 替换为 `holosoma`、`original` 或 Julia 导出的学生 ONNX。对照脚本核对地形和动作片段哈希、片段起点、指令及随机种子，遇到不匹配的数据直接报错。两份报告都有初始状态摘要时，还核对 71 个位置和速度分量的摘要。`--compare` 要求全图相同，`--compare-centers` 用于对比单块与扩展地图，核对中心 8 米地块并报告全图发生变化的回合数。脚本按原顺序比较。达到时间上限或自然到达动作片段末尾记为未跌倒，完成一段短动作不代表走完 500 步或跨越整片地形。
 
-[逐回合记录](results/paired/) 对比提交 `5de678b` 和当前版本，采用同一份评估脚本和同一组官方教师。固定难度 0.2，所有回合启用训练随机化。两版的训练模型、初始高度和速度分布发生了变化，所以这是对整体训练环境的比较。初始的地形、动作片段、相位与指令配对相同，后续扰动和轨迹可以不同。
+[历史逐回合记录](results/paired/) 对比提交 `5de678b` 和 `c716b96`，采用同一份评估脚本和同一组官方教师。固定难度 0.2，所有回合启用训练随机化。两版的训练模型、初始高度和速度分布发生了变化，所以这是对整体训练环境的比较。初始的地形、动作片段、相位与指令配对相同，后续扰动和轨迹可以不同。
 
-| 评估组 | 上一版跌倒 | 当前版跌倒 | 平均持续步数 | 避免跌倒 | 新增跌倒 |
+| 评估组 | `5de678b` 跌倒 | `c716b96` 跌倒 | 平均持续步数 | 避免跌倒 | 新增跌倒 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 参数选择，种子 1 至 32 | 15 / 32 | 12 / 32 | 158.47 → 189.56 | 8 | 5 |
 | 独立验证，种子 33 至 48 | 9 / 16 | 7 / 16 | 122.13 → 183.94 | 3 | 1 |
@@ -156,13 +170,14 @@ julia -O0 --project=. scripts/eval_teacher.jl "$RPL_ROOT" 500 1 auto
 
 - 设置 `--difficulty=auto` 启用官方按动作剩余时间调整的十级地形。初始等级在 0 到 2 中抽取，难度等于等级除以 10。回合超时或动作自然结束且离地形中心超过 2.5 米才升级。未升级时，若距离小于指令速度与片段起始剩余时长乘积的一半，则降级。通过第 9 级后重新抽取等级。重返同一等级时，地形与机器人随机化参数均可复现。日志记录当前等级、最高等级及累计升降次数。默认 `--difficulty=0.2` 保持固定，便于对照。
 - 完整断点保存优化器、模型、环境与随机数流、当前动作参考、延迟帧和观测历史、地形课程，以及含求解器热启动信息的 MuJoCo 积分状态。加载时重新创建原生对象。只在同一 Julia、依赖、MuJoCo、资源与计算配置中验证过逐值复现。新断点默认沿用上次的采样和优化参数，可显式调整步数、批次数和更新轮数。
+- 新断点记录每个仿真世界的碰撞模型和全图摘要。使用旧高度场或单地块碰撞箱的踏石断点（包括含踏石的蒸馏任务）时，请在 `--resume` 后加 `--fresh-episodes=true`，保留模型和优化器，从新回合开始。旧版纯坡道和楼梯的完整断点可直接续训。
 - 需要更换种子、仿真难度、随机化或环境数时，在 `--resume` 后附加 `--fresh-episodes=true`。此时沿用网络与优化器，仿真回合按本次命令的参数重新开始。旧版断点缺少仿真状态，会给出提示并新开回合。训练参数里自定义教师目录的路径需要在恢复时仍然可用。
 
-[课程评估记录](results/teachers-auto.json) 包含 4 个环境各 500 步。踏石和坡道各降一级，未出现升级。升降级分支均有单元测试，真实训练能否持续升级仍待长程验证。
+[旧版课程评估记录](results/teachers-auto.json) 来自 `c716b96`，包含 4 个环境各 500 步。踏石和坡道各降一级，未出现升级。升降级分支均有单元测试，真实训练能否持续升级仍待长程验证。
 
 ## 测试与范围
 
-[测试记录](results/tests.txt) 包含完整回归 973 项和独立入口检查 43 项，均已通过。[续训对照](results/continuation.json) 从第 1 轮断点重跑第 2 轮，楼梯 PPO 和学生蒸馏的指标与连续运行逐字相同，学生 ONNX 也逐字节一致。
+[测试记录](results/tests.txt) 包含完整回归 1296 项和独立入口检查 43 项，均已通过。[续训对照](results/continuation.json) 从第 1 轮断点重跑第 2 轮，楼梯 PPO 和学生蒸馏的指标与连续运行逐字相同，学生 ONNX 也逐字节一致。
 
 ```bash
 # 只运行无需资源的测试
@@ -173,6 +188,6 @@ julia -O0 --project=. test/runtests.jl
 julia -O0 --project=. test/entrypoints.jl
 ```
 
-当前实现覆盖官方训练、蒸馏、权重推理和无窗口仿真的主要流程。训练采用 CPU MuJoCo 高度场和 Julia 地形深度采样，接触、摩擦、传感器和训练地形与 IsaacGym / PhysX / Warp 存在差异。足部接触力读取仅在通过布局检查的 Linux x86-64 双精度 MuJoCo 3.3.7 上启用，其他版本会跳过相关奖励。未实现官方多 GPU 通信、Unitree DDS、独立共享内存相机进程、图形窗口和真机驱动。训练验证覆盖短程更新与恢复，尚未验证长程收敛或真机效果。
+当前实现覆盖官方训练、蒸馏、权重推理和无窗口仿真的主要流程。训练采用 CPU MuJoCo 的踏石碰撞箱、坡道和楼梯高度场，以及 Julia 地形深度采样，接触、摩擦、传感器和训练地形与 IsaacGym / PhysX / Warp 存在差异。足部接触力读取仅在通过布局检查的 Linux x86-64 双精度 MuJoCo 3.3.7 上启用，其他版本会跳过相关奖励。未实现官方多 GPU 通信、Unitree DDS、独立共享内存相机进程、图形窗口和真机驱动。训练验证覆盖短程更新与恢复，尚未验证长程收敛或真机效果。
 
 基于 [RPL](https://github.com/amazon-far/RPL) 的版本 `1ca0250` 和 [Holosoma](https://github.com/amazon-far/holosoma) 的版本 `91647ee`。来源和授权见 [NOTICE](NOTICE) 与 [LICENSE](LICENSE)。

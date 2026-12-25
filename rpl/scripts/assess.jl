@@ -44,14 +44,19 @@ function episode(root,policy,kind,seed,difficulty,motions)
     try
         o = env.observation
         # A reset in one trial never changes the terrain or command of another.
-        terrain_sha256 = bytes2hex(sha256(reinterpret(UInt8,vec(env.sim.terrain.heights))))
+        terrain = env.sim.terrain.heights
+        digest(z) = bytes2hex(sha256(reinterpret(UInt8,vec(z))))
+        terrain_sha256 = digest(terrain)
+        # Preserve a separate digest for comparisons to the original 8 m tile.
+        pad = (size(terrain,1)-RPL._TILE)÷2
+        center = pad == 0 ? (;) : (;center_sha256=digest(terrain[pad+1:end-pad,:]))
         clip_start = env.commands.start_time
         reference = env.commands.motion
         clip_sha256 = bytes2hex(sha256(reinterpret(UInt8,vec(reference.position))))
         x = RPL.sim_state(env.sim)
         state_sha256 = bytes2hex(sha256(reinterpret(UInt8,x)))
         trace = kind === :stepping_stones_columns ? StoneTrace(x[1],x[1],0,0,false,true) : nothing
-        initial = (;kind,seed,terrain_sha256,clip_sha256,clip_start,state_sha256,vx=o.cmd.vx,
+        initial = (;kind,seed,terrain_sha256,center...,clip_sha256,clip_start,state_sha256,vx=o.cmd.vx,
                     yaw_rate=o.cmd.yaw_rate,stand=o.cmd.stand)
         workspace = policy isa RPL.Expert ? nothing : RPL.StudentWorkspace()
         dest = zeros(Float32,29)
@@ -103,10 +108,16 @@ function assess(root; model="teachers",trials=8,seed=1,difficulty=0.2,terrain=:a
     return (;model,trials,seed,difficulty,julia=string(VERSION),total=summarize(rows),by_terrain,rows)
 end
 
-function compare(before,after)
+function compare(before,after;center_only=false)
     before.difficulty == after.difficulty || throw(ArgumentError("terrain difficulties differ"))
     length(before.rows)==length(after.rows)>0 || throw(ArgumentError("different or empty trial counts"))
-    paired = [:kind,:seed,:terrain_sha256,:clip_sha256,:clip_start,:vx,:yaw_rate,:stand]
+    paired = [:kind,:seed,:clip_sha256,:clip_start,:vx,:yaw_rate,:stand]
+    tile(r) = center_only && hasproperty(r,:center_sha256) ? r.center_sha256 : r.terrain_sha256
+    changed_maps = 0
+    for (a,b) in zip(before.rows,after.rows)
+        tile(a) == tile(b) || throw(ArgumentError("unmatched trial $(a.seed), terrain differs"))
+        changed_maps += a.terrain_sha256 != b.terrain_sha256
+    end
     # Reports predating the state digest can still be compared on their original fields.
     function has_states(rows)
         n = count(r -> hasproperty(r,:state_sha256),rows)
@@ -120,15 +131,16 @@ function compare(before,after)
     end
     good(r) = string(r.reason) in ("motion_end","timeout")
     pairs = collect(zip(before.rows,after.rows))
-    return (;matched=length(pairs),state_verified,before=before.total,after=after.total,
+    return (;matched=length(pairs),state_verified,changed_maps,before=before.total,after=after.total,
             prevented=count(p -> !good(p[1]) && good(p[2]),pairs),
             regressed=count(p -> good(p[1]) && !good(p[2]),pairs))
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    if get(ARGS,1,"")=="--compare"
-        length(ARGS)==3 || error("usage: assess.jl --compare BEFORE.json AFTER.json")
-        JSON3.pretty(compare(JSON3.read(read(ARGS[2],String)),JSON3.read(read(ARGS[3],String))))
+    if get(ARGS,1,"") in ("--compare","--compare-centers")
+        length(ARGS)==3 || error("usage: assess.jl --compare[-centers] BEFORE.json AFTER.json")
+        JSON3.pretty(compare(JSON3.read(read(ARGS[2],String)),JSON3.read(read(ARGS[3],String));
+                             center_only=ARGS[1]=="--compare-centers"))
     else
         1 <= length(ARGS) <= 6 || error("usage: assess.jl RPL_ROOT [MODEL [TRIALS [SEED [DIFFICULTY [TERRAIN]]]]]")
         BLAS.set_num_threads(1)

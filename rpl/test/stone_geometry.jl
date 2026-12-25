@@ -73,3 +73,64 @@
         close(s)
     end
 end
+
+@testset "Neighboring stone tiles and one-metre transitions" begin
+    terrain = R.Terrain(:stepping_stones_columns;neighbors=true,
+                        rng=MersenneTwister(25),difficulty=0.2)
+    z = terrain.heights
+    @test size(z) == size(terrain.vertices) == (520,160)
+    pits = [minimum(view(z,i:i+159,:)) for i in (1,181,361)]
+    @test allunique(pits)
+    s = R.Simulator(ENV["RPL_ROOT"];terrain)
+    try
+        # Compare physical support with the reward's independent triangle
+        # intersection. Offset the ankle so the middle sole probe is at x.
+        edge(x,y) = R._foot_edge(terrain,R._Point3(x-0.025,y,0),I)
+        function support(x,y,h)
+            @test terrain_ray_height(s,x,y) ≈ h atol=1e-7
+            @test R._mesh_ground(terrain,x,y) ≈ h atol=1e-7
+        end
+        for (i,center) in enumerate((-9.,0.,9.))
+            support(center,0.,0.)
+            @test !edge(center,0.)
+            # A stone in the positive-x lane and a pit away from both lanes.
+            support(center+1.125,0.175,z[81+180*(i-1)+23,85])
+            support(center+2.2,1.5,pits[i])
+            @test edge(center+2.2,1.5)
+        end
+        # Away from the lanes each 20-sample transition has 19 supported
+        # cells. Probe both sides of all four walls, including the 5 cm
+        # mixed cells where the raw height sample can still be a deck.
+        for (i,left) in enumerate((-5.,4.))
+            right = left+0.95
+            support(left-0.01,1.5,pits[i])
+            support(left+0.01,1.5,0.)
+            support(right-0.01,1.5,0.)
+            support(right+0.01,1.5,pits[i+1])
+            @test edge(left,1.5) && edge(right,1.5)
+            @test !edge(left+0.5,1.5)
+        end
+        @test isnothing(terrain_ray_height(s,-13.01,0.))
+        @test isnothing(terrain_ray_height(s,12.96,0.))
+    finally
+        close(s)
+    end
+end
+
+@testset "Single collision box under the spawn platform" begin
+    # Seed 229 used to trap a toe at x = -0.5 between two coplanar boxes.
+    # A vertical ray cannot detect their internal side walls.
+    t = R.Terrain(:stepping_stones_columns;neighbors=true,
+                  rng=MersenneTwister(229),difficulty=0.6)
+    supports = Vector{Float64}[]
+    overlaps(lo,hi) = lo < 0.95-1e-9 && hi > -1+1e-9
+    for g in eachmatch(r"<geom\b[^>]*>",R._stone_geometry(t))
+        x,y,z = parse.(Float64,split(R._mjattr(g.match,"pos")))
+        w,d,h = parse.(Float64,split(R._mjattr(g.match,"size")))
+        z+h > -0.15 || continue
+        overlaps(x-w,x+w) && overlaps(y-d,y+d) || continue
+        @test R._mjattr(g.match,"type") == "box"
+        push!(supports,[x-w,x+w,y-d,y+d,z+h])
+    end
+    @test length(supports) == 1 && only(supports) ≈ [-1,0.95,-1,0.95,0]
+end

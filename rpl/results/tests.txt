@@ -1,46 +1,54 @@
 Julia 1.12.6, Linux x86_64, Julia and BLAS threads = 1
 
 No assets or MuJoCo
-RPL                                                                  |  656    656  2m59.2s
+RPL                                                                  |  730    730  3m15.0s
 
 With released assets and double-precision MuJoCo 3.3.7
 Test Summary:                                                        | Pass  Total     Time
-RPL                                                                  |  973    973  3m41.9s
-  G1 motor order and exported depth student inputs                   |   18     18     4.9s
-  Time-major histories and depth cadence                             |   12     12     1.0s
-  Distillation measurement noise and validation                      |   14     14     0.8s
-  G1 wrist-locked hand points and translation IK                     |   20     20     4.8s
-  FALCON wireless input events                                       |   21     21     0.7s
-  Gamepad servo gating and depth fault handling                      |   16     16    13.4s
-  FALCON ACCAD upper-body references                                 |   11     11     2.1s
-  Motion reset, lookahead, frozen pose and command timing            |   24     24     1.4s
-  Terrain-dependent stance and independent tapping draws             |   30     30     0.2s
-  Terrain progression by distance, time and clip phase               |   12     12     1.1s
-  Matched terrain assessment                                         |   11     11    14.2s
-  FALCON local tiles and teacher scan                                |   41     41     1.6s
-  Dual camera metric depth                                           |   22     22     1.7s
-  10 Hz depth delay                                                  |   45     45     0.3s
-  FALCON training-only G1 dynamics                                   |  111    111     2.0s
-  FALCON decoupled rewards and terminations                          |   96     96     8.1s
-  FALCON force scheduling and effort margins                         |   37     37     0.6s
-  G1 hand wrench equivalence                                         |   10     10     3.4s
-  MuJoCo G1 foot contact forces                                      |   48     48     0.9s
-  Front/back temporal depth, gating and split student                |   22     22     6.5s
-  Full DAgger gradient through both cameras and all attention blocks |   10     10    51.7s
+RPL                                                                  | 1296   1296  5m36.0s
+  G1 motor order and exported depth student inputs                   |   18     18     9.2s
+  Time-major histories and depth cadence                             |   12     12     2.1s
+  Distillation measurement noise and validation                      |   14     14     1.0s
+  G1 wrist-locked hand points and translation IK                     |   20     20     8.8s
+  FALCON wireless input events                                       |   21     21     0.9s
+  Gamepad servo gating and depth fault handling                      |   16     16    28.2s
+  FALCON ACCAD upper-body references                                 |   11     11     3.9s
+  Motion reset, lookahead, frozen pose and command timing            |   24     24     2.6s
+  Terrain-dependent stance and independent tapping draws             |   30     30     0.7s
+  Terrain progression by distance, time and clip phase               |   12     12     3.4s
+  Matched terrain assessment                                         |   11     11    34.3s
+  Initial state pairing and unavailable contact telemetry            |   11     11     8.4s
+  Released G1 stone teacher on four previous falls                   |   14     14    39.3s
+  FALCON local tiles and teacher scan                                |   41     41     1.4s
+  Dual camera metric depth                                           |   22     22     2.3s
+  10 Hz depth delay                                                  |   45     45     0.2s
+  Stone tops at lane boundaries and pits                             |   27     27     0.2s
+  FALCON stepping stone neighbours and flat spacings                 |   36     36     0.7s
+  FALCON training-only G1 dynamics                                   |  111    111     2.3s
+  FALCON decoupled rewards and terminations                          |   96     96     9.4s
+  FALCON force scheduling and effort margins                         |   37     37     0.5s
+  G1 hand wrench equivalence                                         |   10     10     1.6s
+  MuJoCo G1 foot contact forces                                      |   48     48     0.7s
+  Front/back temporal depth, gating and split student                |   22     22     4.7s
+  Full DAgger gradient through both cameras and all attention blocks |   10     10    53.9s
   Episode-length curricula                                           |    6      6     0.0s
   Reusable single-frame student and controller isolation             |   24     24     1.0s
-  Height-map actors and terrain routing                              |   22     22     1.7s
-  PPO-MA credit assignment and episode boundaries                    |    7      7     2.6s
-  Independent lower and upper PPO updates                            |   21     21    23.2s
-  ONNX templates require a known release                             |    3      3     1.2s
-  ONNX template round trip                                           |   36     36     6.6s
-  Released models vs independent oracles                             |    4      4    16.2s
-  Two released depth policies on the G1 sim2sim course               |   25     25    13.2s
-  Training rollouts, command resets and bootstrap                    |   17     17    24.4s
-  Round-trip training world and RNG                                  |   82     82     5.4s
-  Training spawn pose and terminal observation history               |   76     76     0.4s
-  Training G1 dynamics and terrain coordinates                       |   19     19     1.4s
+  Height-map actors and terrain routing                              |   22     22     1.5s
+  PPO-MA credit assignment and episode boundaries                    |    7      7     3.0s
+  Independent lower and upper PPO updates                            |   21     21    28.4s
+  ONNX templates require a known release                             |    3      3     1.0s
+  ONNX template round trip                                           |   36     36    11.9s
+  Released models vs independent oracles                             |    4      4    20.6s
+  Two released depth policies on the G1 sim2sim course               |   25     25    14.4s
+  Training rollouts, command resets and bootstrap                    |   17     17    15.3s
+  Terrain contact compatibility before opening a simulator           |    4      4     0.7s
+  Round-trip training world and RNG                                  |  237    237     8.1s
+  Training spawn pose and terminal observation history               |   76     76     1.2s
+  Training G1 dynamics and terrain coordinates                       |   18     18     0.9s
+  Stepping stone surfaces, gaps and randomized friction              |   27     27     1.7s
+  Neighboring stone tiles and one-metre transitions                  |   48     48     0.5s
+  Single collision box under the spawn platform                      |    2      2     0.3s
 
 Additional entrypoint tests with training, exact continuation, export, reloading and control
 Test Summary:                      | Pass  Total     Time
-RPL training, inference and resume |   43     43  2m21.1s
+RPL training, inference and resume |   43     43  2m48.0s

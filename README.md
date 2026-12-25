@@ -27,6 +27,8 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
+[RPL.jl](rpl/README.md) 独立复现 Amazon FAR RPL。Julia 可直接加载 G1 官方教师和双相机学生，训练 PPO-MA、运行 DAgger 蒸馏并在 MuJoCo 中闭环评估。[踏石跌倒对照](rpl/results/stones/README.md) 分别检验足底接触和跨地块行走。
+
 [原生 Julia NablaEngine 与 ∇Mimic](motion/notes/nablaengine.md)支持浮动基座刚体、地面摩擦和控制步的反向求导。先运行 `julia -O0 --startup-file=no --project=motion motion/scripts/nabla_demo.jl` 优化双连杆末端位置，无需机器人文件。用 G1 训练 NablaMimic 时，给 `motion/scripts/mimic.jl` 加 `--engine native` 即可切换仿真和梯度后端。已有 G1 XML 时可用 Julia 生成 NPZ、训练并回放。[站立抬臂实验](motion/notes/balance.md)用同一组权重比较平衡反馈开关，在 Julia 和 MuJoCo 上均从完成 2 段提高到 6 段。[30 轮训练对照](motion/notes/stability.md)比较有限窗口与末端价值两种策略目标，并直接回放末轮权重。[60 轮对照](motion/notes/averaging.md)逐轮保存在线权重与平均权重，可离线重建任意一轮的部署策略。用[多动作选优](motion/notes/selection.md)复测历史快照，检查短动作得分能否预测 8 至 12 秒动作的完成情况。
 
 [SuperMimic 多动作训练](motion/notes/multiclip.md)用两条长度不同的动作训练四种跟踪器，另用双臂动作选择检查点。还可将两个教师策略蒸馏成一个小网络，或用五段连续指令检查 XSoma 的速度跟踪。运行 `julia -O0 --startup-file=no --project=motion motion/scripts/mimic_distill.jl` 可以先做无需机器人模型的蒸馏实验。

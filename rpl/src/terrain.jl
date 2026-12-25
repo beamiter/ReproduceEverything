@@ -15,7 +15,9 @@ One 8 m × 8 m FALCON tile. Coordinates are local to its centre, including
 elevation. Use `:slopes` for a random direction or `:slope_up` and
 `:slope_down` to fix the direction for a slope expert. The teacher samples
 the raw field, while the cameras see its triangle mesh, including steep
-faces. Treat both arrays as read-only.
+faces. For stepping stones, `neighbors=true` includes the two neighboring
+difficulty rows along x, separated by 1 m of level ground. Treat both
+arrays as read-only.
 """
 struct Terrain
     kind::Symbol
@@ -85,19 +87,45 @@ end
 # than 0.75 m/m, creating vertical risers and stone sides in the mesh.
 function _terrain_vertices(z,heights)
     vertices = Matrix{_Point3}(undef,size(z))
+    nx,ny = size(z)
     for j in axes(z,2), i in axes(z,1)
-        tall(a,b) = 1 <= a <= _TILE && 1 <= b <= _TILE && z[a,b]-z[i,j] > 7.5
+        tall(a,b) = 1 <= a <= nx && 1 <= b <= ny && z[a,b]-z[i,j] > 7.5
         dx = tall(i+1,j)-tall(i-1,j)
         dy = tall(i,j+1)-tall(i,j-1)
         diagonal = tall(i+1,j+1)-tall(i-1,j-1)
-        x = (i-1-_TILE÷2 + (dx==0 ? diagonal : dx))*_CELL
-        y = (j-1-_TILE÷2 + (dy==0 ? diagonal : dy))*_CELL
+        x = (i-1-nx÷2 + (dx==0 ? diagonal : dx))*_CELL
+        y = (j-1-ny÷2 + (dy==0 ? diagonal : dy))*_CELL
         vertices[i,j] = _Point3(x,y,heights[i,j])
     end
     return vertices
 end
 
-function Terrain(kind::Symbol; difficulty=0.3, rng=Random.default_rng(), roughness=true)
+# The upstream FALCON terrain uses 8 m rows, 1 m spacing and a level
+# border outside rows 0:9. Keep the local column along the commanded x
+# axis. Generate adjacent tiles without advancing the episode's RNG.
+function _stone_strip(center,difficulty,course_seed)
+    pitch = _TILE + round(Int,1/_CELL)
+    strip = zeros(Int,_TILE+2pitch,_TILE)
+    strip[pitch+1:pitch+_TILE,:] .= center
+    # With fixed difficulty, key the adjacent pair to the centre geometry.
+    # In a curriculum each row is the actual tile visited on level change.
+    side_rng = isnothing(course_seed) ? Xoshiro(reinterpret(UInt64,
+        SHA.sha256(reinterpret(UInt8,vec(center))))[1]) : nothing
+    for side in (-1,1)
+        level = round(Int,10difficulty) + side
+        d = isnothing(course_seed) ? round(difficulty + side/10;digits=12) : level/10
+        0 <= d <= 0.9 || continue
+        rng = isnothing(course_seed) ? side_rng : Xoshiro(course_seed+UInt64(level))
+        start = (1+side)*pitch
+        _stones!(rng,view(strip,start+1:start+_TILE,:),d)
+    end
+    return strip
+end
+
+function Terrain(kind::Symbol; difficulty=0.3, rng=Random.default_rng(), roughness=true,
+                 neighbors::Bool=false,course_seed=nothing)
+    neighbors && kind !== :stepping_stones_columns &&
+        throw(ArgumentError("neighbor rows are supported for stepping stones only"))
     0 <= difficulty <= 1 || throw(ArgumentError("terrain difficulty must be in [0,1]"))
     d = Float64(difficulty)
     z = zeros(Int,_TILE,_TILE)
@@ -111,14 +139,19 @@ function Terrain(kind::Symbol; difficulty=0.3, rng=Random.default_rng(), roughne
         throw(ArgumentError("unsupported terrain $kind"))
     end
     z .-= z[1+_TILE÷2,1+_TILE÷2]
+    neighbors && (z = _stone_strip(z,d,course_seed))
     heights = Float32.(z .* _ZSTEP)
     return Terrain(kind,d,heights,_terrain_vertices(z,heights))
 end
 
-@inline _gridpoint(x) = 1+floor(Int,clamp((Float64(x)+4)/_CELL,0,_TILE-2))
+# Keep the same rounding on the centre tile regardless of map extent.
+@inline function _gridpoint(x,n=_TILE)
+    offset = (n-_TILE)÷2
+    return 1+offset+floor(Int,clamp((Float64(x)+4)/_CELL,-offset,n-2-offset))
+end
 
 """Raw heightfield sample in metres, with coordinates clamped to the tile."""
-ground_height(t::Terrain,x,y) = t.heights[_gridpoint(x),_gridpoint(y)]
+ground_height(t::Terrain,x,y) = t.heights[_gridpoint(x,size(t.heights,1)),_gridpoint(y)]
 
 """
     height_scan(terrain, root_position, yaw; offset=0, noise=0, rng=...)
@@ -144,12 +177,13 @@ end
 function _scan_heights(t,position,yaw,offset)
     s,c = sincos(Float64(yaw))
     result = Vector{Float32}(undef,160)
+    nx = size(t.heights,1)
     for (i,x) in enumerate(range(-0.8,0.8,length=16)), (j,y) in enumerate(range(-0.5,0.5,length=10))
-        a = _gridpoint(position[1]+c*x-s*y)
+        a = _gridpoint(position[1]+c*x-s*y,nx)
         b = _gridpoint(position[2]+s*x+c*y)
         h = t.heights[a,b]
         if offset > 0
-            h = min(h,t.heights[max(1,a-offset),b],t.heights[min(_TILE,a+offset),b],
+            h = min(h,t.heights[max(1,a-offset),b],t.heights[min(nx,a+offset),b],
                 t.heights[a,max(1,b-offset)],t.heights[a,min(_TILE,b+offset)])
         end
         result[10(i-1)+j] = h
@@ -241,18 +275,26 @@ function _render_camera!(image,vertices,origin,rotation,fov,fast)
     # Fast mode traces the central ray of each 5×5 block in the full sensor.
     cx,cy = (120-(stride-1)/2)/stride, (67.5-(stride-1)/2)/stride
     f = 120 / tand(fov/2) / stride
-    camera = similar(vertices)
-    projected = similar(vertices)
-    for k in eachindex(vertices)
-        p = transpose(rotation)*(vertices[k]-origin)
-        camera[k] = p
+    # Cull distant rows of a long strip before allocating camera buffers.
+    # Bound a corner ray at the far plane and include two extra cells
+    # for triangles crossing the cut and vertices snapped to steep edges.
+    width,ny = size(vertices)
+    reach = 2.55*sqrt(1+(120^2+68^2)/(stride*f)^2)
+    first_x = max(1,_gridpoint(origin[1]-reach,width)-2)
+    last_x = min(width,_gridpoint(origin[1]+reach,width)+3)
+    nx = last_x-first_x+1
+    camera = Matrix{_Point3}(undef,nx,ny)
+    projected = similar(camera)
+    @inbounds for j in 1:ny, i in 1:nx
+        p = transpose(rotation)*(vertices[first_x+i-1,j]-origin)
+        camera[i,j] = p
         if p[3] >= _FRONT
-            projected[k] = _project(p,f,cx,cy)
+            projected[i,j] = _project(p,f,cx,cy)
         end
     end
-    @inbounds for j in 1:_TILE-1, i in 1:_TILE-1
-        v = i+_TILE*(j-1)
-        for (a,b,c) in ((v,v+_TILE+1,v+_TILE),(v,v+1,v+_TILE+1))
+    @inbounds for j in 1:ny-1, i in 1:nx-1
+        v = i+nx*(j-1)
+        for (a,b,c) in ((v,v+nx+1,v+nx),(v,v+1,v+nx+1))
             z1,z2,z3 = camera[a][3],camera[b][3],camera[c][3]
             min(z1,z2,z3) > 2.55 && continue
             if min(z1,z2,z3) >= _FRONT

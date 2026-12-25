@@ -56,8 +56,8 @@ function _base_clearance(t,x,root)
     total = 0f0
     z = t.heights
     for a in -1:1, b in -2:2
-        i = _gridpoint(x[1]+_CELL*(a*c-b*s))
-        j = _gridpoint(x[2]+_CELL*(a*s+b*c))
+        i = _gridpoint(x[1]+_CELL*(a*c-b*s),size(z,1))
+        j = _gridpoint(x[2]+_CELL*(a*s+b*c),size(z,2))
         total += min(z[i,j],z[i+1,j],z[i,j+1])
     end
     return Float32(x[3])-total/15
@@ -140,9 +140,10 @@ const _SOLE_SECTIONS = (
 # Vertical ray used by the HM distillation preset for foothold checks.
 # Steep-edge vertex snapping can displace a triangle by one cell.
 function _mesh_ground(t,x,y)
-    ix,iy = _gridpoint(x),_gridpoint(y)
+    nx,ny = size(t.vertices)
+    ix,iy = _gridpoint(x,nx),_gridpoint(y,ny)
     z = -Inf
-    for j in max(1,iy-2):min(_TILE-1,iy+1), i in max(1,ix-2):min(_TILE-1,ix+1)
+    for j in max(1,iy-2):min(ny-1,iy+1), i in max(1,ix-2):min(nx-1,ix+1)
         a = t.vertices[i,j]
         u = t.vertices[i+1,j+1]-a
         for p in (t.vertices[i+1,j], t.vertices[i,j+1])
@@ -174,16 +175,23 @@ end
 # Apply the one-cell dilation of the axis-aligned edge / void masks.
 function _foot_edge(t,pos,base)
     h = t.heights
+    nx,ny = size(h)
+    function nearest(x,n)
+        # As in _gridpoint, shift by an integer number of cells to retain
+        # the centre tile's rounding, here to the nearest vertex.
+        offset = (n-_TILE)÷2
+        return 1+offset+round(Int,clamp((x+4)/_CELL,-offset,n-1-offset))
+    end
     for y in (0,0.05,-0.05)
         p = pos+base*_Point3(0.025,y,0)
-        ix,iy = ntuple(i -> 1+round(Int,clamp((p[i]+4)/_CELL,0,_TILE-1)),2)
-        for i in max(1,ix-1):min(_TILE,ix+1), j in max(1,iy-1):min(_TILE,iy+1)
+        ix,iy = nearest(p[1],nx),nearest(p[2],ny)
+        for i in max(1,ix-1):min(nx,ix+1), j in max(1,iy-1):min(ny,iy+1)
             z = h[i,j]
             z < -0.15f0 && return true
             a = h[max(1,i-1),j]-z > 0.0375
-            b = h[min(_TILE,i+1),j]-z > 0.0375
+            b = h[min(nx,i+1),j]-z > 0.0375
             c = h[i,max(1,j-1)]-z > 0.0375
-            d = h[i,min(_TILE,j+1)]-z > 0.0375
+            d = h[i,min(ny,j+1)]-z > 0.0375
             (a != b || c != d) && return true
         end
     end

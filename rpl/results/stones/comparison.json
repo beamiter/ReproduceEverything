@@ -1,0 +1,652 @@
+[
+    {
+        "file": "holosoma-12-1-0.2.json",
+        "baseline": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 4,
+                "survived": 8,
+                "mean_steps": 172.33333333333334,
+                "steps": 2068,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 4,
+            "regressed": 0
+        },
+        "contact": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 0,
+            "before": {
+                "episodes": 12,
+                "falls": 4,
+                "survived": 8,
+                "mean_steps": 172.33333333333334,
+                "steps": 2068,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 4,
+            "regressed": 0
+        },
+        "extension": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 0,
+            "regressed": 0
+        },
+        "boxes": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 3917,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        },
+        "heightfield": {
+            "stationary": 7,
+            "stationary_falls": 1,
+            "outside_completions": 0,
+            "platform_samples": 3705,
+            "downward_samples": 170,
+            "beyond_tile": [
+            ],
+            "failed": [
+                5,
+                29,
+                33,
+                45
+            ]
+        },
+        "course": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 3917,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        }
+    },
+    {
+        "file": "original-12-1-0.2.json",
+        "baseline": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 6,
+                "survived": 6,
+                "mean_steps": 157.16666666666666,
+                "steps": 1886,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 6,
+            "regressed": 0
+        },
+        "contact": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 0,
+            "before": {
+                "episodes": 12,
+                "falls": 6,
+                "survived": 6,
+                "mean_steps": 157.16666666666666,
+                "steps": 1886,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 6,
+            "regressed": 0
+        },
+        "extension": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 0,
+            "regressed": 0
+        },
+        "boxes": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 3626,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        },
+        "heightfield": {
+            "stationary": 7,
+            "stationary_falls": 2,
+            "outside_completions": 0,
+            "platform_samples": 3223,
+            "downward_samples": 177,
+            "beyond_tile": [
+            ],
+            "failed": [
+                17,
+                25,
+                29,
+                33,
+                37,
+                45
+            ]
+        },
+        "course": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 3626,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        }
+    },
+    {
+        "file": "teachers-12-1-0.2.json",
+        "baseline": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 7,
+                "survived": 5,
+                "mean_steps": 176.16666666666666,
+                "steps": 2114,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 7,
+            "regressed": 0
+        },
+        "contact": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 0,
+            "before": {
+                "episodes": 12,
+                "falls": 7,
+                "survived": 5,
+                "mean_steps": 176.16666666666666,
+                "steps": 2114,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 7,
+            "regressed": 0
+        },
+        "extension": {
+            "matched": 12,
+            "state_verified": true,
+            "changed_maps": 12,
+            "before": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 12,
+                "falls": 0,
+                "survived": 12,
+                "mean_steps": 231.16666666666666,
+                "steps": 2774,
+                "early_falls": 0
+            },
+            "prevented": 0,
+            "regressed": 0
+        },
+        "boxes": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 4009,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        },
+        "heightfield": {
+            "stationary": 7,
+            "stationary_falls": 3,
+            "outside_completions": 0,
+            "platform_samples": 3616,
+            "downward_samples": 320,
+            "beyond_tile": [
+            ],
+            "failed": [
+                21,
+                25,
+                29,
+                33,
+                37,
+                41,
+                45
+            ]
+        },
+        "course": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 4,
+            "platform_samples": 4009,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+            ]
+        }
+    },
+    {
+        "file": "teachers-16-177-0.6.json",
+        "baseline": {
+            "matched": 16,
+            "state_verified": true,
+            "changed_maps": 16,
+            "before": {
+                "episodes": 16,
+                "falls": 8,
+                "survived": 8,
+                "mean_steps": 195.5,
+                "steps": 3128,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 16,
+                "falls": 0,
+                "survived": 16,
+                "mean_steps": 281.625,
+                "steps": 4506,
+                "early_falls": 0
+            },
+            "prevented": 8,
+            "regressed": 0
+        },
+        "contact": {
+            "matched": 16,
+            "state_verified": true,
+            "changed_maps": 0,
+            "before": {
+                "episodes": 16,
+                "falls": 8,
+                "survived": 8,
+                "mean_steps": 195.5,
+                "steps": 3128,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 16,
+                "falls": 2,
+                "survived": 14,
+                "mean_steps": 264.625,
+                "steps": 4234,
+                "early_falls": 0
+            },
+            "prevented": 6,
+            "regressed": 0
+        },
+        "extension": {
+            "matched": 16,
+            "state_verified": true,
+            "changed_maps": 16,
+            "before": {
+                "episodes": 16,
+                "falls": 2,
+                "survived": 14,
+                "mean_steps": 264.625,
+                "steps": 4234,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 16,
+                "falls": 0,
+                "survived": 16,
+                "mean_steps": 281.625,
+                "steps": 4506,
+                "early_falls": 0
+            },
+            "prevented": 2,
+            "regressed": 0
+        },
+        "boxes": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 1,
+            "platform_samples": 6461,
+            "downward_samples": 9,
+            "beyond_tile": [
+            ],
+            "failed": [
+                185,
+                197
+            ]
+        },
+        "heightfield": {
+            "stationary": 7,
+            "stationary_falls": 1,
+            "outside_completions": 0,
+            "platform_samples": 5878,
+            "downward_samples": 449,
+            "beyond_tile": [
+            ],
+            "failed": [
+                181,
+                185,
+                197,
+                205,
+                213,
+                217,
+                225,
+                229
+            ]
+        },
+        "course": {
+            "stationary": 7,
+            "stationary_falls": 0,
+            "outside_completions": 3,
+            "platform_samples": 6393,
+            "downward_samples": 0,
+            "beyond_tile": [
+                185,
+                197
+            ],
+            "failed": [
+            ]
+        }
+    },
+    {
+        "file": "teachers-32-241-0.2.json",
+        "baseline": {
+            "matched": 32,
+            "state_verified": true,
+            "changed_maps": 32,
+            "before": {
+                "episodes": 32,
+                "falls": 22,
+                "survived": 10,
+                "mean_steps": 137.25,
+                "steps": 4392,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 32,
+                "falls": 0,
+                "survived": 32,
+                "mean_steps": 205.875,
+                "steps": 6588,
+                "early_falls": 0
+            },
+            "prevented": 22,
+            "regressed": 0
+        },
+        "heightfield": {
+            "stationary": 14,
+            "stationary_falls": 7,
+            "outside_completions": 0,
+            "platform_samples": 7799,
+            "downward_samples": 993,
+            "beyond_tile": [
+            ],
+            "failed": [
+                245,
+                249,
+                257,
+                261,
+                265,
+                269,
+                273,
+                277,
+                281,
+                285,
+                297,
+                309,
+                313,
+                321,
+                329,
+                333,
+                337,
+                341,
+                345,
+                349,
+                353,
+                357
+            ]
+        },
+        "course": {
+            "stationary": 14,
+            "stationary_falls": 0,
+            "outside_completions": 11,
+            "platform_samples": 9095,
+            "downward_samples": 0,
+            "beyond_tile": [
+                245,
+                341
+            ],
+            "failed": [
+            ]
+        }
+    },
+    {
+        "file": "teachers-32-49-0.2.json",
+        "baseline": {
+            "matched": 32,
+            "state_verified": true,
+            "changed_maps": 32,
+            "before": {
+                "episodes": 32,
+                "falls": 18,
+                "survived": 14,
+                "mean_steps": 147,
+                "steps": 4704,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 32,
+                "falls": 0,
+                "survived": 32,
+                "mean_steps": 220.6875,
+                "steps": 7062,
+                "early_falls": 0
+            },
+            "prevented": 18,
+            "regressed": 0
+        },
+        "contact": {
+            "matched": 32,
+            "state_verified": true,
+            "changed_maps": 0,
+            "before": {
+                "episodes": 32,
+                "falls": 18,
+                "survived": 14,
+                "mean_steps": 147,
+                "steps": 4704,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 32,
+                "falls": 3,
+                "survived": 29,
+                "mean_steps": 213.40625,
+                "steps": 6829,
+                "early_falls": 0
+            },
+            "prevented": 15,
+            "regressed": 0
+        },
+        "extension": {
+            "matched": 32,
+            "state_verified": true,
+            "changed_maps": 32,
+            "before": {
+                "episodes": 32,
+                "falls": 3,
+                "survived": 29,
+                "mean_steps": 213.40625,
+                "steps": 6829,
+                "early_falls": 0
+            },
+            "after": {
+                "episodes": 32,
+                "falls": 0,
+                "survived": 32,
+                "mean_steps": 220.6875,
+                "steps": 7062,
+                "early_falls": 0
+            },
+            "prevented": 3,
+            "regressed": 0
+        },
+        "boxes": {
+            "stationary": 14,
+            "stationary_falls": 0,
+            "outside_completions": 6,
+            "platform_samples": 9961,
+            "downward_samples": 0,
+            "beyond_tile": [
+            ],
+            "failed": [
+                81,
+                105,
+                121
+            ]
+        },
+        "heightfield": {
+            "stationary": 14,
+            "stationary_falls": 7,
+            "outside_completions": 2,
+            "platform_samples": 7017,
+            "downward_samples": 882,
+            "beyond_tile": [
+            ],
+            "failed": [
+                49,
+                53,
+                57,
+                65,
+                69,
+                77,
+                81,
+                93,
+                97,
+                101,
+                105,
+                113,
+                117,
+                121,
+                141,
+                149,
+                161,
+                173
+            ]
+        },
+        "course": {
+            "stationary": 14,
+            "stationary_falls": 0,
+            "outside_completions": 9,
+            "platform_samples": 9962,
+            "downward_samples": 0,
+            "beyond_tile": [
+                81,
+                105,
+                121
+            ],
+            "failed": [
+            ]
+        }
+    }
+]

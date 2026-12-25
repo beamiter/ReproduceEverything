@@ -13,7 +13,7 @@ _mjversion(sim) = unsafe_string(ccall(_mj(sim,:mj_versionString),Cstring,()))
 
 # The same height samples produce different contact constraints with boxes
 # and a height field. Keep the collision model separate from the sample hash.
-_terrain_contact(kind) = kind === :stepping_stones_columns ? :stone_boxes_v1 : :heightfield_v1
+_terrain_contact(kind) = kind === :stepping_stones_columns ? :stone_strip_v1 : :heightfield_v1
 
 function _stream_state(e::TrainingEnv)
     s = e.sim
@@ -45,7 +45,7 @@ function _restore_stream(root,library,w,motions)
     t = w.stream
     w.clips == basename.(motions) || throw(ArgumentError("motion archive differs from checkpoint"))
     setup = WorldSetup(abspath(root),library,w.difficulty,w.terrain_rng,w.dynamics_rng)
-    terrain = isnothing(t.course) ? Terrain(w.kind;difficulty=w.difficulty,rng=copy(w.terrain_rng)) :
+    terrain = isnothing(t.course) ? _training_tile(w.kind;difficulty=w.difficulty,rng=copy(w.terrain_rng)) :
                                   _course_tile(w.kind,t.course)
     w.terrain_sha256 == SHA.sha256(reinterpret(UInt8,vec(terrain.heights))) ||
         throw(ArgumentError("regenerated terrain differs from checkpoint"))

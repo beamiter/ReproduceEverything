@@ -123,3 +123,56 @@ end
         @test t.heights == heights
     end
 end
+
+@testset "FALCON stepping stone neighbours and flat spacings" begin
+    # A shallower pit next to a stone still removes the whole quad,
+    # including the portions closest to the high vertices.
+    z = Float32[-1.2 -1.2; 0 0; 0 0; -0.4 0]
+    tops,pit = R._stone_surfaces(z)
+    @test pit == -1.2f0
+    @test tops == Float32[-1.2 -1.2; -1.2 -1.2; 0 0; 0 0; -0.4 -0.4; -0.4 -0.4]
+
+    kind = :stepping_stones_columns
+    rng = MersenneTwister(33)
+    reference = copy(rng)
+    tile = R.Terrain(kind;difficulty=0.2,rng=reference)
+    strip = R.Terrain(kind;difficulty=0.2,rng,neighbors=true)
+    @test rand(rng) == rand(reference)
+    @test size(strip.vertices) == size(strip.heights) == (520,160)
+    @test strip.heights[181:340,:] == tile.heights
+    @test all(iszero,strip.heights[161:180,:])
+    @test all(iszero,strip.heights[341:360,:])
+    top,base = R._stone_surfaces(strip.heights)
+    @test size(top) == (1038,318)
+    @test base == minimum(strip.heights)
+    @test top[361:678,:] == first(R._stone_surfaces(tile.heights))
+    @test all(iszero,top[321:358,:]) && all(iszero,top[681:718,:])
+    for (i,x) in ((1,-9.0),(181,0.0),(361,9.0))
+        @test strip.vertices[i+80,81] == [x,0,0]
+        @test R.ground_height(strip,x,0) == 0
+        @test R.ground_height(strip,x+2,2) == minimum(strip.heights[i:i+159,:]) < -0.15
+        @test top[2i,1] == strip.heights[i,1]
+    end
+    for x in (-4.5,4.5)
+        @test R.ground_height(strip,x,2) == 0
+        scan = R.height_scan(strip,(x,2,0.7),0)
+        @test scan[1] > 0.35 && scan[end] > 0.35
+        @test all(iszero,scan[71:90])
+    end
+    rot = Matrix{Float64}(I,3,3)
+    depth = R.depth_pair(tile,(0,0,0.95),rot;fast=true)
+    @test R.depth_pair(strip,(0,0,0.95),rot;fast=true) == depth
+    for x in (-9,9)
+        adjacent = R.depth_pair(strip,(x,0,0.95),rot;fast=true)
+        @test adjacent[24:25,13:15,:] ≈ depth[24:25,13:15,:]
+    end
+
+    # A curriculum transition recentres the same course. Only the
+    # outer edges of rows 0 and 9 lead onto the world's flat border.
+    course(level) = R._course_tile(kind,R.TerrainCourse(Xoshiro(33);level)).heights
+    first_row,next_row = course(0),course(1)
+    @test first_row[181:520,:] == next_row[1:340,:]
+    @test all(iszero,first_row[1:180,:])
+    @test all(iszero,course(9)[341:520,:])
+    @test_throws ArgumentError R.Terrain(:slopes;neighbors=true)
+end
