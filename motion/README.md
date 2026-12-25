@@ -7,6 +7,7 @@
 | 全身动作跟踪、训练与策略回放 | `MotionControl.SuperMimic` | [训练与基准](notes/supermimic.md) |
 | InstantTrack、BlinkMimic、XMimic v1/v2、XSoma v1/v2、∇Mimic 全规模训练 | `MotionControl.Mimic.XLA` | [GPU 训练与官方评测](xla/README.md) · [DSW 实测](xla/RESULTS.md) |
 | InstantTrack、BlinkMimic、XMimic 和 ∇Mimic 跟踪实验 | `MotionControl.Mimic` | [训练、复测及局限](notes/mimic.md) |
+| 多动作均衡重置、验证集选优、多教师策略蒸馏和连续速度指令 | `MotionControl.Mimic`、`MotionControl.XSoma` | [合成动作生成、G1 闭环实验与结果](notes/multiclip.md) |
 | XSoma 粗糙地形速度控制 | `MotionControl.XSoma` | [无参考动作的训练](scripts/xsoma.jl) |
 | 落脚预测、地形扫描与 G1 动作 | `MotionControl.WatchYourStep` | [单帧及批量推理](scripts/watch_your_step.jl) |
 | 地形接触、可微动力学与想象轨迹 | `MotionControl.TerrainGroundedImagination` | [行走、离线拟合与冻结模型评估](notes/g1_rollout.md) |
@@ -71,6 +72,8 @@ done
 ```
 
 ### 跟踪变体与 XSoma
+
+不需要动捕文件也可以运行[多动作训练实验](notes/multiclip.md)。生成三条带关节名的参考动作，用左右臂动作训练四种跟踪器，在双臂动作上比较检查点，再将两位教师蒸馏为一个学生。只想先验证蒸馏接口时，可直接运行 `julia -O0 --startup-file=no --project=. scripts/mimic_distill.jl`，无需安装 MuJoCo。
 
 在上面的 DSW 环境中，另设 `export JULIA_NUM_THREADS=4`，然后用 [Mimic 脚本](scripts/mimic.jl)训练动作跟踪，用 [XSoma 脚本](scripts/xsoma.jl)训练速度控制。后者只需机器人模型和 MuJoCo，训练时不读取参考动作。两者都会将部署策略保存后重新加载，核对回放并输出 `report.json`。[方法、实测结果及可复现命令](notes/mimic.md)列出了短窗口与长窗口各自的终止情况。
 

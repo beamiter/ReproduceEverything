@@ -1,0 +1,80 @@
+{
+    "fps": 60,
+    "epochs": 20,
+    "joint_count": 29,
+    "train": [
+        {
+            "motion": "left.npz",
+            "teacher": "instanttrack",
+            "teacher_result": {
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9131992459863818,
+                "absolute_return_difference": 1.1926595333555667e-7
+            },
+            "student_result": {
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9120255014485729,
+                "absolute_return_difference": 1.2902551771443171e-7
+            },
+            "rmse": 0.000381606421931664
+        },
+        {
+            "motion": "right.npz",
+            "teacher": "xmimic",
+            "teacher_result": {
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.571933313858581,
+                "absolute_return_difference": 4.435784861644976e-8
+            },
+            "student_result": {
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.5707601318750568,
+                "absolute_return_difference": 1.1821649592569372e-7
+            },
+            "rmse": 0.00041427299989609684
+        }
+    ],
+    "rmse": 0.00039827476677690657,
+    "validation_motion": "both.npz",
+    "validation": [
+        {
+            "policy": "instanttrack",
+            "result": {
+                "steps": 75,
+                "requested": 75,
+                "failed": false,
+                "normalized_return": 0.7349411794946472,
+                "absolute_return_difference": 1.2423536377426103e-7
+            }
+        },
+        {
+            "policy": "xmimic",
+            "result": {
+                "steps": 75,
+                "requested": 75,
+                "failed": false,
+                "normalized_return": 0.73718194499408,
+                "absolute_return_difference": 7.614697228319756e-8
+            }
+        },
+        {
+            "policy": "student",
+            "result": {
+                "steps": 75,
+                "requested": 75,
+                "failed": false,
+                "normalized_return": 0.7319673390405523,
+                "absolute_return_difference": 5.054303531260018e-8
+            }
+        }
+    ],
+    "checks_passed": true
+}

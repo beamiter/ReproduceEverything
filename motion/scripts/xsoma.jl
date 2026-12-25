@@ -1,10 +1,21 @@
 #!/usr/bin/env julia
 using MotionControl, JSON3, Random
 
+function command_profile(env, terrain, policy)
+    # Stand, accelerate, arc left, sidestep while turning right, then stop.
+    commands = ((steps=50, velocity=(0,0,0)),
+                (steps=150,velocity=(0.4,0,0)),
+                (steps=100,velocity=(0.1,0,0.5)),
+                (steps=100,velocity=(0,-0.25,-0.5)),
+                (steps=100,velocity=(0,0,0)))
+    return XSoma.evaluate_profile!(env,terrain,policy,commands)
+end
+
 function main(args)
     smoke = "--smoke" in args
-    argv = filter(!=("--smoke"),args)
-    length(argv) == 3 || error("usage: xsoma.jl [--smoke] G1.xml ITERATIONS OUTDIR")
+    profile = "--command-profile" in args
+    argv = filter(x -> !(x in ("--smoke","--command-profile")),args)
+    length(argv) == 3 || error("usage: xsoma.jl [--smoke] [--command-profile] G1.xml ITERATIONS OUTDIR")
     xml, iterations, out = argv
     rounds = parse(Int, iterations)
     rounds > 0 && !ispath(out) || error("use a positive count and a new output directory")
@@ -26,6 +37,7 @@ function main(args)
                 origin=i==3 ? (0.375f0,0.375f0) : (0f0,0f0)) for (i,v) in pairs(commands)]
         end
         before = evaluate(trainer.policy,500)
+        profile_before = profile ? command_profile(last(envs),terrain,trainer.policy) : nothing
         warmup = XSoma.collect!(trainer,16)
         history = []
         for i in 1:rounds
@@ -42,6 +54,12 @@ function main(args)
         prefix = evaluate(loaded,50)
         report = (; smoke, cfg.horizon, tiles=length(XSoma.tiles(terrain)), warmup, history,
             before, prefix, evaluations, updates=trainer.actor_opt.step, world_updates=trainer.world_opt.step, reload_matches=true)
+        if profile
+            after = command_profile(last(envs),terrain,loaded)
+            after == command_profile(last(envs),terrain,trainer.policy) ||
+                error("reload changed command profile evaluation")
+            report = (; report..., command_profile=(; before=profile_before, after, reload_matches=true))
+        end
         open(joinpath(out,"report.json"),"w") do io
             JSON3.pretty(io,report)
         end

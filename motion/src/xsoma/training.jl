@@ -175,27 +175,6 @@ function train_iteration!(t::Trainer; collect_steps=4)
     return (; info, update=(; wm_loss=fit.val, metrics, t.penalty))
 end
 
-function evaluate!(env, terrain, policy; steps=100, velocity=Float32[0.4,0,0], origin=(0f0,0f0))
-    steps > 0 && length(velocity)==3 && all(isfinite,velocity) || throw(ArgumentError("invalid evaluation"))
-    task = env.task
-    x = reshape(SM.reset!(env,initial_state(task,terrain,origin...)),:,1)
-    cmd = reshape(vcat(Float32.(velocity),1f0,0f0),:,1)
-    a = zeros(Float32,task.joints,1)
-    err, failed, n = 0f0, false, 0
-    for _ in 1:steps
-        a = policy_action(policy,task,x,a,cmd)
-        x = reshape(SM.step!(env,vec(target(task,a))),:,1)
-        s = SM._sm_parts(task,x)
-        v = SM._sm_rotate(SM._sm_conj(s.q),s.v)
-        err += sqrt(sum(abs2,v[1:2,1] .- cmd[1:2,1]))
-        n += 1
-        failed = only(geometry(task,terrain,x).done) == 1f0
-        failed && break
-        cmd = advance(cmd,task.dt)
-    end
-    return (; steps=n, requested=steps, failed, velocity, origin, mean_velocity_error=err/n)
-end
-
 function save_policy(path, policy::Policy)
     mkpath(dirname(abspath(path)))
     serialize(path, (; format=:xsoma_v1, policy))

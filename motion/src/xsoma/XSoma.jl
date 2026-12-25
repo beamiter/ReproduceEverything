@@ -7,7 +7,7 @@ import ..SuperMimic as SM
 import ..Mimic: MuonAdam, update!, small_output!
 
 export Terrain, tiles, height, Config, Trainer, environment, train_iteration!,
-    collect!, policy_action, evaluate!, save_policy, load_policy
+    collect!, policy_action, evaluate!, evaluate_profile!, save_policy, load_policy
 
 # The same height cells are used for MuJoCo collision boxes and imagination.
 struct Terrain
@@ -70,9 +70,15 @@ function geometry(task, terrain, state)
     clear = points[3,:,:] .- ground
     # Bounding radii for the pelvis, hips and shoulders on the mjlab G1.
     radius = reshape(vcat(0.08f0, fill(0.055f0,6), fill(0.045f0,6)), 1, :)
-    minimum_clearance = minimum(clear[:,1:13] .- radius; dims=2)
+    contact_margin = permutedims(minimum(clear[:,1:13] .- radius; dims=2))
+    # A fallen G1 can rest on the ground with all sampled centres still
+    # clear. Check pelvis height above its tile and the body/world up-axis
+    # dot product too. Keep the limiting margin differentiable in imagination.
+    pelvis_clearance = permutedims(clear[:,1:1])
+    up_dot = .-SM._sm_gravity(rotations[:,:,1])[3:3,:]
+    margin = min.(contact_margin, min.(pelvis_clearance .- 0.4f0, up_dot .- 0.5f0))
     return (; sole, feet, clearance=permutedims(clear[:,14:15]),
-        done=termination(permutedims(minimum_clearance)))
+        contact_margin, pelvis_clearance, up_dot, done=termination(margin))
 end
 
 function command(rng, count)
@@ -122,4 +128,5 @@ function reward(task, x, geo, action, previous, cmd, penalty)
 end
 
 include("training.jl")
+include("evaluation.jl")
 end

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import struct
 from pathlib import Path
 
 TRACKERS = ("instanttrack", "blinkmimic", "xmimic", "nablamimic")
@@ -24,6 +25,108 @@ def finite(data):
     if isinstance(data, dict):
         return all(map(finite, data.values()))
     return not isinstance(data, float) or math.isfinite(data)
+
+
+def audit_profile(profile):
+    """Check the five-command XSoma CLI schedule and step-weighted errors."""
+    schedule = ((50, [0, 0, 0]), (150, [0.4, 0, 0]), (100, [0.1, 0, 0.5]),
+                (100, [0, -0.25, -0.5]), (100, [0, 0, 0]))
+    metrics = ("mean_velocity_error", "mean_yaw_rate_error")
+
+    def number(x):
+        try:
+            return type(x) in (int, float) and math.isfinite(x)
+        except OverflowError:
+            return False
+
+    def matches(values, target):
+        return isinstance(values, list) and len(values) == len(target) and all(
+            number(x) and math.isclose(x, y, rel_tol=1e-6) for x, y in zip(values, target))
+
+    def counts(row, target):
+        require(isinstance(row, dict) and type(row.get("requested")) is int and
+                row["requested"] == target and type(row.get("steps")) is int and
+                0 <= row["steps"] <= target, "invalid XSoma profile step count")
+        for key in metrics:
+            require(key in row and ((number(row[key]) and row[key] >= 0)
+                    if row["steps"] else row[key] is None), f"invalid profile {key}")
+        return row["steps"]
+
+    require(isinstance(profile, dict) and profile.get("reload_matches") is True,
+            "XSoma command profile did not reproduce on reload")
+    for label in ("before", "after"):
+        trial = profile.get(label)
+        n = counts(trial, sum(length for length, _ in schedule))
+        segments = trial.get("segments")
+        require(isinstance(segments, list) and len(segments) == len(schedule) and
+                matches(trial.get("origin"), [0, 0]), "missing XSoma command profile or wrong origin")
+        status = "completed"
+        for row, (length, command) in zip(segments, schedule):
+            steps = counts(row, length)
+            require(matches(row.get("velocity"), command), "unexpected XSoma profile command")
+            if status != "completed":
+                require(row.get("status") == "unreached" and steps == 0,
+                        "XSoma profile continued after termination")
+                continue
+            status = row.get("status")
+            require((status == "completed" and steps == length) or
+                    (status == "fall" and steps > 0) or
+                    (status == "unstable" and steps < length), "invalid XSoma segment termination")
+        require(trial.get("status") == status and trial.get("failed") is (status != "completed") and
+                sum(s["steps"] for s in segments) == n, "inconsistent XSoma profile outcome")
+        if n:
+            for key in metrics:
+                mean = math.fsum(s["steps"] * s[key] for s in segments if s["steps"]) / n
+                require(math.isclose(trial[key], mean, rel_tol=1e-8, abs_tol=1e-12),
+                        f"incorrect step-weighted profile {key}")
+    return profile
+
+
+def audit_selection(selection, directory, iterations):
+    """Recompute the ranking from full-clip rollouts, including iteration zero."""
+    every = selection["every"]
+    require(type(every) is int and every > 0, "invalid validation interval")
+    require(selection["source"] in ("validation", "training"), "unknown validation source")
+    require(selection["reload_matches"] is True, "best policy was not checked")
+    clips = selection["clips"]
+    require(isinstance(clips, list) and clips and all(isinstance(c, str) and c for c in clips),
+            "missing validation clips")
+    candidates = selection["candidates"]
+    schedule = [*range(0, iterations, every), iterations]
+    require([c["iteration"] for c in candidates] == schedule, "incomplete validation schedule")
+    plan = None
+    scores = []
+    for candidate in candidates:
+        rows = candidate["evaluations"]
+        require(len(rows) == len(clips), "wrong validation clip count")
+        for index, row in enumerate(rows, 1):
+            require(row["clip"] == index and row["start"] == 1, "invalid validation start")
+            require(type(row["failed"]) is bool and type(row["requested"]) is int
+                    and type(row["steps"]) is int and row["requested"] > 0
+                    and 0 <= row["steps"] <= row["requested"], "invalid validation length")
+            require(row["failed"] or row["steps"] == row["requested"], "silent truncation")
+            require(type(row["normalized_return"]) in (int, float)
+                    and math.isfinite(row["normalized_return"]), "invalid return")
+        horizons = [row["requested"] for row in rows]
+        require(plan is None or horizons == plan, "validation horizons changed")
+        plan = horizons
+        # JSON3 prints the shortest decimal that round-trips to Float32.
+        # Recover those bits before taking the Float64 average used in Julia.
+        returns = [struct.unpack("f", struct.pack("f", row["normalized_return"]))[0]
+                   for row in rows]
+        score = (sum(not r["failed"] for r in rows), math.fsum(returns) / len(rows),
+                 min(returns), math.fsum(r["steps"] / r["requested"] for r in rows) / len(rows))
+        for key, value in zip(("completed", "mean_return", "worst_return", "mean_completion"), score):
+            require(type(candidate[key]) in (int, float) and
+                    math.isclose(candidate[key], value, rel_tol=1e-6, abs_tol=1e-7),
+                    f"invalid selection {key}")
+        scores.append(score)
+    best = max(range(len(scores)), key=scores.__getitem__)
+    require(schedule[best] == selection["best_iteration"], "incorrect winning checkpoint")
+    checkpoint = directory / "best.jls"
+    require(checkpoint.is_file() and checkpoint.stat().st_size > 0, "missing best checkpoint")
+    return dict(source=selection["source"], clips=clips, best_iteration=schedule[best],
+                checkpoint_sha256=sha(checkpoint), candidates=candidates)
 
 
 def audit(root, name):
@@ -49,6 +152,8 @@ def audit(root, name):
                   reload_matches=True, report_sha256=sha(report), checkpoint_sha256=sha(checkpoint),
                   before=r["before"], prefix=r["prefix"], evaluations=r["evaluations"])
     if name == "xsoma":
+        if "command_profile" in r:
+            result["command_profile"] = audit_profile(r["command_profile"])
         require(r["tiles"] > 0 and r["horizon"] == 48 and r["updates"] == 2*n and
                 r["world_updates"] == n, "wrong XSoma setup")
         require(len(r["evaluations"]) == 3, "missing velocity commands")
@@ -60,6 +165,11 @@ def audit(root, name):
         result.update(horizon=r["horizon"], tiles=r["tiles"])
     else:
         require(r["updates"] == n and r["name"] == name and r["fps"] == 60, "wrong tracking setup")
+        if r.get("selection") is not None:
+            result["selection"] = audit_selection(r["selection"], directory, n)
+        if "balance_clips" in r:
+            require(type(r["balance_clips"]) is bool, "invalid reset mode")
+            result["balance_clips"] = r["balance_clips"]
         require(all(row["collection"]["transitions"] > 0 for row in rows), "no transitions")
         if name == "nablamimic":
             require(r["world_updates"] == 0, "unexpected model training")
@@ -93,9 +203,13 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument("xml", type=Path)
     p.add_argument("motion", type=Path)
+    p.add_argument("--extra-motion", type=Path, action="append", default=[],
+                   help="additional training or validation file to include in the input hashes")
     p.add_argument("--tracking-only", action="store_true", help="only check the three world-model trackers")
     args = p.parse_args()
     names = TRACKERS[:3] if args.tracking_only else (*TRACKERS, "xsoma")
     runs = {name: audit(args.root, name) for name in names}
-    print(json.dumps(dict(xml_sha256=sha(args.xml), motion_sha256=sha(args.motion), runs=runs),
-                     allow_nan=False, indent=2))
+    summary = dict(xml_sha256=sha(args.xml), motion_sha256=sha(args.motion), runs=runs)
+    if args.extra_motion:
+        summary["extra_motions"] = [dict(name=f.name, sha256=sha(f)) for f in args.extra_motion]
+    print(json.dumps(summary, allow_nan=False, indent=2))

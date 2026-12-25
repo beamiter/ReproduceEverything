@@ -218,6 +218,12 @@ end
     @test geo.clearance[1,1] - geo.clearance[1,2] ≈ 0.1f0
     @test iszero(geo.done)
     x[3,:] .= 0.12f0
-    @test XSoma.geometry(task,t,x).done == Float32[0 1]
+    low = XSoma.geometry(task,t,x)
+    @test XSoma.termination(low.contact_margin) == Float32[0 1]
+    @test low.done == Float32[1 1]  # Both pelvis heights are below the safe threshold.
 end
+include("curriculum.jl")
+include("selection.jl")
+include("distill.jl")
+include("xsoma_profile.jl")
 end

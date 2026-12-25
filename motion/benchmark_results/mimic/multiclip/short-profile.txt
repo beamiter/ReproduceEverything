@@ -1,0 +1,9 @@
+julia=1.12.6 seed=42 terrain_tiles=61 dt=0.02 trials=2 identical=true
+policy_sha256=9c687443e21b36468e69ee41817fdec9a58a5459344db9ac9283e00e383d20ca
+xml_sha256=febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa
+segment=1 command=(0, 0, 0) steps=10/10 status=completed mean_velocity_error_m_s=0.07938421660188509 mean_yaw_rate_error_rad_s=0.012908335140673443
+segment=2 command=(0.4, 0, 0) steps=10/10 status=completed mean_velocity_error_m_s=0.20654996413336532 mean_yaw_rate_error_rad_s=0.005388107992075675
+segment=3 command=(0.1, 0, 0.5) steps=10/10 status=completed mean_velocity_error_m_s=0.1390664190111065 mean_yaw_rate_error_rad_s=0.5097767254337668
+segment=4 command=(0, -0.25, -0.5) steps=10/10 status=completed mean_velocity_error_m_s=0.43606333327354657 mean_yaw_rate_error_rad_s=0.4969071894360241
+segment=5 command=(0, 0, 0) steps=10/10 status=completed mean_velocity_error_m_s=0.5364844148495715 mean_yaw_rate_error_rad_s=0.006824283441528678
+total_steps=50/50 status=completed mean_velocity_error_m_s=0.279509669573895 mean_yaw_rate_error_rad_s=0.20636092828881375

@@ -1,0 +1,100 @@
+{
+    "mode": "reference",
+    "fps": 60,
+    "epochs": 20,
+    "seed": 213,
+    "before": {
+        "rmse": 0.004804240473549296,
+        "per_clip": [
+            0.004638127852126809,
+            0.004964798392956544
+        ],
+        "samples": [
+            45,
+            105
+        ]
+    },
+    "after": {
+        "rmse": 0.00039827476677690635,
+        "per_clip": [
+            0.00038160642193166386,
+            0.00041427299989609656
+        ],
+        "samples": [
+            45,
+            105
+        ]
+    },
+    "losses": [
+        1.9729184277821332e-5,
+        9.412063379083217e-6,
+        5.285771112539805e-6,
+        3.7351460074811865e-6,
+        3.2372168849785034e-6,
+        2.058641700083778e-6,
+        1.3942082766031187e-6,
+        1.2280304084318535e-6,
+        9.326524370104987e-7,
+        6.87312271262878e-7,
+        6.284300449503159e-7,
+        4.716003733544009e-7,
+        4.449437744824536e-7,
+        3.5297807168414387e-7,
+        2.9921186561902383e-7,
+        2.718069538332202e-7,
+        2.4044882195539686e-7,
+        2.141358248763936e-7,
+        1.9352672760912053e-7,
+        1.761750778920638e-7
+    ],
+    "teacher_methods": [
+        "instanttrack",
+        "xmimic"
+    ],
+    "teacher_parameters": [
+        8797,
+        8797
+    ],
+    "student_parameters": 5489,
+    "reload_matches": true,
+    "comparisons": [
+        {
+            "motion": "left.npz",
+            "teacher": {
+                "clip": 1,
+                "start": 1,
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9131991
+            },
+            "student": {
+                "clip": 1,
+                "start": 1,
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.91202563
+            }
+        },
+        {
+            "motion": "right.npz",
+            "teacher": {
+                "clip": 2,
+                "start": 1,
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.57193327
+            },
+            "student": {
+                "clip": 2,
+                "start": 1,
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.57076025
+            }
+        }
+    ]
+}

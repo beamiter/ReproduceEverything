@@ -1813,3 +1813,24 @@ targeted suites passed 914 checks with verified inputs and logs. The
      followed two recorded paths from identical observations. Changing
      the requested return from 0 to 2 reversed its first action. The
      [run log](evidence/rl-adaptation/results.txt) includes all six CPU examples.
+
+## Batch BC — multi-clip SuperMimic training and evaluation
+
+332. **Balanced resets.** [Four CPU trackers](motion/notes/multiclip.md)
+     can draw a reference clip uniformly, then focus on difficult frames
+     within that clip. Short final bins keep their actual duration.
+333. **Checkpoint selection.** [Full-clip evaluation](motion/src/mimic/selection.jl)
+     ranks snapshots by successful completions and normalized returns.
+     On a synthetic bilateral arm motion in MuJoCo, XMimic selected
+     iteration two and ∇Mimic retained its initialization. The final
+     policy is still saved separately.
+334. **Residual policy distillation.** A [5,489-parameter student](motion/scripts/mimic_distill.jl)
+     imitated two 8,797-parameter teachers. It completed all 75 steps of
+     the bilateral clip but still failed on step 80 of the 105-step
+     right-arm clip. See the [independent replay](motion/benchmark_results/mimic/multiclip/student-replay.json).
+335. **Continuous XSoma commands.** [Five consecutive commands](motion/src/xsoma/evaluation.jl)
+     retain the gait clock and previous action. Native G1 measurements
+     revealed that contact checks alone missed a fall. Collection,
+     imagination and evaluation now also stop on low pelvis clearance
+     or excessive tilt. The [three-iteration smoke run](motion/benchmark_results/mimic/multiclip/summary.json)
+     ended at step 70 and marked the remaining commands as unreached.

@@ -4,6 +4,8 @@
 
 本仓库中 `Mimic.DeltaMimic` 是 `Mimic.NablaMimic`（∇Mimic）的别名。两个训练入口均接受 `deltamimic`，结果的算法名为 `nablamimic`。
 
+[多动作训练与评估](multiclip.md)介绍四种跟踪器共用的均衡重置、完整动作选优、策略蒸馏和 XSoma 连续速度指令。当前 XSoma 的 CPU 采集、想象轨迹与评估还会按骨盆离地高度和机体倾角判断摔倒。下方 DSW 历史记录沿用当时的接触近似，旧记录中的完成步数不能直接与新判据比较。
+
 本目录用 Julia 1.12、Lux、Zygote 和原生 MuJoCo 做算法复现。四个跟踪实验接受同一份 G1 参考动作。XSoma 只接收速度指令。使用 `MotionControl.SuperMimic` 的浮动基座、关节顺序、PD 控制、正向运动学、回放和奖励函数。保留了原版 SuperMimic 的训练接口及 v1 策略格式。
 
 ## 方法与边界

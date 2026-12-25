@@ -6,7 +6,8 @@ import Zygote, Optimisers
 import ..SuperMimic as SM
 
 export InstantTrack, BlinkMimic, XMimic, NablaMimic, DeltaMimic, Tracker, collect!, train_iteration!, nabla_iteration!, evaluate!,
-       probe!, deploy, policy_action, save_policy, load_policy
+       probe!, deploy, policy_action, save_policy, load_policy, evaluate_library!,
+       distill_policy, distillation_error
 
 include("optim.jl")
 include("sampling.jl")
@@ -26,6 +27,7 @@ Base.@kwdef struct Recipe
     tile::Int = 300
     lead::UnitRange{Int} = 200:450
     probe_share::Float32 = 0.15f0
+    balance_clips::Bool = false
 end
 
 InstantTrack(; kwargs...) = Recipe(; name=:instanttrack, kwargs...)
@@ -91,7 +93,8 @@ function Tracker(recipe::Recipe, envs, library; config=SM.TrainingConfig(learnin
     mirror = isnothing(joint_names) ? nothing : Mirror(task, joint_names)
     contacts = isnothing(feet) ? nothing : FootLabels(task, library, feet)
     bins = ResetBins(library, task.dt)
-    collector = SM.Collector(envs, core; sampler=r -> draw_start(r, bins, 0f0))
+    collector = SM.Collector(envs, core;
+        sampler=r -> draw_start(r, bins, 0f0; balance_clips=recipe.balance_clips))
     averaged = Policy(deepcopy(core.policy), Residual(task.neutral_position, task.action_scale), recipe.name)
     return Tracker(recipe, core, collector, mirror, contacts, averaged, bins, actor, wm,
         0, 0, zeros(Float32, length(envs)), zeros(Int, length(envs)), MersenneTwister(rand(rng, UInt32)))
@@ -122,7 +125,8 @@ function collect!(t::Tracker, steps)
     end
     b.falls .*= 0.999f0^steps
     info = SM.collect!(c, t.collector, steps; control=t.averaged.head,
-        sampler=rng -> draw_start(rng, b, t.recipe.probe_share), feedback)
+        sampler=rng -> draw_start(rng, b, t.recipe.probe_share;
+                                  balance_clips=t.recipe.balance_clips), feedback)
     return (; info..., episode_return=isempty(completed) ? nothing : mean(completed))
 end
 
@@ -197,6 +201,8 @@ function probe!(t::Tracker, env)
     return (; tiles, failures)
 end
 
+include("selection.jl")
+include("distill.jl")
 include("learner.jl")
 include("nabla.jl")
 end
