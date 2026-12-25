@@ -6,8 +6,11 @@ const NE = NablaEngine
 const SM = SuperMimic
 
 include("dynamics.jl")
+include("centroidal.jl")
 include("contact.jl")
 include("g1.jl")
 include("integration.jl")
+include("motion.jl")
+include("trace.jl")
 
 end

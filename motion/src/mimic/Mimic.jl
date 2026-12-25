@@ -7,7 +7,8 @@ import ..SuperMimic as SM
 
 export InstantTrack, BlinkMimic, XMimic, NablaMimic, DeltaMimic, Tracker, collect!, train_iteration!, nabla_iteration!, evaluate!,
        probe!, deploy, policy_action, save_policy, load_policy, evaluate_library!, refresh_curriculum!,
-       distill_policy, distillation_error, dagger_policy, cem_refine!
+       distill_policy, distillation_error, dagger_policy, cem_refine!,
+       G1Balance, balance_target, with_balance
 
 include("optim.jl")
 include("sampling.jl")
@@ -47,11 +48,25 @@ function (head::Residual)(policy, features, goals, parameters)
     return clamp.(target .+ raw, -policy.action_clip, policy.action_clip)
 end
 
+include("balance.jl")
+
 struct Policy{P}
     base::P
-    head::Residual
+    head::Union{Residual,G1Balance}
     method::Symbol
 end
+
+"""Return a copy of a G1 NablaMimic policy with standing feedback enabled
+or disabled. The learned residual and its normalization statistics are
+preserved. Supply the same joint order used when training the checkpoint."""
+function with_balance(policy::Policy, task::SM.GenCoordTask, joint_names; enabled::Bool=true)
+    policy.method === :nablamimic || throw(ArgumentError("G1 feedback requires NablaMimic"))
+    _check_distill_policy(policy,task)
+    controller = G1Balance(task,joint_names)
+    head = enabled ? controller : Residual(copy(task.neutral_position),copy(task.action_scale))
+    return Policy(deepcopy(policy.base),head,policy.method)
+end
+
 function policy_action(policy::Policy, task, state, refs)
     size(refs, 3) == policy.base.goal_frames || throw(DimensionMismatch("incorrect reference window"))
     return policy.head(policy.base, SM.state_features(task, state), SM.actor_goal(task, state, refs),
@@ -76,14 +91,22 @@ mutable struct Tracker{T,C,M,L,P}
 end
 
 """Create a tracker for independent simulator streams with the same robot.
-Use tracked body indices for feet and supply the joint names for reflection."""
+Use tracked body indices for feet and supply the joint names for reflection.
+With `balance=true`, G1 NablaMimic uses the same standing feedback in
+collection, differentiable windows, regression and deployment."""
 function Tracker(recipe::Recipe, envs, library; config=SM.TrainingConfig(learning_rate=4f-4),
-                 rng=MersenneTwister(1), joint_names=nothing, feet=nothing)
+                 rng=MersenneTwister(1), joint_names=nothing, feet=nothing, balance::Bool=false)
     !isempty(envs) || throw(ArgumentError("no simulators"))
     all(>(0), (recipe.ramp, recipe.deadline, recipe.tile, recipe.probe_start, recipe.probe_every)) &&
         !isempty(recipe.lead) && first(recipe.lead) >= 0 && 0 <= recipe.decay < 1 &&
         0 <= recipe.probe_share <= 1 || throw(ArgumentError("invalid tracking schedule"))
     task = first(envs).task
+    balance && recipe.name !== :nablamimic && throw(ArgumentError("G1 feedback requires NablaMimic"))
+    if balance
+        all(e -> !hasproperty(e,:joint_names) || e.joint_names == joint_names, envs) ||
+            throw(ArgumentError("balance controller and simulator joint orders must match"))
+    end
+    head = balance ? G1Balance(task,joint_names) : Residual(task.neutral_position, task.action_scale)
     all(x -> isfinite(x) && x > 0, task.action_scale) || throw(ArgumentError("nonpositive action scale"))
     core = SM.Trainer(task, library; config, rng, position_residual=true)
     small_output!(core.policy.parameters.decoder)
@@ -95,7 +118,7 @@ function Tracker(recipe::Recipe, envs, library; config=SM.TrainingConfig(learnin
     bins = ResetBins(library, task.dt)
     collector = SM.Collector(envs, core;
         sampler=r -> draw_start(r, bins, 0f0; balance_clips=recipe.balance_clips))
-    averaged = Policy(deepcopy(core.policy), Residual(task.neutral_position, task.action_scale), recipe.name)
+    averaged = Policy(deepcopy(core.policy), head, recipe.name)
     return Tracker(recipe, core, collector, mirror, contacts, averaged, bins, actor, wm,
         0, 0, zeros(Float32, length(envs)), zeros(Int, length(envs)), MersenneTwister(rand(rng, UInt32)))
 end
@@ -149,12 +172,14 @@ end
 
 function save_policy(path, policy::Policy)
     mkpath(dirname(abspath(path)))
-    serialize(path, (; format=:residual_v1, policy))
+    format = policy.head isa G1Balance ? :g1_balance_v1 : :residual_v1
+    serialize(path, (; format, policy))
     return path
 end
 function load_policy(path)
     checkpoint = deserialize(path)
-    checkpoint.format == :residual_v1 && checkpoint.policy isa Policy ||
+    checkpoint.policy isa Policy &&
+        checkpoint.format === (checkpoint.policy.head isa G1Balance ? :g1_balance_v1 : :residual_v1) ||
         throw(ArgumentError("not a residual tracking checkpoint"))
     return checkpoint.policy
 end

@@ -226,7 +226,17 @@ def audit_native(report):
     return dict(engine=report["engine"], gradient=report["gradient"], solver=solver)
 
 
-def audit(root, name):
+def audit_controller(report, require_balance=False):
+    """Keep the legacy residual format distinct from the standing G1 head."""
+    if "controller" not in report:
+        require(not require_balance, "missing G1 balance controller")
+        return {}
+    require(report.get("name") == "nablamimic" and report["controller"] == "g1_balance",
+            "unexpected tracking controller")
+    return dict(controller=report["controller"])
+
+
+def audit(root, name, *, require_balance=False):
     directory = root / name
     report = directory / "report.json"
     checkpoint = directory / "policy.jls"
@@ -248,6 +258,7 @@ def audit(root, name):
                   iterations=n, updates=r["updates"], world_updates=r["world_updates"],
                   reload_matches=True, report_sha256=sha(report), checkpoint_sha256=sha(checkpoint),
                   before=r["before"], prefix=r["prefix"], evaluations=r["evaluations"])
+    result.update(audit_controller(r, require_balance))
     if name == "xsoma":
         if "command_profile" in r:
             result["command_profile"] = audit_profile(r["command_profile"])
@@ -311,11 +322,14 @@ if __name__ == "__main__":
     subset = p.add_mutually_exclusive_group()
     subset.add_argument("--tracking-only", action="store_true", help="only check the three world-model trackers")
     subset.add_argument("--native-only", action="store_true", help="require and check only native NablaMimic")
+    p.add_argument("--g1-balance", action="store_true", help="require and check only G1 feedback NablaMimic")
     args = p.parse_args()
+    if args.tracking_only and args.g1_balance:
+        p.error("--g1-balance requires NablaMimic and cannot be combined with --tracking-only")
     names = TRACKERS[:3] if args.tracking_only else (*TRACKERS, "xsoma")
-    if args.native_only:
+    if args.native_only or args.g1_balance:
         names = ("nablamimic",)
-    runs = {name: audit(args.root, name) for name in names}
+    runs = {name: audit(args.root, name, require_balance=args.g1_balance) for name in names}
     if args.native_only:
         require(runs["nablamimic"].get("engine") == "native", "missing native engine report")
     summary = dict(xml_sha256=sha(args.xml), motion_sha256=sha(args.motion), runs=runs)

@@ -120,8 +120,3 @@ function SM.step!(env::Env, target::AbstractVector)
     env.ticks += 1
     return next
 end
-
-function SM.load_motion(path::AbstractString, env::Env;
-                        python=get(ENV,"PYTHON","python3"), joint_order=nothing)
-    return SM._load_motion(path,env.task,env.joint_names; python,joint_order)
-end

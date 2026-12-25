@@ -6,7 +6,7 @@
 
 [多动作训练与评估](multiclip.md)介绍四种跟踪器共用的均衡重置、完整动作选优、策略蒸馏和 XSoma 连续速度指令。当前 XSoma 的 CPU 采集、想象轨迹与评估还会按骨盆离地高度和机体倾角判断摔倒。下方 DSW 历史记录沿用当时的接触近似，旧记录中的完成步数不能直接与新判据比较。
 
-本目录用 Julia 1.12、Lux 和 Zygote 做算法复现。仿真默认使用 MuJoCo。∇Mimic 增加了 [Julia CPU 后端](nablaengine.md)，用 `--engine native` 同时切换采集、求导、验证和回放。四个跟踪实验接受同一份 G1 参考动作。XSoma 只接收速度指令。使用 `MotionControl.SuperMimic` 的浮动基座、关节顺序、PD 控制、正向运动学、回放和奖励函数。保留了原版 SuperMimic 的训练接口及 v1 策略格式。
+本目录用 Julia 1.12、Lux 和 Zygote 做算法复现。仿真默认使用 MuJoCo。四个跟踪实验接受同一份 G1 参考动作，XSoma 只接收速度指令。它们使用 `MotionControl.SuperMimic` 的浮动基座、关节顺序、PD 控制、正向运动学、回放和奖励函数。保留了原版 SuperMimic 的训练接口及 v1 策略格式。
 
 ## 方法与边界
 
@@ -20,9 +20,40 @@
 
 前三种方法都在半隐式积分上学习位姿修正，对一半世界模型训练窗口做左右镜像。参考足底标签来自每个动作、每只脚的第 5 百分位高度加 1.5 cm，并要求水平速度小于 0.5 m/s。接触和防滑项仅用于想象训练。评测只用基础跟踪奖励，整段归一化分母包含提前终止后的剩余步。
 
+## 用 Julia 训练 G1 站立抬臂
+
+在 `motion/` 目录运行，先将 `G1_XML` 设为 mjlab 1.6.2 的 29 关节 G1 XML 路径。安装 Julia 依赖后，下面的动作生成、训练和回放只需要这个 XML，无需网格文件、Python 或 MuJoCo。
+
+```sh
+export JULIA_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+mkdir -p runs
+ARM=$(mktemp -d runs/nabla-arm.XXXXXXXX)
+julia -O0 --startup-file=no --project=. scripts/nabla_references.jl \
+    "$G1_XML" "$ARM/clips" --long-tests
+julia -O0 --startup-file=no --project=. scripts/mimic.jl \
+    --engine native --g1-balance --smoke --balance-clips \
+    --select-every 2 --validation "$ARM/clips/both.npz" \
+    nablamimic "$G1_XML" 60 3 "$ARM/nablamimic" \
+    "$ARM/clips/left.npz" "$ARM/clips/right.npz"
+julia -O0 --startup-file=no --project=. scripts/nabla_trace.jl \
+    --engine native --fps 60 "$G1_XML" "$ARM/right.json" \
+    "$ARM/nablamimic/policy.jls" "$ARM/clips/right.npz"
+```
+
+在 [`mimic.jl`](../scripts/mimic.jl) 中，`--engine native` 和 `--g1-balance` 都只适用于 ∇Mimic，可以独立使用。前者把采集、求导、验证和回放切换到 [Julia CPU 后端](nablaengine.md)。后者在网络残差之前加入重力补偿、动作前馈和姿态反馈，针对 60 Hz 双脚站立抬臂设计，也可配合默认 MuJoCo 后端使用。`--balance-clips` 单独控制训练片段的重置概率。要区分控制器和网络各自的作用，见[四组对照与逐步回放](balance.md)。
+
+脚本用左臂和右臂训练，用双臂验证。`policy.jls` 是末轮策略，`best.jls` 从含第 0 轮在内的验证候选中选出。上例用末轮策略回放右臂，`right.json` 逐步记录质心、骨盆姿态、关节误差与终止原因。三个 `_slow` 片段留给[后续微调测试](refinement.md)。普通残差策略仍保存为 `residual_v1`，启用站立控制的策略保存为 `g1_balance_v1`，均用 `Mimic.load_policy` 加载。回放时沿用训练时的模型关节顺序和控制频率。
+
+### NPZ 参考动作
+
+使用 `NablaEngine.Env` 时，[`SuperMimic.load_motion(path, env)`](../src/nablaengine/motion.jl) 默认用 Julia 解码，返回 71 行、每列一帧的 G1 状态矩阵。归档需要 `fps`、`joint_pos`、`joint_vel` 和世界系根状态。可以直接提供 `root_pos_w`、`root_quat_w`、`root_lin_vel_w`、`root_ang_vel_w`，也可以使用 mjlab 对应的 `body_*` 数组，此时第一个刚体必须是浮动根。四元数顺序为 wxyz。帧率须与控制频率匹配，加载时不重采样。
+
+有 `joint_names` 时按名称重排关节列。无名称时可用 `joint_order` 传入源文件的列名顺序，若已确认使用模型顺序，可在 `mimic.jl` 加 `--model-order`。[`nabla_references.jl`](../scripts/nabla_references.jl) 通过 `NablaEngine.save_motion(path, env, clip)` 写出含关节名、根状态和关节状态的压缩 NPZ，状态精度为 Float32。该格式不含其余刚体的逐帧轨迹。MuJoCo 后端继续通过 Python 和 NumPy 加载动作。
+
 ## 在 DSW 复现
 
-从 [motion 环境说明](../README.md)配置 Julia、`JULIA_DEPOT_PATH`、`PYTHON`、`MUJOCO_LIBRARY`、`G1_XML` 和 `MOTION_NPZ`。命令的工作目录为 `ReproduceEverything/motion`。本次输入为 mjlab 29 关节 G1 和 60 Hz 的 HandsUp。仅在 NPZ 已按模型顺序排列时指定 `--model-order`。有 `joint_names` 的其他动作可省去此参数。多个 NPZ 可依次传入。
+以下命令和历史结果使用默认 MuJoCo 后端，未启用 G1 站立控制。从 [motion 环境说明](../README.md)配置 Julia、`JULIA_DEPOT_PATH`、`PYTHON`、`MUJOCO_LIBRARY`、`G1_XML` 和 `MOTION_NPZ`。命令的工作目录为 `ReproduceEverything/motion`。本次输入为 mjlab 29 关节 G1 和 60 Hz 的 HandsUp。仅在 NPZ 已按模型顺序排列时指定 `--model-order`。有 `joint_names` 的其他动作可省去此参数。多个 NPZ 可依次传入。
 
 ```sh
 export JULIA_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1

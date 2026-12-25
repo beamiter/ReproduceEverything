@@ -1,0 +1,211 @@
+{
+  "engine": "native",
+  "balance": true,
+  "method": "nablamimic",
+  "source_sha256": "408f5fbc000b76a4e1437ae14d1be0a8a73054637bbdbf7cab107e447e096d98",
+  "fps": 60,
+  "search": {
+    "generations": 4,
+    "population": 16,
+    "elites": 4,
+    "sigma": 0.025,
+    "limit": 0.08
+  },
+  "seeds": [
+    215,
+    216,
+    217
+  ],
+  "checkpoint_sha256": [
+    "1016cacc2e20ca69bf43db2303fa6c66fe0c8905e2131a39f0ccfe45e82df6d0",
+    "3460443f4a8005272313297c9638e06113d8100df1ce7be9bc56427a391638df",
+    "0e385dd46bda157929e3fa339ee01aafabc056087cc657772bab0afb37b5f3da"
+  ],
+  "training": [
+    {
+      "clip": "left.npz",
+      "requested": 45,
+      "before_steps": 45,
+      "before_failed": false,
+      "before_return": 0.8841705,
+      "steps": [
+        45,
+        45,
+        45
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.9151836,
+        0.92860913,
+        0.9183533
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "right.npz",
+      "requested": 105,
+      "before_steps": 105,
+      "before_failed": false,
+      "before_return": 0.8674265,
+      "steps": [
+        105,
+        105,
+        105
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.95534307,
+        0.9388583,
+        0.9363193
+      ],
+      "successes": 3
+    }
+  ],
+  "test": [
+    {
+      "clip": "both.npz",
+      "requested": 75,
+      "before_steps": 75,
+      "before_failed": false,
+      "before_return": 0.88613534,
+      "steps": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.94311494,
+        0.9431686,
+        0.94132286
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "left_slow.npz",
+      "requested": 120,
+      "before_steps": 120,
+      "before_failed": false,
+      "before_return": 0.8792485,
+      "steps": [
+        120,
+        120,
+        120
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.95226526,
+        0.9402186,
+        0.92665625
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "right_slow.npz",
+      "requested": 150,
+      "before_steps": 150,
+      "before_failed": true,
+      "before_return": 0.75577956,
+      "steps": [
+        150,
+        150,
+        150
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.94733864,
+        0.92069525,
+        0.8980407
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "both_slow.npz",
+      "requested": 180,
+      "before_steps": 166,
+      "before_failed": true,
+      "before_return": 0.7093583,
+      "steps": [
+        180,
+        174,
+        180
+      ],
+      "failed": [
+        false,
+        true,
+        false
+      ],
+      "returns": [
+        0.95266604,
+        0.7976345,
+        0.82890815
+      ],
+      "successes": 2
+    }
+  ],
+  "replays": [
+    {
+      "seed": 215,
+      "native": {
+        "completed": 6,
+        "mean_return": 0.9443185925483704,
+        "failures": []
+      },
+      "mujoco": {
+        "completed": 6,
+        "mean_return": 0.9444832305113474,
+        "failures": []
+      }
+    },
+    {
+      "seed": 216,
+      "native": {
+        "completed": 5,
+        "mean_return": 0.9115307231744131,
+        "failures": [
+          "both_slow.npz"
+        ]
+      },
+      "mujoco": {
+        "completed": 5,
+        "mean_return": 0.9061780869960785,
+        "failures": [
+          "both_slow.npz"
+        ]
+      }
+    },
+    {
+      "seed": 217,
+      "native": {
+        "completed": 6,
+        "mean_return": 0.9082667628924052,
+        "failures": []
+      },
+      "mujoco": {
+        "completed": 6,
+        "mean_return": 0.9046513736248016,
+        "failures": []
+      }
+    }
+  ]
+}

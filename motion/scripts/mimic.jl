@@ -37,7 +37,7 @@ function tracking_options(args)
             else
                 push!(validation, args[i])
             end
-        elseif !(arg in ("--smoke", "--pilot", "--model-order", "--balance-clips"))
+        elseif !(arg in ("--smoke", "--pilot", "--model-order", "--balance-clips", "--g1-balance"))
             startswith(arg, "--") && error("unknown flag $arg")
             push!(argv, arg)
         end
@@ -46,7 +46,8 @@ function tracking_options(args)
     !isempty(validation) && isnothing(every) && error("--validation requires --select-every")
     !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
     balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
-    return (; argv, engine=something(engine,"mujoco"), every, validation, balance_clips, adapt_every,
+    return (; argv, engine=something(engine,"mujoco"), balance="--g1-balance" in args,
+            every, validation, balance_clips, adapt_every,
             uniform_share=something(uniform_share,0.2))
 end
 
@@ -55,8 +56,8 @@ function main(args)
     pilot = "--pilot" in args
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
-    (; argv, engine, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+    (; argv, engine, balance, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
+    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -76,6 +77,7 @@ function main(args)
     direct = name == "nablamimic"
     native = engine == "native"
     native && !direct && error("--engine native requires nablamimic")
+    balance && !direct && error("--g1-balance requires nablamimic")
     config = smoke ? SM.TrainingConfig(wm_hidden=(24,24), actor_hidden=(24,24), critic_hidden=(16,),
         learning_rate=4f-4, latent_dim=8, goal_frames=3, goal_stride=2, wm_steps=2, horizon=3,
         wm_batch=8, actor_batch=4, wm_updates=1, critic_epochs=1, critic_minibatches=1,
@@ -99,7 +101,7 @@ function main(args)
         selection_lib = isempty(validation) ? lib :
             SM.MotionLibrary([SM.load_motion(f, env; joint_order) for f in validation])
         feet = [only(findall(==(side * "_ankle_roll_link"), SM.G1_TRACKED_BODIES)) for side in ("left","right")]
-        tracker = Mimic.Tracker(recipe, envs[1:2], lib; config, feet, joint_names=env.joint_names)
+        tracker = Mimic.Tracker(recipe, envs[1:2], lib; config, feet, joint_names=env.joint_names, balance)
         mkpath(out)
         warmup = Mimic.collect!(tracker, smoke ? 24 : 64)
         evaluate(p, steps) = [Mimic.evaluate!(probe, p, lib; clip=i, steps)
@@ -165,6 +167,7 @@ function main(args)
                 model.contact.iterations, model.contact.friction, model.contact.erp, model.contact.cfm)
             report = (; report..., engine, gradient="discrete_adjoint", solver)
         end
+        balance && (report = (; report..., controller="g1_balance"))
         if !isnothing(adapt_every)
             curriculum = (; every=adapt_every, uniform_share, source="training",
                           clips=basename.(argv[6:end]), history=assessments)

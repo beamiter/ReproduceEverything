@@ -357,8 +357,8 @@ def label(value):
 with np.load(path, allow_pickle=False) as data:
     if 'fps' not in data:
         raise ValueError('Motion archive must specify fps')
-    fps = float(np.asarray(data['fps']).reshape(-1)[0])
-    if not np.isfinite(fps) or abs(fps - target_fps) > 1e-3:
+    fps = float(np.asarray(data['fps']).item())
+    if not np.isfinite(fps) or fps <= 0 or abs(fps - target_fps) > 1e-3:
         raise ValueError(f'Motion fps {fps} must match control fps {target_fps}; resample before loading')
     joints = np.asarray(data['joint_pos'], dtype=np.float32)
     velocities = np.asarray(data['joint_vel'], dtype=np.float32)
@@ -387,9 +387,12 @@ with np.load(path, allow_pickle=False) as data:
     for values, width in zip(root, (3, 4, 3, 3)):
         if values.shape != (count, width):
             raise ValueError('Root motion arrays have inconsistent shapes')
+    # Use the same normalization precision as the native Julia decoder,
+    # including for archives whose stored rotations are Float16 or Float32.
+    quaternions = np.asarray(quaternions, dtype=np.float64)
     norms = np.linalg.norm(quaternions, axis=1, keepdims=True)
-    if np.any(norms < 1e-6):
-        raise ValueError('Motion quaternion has zero norm')
+    if not np.isfinite(norms).all() or np.any(norms < 1e-6):
+        raise ValueError('Invalid motion quaternion norm')
     quaternions = quaternions / norms
     state = np.concatenate((positions, quaternions, joints, linear, angular, velocities), axis=1).astype('<f4')
     if not np.isfinite(state).all():
@@ -420,12 +423,13 @@ function _load_motion(path, task, joint_names; python, joint_order)
     try
         destination = joinpath(directory, "motion.bin")
         supplied_order = joint_order === nothing ? String[] : String.(joint_order)
-        run(`$python -c $_MOTION_NPZ_EXPORT $path $destination $(1 / task.dt) $joint_names --source-order $supplied_order`)
+        run(`$python -c $_MOTION_NPZ_EXPORT $path $destination $(inv(Float64(task.dt))) $joint_names --source-order $supplied_order`)
         matrix = open(destination, "r") do io
             dimensions, frames = Int(ltoh(read(io, UInt32))), Int(ltoh(read(io, UInt32)))
             dimensions == state_dim(task) || throw(DimensionMismatch("Motion joint count does not match robot"))
             values = Vector{Float32}(undef, dimensions * frames)
             read!(io, values)
+            values .= ltoh.(values)
             eof(io) || throw(ArgumentError("Invalid motion conversion length"))
             reshape(values, dimensions, frames)
         end

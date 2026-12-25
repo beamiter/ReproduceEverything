@@ -2,6 +2,8 @@
 
 [上一轮实验](multiclip.md)里，学生策略对教师的关节目标拟合得很接近，却在右臂动作第 80 步摔倒。这里把三种干预分开测量。重置课程改变训练起点，DAgger 改变教师标注的状态分布，交叉熵方法（CEM）直接用整段仿真回报微调策略。另有一个独立的 XSoma 速度控制实验。
 
+本页的历史数据均来自 MuJoCo，未使用 G1 站立控制器。后续新增的[站立控制实验](balance.md)单独比较参考动作、网络残差和控制器的贡献。下文保留原来的复现命令，并给出一条可选的纯 Julia 微调路径。
+
 ## 复现实验
 
 以下命令从 `motion/` 执行。按[环境与 G1 资产说明](multiclip.md#用-29-关节-g1-复现)安装 Julia 项目依赖并设置 `PYTHON`、`MUJOCO_LIBRARY`、`G1_XML`。本次使用 Julia 1.12.6、MuJoCo 3.3.7、NumPy 1.26.4、mjlab 1.6.2 的 29 关节 G1。只从可信来源加载 Julia 序列化文件。所有策略仅用于 CPU 仿真。
@@ -27,9 +29,26 @@ julia -O0 --startup-file=no --project=. scripts/mimic_distill.jl \
 
 [动作生成器](../scripts/mimic_references.py)以 60 Hz 生成 6 个片段。每个片段的第一帧用于重置。45 步左臂和 105 步右臂用于训练。75 步双臂用于跟踪器选优，本次蒸馏与微调都从末轮策略出发。三个新片段沿用同样的肩肘动作曲线，把周期分别延长到 120、150 和 180 步，相应降低参考关节速度。这些测试衡量同类合成动作在不同持续时间下的表现。它们没有覆盖真实动捕、地形变化或外力扰动。
 
+### 可选的纯 Julia 微调
+
+先按[站立抬臂示例](mimic.md#用-julia-训练-g1-站立抬臂)生成六段参考并训练 ∇Mimic，在同一终端沿用 `G1_XML` 和 `ARM`。以下命令从末轮策略出发，搜索时只回放两个训练片段，结束后再评测三个慢速片段。双臂短片已用于验证选优。
+
+```sh
+julia -O0 --startup-file=no --project=. scripts/mimic_refine.jl \
+    --engine native --seed 215 \
+    --test "$ARM/clips/left_slow.npz" --test "$ARM/clips/right_slow.npz" \
+    --test "$ARM/clips/both_slow.npz" \
+    "$G1_XML" 60 8 "$ARM/refined" "$ARM/nablamimic/policy.jls" \
+    "$ARM/clips/left.npz" "$ARM/clips/right.npz"
+```
+
+[`mimic_refine.jl`](../scripts/mimic_refine.jl) 默认使用 MuJoCo。`--engine native` 让 Julia 直接读取 G1 XML 和 [NPZ 动作](mimic.md#npz-参考动作)，并用同一后端完成搜索、测试和保存后的复核。片段须与模型的关节和控制频率匹配。无关节名且已按模型顺序排列的文件可加 `--model-order`。训练和测试应使用不同动作。即使文件散列不同，解码后完全相同的片段也会被拒绝。
+
+训练时的 `--g1-balance` 由 `mimic.jl` 处理。微调时直接沿用输入检查点中的控制器，CEM 只搜索网络末层偏置。原生微调报告用 `engine` 和 `balance` 记录仿真后端和控制器状态。多种子核验须使用相同的后端、控制器和起始策略。`mimic_distill.jl` 从文件执行蒸馏与 DAgger 时仍需 MuJoCo 和 NumPy。
+
 ## 用整段仿真回报优化输出偏置
 
-下面只用离线学生作为起点。用 DAgger 的输出做同样的实验时，将输入换成 `$OUT/dagger/policy.jls` 并另选输出目录。四个跟踪器的 `policy.jls` 也可以直接使用。
+下面回到历史实验，沿用复现命令中的 `OUT` 和 `C`，以离线学生作为起点。用 DAgger 的输出做同样的实验时，将输入换成 `$OUT/dagger/policy.jls` 并另选输出目录。四个跟踪器的 `policy.jls` 也可以直接使用。
 
 ```sh
 for seed in 215 216 217; do

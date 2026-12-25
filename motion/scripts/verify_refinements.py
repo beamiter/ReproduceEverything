@@ -22,6 +22,10 @@ def audit_run(directory, source_hash):
     report = json.loads((directory / "report.json").read_text())
     policy = directory / "policy.jls"
     require(finite(report) and report["reload_matches"] is True, "invalid run or reload check")
+    if "engine" in report or "balance" in report:
+        require(report.get("engine") in ("native", "mujoco") and type(report.get("balance")) is bool,
+                "invalid refinement engine or balance flag")
+        require(not report["balance"] or report["method"] == "nablamimic", "unexpected G1 controller")
     require(source_hash == report["source_sha256"], "unexpected starting policy")
     require(policy.stat().st_size and sha(policy) == report["checkpoint_sha256"], "checkpoint mismatch")
     cfg = report["search"]
@@ -62,6 +66,8 @@ def summarize(source, directories):
     runs.sort(key=lambda r: r["seed"])
     first = runs[0]
     for r in runs[1:]:
+        require(r.get("engine", "mujoco") == first.get("engine", "mujoco") and
+                r.get("balance", False) == first.get("balance", False), "mixed engines or controllers")
         require(all(r[k] == first[k] for k in ("method", "fps", "search", "joints", "before", "clips"))
                 and (r["test"] is None) == (first["test"] is None), "incompatible runs")
         if r["test"] is not None:
@@ -80,7 +86,8 @@ def summarize(source, directories):
                               successes=sum(not r["failed"] for r in rows)))
         return table
 
-    return dict(method=first["method"], source_sha256=source_hash, fps=first["fps"],
+    metadata = {k: first[k] for k in ("engine", "balance") if k in first}
+    return dict(**metadata, method=first["method"], source_sha256=source_hash, fps=first["fps"],
                 search=first["search"], seeds=[r["seed"] for r in runs],
                 checkpoint_sha256=[r["checkpoint_sha256"] for r in runs], training=results(runs),
                 test=results([r["test"] for r in runs]) if first["test"] else None)

@@ -81,6 +81,9 @@ end
 @testset "NablaMimic native path, batch independence and training" begin
     args = ["nablamimic","robot.xml","60","3","out","example.npz"]
     @test NativeCLI.tracking_options(args).engine == "mujoco"
+    @test !NativeCLI.tracking_options(args).balance
+    @test NativeCLI.tracking_options(["--g1-balance",args...]).balance
+    @test_throws "requires nablamimic" NativeCLI.main(["--g1-balance","xmimic",args[2:end]...])
     @test NativeCLI.tracking_options(["--engine","native",args...]).engine == "native"
     @test_throws ErrorException NativeCLI.tracking_options(["--engine","unsupported"])
     @test_throws ErrorException NativeCLI.tracking_options(["--engine","native","--engine","native"])

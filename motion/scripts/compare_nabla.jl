@@ -9,7 +9,7 @@ Usage: julia --project=motion motion/scripts/compare_nabla.jl [--fps HZ] [--mode
 
 Replay two trusted NablaMimic checkpoints, each on both Julia and MuJoCo.
 The checkpoint order identifies the training engines. Set MUJOCO_LIBRARY
-and use PYTHON with NumPy. Supply the full G1 asset directory for MuJoCo.
+and use PYTHON for MuJoCo skeleton import. Supply the full G1 asset directory for MuJoCo.
 Default control rate is 60 Hz. Use --model-order for unnamed NPZ joints
 only when they already follow the XML joint order. Choose a new output file.
 
@@ -84,7 +84,8 @@ function replay(path, training_engine, native, mujoco, library)
     end
     delta = scores.native.mean_return - scores.mujoco.mean_return
     transfer_delta = training_engine == :mujoco ? delta : -delta
-    return (; training_engine, sha256=digest(path), scores..., transfer_delta, reload_matches=true)
+    report = (; training_engine, sha256=digest(path), scores..., transfer_delta, reload_matches=true)
+    return policy.head isa Mimic.G1Balance ? (; report...,controller="g1_balance") : report
 end
 
 function main(args)

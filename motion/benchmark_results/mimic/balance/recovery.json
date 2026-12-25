@@ -1,0 +1,466 @@
+{
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "checkpoint_sha256": "1bf68e2092468169832231a9c2eb574176a188fda8716f7199705f1d88e21035",
+  "protocol": {
+    "hz": 60,
+    "steps": 360,
+    "hold_steps": 30,
+    "limits": {
+      "speed_m_s": 0.05,
+      "tilt_deg": 5,
+      "height_error_m": 0.05
+    },
+    "initial_height_m": 0.758,
+    "input": "Initial world root velocity only. All goals are at rest.",
+    "recovery": "Complete and stay strictly below all limits for the final hold. No XY position requirement."
+  },
+  "evaluation_matches": true,
+  "native": [
+    {
+      "condition": "plain",
+      "completed": 0,
+      "recovered": 0,
+      "trials": [
+        {
+          "axis": "none",
+          "speed_m_s": 0,
+          "steps": 81,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6423619004363201
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.5,
+          "steps": 49,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5787996699137488
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.25,
+          "steps": 68,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5753133138053033
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.1,
+          "steps": 126,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5563930712967582
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.1,
+          "steps": 66,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.633117365952281
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.25,
+          "steps": 55,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6481925857126302
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.5,
+          "steps": 44,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6490952444762321
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.5,
+          "steps": 50,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6149461634967542
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.25,
+          "steps": 69,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6518744057766559
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.1,
+          "steps": 80,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6525775617064317
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.1,
+          "steps": 81,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6532158078906607
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.25,
+          "steps": 70,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6455272068846389
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.5,
+          "steps": 51,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6260125550194777
+        }
+      ]
+    },
+    {
+      "condition": "balanced",
+      "completed": 6,
+      "recovered": 6,
+      "trials": [
+        {
+          "axis": "none",
+          "speed_m_s": 0,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.016666666666666666,
+          "final_drift_m": 0.02369656945075686
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.5,
+          "steps": 53,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6428336009205137
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.25,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.21666666666666667,
+          "final_drift_m": 0.020624514934218907
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.13333333333333333,
+          "final_drift_m": 0.023674245333392758
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.06666666666666667,
+          "final_drift_m": 0.023820542144918848
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.25,
+          "steps": 359,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6642489165145146
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.5,
+          "steps": 51,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6160581790677664
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.5,
+          "steps": 86,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.748339750249029
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.25,
+          "steps": 190,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7061512364927478
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.18333333333333332,
+          "final_drift_m": 0.029964967119091863
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.08333333333333333,
+          "final_drift_m": 0.008905309386874094
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.25,
+          "steps": 234,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7153914927190786
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.5,
+          "steps": 86,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7372805976153868
+        }
+      ]
+    }
+  ],
+  "mujoco": [
+    {
+      "condition": "plain",
+      "completed": 0,
+      "recovered": 0,
+      "trials": [
+        {
+          "axis": "none",
+          "speed_m_s": 0,
+          "steps": 81,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6371713734367938
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.5,
+          "steps": 50,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5909977429935279
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.25,
+          "steps": 68,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5538638986399292
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.1,
+          "steps": 133,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.5668215272716512
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.1,
+          "steps": 66,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6218963820931097
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.25,
+          "steps": 55,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6361691231348693
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.5,
+          "steps": 44,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6397057486351876
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.5,
+          "steps": 50,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.618467344771089
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.25,
+          "steps": 68,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6436999470713878
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.1,
+          "steps": 80,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6540112876474083
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.1,
+          "steps": 81,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6584296288596158
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.25,
+          "steps": 69,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6288802531774077
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.5,
+          "steps": 51,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6254807799117793
+        }
+      ]
+    },
+    {
+      "condition": "balanced",
+      "completed": 7,
+      "recovered": 7,
+      "trials": [
+        {
+          "axis": "none",
+          "speed_m_s": 0,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.016666666666666666,
+          "final_drift_m": 0.03256153235778256
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.5,
+          "steps": 56,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6572217513049253
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.25,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.23333333333333334,
+          "final_drift_m": 0.03258456039275181
+        },
+        {
+          "axis": "x",
+          "speed_m_s": -0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.13333333333333333,
+          "final_drift_m": 0.03241383197369264
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.08333333333333333,
+          "final_drift_m": 0.03254044351108277
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.25,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 3.45,
+          "final_drift_m": 0.03112267649475706
+        },
+        {
+          "axis": "x",
+          "speed_m_s": 0.5,
+          "steps": 52,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.6344808560652062
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.5,
+          "steps": 84,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7396860191597407
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.25,
+          "steps": 164,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7230019421714959
+        },
+        {
+          "axis": "y",
+          "speed_m_s": -0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.21666666666666667,
+          "final_drift_m": 0.06300471847261516
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.1,
+          "steps": 360,
+          "recovered": true,
+          "settled_from_s": 0.08333333333333333,
+          "final_drift_m": 0.0014838884026921381
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.25,
+          "steps": 192,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.744718988488279
+        },
+        {
+          "axis": "y",
+          "speed_m_s": 0.5,
+          "steps": 86,
+          "recovered": false,
+          "settled_from_s": null,
+          "final_drift_m": 0.7659166712210684
+        }
+      ]
+    }
+  ]
+}

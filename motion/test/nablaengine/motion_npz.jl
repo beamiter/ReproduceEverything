@@ -31,6 +31,16 @@ def save(name, dtype='S16', root='pelvis', names=('elbow','shoulder'), jp=pos, j
 save('bytes')
 save('unicode', dtype='U16')
 save('legacy', names=None)
+save('fortran', jp=np.asfortranarray(pos, dtype=">f8"), jv=np.asfortranarray(vel, dtype=">f4"))
+save('bad_quat')
+with np.load(directory / 'bad_quat.npz') as f:
+    invalid = dict(f)
+invalid['body_quat_w'][1,0] = 0
+np.savez_compressed(directory / 'bad_quat.npz', **invalid)
+invalid['body_quat_w'] = bodies(np.array([[0.1,-0.6,0.3,0.7],[0.11,0.22,0.33,0.44]], dtype=np.float16))
+np.savez_compressed(directory / 'half.npz', **invalid)
+invalid['fps'] = [50,60]
+np.savez(directory / 'bad_fps.npz', **invalid)
 save('wrong_root', root='arm')
 save('duplicate', names=('elbow','elbow'))
 save('extra_position', jp=np.c_[pos, p[:,0]])
@@ -59,10 +69,19 @@ save('extra_both', jp=p, jv=p)
         @test clip[16:17,:] == [5 7; 6 8]
         @test load("unicode") == clip
         @test load("legacy"; joint_order=["elbow","shoulder"]) == clip
+        native(name;kwargs...) = SM.load_motion(joinpath(dir,name*".npz"),env; kwargs...)
+        for format in ("bytes","unicode","fortran")
+            @test native(format) == load(format) == clip
+        end
+        @test native("legacy"; joint_order=["elbow","shoulder"]) == clip
+        @test native("half") == load("half")
+        NE.save_motion(joinpath(dir,"julia.npz"),env,clip)
+        @test load("julia") == native("julia") == clip
         # Validate the raw matrices before reordering can drop surplus columns.
         redirect_stderr(devnull) do
-            for name in ("legacy","wrong_root","duplicate","extra_position","extra_velocity","extra_both")
+            for name in ("legacy","wrong_root","duplicate","bad_quat","bad_fps","extra_position","extra_velocity","extra_both")
                 @test_throws ProcessFailedException load(name)
+                @test_throws Union{ArgumentError,DimensionMismatch} native(name)
             end
         end
     end

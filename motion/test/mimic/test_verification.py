@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from verify_mimic_runs import audit_native, audit_commands, audit_profile, audit_resets, audit_selection, sha
+from verify_mimic_runs import audit_controller, audit_native, audit_commands, audit_profile, audit_resets, audit_selection, sha
 from verify_refinements import summarize
 
 
@@ -21,6 +21,18 @@ def candidate(iteration, failed):
 
 
 class NativeEngineTest(unittest.TestCase):
+    def test_controller_is_independent_of_clip_balancing(self):
+        legacy = dict(name="nablamimic", balance_clips=True)
+        self.assertEqual(audit_controller(legacy), {})
+        with self.assertRaises(ValueError):
+            audit_controller(legacy, True)
+        balanced = dict(legacy, controller="g1_balance")
+        self.assertEqual(audit_controller(balanced, True), {"controller": "g1_balance"})
+        for invalid in (dict(balanced, name="xmimic"), dict(balanced, controller="unknown"),
+                        dict(balanced, controller=None)):
+            with self.assertRaises(ValueError):
+                audit_controller(invalid)
+
     def test_engine_and_gradient_must_match(self):
         solver = dict(bodies=30, joints=29, points=64, substeps=4, iterations=8,
                       friction=0.8, erp=0.2, cfm=0.002)
@@ -175,6 +187,16 @@ class RefinementTest(unittest.TestCase):
         for bad in (dict(seed=5), dict(seed=3, test=None), dict(seed=6, clips=["x", "b"])):
             with self.assertRaises(ValueError):
                 summarize(self.source, [a, self.save("bad", **bad)])
+
+    def test_engine_and_controller_stay_fixed_across_seeds(self):
+        setup = dict(method="nablamimic", engine="native", balance=True)
+        a = self.save("a", **setup)
+        summary = summarize(self.source, [a])
+        self.assertEqual((summary["engine"], summary["balance"]), ("native", True))
+        for patch in (dict(engine="other"), dict(engine="mujoco"), dict(balance=False),
+                      dict(balance=1), dict(method="xmimic")):
+            with self.assertRaises(ValueError):
+                summarize(self.source, [a, self.save("b", seed=3, **dict(setup, **patch))])
 
     def test_invalid_checkpoint_and_progress(self):
         for patch in (dict(offset_rad=[-0.09]), dict(reload_matches=False), dict(history=[]),

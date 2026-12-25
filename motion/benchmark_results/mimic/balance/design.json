@@ -1,0 +1,134 @@
+{
+  "provenance": {
+    "model": "mjlab 1.6.2 G1",
+    "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+    "julia": "1.12.6",
+    "reference": "left and right training arms only",
+    "support": "equal vertical loads at COM x and ankle y; fixed soles for pitch LQR",
+    "empirical": "Q, R, bilateral symmetry, omitted small terms, lateral gains, half-tick lead adjustment and correction cap",
+    "shoulder_delta": -0.62,
+    "elbow_delta": -0.35,
+    "lateral": {
+      "sway": 1.0,
+      "velocity": 0.6,
+      "ankle": -0.6
+    },
+    "cap_rad": 0.4
+  },
+  "lqr": {
+    "hz": 60,
+    "Q": [
+      40.0,
+      12.0,
+      15.0,
+      20.0,
+      0.1,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "R": [
+      30.0,
+      40.0,
+      10.0,
+      30.0
+    ],
+    "linearization_step": 1e-05,
+    "iteration": 314,
+    "delta": 8.640199666842818e-11,
+    "spectral_radius": 0.9486464737088806,
+    "coordinates": [
+      "pelvis_pitch",
+      "hip_pitch",
+      "knee",
+      "waist_pitch"
+    ],
+    "targets": [
+      "hip_pitch",
+      "knee",
+      "ankle_pitch",
+      "waist_pitch"
+    ],
+    "gain_rows": [
+      [
+        1.5756050652019833,
+        0.7503154595756942,
+        0.23343326488689783,
+        0.2878359583524914,
+        0.3627827054024202,
+        0.21928301760630173,
+        0.0947142952874819,
+        0.07676950126546235
+      ],
+      [
+        1.2925708467754784,
+        0.9258407038203053,
+        0.2954865781221637,
+        0.15930020238534717,
+        0.35898233166813975,
+        0.25472852349155395,
+        0.11112835360746941,
+        0.05428514451740233
+      ],
+      [
+        5.152024968592662,
+        4.068347150975659,
+        2.133494251893402,
+        0.5097982083345775,
+        1.6617905763100396,
+        1.24918241900086,
+        0.6252488487235979,
+        0.2043860216244517
+      ],
+      [
+        -0.8776741546685471,
+        -0.3058141517627276,
+        -0.17876026478104062,
+        -0.5680279295157501,
+        -0.30422767773905157,
+        -0.1654584912362095,
+        -0.08102413316545719,
+        -0.09690345844181694
+      ]
+    ]
+  },
+  "metrics": [
+    {
+      "name": "feedback",
+      "max_abs": 0.00042913605838390545,
+      "limit": 0.00051,
+      "passed": true
+    },
+    {
+      "name": "gravity_retained",
+      "max_abs": 4.976703665075799e-05,
+      "limit": 0.0001,
+      "passed": true
+    },
+    {
+      "name": "gravity_omitted",
+      "max_abs": 0.0021309516983291812,
+      "limit": 0.003,
+      "passed": true
+    },
+    {
+      "name": "arm_retained",
+      "max_abs": 0.00014607343436257025,
+      "limit": 0.0005,
+      "passed": true
+    },
+    {
+      "name": "arm_omitted",
+      "max_abs": 0.011689997402714127,
+      "limit": 0.013,
+      "passed": true
+    },
+    {
+      "name": "velocity_lead",
+      "max_abs": 9.08682282196871e-10,
+      "limit": 1e-07,
+      "passed": true
+    }
+  ],
+  "passed": true
+}

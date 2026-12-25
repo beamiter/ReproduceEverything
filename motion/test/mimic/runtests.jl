@@ -230,4 +230,5 @@ include("adaptive.jl")
 include("dagger.jl")
 include("cem.jl")
 include("xsoma_curriculum.jl")
+include("balance.jl")
 end

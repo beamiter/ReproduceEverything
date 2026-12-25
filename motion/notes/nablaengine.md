@@ -1,12 +1,15 @@
 # 原生 Julia NablaEngine 与 ∇Mimic
 
-[MotionControl.NablaEngine](../src/nablaengine/NablaEngine.jl) 是本仓库面向 CPU 的独立复现。[NablaMimic](../src/mimic/nabla.jl) 可以直接对这个仿真器求导，无需先拟合世界模型。原生路径覆盖采集、策略窗口、验证集选优和回放。默认保留 MuJoCo 后端，原有的 [Lux/XLA 训练与官方评测](../xla/README.md) 使用独立环境。
+[MotionControl.NablaEngine](../src/nablaengine/NablaEngine.jl) 是本仓库面向 CPU 的独立复现。[NablaMimic](../src/mimic/nabla.jl) 可以直接对这个仿真器求导，无需先拟合世界模型。给定 G1 XML，Julia 可以生成参考动作、读写 NPZ、训练、选优并逐步回放。训练脚本默认使用 MuJoCo，指定 `--engine native` 即可使用 Julia 后端。原有的 [Lux/XLA 训练与官方评测](../xla/README.md) 使用独立环境。
+
+本页保留未开启平衡反馈的基线。要比较同一组网络权重在开启与关闭反馈时的表现，见 [G1 平衡控制与消融实验](balance.md)。
 
 | 目标 | 安装 Julia 依赖后还需要什么 |
 | --- | --- |
 | 双连杆优化、单元测试 | 无 |
-| G1 刚体仿真、梯度核验、内存中的跟踪训练 | mjlab G1 的单个 `g1.xml` |
-| 从 NPZ 训练 G1 跟踪器 | 同一个 XML，Python 和 NumPy 用于文件读写 |
+| G1 仿真、梯度核验、生成 NPZ、原生训练与回放 | mjlab G1 的单个 `g1.xml` |
+| 可选的训练报告核验 | Python 标准库 |
+| 可选的 NPZ 兼容性测试 | Python 和 NumPy |
 | 与 MuJoCo 做数值对照、跨引擎回放 | 完整机器人资产、Python、NumPy 和 MuJoCo 3.3.7 |
 
 ## 先运行一个无外部资产的例子
@@ -24,16 +27,25 @@ julia -O0 --startup-file=no --project=. ../scripts/test_entry.jl test/nablaengin
 
 ## G1 模型与单步求导
 
-[导入器](../src/nablaengine/g1.jl)针对 mjlab 1.6.2 的 `g1_29dof_rev_1_0`。若手边已有该模型，把 `G1_XML` 导出为它的路径，跳过下载、解包和重新设置 `G1_XML` 的三行。后续 NPZ 实验仍需设置 `OUT` 与 `PYTHON`。以下命令用 Linux 和 Python 3.12 下载并解包机器人文件，不安装 mjlab。后续命令沿用同一个终端中的环境变量。
+[导入器](../src/nablaengine/g1.jl)针对 mjlab 1.6.2 的 `g1_29dof_rev_1_0`。先为本次实验创建输出目录，以下命令都在同一个终端中运行。
 
 ```sh
 mkdir -p runs
 OUT=$(mktemp -d "$PWD/runs/nabla.XXXXXXXX")
+```
+
+已有模型时，用 `export G1_XML=/实际路径/g1.xml` 指向该文件，可跳过下面的下载步骤。原生仿真无需视觉网格。若还没有模型，可用 Linux 和 Python 3.12 解包完整资产，下载过程不安装 mjlab。
+
+```sh
 python3 -m venv "$OUT/venv"
-export PYTHON="$OUT/venv/bin/python"
-"$PYTHON" -m pip download --no-deps --only-binary=:all: -d "$OUT" mjlab==1.6.2
-"$PYTHON" -m zipfile -e "$OUT/mjlab-1.6.2-py3-none-any.whl" "$OUT/assets"
+"$OUT/venv/bin/python" -m pip download --no-deps --only-binary=:all: -d "$OUT" mjlab==1.6.2
+"$OUT/venv/bin/python" -m zipfile -e "$OUT/mjlab-1.6.2-py3-none-any.whl" "$OUT/assets"
 export G1_XML="$OUT/assets/mjlab/asset_zoo/robots/unitree_g1/xmls/g1.xml"
+```
+
+用原生引擎核验 G1 的控制步梯度。
+
+```sh
 julia -O0 --startup-file=no --project=. scripts/check_nabla_gradients.jl "$G1_XML"
 ```
 
@@ -84,28 +96,66 @@ change = maximum(abs, weights(tracker) - before)
 
 ## 训练和回放 G1 手臂动作
 
-[动作生成器](../scripts/mimic_references.py)以 60 Hz 生成左臂和右臂训练动作，双臂动作只用来选检查点。三个 `_slow` 片段用于额外测试。新建输出目录，保留每次运行的训练报告、末轮 `policy.jls` 和验证集选出的 `best.jls`。反序列化时只加载可信来源的 Julia 文件。
+[Julia 动作生成器](../scripts/nabla_references.jl)以 60 Hz 生成左臂和右臂训练动作，双臂动作只用来选检查点。`--long-tests` 另生成三个 `_slow` 测试片段。脚本写入每个文件后会重新读取并逐值核对。请为动作生成和训练指定尚不存在的输出目录。训练会保存 `report.json`、末轮 `policy.jls` 和验证集选出的 `best.jls`。只加载可信来源的 Julia 检查点。
 
 ```sh
-"$PYTHON" -m pip install numpy==1.26.4
 C="$OUT/clips"
-"$PYTHON" scripts/mimic_references.py "$G1_XML" "$C" --long-tests
-julia -O0 --startup-file=no --project=. test/nablaengine/motion_npz.jl
-env -u MUJOCO_LIBRARY julia -O0 --startup-file=no --project=. scripts/mimic.jl \
+julia -O0 --startup-file=no --project=. scripts/nabla_references.jl "$G1_XML" "$C" --long-tests
+julia -O0 --startup-file=no --project=. scripts/mimic.jl \
   --engine native --smoke --balance-clips --select-every 2 --validation "$C/both.npz" \
   nablamimic "$G1_XML" 60 3 "$OUT/native/nablamimic" "$C/left.npz" "$C/right.npz"
-"$PYTHON" scripts/verify_mimic_runs.py --native-only "$OUT/native" "$G1_XML" "$C/left.npz" \
+julia -O0 --startup-file=no --project=. scripts/nabla_trace.jl --engine native --fps 60 \
+  "$G1_XML" "$OUT/right-trace.json" "$OUT/native/nablamimic/policy.jls" "$C/right.npz"
+```
+
+`--balance-clips` 让各训练片段获得相等的重置概率。这里没有传入控制器开关 `--g1-balance`。训练方法也接受 `deltamimic` 别名。[逐步回放](../scripts/nabla_trace.jl)记录根高度误差、倾角、全身质心、足部间隙、动作范围和终止原因，并与 `Mimic.evaluate!` 复核整段得分。
+
+### 原生 NPZ 读写
+
+[Julia 读写器](../src/nablaengine/motion.jl)在 `NablaEngine.Env` 上默认启用。下面将左臂动作另存为带关节名的压缩 NPZ。原文件保持不变。
+
+```sh
+julia --startup-file=no --project=. -e '
+    using MotionControl
+    env = NablaEngine.Env(NablaEngine.load_g1(ARGS[1]; dt=1f0/60))
+    clip = SuperMimic.load_motion(ARGS[2], env)
+    @assert size(clip) == (71, 46)
+    NablaEngine.save_motion(ARGS[3], env, clip)
+    @assert SuperMimic.load_motion(ARGS[3], env) == clip
+' "$G1_XML" "$C/left.npz" "$OUT/left-copy.npz"
+```
+
+自备动作的 `fps` 须与控制频率匹配。归档中的 `joint_pos` 和 `joint_vel` 都是帧数 × 关节数，至少两帧。加载器先校验形状，再按 `joint_names` 重排。根状态可以直接给出 `root_pos_w`、`root_quat_w`、`root_lin_vel_w`、`root_ang_vel_w`，也可以给出对应的 `body_*` 数组并将浮动根放在第一个刚体。四元数按 wxyz 排列，速度使用世界坐标。读入 Julia 后得到状态维数 × 帧数的 `Float32` 矩阵。无名称的旧文件可传 `joint_order=源列名向量`，只有源列顺序与 XML 完全一致时才可在命令行使用 `--model-order`。
+
+### 可选的报告与格式核验
+
+[训练报告核验器](../scripts/verify_mimic_runs.py)只用 Python 标准库。它检查引擎、梯度方法、求解器设置、更新次数、回放与选优记录，同时计算输入和检查点哈希。这个核验器面向 60 Hz、至少三轮的 `--smoke` 或 `--pilot` 实验，要求各训练动作的前 25 步均成功。
+
+```sh
+python3 scripts/verify_mimic_runs.py --native-only "$OUT/native" "$G1_XML" "$C/left.npz" \
   --extra-motion "$C/right.npz" --extra-motion "$C/both.npz"
 ```
 
-`--native-only` 校验引擎、梯度方法、求解器设置、更新次数、回放与选优记录，同时计算输入和检查点哈希。这个核验器面向 60 Hz、至少三轮的 `--smoke` 或 `--pilot` 实验，要求各训练动作的前 25 步均成功。换用自己的 NPZ 文件时，采样率须与命令行一致。加载器先校验位置与速度矩阵，再按关节名重排。无名称的旧数据只有在确认列顺序与 XML 完全一致后才能用 `--model-order`。训练方法也接受 `deltamimic` 别名。
+历史实验使用 [NumPy 动作生成器](../scripts/mimic_references.py)。两个生成器输出的六段动作读入 `Float32` 后的状态逐位相同，归档的压缩方式、字段类型与文件哈希可能不同。若需比较解码结果，可显式指定 `SuperMimic.load_motion(path, env; python=ENV["PYTHON"])`，或运行[兼容性测试](../test/nablaengine/motion_npz.jl)。
+
+```sh
+test -x "$OUT/venv/bin/python" || python3 -m venv "$OUT/venv"
+export PYTHON="$OUT/venv/bin/python"
+"$PYTHON" -m pip install numpy==1.26.4
+julia -O0 --startup-file=no --project=. test/nablaengine/motion_npz.jl
+```
 
 ### 可选的 MuJoCo 对照
 
+以下步骤需要包含网格的完整 G1 资产。若之前只有 XML，请按前面的下载步骤获取完整目录并更新 `G1_XML`。
+
 ```sh
+test -x "$OUT/venv/bin/python" || python3 -m venv "$OUT/venv"
+export PYTHON="$OUT/venv/bin/python"
 "$PYTHON" -m pip install -r requirements-mujoco.txt
 export MUJOCO_LIBRARY=$("$PYTHON" -c 'import mujoco, pathlib; print(next(pathlib.Path(mujoco.__file__).parent.glob("libmujoco.so.*")))')
 julia -O0 --startup-file=no --project=. scripts/check_nabla_physics.jl "$G1_XML"
+julia -O0 --startup-file=no --project=. scripts/check_nabla_centroidal.jl "$G1_XML"
 JULIA_NUM_THREADS=4 julia -O0 --startup-file=no --project=. scripts/mimic.jl \
   --engine mujoco --smoke --balance-clips --select-every 2 --validation "$C/both.npz" \
   nablamimic "$G1_XML" 60 3 "$OUT/mujoco/nablamimic" "$C/left.npz" "$C/right.npz"
@@ -146,7 +196,7 @@ julia -O0 --startup-file=no --project=. scripts/compare_nabla.jl "$G1_XML" "$OUT
 | 腾空 | 2.38 × 10⁻⁷ | 5.96 × 10⁻⁸ | 6.03 × 10⁻⁷ |
 | 最低点距地 5 mm | 0.00144 | 0.0213 | 2.91 |
 
-## NablaMimic 实测
+## NablaMimic 历史基线（未开启平衡反馈）
 
 三轮小网络实验采用种子 1、批量 4、每个窗口 3 步、每步 4 个物理子步。每轮做 4 次固定动作目标回归，目标位移 RMS 为 0.02 rad。[原生训练报告](../benchmark_results/mimic/native/training.json)中三轮动作梯度 RMS 分别为 0.11919、0.11514、0.10992，世界模型更新次数为 0。2 线程和 4 线程生成的末轮及最佳检查点分别逐字节相同。
 
@@ -161,7 +211,7 @@ julia -O0 --startup-file=no --project=. scripts/compare_nabla.jl "$G1_XML" "$OUT
 
 ### 延长训练与慢速动作测试
 
-下面沿用相同种子和小网络，在两个后端各训练 30 轮，每三轮用双臂动作选优。慢速左臂、右臂和双臂分别要求连续跟踪 120、150 和 180 步。它们与训练、验证动作具有相同的关节路径，改变了持续时间和目标速度，均未参与更新或选优。
+下面沿用相同种子和小网络，在两个后端各训练 30 轮，每三轮用双臂动作选优。完整复测需先配置上面的 MuJoCo 环境。慢速左臂、右臂和双臂分别要求连续跟踪 120、150 和 180 步。它们与训练、验证动作具有相同的关节路径，改变了持续时间和目标速度，均未参与更新或选优。
 
 ```sh
 export JULIA_NUM_THREADS=2

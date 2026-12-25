@@ -1,0 +1,29 @@
+{
+  "julia": "1.12.6",
+  "mujoco": "3.3.7",
+  "numpy": "1.26.4",
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "seed": 226,
+  "samples": 32,
+  "joints": 29,
+  "mass_kg": 33.341142000000005,
+  "max_absolute": {
+    "jacobian": 3.055868544321605e-09,
+    "momentum_matrix": 1.0188614751882596e-07,
+    "position": 3.055868613710544e-09,
+    "linear_momentum": 3.567716504448981e-07,
+    "angular_momentum": 1.242391896028039e-07,
+    "mass": 0,
+    "velocity": 1.0700642816274808e-08
+  },
+  "atol": {
+    "mass": 1e-12,
+    "position": 1e-07,
+    "velocity": 1e-06,
+    "jacobian": 1e-07,
+    "linear_momentum": 2e-05,
+    "angular_momentum": 2e-05,
+    "momentum_matrix": 5e-06
+  },
+  "passed": true
+}

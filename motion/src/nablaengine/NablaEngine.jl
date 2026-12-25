@@ -10,7 +10,7 @@ import ForwardDiff, XML, Zygote
 import ..SuperMimic as SM
 
 export Model, Env, ContactPoint, ContactConfig, load_g1, dynamics, point_kinematics,
-       transition, step_vjp
+       centroidal, transition, step_vjp, save_motion
 
 include("contact.jl")
 
@@ -70,7 +70,9 @@ struct Model
 end
 
 include("dynamics.jl")
+include("centroidal.jl")
 include("g1.jl")
 include("integrator.jl")
+include("motion.jl")
 include("adjoint.jl")
 end

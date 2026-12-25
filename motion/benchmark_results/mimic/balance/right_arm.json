@@ -1,0 +1,45 @@
+{
+  "verified": true,
+  "shared_steps": 80,
+  "verified_steps": 185,
+  "lower_height_m": 0.508,
+  "upper_tilt_deg": 78.46304096718453,
+  "baseline": {
+    "steps": 80,
+    "reason": "height",
+    "normalized_return": 0.56682,
+    "max_height_error_m": 0.2717161774635315,
+    "peak_tilt_deg": 63.57207778870473,
+    "initial_com_x_from_ankles_m": 0.03201171698517626,
+    "common_joint_rmse_rad": 0.09862510437137643,
+    "last_shared_step": {
+      "step": 80,
+      "time_s": 1.3333334028720856,
+      "previous_height_m": 0.51181024,
+      "height_m": 0.48628384,
+      "height_error_m": 0.2717161774635315,
+      "tilt_deg": 63.57207778870473,
+      "com_x_from_ankles_cm": 56.00395787076311,
+      "joint_rmse_rad": 0.12489139981377123
+    }
+  },
+  "balance": {
+    "steps": 105,
+    "reason": "completed",
+    "normalized_return": 0.9954508,
+    "max_height_error_m": 0.002445220947265625,
+    "peak_tilt_deg": 0.9183452168147873,
+    "initial_com_x_from_ankles_m": 0.03201171698517626,
+    "common_joint_rmse_rad": 0.016882031640047205,
+    "last_shared_step": {
+      "step": 80,
+      "time_s": 1.3333334028720856,
+      "previous_height_m": 0.7556196,
+      "height_m": 0.75560355,
+      "height_error_m": 0.0023964643478393555,
+      "tilt_deg": 0.7052664088964832,
+      "com_x_from_ankles_cm": 4.335730262118036,
+      "joint_rmse_rad": 0.022087236693152653
+    }
+  }
+}

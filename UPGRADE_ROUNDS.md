@@ -1876,3 +1876,29 @@ targeted suites passed 914 checks with verified inputs and logs. The
      reduced the endpoint error from 22.44 cm to 0.96 cm. In [G1 replay](motion/notes/nablaengine.md),
      both three-iteration policies completed two of three synthetic clips on
      each engine. Both stopped on step 80 of the 105-step right-arm motion.
+
+## Batch BF — standing G1 balance and end-to-end Julia replay
+
+344. **Motion archives.** The [Julia reader and writer](motion/src/nablaengine/motion.jl)
+     support compressed motion NPZ files. The [reference generator](motion/scripts/nabla_references.jl)
+     needs only the G1 XML. All 48,351 decoded Float32 state values matched
+     the NumPy fixtures across six synthetic motions.
+345. **Centroidal dynamics.** [NablaEngine](motion/src/nablaengine/centroidal.jl)
+     reuses the floating-base mass matrix to compute the center of mass,
+     its Jacobian and the centroidal momentum matrix. A [32-state check](motion/benchmark_results/mimic/balance/centroidal.json)
+     compares the results with MuJoCo. [Step traces](motion/scripts/nabla_trace.jl)
+     identify the height threshold as the reason the old right-arm replay
+     ended at step 80.
+346. **Standing control.** [Optional G1 feedback](motion/src/mimic/balance.jl)
+     combines gravity compensation, reference feedforward and local balance
+     feedback. With the same network, completion rose from two to six clips
+     on each engine. In the [four-way comparison](motion/notes/balance.md)
+     the controller alone scored slightly higher than the combined policy.
+347. **Recovery.** [Initial velocity trials](motion/scripts/nabla_recovery.jl)
+     measure recovery over six seconds. Both engines passed all four
+     directions at 0.10 m/s with feedback. Neither passed at 0.50 m/s.
+348. **Transfer and refinement.** Both 30-update policies lost two clips
+     on each engine. The validation procedure selected the pre-update
+     checkpoint. [Native CEM](motion/scripts/mimic_refine.jl) changed only
+     output biases of the final Julia policy. Three search seeds completed
+     17 of 18 replays on each engine in the [paired evaluation](motion/benchmark_results/mimic/balance/refinement.json).
