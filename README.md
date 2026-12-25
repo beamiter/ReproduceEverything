@@ -29,6 +29,8 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 [SuperMimic 多动作训练](motion/notes/multiclip.md)用两条长度不同的动作训练四种跟踪器，另用双臂动作选择检查点。还可将两个教师策略蒸馏成一个小网络，或用五段连续指令检查 XSoma 的速度跟踪。运行 `julia -O0 --startup-file=no --project=motion motion/scripts/mimic_distill.jl` 可以先做无需机器人模型的蒸馏实验。
 
+[SuperMimic 闭环微调](motion/notes/refinement.md)通过 DAgger 收集学生实际访问的状态，也可以通过交叉熵方法搜索关节偏置。G1 仿真中，三次搜索都让离线学生完成了原来在第 80 步摔倒的 105 步右臂动作，三次都未完成新的 180 步双臂动作。
+
 [MotionControl](motion/README.md) 包含 SuperMimic 动作跟踪、Watch Your Step（WYS）落脚预测和 Terrain-Grounded Imagination（TGI）地形动力学。InstantTrack、BlinkMimic、XMimic、XSoma 和 ∇Mimic 提供 [Lux / Reactant / XLA 全规模训练与上游评测](motion/xla/README.md)及 [Julia CPU 算法实验](motion/notes/mimic.md)。∇Mimic 使用上游名称 NablaMimic，也接受 DeltaMimic 作为输入别名。基础回归只用 CPU，无需下载机器人模型或策略权重。
 
 ```sh

@@ -1,0 +1,164 @@
+{
+  "method": "distilled",
+  "source_sha256": "f5208e60a4bbc92cb877d952995710a5749fb09c36022b6e8f252b5e7692428e",
+  "fps": 60,
+  "search": {
+    "generations": 8,
+    "population": 16,
+    "elites": 4,
+    "sigma": 0.025,
+    "limit": 0.08
+  },
+  "seeds": [
+    215,
+    216,
+    217
+  ],
+  "checkpoint_sha256": [
+    "129a59ded74d82b1bd35ef172b4e6808b3cc3ac3f8ba23e43806bdf277651274",
+    "0bbded184e3fe1ddc6b167274de25b9bd777c8bef693e6df19a75affa29c5d21",
+    "84387d60df17252b212f3cc1b19156d3c47015f4b431a58965142ffbb7fb26d1"
+  ],
+  "training": [
+    {
+      "clip": "left.npz",
+      "requested": 45,
+      "before_steps": 45,
+      "before_failed": false,
+      "before_return": 0.91202563,
+      "steps": [
+        45,
+        45,
+        45
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.9080571,
+        0.9081739,
+        0.9105566
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "right.npz",
+      "requested": 105,
+      "before_steps": 80,
+      "before_failed": true,
+      "before_return": 0.57076025,
+      "steps": [
+        105,
+        105,
+        105
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.94092244,
+        0.8889883,
+        0.93961346
+      ],
+      "successes": 3
+    }
+  ],
+  "test": [
+    {
+      "clip": "both.npz",
+      "requested": 75,
+      "before_steps": 75,
+      "before_failed": false,
+      "before_return": 0.7319674,
+      "steps": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.93765396,
+        0.9351096,
+        0.927717
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "left_slow.npz",
+      "requested": 120,
+      "before_steps": 80,
+      "before_failed": true,
+      "before_return": 0.5006526,
+      "steps": [
+        120,
+        120,
+        120
+      ],
+      "failed": [
+        false,
+        false,
+        false
+      ],
+      "returns": [
+        0.9283692,
+        0.82336426,
+        0.9114809
+      ],
+      "successes": 3
+    },
+    {
+      "clip": "right_slow.npz",
+      "requested": 150,
+      "before_steps": 80,
+      "before_failed": true,
+      "before_return": 0.40379238,
+      "steps": [
+        150,
+        125,
+        147
+      ],
+      "failed": [
+        false,
+        true,
+        true
+      ],
+      "returns": [
+        0.898477,
+        0.67477,
+        0.8232061
+      ],
+      "successes": 1
+    },
+    {
+      "clip": "both_slow.npz",
+      "requested": 180,
+      "before_steps": 80,
+      "before_failed": true,
+      "before_return": 0.3311481,
+      "steps": [
+        137,
+        120,
+        131
+      ],
+      "failed": [
+        true,
+        true,
+        true
+      ],
+      "returns": [
+        0.61431164,
+        0.5303038,
+        0.5854581
+      ],
+      "successes": 0
+    }
+  ]
+}

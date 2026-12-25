@@ -1,0 +1,382 @@
+{
+  "seed": 215,
+  "search": {
+    "generations": 8,
+    "population": 16,
+    "elites": 4,
+    "sigma": 0.025,
+    "limit": 0.08
+  },
+  "training": [
+    "left.npz",
+    "right.npz"
+  ],
+  "test": [
+    "both.npz",
+    "left_slow.npz",
+    "right_slow.npz",
+    "both_slow.npz"
+  ],
+  "policies": {
+    "instanttrack": {
+      "source_sha256": "27d4e9ec1b39ad86c90ee7f012b07c0e8aa67bdbf4dca35969bf84a3c3caf74f",
+      "checkpoint_sha256": "81577e4658a7d7a51fb389e22708077d268013eccf2c0b3445a3d378042aa938",
+      "training_before": {
+        "steps": [
+          45,
+          79
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "returns": [
+          0.9131991,
+          0.56963515
+        ]
+      },
+      "training_after": {
+        "steps": [
+          45,
+          105
+        ],
+        "failed": [
+          false,
+          false
+        ],
+        "returns": [
+          0.9096725,
+          0.9386261
+        ]
+      },
+      "test_before": {
+        "steps": [
+          75,
+          80,
+          80,
+          80
+        ],
+        "failed": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "returns": [
+          0.7349413,
+          0.5016452,
+          0.40309635,
+          0.33149683
+        ]
+      },
+      "test_after": {
+        "steps": [
+          75,
+          120,
+          150,
+          133
+        ],
+        "failed": [
+          false,
+          false,
+          true,
+          true
+        ],
+        "returns": [
+          0.94121844,
+          0.91386956,
+          0.8377465,
+          0.59555656
+        ]
+      }
+    },
+    "blinkmimic": {
+      "source_sha256": "8ae43a379e7fd63c37743c00fe42e595d9efce3b9fe0fb60bc53af8b550b8ff2",
+      "checkpoint_sha256": "09c245b638233e583d7c63a038fb6df2c527e1af1b18f15e2751da53d861e0cf",
+      "training_before": {
+        "steps": [
+          45,
+          80
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "returns": [
+          0.9144072,
+          0.5743363
+        ]
+      },
+      "training_after": {
+        "steps": [
+          45,
+          105
+        ],
+        "failed": [
+          false,
+          false
+        ],
+        "returns": [
+          0.9091653,
+          0.94270366
+        ]
+      },
+      "test_before": {
+        "steps": [
+          75,
+          80,
+          81,
+          81
+        ],
+        "failed": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "returns": [
+          0.7362663,
+          0.5047451,
+          0.4067023,
+          0.33409455
+        ]
+      },
+      "test_after": {
+        "steps": [
+          75,
+          120,
+          146,
+          158
+        ],
+        "failed": [
+          false,
+          false,
+          true,
+          true
+        ],
+        "returns": [
+          0.94473183,
+          0.931855,
+          0.79902095,
+          0.7161118
+        ]
+      }
+    },
+    "xmimic": {
+      "source_sha256": "90dffd40dca53fead43f867f3f437c63fb405c5b73d664e7e14f3978ef88ab3c",
+      "checkpoint_sha256": "6a3722e46fdbf2f8054e47a27158c85670c9d32f11ba1bd387cfcc4c1ea76efe",
+      "training_before": {
+        "steps": [
+          45,
+          80
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "returns": [
+          0.9128994,
+          0.57193327
+        ]
+      },
+      "training_after": {
+        "steps": [
+          45,
+          105
+        ],
+        "failed": [
+          false,
+          false
+        ],
+        "returns": [
+          0.90868443,
+          0.93882513
+        ]
+      },
+      "test_before": {
+        "steps": [
+          75,
+          80,
+          80,
+          80
+        ],
+        "failed": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "returns": [
+          0.737182,
+          0.5026574,
+          0.40358162,
+          0.33207357
+        ]
+      },
+      "test_after": {
+        "steps": [
+          75,
+          120,
+          150,
+          133
+        ],
+        "failed": [
+          false,
+          false,
+          false,
+          true
+        ],
+        "returns": [
+          0.94305986,
+          0.91786563,
+          0.8524442,
+          0.59781665
+        ]
+      }
+    },
+    "nablamimic": {
+      "source_sha256": "5b707240a89eec758d4dc837bc978118bb5dc79a008721940e207a29aa4cbd18",
+      "checkpoint_sha256": "bd096b73ae754d7524296d25f5ae733a59b343422bea3c9864913ab123a33846",
+      "training_before": {
+        "steps": [
+          45,
+          80
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "returns": [
+          0.91053754,
+          0.56515837
+        ]
+      },
+      "training_after": {
+        "steps": [
+          45,
+          105
+        ],
+        "failed": [
+          false,
+          false
+        ],
+        "returns": [
+          0.9068411,
+          0.9142112
+        ]
+      },
+      "test_before": {
+        "steps": [
+          75,
+          80,
+          80,
+          80
+        ],
+        "failed": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "returns": [
+          0.71653825,
+          0.49672642,
+          0.40156218,
+          0.32815373
+        ]
+      },
+      "test_after": {
+        "steps": [
+          75,
+          120,
+          131,
+          122
+        ],
+        "failed": [
+          false,
+          false,
+          true,
+          true
+        ],
+        "returns": [
+          0.9194695,
+          0.8476518,
+          0.71574104,
+          0.53797174
+        ]
+      }
+    },
+    "dagger": {
+      "source_sha256": "6eec7dcce8005a8174c8b5687c21480e9254881f8b12eb7bbc229a6c1723bcc7",
+      "checkpoint_sha256": "971335c52f849607f8be6317960dd42b952df1ebed8818e3c857cf207b81f66e",
+      "training_before": {
+        "steps": [
+          45,
+          80
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "returns": [
+          0.912795,
+          0.57156783
+        ]
+      },
+      "training_after": {
+        "steps": [
+          45,
+          105
+        ],
+        "failed": [
+          false,
+          false
+        ],
+        "returns": [
+          0.9121874,
+          0.93821824
+        ]
+      },
+      "test_before": {
+        "steps": [
+          75,
+          80,
+          80,
+          80
+        ],
+        "failed": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "returns": [
+          0.7356711,
+          0.50218934,
+          0.4032405,
+          0.3318052
+        ]
+      },
+      "test_after": {
+        "steps": [
+          75,
+          120,
+          150,
+          133
+        ],
+        "failed": [
+          false,
+          false,
+          false,
+          true
+        ],
+        "returns": [
+          0.9368054,
+          0.91856843,
+          0.85129285,
+          0.59334284
+        ]
+      }
+    }
+  }
+}

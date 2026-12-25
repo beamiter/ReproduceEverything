@@ -226,4 +226,8 @@ include("curriculum.jl")
 include("selection.jl")
 include("distill.jl")
 include("xsoma_profile.jl")
+include("adaptive.jl")
+include("dagger.jl")
+include("cem.jl")
+include("xsoma_curriculum.jl")
 end

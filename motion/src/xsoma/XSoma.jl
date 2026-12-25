@@ -6,7 +6,7 @@ import Zygote, NNlib, Lux, Optimisers
 import ..SuperMimic as SM
 import ..Mimic: MuonAdam, update!, small_output!
 
-export Terrain, tiles, height, Config, Trainer, environment, train_iteration!,
+export Terrain, tiles, height, CommandCurriculum, command_scale, Config, Trainer, environment, train_iteration!,
     collect!, policy_action, evaluate!, evaluate_profile!, save_policy, load_policy
 
 # The same height cells are used for MuJoCo collision boxes and imagination.
@@ -81,12 +81,7 @@ function geometry(task, terrain, state)
         contact_margin, pelvis_clearance, up_dot, done=termination(margin))
 end
 
-function command(rng, count)
-    velocity = 2f0 .* rand(rng, Float32, 3, count) .- 1f0
-    velocity[:, rand(rng, Float32, count) .< 0.2f0] .= 0f0
-    return vcat(velocity, 0.8f0 .+ 0.4f0 .* rand(rng, Float32, 1, count),
-        2f0 .* Float32(pi) .* rand(rng, Float32, 1, count))
-end
+include("commands.jl")
 
 function phases(cmd)
     phi = cmd[5:5, :]

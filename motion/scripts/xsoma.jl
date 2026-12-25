@@ -14,8 +14,9 @@ end
 function main(args)
     smoke = "--smoke" in args
     profile = "--command-profile" in args
-    argv = filter(x -> !(x in ("--smoke","--command-profile")),args)
-    length(argv) == 3 || error("usage: xsoma.jl [--smoke] [--command-profile] G1.xml ITERATIONS OUTDIR")
+    progressive = "--curriculum" in args
+    argv = filter(x -> !(x in ("--smoke","--command-profile","--curriculum")),args)
+    length(argv) == 3 || error("usage: xsoma.jl [--smoke] [--command-profile] [--curriculum] G1.xml ITERATIONS OUTDIR")
     xml, iterations, out = argv
     rounds = parse(Int, iterations)
     rounds > 0 && !ispath(out) || error("use a positive count and a new output directory")
@@ -23,7 +24,10 @@ function main(args)
     blocks = rand(rng, Float32[0,0.01,0.02,0.03], 10, 10)
     blocks[5:6,5:6] .= 0f0
     terrain = XSoma.Terrain(blocks; origin=(-1.25f0,-1.25f0))
-    cfg = smoke ? XSoma.Config(hidden=(24,24),batch=4,window=2,capacity=1024) : XSoma.Config()
+    curriculum = !progressive ? nothing : smoke ?
+        XSoma.CommandCurriculum(ramp_steps=24,hold_steps=8) : XSoma.CommandCurriculum()
+    cfg = smoke ? XSoma.Config(;hidden=(24,24),batch=4,window=2,capacity=1024,curriculum) :
+        XSoma.Config(;curriculum)
     envs = SuperMimic.MuJoCoEnv[]
     try
         for _ in 1:3
@@ -54,6 +58,10 @@ function main(args)
         prefix = evaluate(loaded,50)
         report = (; smoke, cfg.horizon, tiles=length(XSoma.tiles(terrain)), warmup, history,
             before, prefix, evaluations, updates=trainer.actor_opt.step, world_updates=trainer.world_opt.step, reload_matches=true)
+        if progressive
+            report = (; report..., curriculum=(; curriculum.initial_scale, curriculum.ramp_steps,
+                curriculum.hold_steps, curriculum.stand_probability))
+        end
         if profile
             after = command_profile(last(envs),terrain,loaded)
             after == command_profile(last(envs),terrain,trainer.policy) ||

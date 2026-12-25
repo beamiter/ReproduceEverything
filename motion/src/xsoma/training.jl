@@ -8,6 +8,7 @@ Base.@kwdef struct Config
     gamma::Float32 = 0.99f0
     rate::Float32 = 4f-4
     noise::Float32 = 0.1f0
+    curriculum::Union{Nothing,CommandCurriculum} = nothing
 end
 
 struct Policy{M,P,S}
@@ -34,6 +35,7 @@ mutable struct Trainer{R,W,P,E}
     avg_length::Float32
     gain::Matrix{Float32}
     nominal::Vector{Tuple{Vector{Float64},Vector{Float64}}}
+    elapsed::Int
 end
 
 function Trainer(envs, terrain; config=Config(), rng=MersenneTwister(1))
@@ -56,7 +58,7 @@ function Trainer(envs, terrain; config=Config(), rng=MersenneTwister(1))
     nominal = [(copy(env.stiffness),copy(env.damping)) for env in envs]
     t = Trainer(task, terrain, c, collect(envs), rng, world, policy,
         SM.ReplayBuffer(c.capacity, SM.state_dim(task), n, 7), MuonAdam(params), MuonAdam(world.parameters),
-        command(rng, k), zeros(Float32,n,k), zeros(Int,k), 0.1f0, 0f0, ones(Float32,2,k), nominal)
+        command(rng, k), zeros(Float32,n,k), zeros(Int,k), 0.1f0, 0f0, ones(Float32,2,k), nominal, 0)
     for i in eachindex(envs)
         restart!(t,i)
     end
@@ -74,7 +76,7 @@ function restart!(t,i)
     env.stiffness .= t.nominal[i][1] .* t.gain[1,i]
     env.damping .= t.nominal[i][2] .* t.gain[2,i]
     t.previous[:,i] .= 0f0
-    t.commands[:,i] .= vec(command(t.rng,1))
+    t.commands[:,i] .= vec(command(t.rng,1,t.config.curriculum,t.elapsed))
     t.age[i] = 0
     xy = 0.20f0 .* rand(t.rng,Float32,2) .- 0.10f0
     SM.reset!(env, initial_state(t.task,t.terrain,xy...))
@@ -89,6 +91,8 @@ function collect!(t::Trainer, steps)
     steps > 0 || throw(ArgumentError("steps must be positive"))
     k = length(t.envs)
     falls, n = 0, 0
+    curriculum = t.config.curriculum
+    switches, standing = 0, 0
     for _ in 1:steps
         x = hcat(SM.state.(t.envs)...)
         a = policy_action(t.policy, t.task, x, t.previous, t.commands)
@@ -98,9 +102,11 @@ function collect!(t::Trainer, steps)
         after = hcat((SM.step!(env, targets[:,i]) for (i,env) in pairs(t.envs))...)
         done = geometry(t.task,t.terrain,after).done
         next_cmd = advance(t.commands,t.task.dt)
+        t.elapsed += 1
         finished = Int[]
         for i in 1:k
             t.age[i] += 1
+            isnothing(curriculum) || (standing += iszero(view(t.commands,1:3,i)))
             failed = done[i] == 1f0
             ended = failed || t.age[i] >= 1000
             SM.record!(t.replay, x[:,i], after[:,i], a[:,i], t.previous[:,i],
@@ -111,7 +117,12 @@ function collect!(t::Trainer, steps)
                 falls += failed
                 restart!(t,i)
             else
-                t.commands[:,i] .= t.age[i] % 500 == 0 ? vec(command(t.rng,1)) : next_cmd[:,i]
+                if isnothing(curriculum)
+                    t.commands[:,i] .= t.age[i] % 500 == 0 ? vec(command(t.rng,1)) : next_cmd[:,i]
+                else
+                    switches += _switch_velocity!(t.rng,next_cmd,i,t.age[i],curriculum,t.elapsed)
+                    t.commands[:,i] .= next_cmd[:,i]
+                end
                 t.previous[:,i] .= a[:,i]
             end
         end
@@ -122,7 +133,9 @@ function collect!(t::Trainer, steps)
         t.penalty = clamp(t.penalty * (t.avg_length < 150 ? 0.99975f0 :
             t.avg_length > 750 ? 1.00025f0 : 1f0), 0f0, 1f0)
     end
-    return (; transitions=n, noisy=n÷2, deterministic=n÷2, falls)
+    info = (; transitions=n, noisy=n÷2, deterministic=n÷2, falls)
+    isnothing(curriculum) && return info
+    return (; info..., switches, standing, t.elapsed, command_scale=command_scale(curriculum,t.elapsed))
 end
 
 function predict_step(t, x, a, geo, gains, params, predict)
@@ -138,11 +151,12 @@ function world_loss(t, batch, params)
     end
 end
 
-function imagine(t, starts, cmd, params)
+function imagine(t, starts, plan, params)
     x, a, gains = starts.state, starts.previous_action, starts.context[6:7,:]
     geo = geometry(t.task,t.terrain,x)
     weight, total = 1f0, 0f0
-    for _ in 1:t.config.horizon
+    for step in 1:t.config.horizon
+        cmd = plan[:,:,step]
         previous = a
         a = policy_action(t.policy,t.task,x,previous,cmd,params)
         x = predict_step(t,x,a,geo,gains,t.world.parameters,SM.predict_frozen)
@@ -150,7 +164,6 @@ function imagine(t, starts, cmd, params)
         score = reward(t.task,x,geo,a,previous,cmd,t.penalty)
         total = total .+ weight .* score
         weight = weight .* t.config.gamma .* (1f0 .- geo.done)
-        cmd = advance(cmd,t.task.dt)
     end
     return mean(total)
 end
@@ -165,12 +178,12 @@ function train_iteration!(t::Trainer; collect_steps=4)
     update!(t.world_opt,t.world.parameters,only(fit.grad),c.rate)
     metrics = map(1:c.actor_steps) do _
         starts = SM.sample_starts(t.rng,t.replay,c.batch)
-        cmd = starts.context[1:5,:]
-        cmd[:,1:c.batch÷2] .= command(t.rng,c.batch÷2)
-        actor = Zygote.withgradient(p -> -imagine(t,starts,cmd,p), t.policy.parameters)
+        plan,switches = _command_plan(t.rng,starts,t.task.dt,c.horizon,c.curriculum,t.elapsed)
+        actor = Zygote.withgradient(p -> -imagine(t,starts,plan,p), t.policy.parameters)
         isfinite(actor.val) || throw(DomainError(actor.val, "nonfinite return"))
         norm = update!(t.actor_opt,t.policy.parameters,only(actor.grad),c.rate; actor=true)
-        (; imagined_return=-actor.val, actor_grad_norm=norm)
+        record = (; imagined_return=-actor.val, actor_grad_norm=norm)
+        isnothing(c.curriculum) ? record : (; record..., planned_switches=switches)
     end
     return (; info, update=(; wm_loss=fit.val, metrics, t.penalty))
 end

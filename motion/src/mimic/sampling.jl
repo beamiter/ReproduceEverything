@@ -7,6 +7,7 @@ struct ResetBins
     quality::Vector{Float32}
     falls::Vector{Float32}
     probes::Vector{Float32}
+    clip_weights::Vector{Float64}  # empty until the first full-clip assessment
 end
 
 function ResetBins(library, dt)
@@ -22,7 +23,7 @@ function ResetBins(library, dt)
     end
     n = length(clips)
     return ResetBins(ranges, clips, first_bin, width, ones(Float32, n),
-        zeros(Float32, n), zeros(Float32, n))
+        zeros(Float32, n), zeros(Float32, n), Float64[])
 end
 
 bin(b, clip, frame) = b.first_bin[clip] + (frame - 1) ÷ b.width
@@ -62,9 +63,10 @@ end
     probabilities(b::ResetBins, probe_share; balance_clips=false)
 
 Return reset probabilities in bin order. By default all clips share one
-distribution over bins. With clip balancing, each clip has equal mass
-and its own difficulty statistics. Without any signal in a clip, all of
-its eligible reset frames are equally likely, including the partial tail.
+distribution over bins. With clip balancing, each clip has its own
+difficulty statistics and equal mass until `refresh_curriculum!` updates
+the weights. Without any signal in a clip, all of its eligible reset
+frames are equally likely, including the partial tail.
 """
 function probabilities(b::ResetBins, probe_share; balance_clips::Bool=false)
     0 <= probe_share <= 1 || throw(ArgumentError("probe_share must be in [0, 1]"))
@@ -73,8 +75,9 @@ function probabilities(b::ResetBins, probe_share; balance_clips::Bool=false)
         for clip in eachindex(b.first_bin)
             ids = _clip_bins(b, clip)
             _clip_probabilities!(view(p, ids), b, ids, Float64(probe_share))
+            isempty(b.clip_weights) || (p[ids] .*= b.clip_weights[clip])
         end
-        p ./= length(b.first_bin)
+        isempty(b.clip_weights) && (p ./= length(b.first_bin))
         return p
     end
     uniform = fill(inv(Float32(length(b.clips))), length(b.clips))
@@ -85,21 +88,27 @@ function probabilities(b::ResetBins, probe_share; balance_clips::Bool=false)
     return (1f0 - probe_share) .* base .+ probe_share .* normalize(b.probes)
 end
 
+function _draw_index(rng, weights, T)
+    cdf = cumsum(weights)
+    u = rand(rng, T) * last(cdf)
+    # A zero draw must skip zero-mass bins in a probe-only distribution.
+    return iszero(u) ? searchsortedlast(cdf, u) + 1 : searchsortedfirst(cdf, u)
+end
+
 function draw_start(rng, b, share; balance_clips::Bool=false)
     if balance_clips
         0 <= share <= 1 || throw(ArgumentError("probe_share must be in [0, 1]"))
         # Only build the conditional distribution of the selected clip.
-        ids = _clip_bins(b, rand(rng, eachindex(b.first_bin)))
+        clip = isempty(b.clip_weights) || allequal(b.clip_weights) ?
+            rand(rng, eachindex(b.first_bin)) : _draw_index(rng, b.clip_weights, Float64)
+        ids = _clip_bins(b, clip)
         p = _clip_probabilities!(Vector{Float64}(undef, length(ids)), b, ids, Float64(share))
         offset = first(ids) - 1
     else
         p = probabilities(b, share)
         offset = 0
     end
-    cdf = cumsum(p)
-    u = rand(rng, balance_clips ? Float64 : Float32) * last(cdf)
-    # A zero draw must skip zero-mass bins in a probe-only distribution.
-    i = offset + (iszero(u) ? searchsortedlast(cdf, u) + 1 : searchsortedfirst(cdf, u))
+    i = offset + _draw_index(rng, p, balance_clips ? Float64 : Float32)
     frame = rand(rng, b.ranges[i])
     return (; clip=b.clips[i], frame, goal_frame=frame+1)
 end

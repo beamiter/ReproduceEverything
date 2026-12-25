@@ -24,20 +24,22 @@ function _distill_data(task, library, teachers, states, student)
         throw(DimensionMismatch("recorded states and references must be frame aligned"))
     measured = states === clips ? clips : SM.MotionLibrary(states).clips
     counts = [size(c,2) - 1 for c in clips]
+    return _distill_labels(task,clips,teachers,measured,student,counts)
+end
+
+# Prefixes can end on a fall. A short measured prefix must still look ahead
+# into the full reference clip, including goals beyond the last visited state.
+function _distill_labels(task,clips,teachers,measured,student,counts)
     total = sum(counts)
     ranges = UnitRange{Int}[]
     sensor = Matrix{Float32}(undef, 10 + 2task.joints, total)
     goal = Matrix{Float32}(undef, (6 + 2task.joints) * student.goal_frames, total)
     targets = Matrix{Float32}(undef, task.joints, total)
-    weights = Matrix{Float32}(undef, 1, total)
     offset = 0
     for (i,n) in pairs(counts)
         teacher = teachers[i]
         columns = offset+1:offset+n
         push!(ranges, columns)
-        # The objective is the average of per-clip MSEs. Do not let
-        # long motions dominate the sum, even after mixing mini-batches.
-        weights[1,columns] .= total / (length(clips) * n)
         for frames in Iterators.partition(1:n, 512)
             cols = offset .+ frames
             x = measured[i][:,frames]
@@ -52,6 +54,17 @@ function _distill_data(task, library, teachers, states, student)
     end
     all(m -> all(isfinite,m), (sensor,goal,targets)) ||
         throw(ArgumentError("nonfinite features or teacher targets"))
+    return _distill_dataset(sensor,goal,targets,ranges)
+end
+
+function _distill_dataset(sensor,goal,targets,ranges)
+    # Equal total weight for each clip, including when a student falls
+    # early and contributes fewer extra labels to one clip than another.
+    total = size(sensor,2)
+    weights = Matrix{Float32}(undef,1,total)
+    for idx in ranges
+        weights[1,idx] .= total / (length(ranges)*length(idx))
+    end
     return (; sensor, goal, targets, weights, ranges)
 end
 
@@ -123,6 +136,13 @@ function distill_policy(task::SM.GenCoordTask, library::SM.MotionLibrary, teache
     before = _distill_metrics(policy,task,data)
     params = policy.base.parameters
     opt = Optimisers.setup(Optimisers.Adam(config.learning_rate),params)
+    losses = _distill_fit!(policy,task,data,opt,epochs,batch_size,rng)
+    after = _distill_metrics(policy,task,data)
+    return (; policy, before, after, losses)
+end
+
+function _distill_fit!(policy,task,data,opt,epochs,batch_size,rng)
+    params = policy.base.parameters
     n = size(data.sensor,2)
     losses = Float64[]
     for _ in 1:epochs
@@ -144,6 +164,7 @@ function distill_policy(task::SM.GenCoordTask, library::SM.MotionLibrary, teache
         end
         push!(losses,loss/n)
     end
-    after = _distill_metrics(policy,task,data)
-    return (; policy, before, after, losses)
+    return losses
 end
+
+include("dagger.jl")

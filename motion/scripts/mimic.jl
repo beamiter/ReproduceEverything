@@ -7,18 +7,28 @@ const methods_by_name = Dict("instanttrack"=>Mimic.InstantTrack, "blinkmimic"=>M
 
 function tracking_options(args)
     every = nothing
+    adapt_every = nothing
+    uniform_share = nothing
     validation = String[]
     argv = String[]
     i = 1
     while i <= length(args)
         arg = args[i]
-        if arg in ("--select-every", "--validation")
+        if arg in ("--select-every", "--validation", "--adapt-every", "--uniform-share")
             i += 1
             i <= length(args) && !startswith(args[i], "--") || error("missing value for $arg")
             if arg == "--select-every"
                 isnothing(every) || error("duplicate --select-every")
                 every = parse(Int, args[i])
                 every > 0 || error("--select-every must be positive")
+            elseif arg == "--adapt-every"
+                isnothing(adapt_every) || error("duplicate --adapt-every")
+                adapt_every = parse(Int, args[i])
+                adapt_every > 0 || error("--adapt-every must be positive")
+            elseif arg == "--uniform-share"
+                isnothing(uniform_share) || error("duplicate --uniform-share")
+                uniform_share = parse(Float64, args[i])
+                0 < uniform_share <= 1 || error("--uniform-share must be in (0, 1]")
             else
                 push!(validation, args[i])
             end
@@ -29,7 +39,10 @@ function tracking_options(args)
         i += 1
     end
     !isempty(validation) && isnothing(every) && error("--validation requires --select-every")
-    return (; argv, every, validation, balance_clips="--balance-clips" in args)
+    !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
+    balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
+    return (; argv, every, validation, balance_clips, adapt_every,
+            uniform_share=something(uniform_share,0.2))
 end
 
 function main(args)
@@ -37,8 +50,8 @@ function main(args)
     pilot = "--pilot" in args
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
-    (; argv, every, validation, balance_clips) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--smoke | --pilot] [--model-order] [--balance-clips] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+    (; argv, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
+    length(argv) >= 6 || error("usage: mimic.jl [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -82,7 +95,13 @@ function main(args)
         warmup = Mimic.collect!(tracker, smoke ? 24 : 64)
         evaluate(p, steps) = [Mimic.evaluate!(probe, p, lib; clip=i, steps)
             for i in eachindex(lib.clips)]
-        before = evaluate(Mimic.deploy(tracker),typemax(Int))
+        assessments = NamedTuple[]
+        function adapt(iteration)
+            result = Mimic.refresh_curriculum!(tracker, probe; uniform_share)
+            push!(assessments, (; iteration, result...))
+            return result.evaluations
+        end
+        before = isnothing(adapt_every) ? evaluate(Mimic.deploy(tracker),typemax(Int)) : adapt(0)
         candidates = NamedTuple[]
         best = 0
         best_path = joinpath(out, "best.jls")
@@ -101,6 +120,9 @@ function main(args)
             result = direct ? Mimic.nabla_iteration!(tracker, envs[3:end]) :
                 Mimic.train_iteration!(tracker; collect_steps=smoke ? 8 : 16, probe_env=probe)
             push!(history, result)
+            if !isnothing(adapt_every) && i < count && i % adapt_every == 0
+                adapt(i)
+            end
             if !isnothing(every) && (i % every == 0 || i == count)
                 consider(i)
             end
@@ -128,6 +150,11 @@ function main(args)
             warmup, history, before, prefix, evaluations,
             tracker.decay_at, updates, world_updates=tracker.world_opt.step,
             reload_matches=true)
+        if !isnothing(adapt_every)
+            curriculum = (; every=adapt_every, uniform_share, source="training",
+                          clips=basename.(argv[6:end]), history=assessments)
+            report = (; report..., curriculum)
+        end
         open(joinpath(out, "report.json"), "w") do io
             JSON3.pretty(io, report)
         end

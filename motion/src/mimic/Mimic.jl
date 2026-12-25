@@ -6,8 +6,8 @@ import Zygote, Optimisers
 import ..SuperMimic as SM
 
 export InstantTrack, BlinkMimic, XMimic, NablaMimic, DeltaMimic, Tracker, collect!, train_iteration!, nabla_iteration!, evaluate!,
-       probe!, deploy, policy_action, save_policy, load_policy, evaluate_library!,
-       distill_policy, distillation_error
+       probe!, deploy, policy_action, save_policy, load_policy, evaluate_library!, refresh_curriculum!,
+       distill_policy, distillation_error, dagger_policy, cem_refine!
 
 include("optim.jl")
 include("sampling.jl")
@@ -124,10 +124,15 @@ function collect!(t::Tracker, steps)
         end
     end
     b.falls .*= 0.999f0^steps
-    info = SM.collect!(c, t.collector, steps; control=t.averaged.head,
-        sampler=rng -> draw_start(rng, b, t.recipe.probe_share;
-                                  balance_clips=t.recipe.balance_clips), feedback)
-    return (; info..., episode_return=isempty(completed) ? nothing : mean(completed))
+    resets = isempty(b.clip_weights) ? nothing : zeros(Int, length(b.first_bin))
+    function sampler(rng)
+        start = draw_start(rng, b, t.recipe.probe_share; balance_clips=t.recipe.balance_clips)
+        isnothing(resets) || (resets[start.clip] += 1)
+        return start
+    end
+    info = SM.collect!(c, t.collector, steps; control=t.averaged.head, sampler, feedback)
+    summary = (; info..., episode_return=isempty(completed) ? nothing : mean(completed))
+    return isnothing(resets) ? summary : (; summary..., clip_resets=resets)
 end
 
 function deploy(t::Tracker)
@@ -202,7 +207,9 @@ function probe!(t::Tracker, env)
 end
 
 include("selection.jl")
+include("curriculum.jl")
 include("distill.jl")
+include("cem.jl")
 include("learner.jl")
 include("nabla.jl")
 end

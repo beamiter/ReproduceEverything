@@ -1834,3 +1834,25 @@ targeted suites passed 914 checks with verified inputs and logs. The
      imagination and evaluation now also stop on low pelvis clearance
      or excessive tilt. The [three-iteration smoke run](motion/benchmark_results/mimic/multiclip/summary.json)
      ended at step 70 and marked the remaining commands as unreached.
+
+## Batch BD — closed-loop SuperMimic refinement
+
+336. **Adaptive resets.** [Training clip assessments](motion/src/mimic/curriculum.jl)
+     move reset probability toward failures while retaining a uniform share
+     for every motion. Four G1 trackers raised the probability of selecting
+     the right-arm motion to 85.4%. Each actually reset only once during
+     the three training iterations.
+337. **Dataset aggregation.** [DAgger](motion/src/mimic/dagger.jl) lets a
+     student control the simulator while frozen teachers label its states.
+     The training set grew from 150 to 524 examples. Error on the first 125
+     visited states fell 71.4%, but the student still fell on step 80 of
+     the longer training clip.
+338. **Cross-entropy policy search.** [A bounded bias update](motion/src/mimic/cem.jl)
+     changed 29 decoder parameters in the offline student. All three search
+     seeds completed the 105-step right-arm motion. Across the three slower
+     synthetic motions they completed [four of nine trials](motion/benchmark_results/mimic/refinement/student.json).
+339. **Velocity curriculum.** [XSoma](motion/src/xsoma/commands.jl) now
+     supports progressive commands with synchronized switches in collection
+     and imagined rollouts. In the [paired G1 runs](motion/notes/refinement.md),
+     both training modes stopped at step 70 after three iterations and at
+     step 71 after twenty iterations.

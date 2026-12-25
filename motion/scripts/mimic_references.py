@@ -36,13 +36,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xml", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--long-tests", action="store_true",
+                        help="also generate three slower held-out motions for policy refinement")
     args = parser.parse_args()
     names = [joint.attrib["name"] for joint in ET.parse(args.xml).iterfind("worldbody//joint")]
     if len(set(names)) != 29 or len(names) != 29:
         parser.error("expected the 29 named hinge joints of mjlab G1")
     args.output.mkdir(parents=True)
-    for name, steps, arms in (("left", 45, ("left",)), ("right", 105, ("right",)),
-                              ("both", 75, ("left", "right"))):
+    clips = [("left", 45, ("left",)), ("right", 105, ("right",)),
+             ("both", 75, ("left", "right"))]
+    if args.long_tests:
+        clips.extend([("left_slow", 120, ("left",)), ("right_slow", 150, ("right",)),
+                      ("both_slow", 180, ("left", "right"))])
+    for name, steps, arms in clips:
         np.savez(args.output / f"{name}.npz", **reference(names, steps, arms))
 
 

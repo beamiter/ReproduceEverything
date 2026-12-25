@@ -1,13 +1,15 @@
 """Regression checks for the optional full-clip and command profile reports."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from verify_mimic_runs import audit_profile, audit_selection
+from verify_mimic_runs import audit_commands, audit_profile, audit_resets, audit_selection, sha
+from verify_refinements import summarize
 
 
 def candidate(iteration, failed):
@@ -88,6 +90,86 @@ class ProfileTest(unittest.TestCase):
         profile["after"]["segments"][2]["mean_yaw_rate_error"] = 0
         with self.assertRaises(ValueError):
             audit_profile(profile)
+
+
+class CurriculumTest(unittest.TestCase):
+    def test_training_resets(self):
+        rows = candidate(0, True)["evaluations"]
+        # First clip has deficit 0.5, second has deficit 0 plus a final-step fall.
+        entry = dict(iteration=0, evaluations=rows, difficulty=[0.5, 1], probabilities=[0.4, 0.6])
+        cfg = dict(every=2, uniform_share=0.4, clips=["a", "b"], source="training", history=[entry])
+        report = dict(curriculum=cfg, before=rows, balance_clips=True,
+                      history=[dict(collection=dict(clip_resets=[1, 0], episodes=1))])
+        self.assertEqual(audit_resets(report)["total_resets"], [1, 0])
+        for patch in (dict(probabilities=[0.5, 0.5]), dict(difficulty=[0.5, 0]), dict(iteration=1)):
+            with self.assertRaises(ValueError):
+                audit_resets(dict(report, curriculum=dict(cfg, history=[dict(entry, **patch)])))
+        with self.assertRaises(ValueError):
+            audit_resets(dict(report, curriculum=dict(cfg, source="validation")))
+        report["history"][0]["collection"]["episodes"] = 2
+        with self.assertRaises(ValueError):
+            audit_resets(report)
+
+    def test_command_progress(self):
+        cfg = dict(initial_scale=0.2, hold_steps=8, ramp_steps=24, stand_probability=0.2)
+        info = dict(transitions=32, elapsed=16, standing=0, falls=0, switches=4, command_scale=0.73333335)
+        row = dict(info=dict(info, elapsed=20, transitions=8, switches=0, command_scale=0.8666667),
+                   update=dict(metrics=[dict(planned_switches=21)]))
+        report = dict(smoke=True, curriculum=cfg, warmup=info, history=[row], horizon=48)
+        self.assertEqual(audit_commands(report)["switches"], 4)
+        for patch in (dict(standing=33), dict(elapsed=15), dict(command_scale=1), dict(switches=3)):
+            with self.assertRaises(ValueError):
+                audit_commands(dict(report, warmup=dict(info, **patch)))
+        for n in (19, 25):
+            row["update"]["metrics"][0]["planned_switches"] = n
+            with self.assertRaises(ValueError):
+                audit_commands(report)
+
+
+class RefinementTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.source = self.root / "input.jls"
+        self.source.write_bytes(b"frozen")
+        before, after = candidate(0, True), candidate(1, False)
+        search = dict(generations=1, population=8, elites=2, sigma=0.025, limit=0.08)
+        self.report = dict(clips=["a", "b"], before=before, after=after, method="distilled",
+                           fps=60, seed=5, search=search, joints=["hip"], offset_rad=[0.03],
+                           source_sha256=sha(self.source), reload_matches=True,
+                           test=dict(clips=["c", "d"], before=after, after=before),
+                           history=[dict(generation=1, completed=2, mean_return=0.625,
+                                         best_sample_return=0.625, center_return=0.6, mean_sigma=0.02)])
+
+    def save(self, name, **patch):
+        directory = self.root / name
+        directory.mkdir(exist_ok=True)
+        checkpoint = directory / "policy.jls"
+        checkpoint.write_bytes(name.encode())
+        report = dict(self.report, checkpoint_sha256=sha(checkpoint), **patch)
+        (directory / "report.json").write_text(json.dumps(report))
+        return directory
+
+    def test_order_and_test_regression(self):
+        a, b = self.save("a"), self.save("b", seed=2)
+        result = summarize(self.source, [a, b])
+        self.assertEqual(result["seeds"], [2, 5])
+        self.assertEqual(result["training"][1]["successes"], 2)
+        self.assertEqual(result["test"][1]["successes"], 0)
+        for bad in (dict(seed=5), dict(seed=3, test=None), dict(seed=6, clips=["x", "b"])):
+            with self.assertRaises(ValueError):
+                summarize(self.source, [a, self.save("bad", **bad)])
+
+    def test_invalid_checkpoint_and_progress(self):
+        for patch in (dict(offset_rad=[-0.09]), dict(reload_matches=False), dict(history=[]),
+                      dict(source_sha256="wrong"), dict(after=candidate(1, True))):
+            with self.assertRaises(ValueError):
+                summarize(self.source, [self.save("bad", **patch)])
+        a = self.save("a")
+        (a / "policy.jls").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            summarize(self.source, [a])
 
 
 if __name__ == "__main__":

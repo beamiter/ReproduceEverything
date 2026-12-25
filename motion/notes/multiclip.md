@@ -9,6 +9,8 @@
 | 把多位教师压缩成一个学生 | [残差策略蒸馏](../src/mimic/distill.jl) | [动作单位、窗口、权重和重载](../test/mimic/distill.jl) |
 | 评估加速、转向和制动 | [XSoma 连续指令](../src/xsoma/evaluation.jl) | [坐标系、相位与提前终止](../test/mimic/xsoma_profile.jl) |
 
+后续的[闭环微调实验](refinement.md)沿用下方策略与动作，比较自适应重置、DAgger、交叉熵策略搜索和 XSoma 速度指令课程。
+
 ## 快速验证
 
 以下命令均从 `motion/` 目录运行。使用 Julia 1.12.6、Python 3.12 和单线程 BLAS。第一次需要安装锁定的 Julia 依赖。第二条 Julia 命令训练一个双关节学生策略。后两条命令分别验证整个 MotionControl 包和报告核验器。

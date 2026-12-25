@@ -1,0 +1,65 @@
+{
+    "checks_passed": true,
+    "counts": [
+        180,
+        344
+    ],
+    "train": [
+        {
+            "file": "left.npz",
+            "offline": {
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9120255014485729
+            },
+            "dagger": {
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9127949516755989
+            },
+            "offline_on_old": 0.004703641667519138,
+            "dagger_on_old": 0.0014411911699824967,
+            "dagger_on_new": 0.0014703738594587417
+        },
+        {
+            "file": "right.npz",
+            "offline": {
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.5707601318750568
+            },
+            "dagger": {
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.5715680045668224
+            },
+            "offline_on_old": 0.00645757149296086,
+            "dagger_on_old": 0.0017762497917239923,
+            "dagger_on_new": 0.0020338045451520335
+        }
+    ],
+    "metrics": {
+        "offline_on_old": 0.005649091720052126,
+        "dagger_on_old": 0.0016174200615540547,
+        "dagger_on_new": 0.0017745929412770502
+    },
+    "validation": {
+        "file": "both.npz",
+        "offline": {
+            "steps": 75,
+            "requested": 75,
+            "failed": false,
+            "normalized_return": 0.7319673390405523
+        },
+        "dagger": {
+            "steps": 75,
+            "requested": 75,
+            "failed": false,
+            "normalized_return": 0.7356708961002807
+        }
+    }
+}

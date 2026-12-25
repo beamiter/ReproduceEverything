@@ -6,13 +6,13 @@ import Lux
 const SM = SuperMimic
 const M = Mimic
 
-function fit(task, library, teachers, epochs, out; states=library.clips)
+function fit(task, library, teachers, epochs, out; states=library.clips, filename="policy.jls")
     cfg = SM.TrainingConfig(actor_hidden=(16,16), latent_dim=4, goal_frames=3,
         goal_stride=2, learning_rate=0.003f0)
     result = M.distill_policy(task,library,teachers; states,config=cfg,epochs,
         batch_size=64,rng=MersenneTwister(213))
     mkpath(out)
-    student = M.load_policy(M.save_policy(joinpath(out,"policy.jls"),result.policy))
+    student = M.load_policy(M.save_policy(joinpath(out,filename),result.policy))
     M.distillation_error(student,task,library,teachers; states) == result.after ||
         error("policy reload changed joint target errors")
     summary = (; epochs, seed=213, result.before, result.after, result.losses,
@@ -64,7 +64,7 @@ function example(out)
     return (; mode="synthetic",report...,reference_only,held_out)
 end
 
-function from_files(xml, fps, epochs, out, pairs, model_order)
+function from_files(xml, fps, epochs, out, pairs, model_order, rounds, dagger_epochs)
     fps > 0 && epochs > 0 || error("fps and epochs must be positive")
     skeleton = SM.load_skeleton(xml;tracked_body_names=SM.G1_TRACKED_BODIES)
     env = SM.MuJoCoEnv(xml;dt=inv(Float32(fps)),skeleton)
@@ -73,7 +73,24 @@ function from_files(xml, fps, epochs, out, pairs, model_order)
         teachers = M.load_policy.(pairs[1:2:end])
         files = pairs[2:2:end]
         library = SM.MotionLibrary([SM.load_motion(f,env; joint_order) for f in files])
-        student, report = fit(env.task,library,teachers,epochs,out)
+        student, report = fit(env.task,library,teachers,epochs,out;
+                              filename=rounds > 0 ? "offline.jls" : "policy.jls")
+        if rounds > 0
+            seed, batch_size, learning_rate = 214, 64, 3f-4
+            result = M.dagger_policy(env,student,library,teachers; rounds,epochs=dagger_epochs,
+                batch_size,learning_rate,rng=MersenneTwister(seed))
+            loaded = M.load_policy(M.save_policy(joinpath(out,"policy.jls"),result.policy))
+            M.distillation_error(loaded,env.task,library,teachers) == result.after ||
+                error("DAgger reload changed joint target errors")
+            comparisons = map(eachindex(files)) do i
+                evaluate(p) = M.evaluate!(env,p,library;clip=i)
+                final = evaluate(loaded)
+                final == evaluate(result.policy) || error("DAgger reload changed closed-loop tracking")
+                (; motion=basename(files[i]),teacher=evaluate(teachers[i]),offline=evaluate(student),student=final)
+            end
+            return (; mode="dagger",fps,offline=report,rounds,epochs=dagger_epochs,seed,batch_size,
+                     learning_rate,result.before,result.after,result.history,comparisons,reload_matches=true)
+        end
         comparisons = map(eachindex(files)) do i
             evaluate(p) = M.evaluate!(env,p,library;clip=i)
             (; motion=basename(files[i]), teacher=evaluate(teachers[i]), student=evaluate(student))
@@ -92,13 +109,26 @@ function main(args)
     end
     model_order = "--model-order" in args
     argv = filter(!=("--model-order"),args)
-    demo = !model_order && length(argv) == 1
+    function positive_option(flag,default)
+        indices = findall(==(flag),argv)
+        isempty(indices) && return default
+        i = only(indices)
+        i < length(argv) || error("missing value for $flag")
+        value = parse(Int,argv[i+1])
+        value > 0 || error("$flag requires a positive integer")
+        deleteat!(argv,i:i+1)
+        return value
+    end
+    rounds = positive_option("--dagger-rounds",0)
+    "--dagger-epochs" in argv && rounds == 0 && error("--dagger-epochs requires --dagger-rounds")
+    dagger_epochs = positive_option("--dagger-epochs",5)
+    demo = !model_order && rounds == 0 && length(argv) == 1
     demo || (length(argv) >= 6 && iseven(length(argv))) ||
-        error("usage: mimic_distill.jl [OUTDIR] or [--model-order] XML FPS EPOCHS OUTDIR TEACHER.jls CLIP.npz ...")
+        error("usage: mimic_distill.jl [OUTDIR] or [--model-order] [--dagger-rounds N [--dagger-epochs E]] XML FPS EPOCHS OUTDIR TEACHER.jls CLIP.npz ...")
     out = demo ? only(argv) : argv[4]
     (ispath(out) || islink(out)) && error("choose a fresh output directory")
     report = demo ? example(out) : from_files(argv[1],parse(Int,argv[2]),parse(Int,argv[3]),
-                                             out,argv[5:end],model_order)
+                                             out,argv[5:end],model_order,rounds,dagger_epochs)
     open(joinpath(out,"report.json"),"w") do io
         JSON3.pretty(io,report)
     end

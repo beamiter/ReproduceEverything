@@ -1,0 +1,370 @@
+{
+    "mode": "dagger",
+    "fps": 60,
+    "offline": {
+        "epochs": 20,
+        "seed": 213,
+        "before": {
+            "rmse": 0.004804240473549296,
+            "per_clip": [
+                0.004638127852126809,
+                0.004964798392956544
+            ],
+            "samples": [
+                45,
+                105
+            ]
+        },
+        "after": {
+            "rmse": 0.00039827476677690635,
+            "per_clip": [
+                0.00038160642193166386,
+                0.00041427299989609656
+            ],
+            "samples": [
+                45,
+                105
+            ]
+        },
+        "losses": [
+            1.9729184277821332e-5,
+            9.412063379083217e-6,
+            5.285771112539805e-6,
+            3.7351460074811865e-6,
+            3.2372168849785034e-6,
+            2.058641700083778e-6,
+            1.3942082766031187e-6,
+            1.2280304084318535e-6,
+            9.326524370104987e-7,
+            6.87312271262878e-7,
+            6.284300449503159e-7,
+            4.716003733544009e-7,
+            4.449437744824536e-7,
+            3.5297807168414387e-7,
+            2.9921186561902383e-7,
+            2.718069538332202e-7,
+            2.4044882195539686e-7,
+            2.141358248763936e-7,
+            1.9352672760912053e-7,
+            1.761750778920638e-7
+        ],
+        "teacher_methods": [
+            "instanttrack",
+            "xmimic"
+        ],
+        "teacher_parameters": [
+            8797,
+            8797
+        ],
+        "student_parameters": 5489,
+        "reload_matches": true
+    },
+    "rounds": 3,
+    "epochs": 5,
+    "seed": 214,
+    "batch_size": 64,
+    "learning_rate": 0.0003,
+    "before": {
+        "rmse": 0.00039827476677690635,
+        "per_clip": [
+            0.00038160642193166386,
+            0.00041427299989609656
+        ],
+        "samples": [
+            45,
+            105
+        ]
+    },
+    "after": {
+        "rmse": 0.0007280587716216671,
+        "per_clip": [
+            0.0006219106642250138,
+            0.000820588980911701
+        ],
+        "samples": [
+            45,
+            105
+        ]
+    },
+    "history": [
+        {
+            "round": 1,
+            "rollouts": [
+                {
+                    "clip": 1,
+                    "requested": 45,
+                    "steps": 45,
+                    "samples": 45,
+                    "failed": false,
+                    "unstable": false,
+                    "normalized_return": 0.91202563
+                },
+                {
+                    "clip": 2,
+                    "requested": 105,
+                    "steps": 80,
+                    "samples": 80,
+                    "failed": true,
+                    "unstable": false,
+                    "normalized_return": 0.57076025
+                }
+            ],
+            "visited_before": {
+                "rmse": 0.005649091720052124,
+                "per_clip": [
+                    0.004703641667519136,
+                    0.0064575714929608575
+                ],
+                "samples": [
+                    45,
+                    80
+                ]
+            },
+            "visited_after": {
+                "rmse": 0.0024612864030969,
+                "per_clip": [
+                    0.0022629316414956636,
+                    0.002644806590671063
+                ],
+                "samples": [
+                    45,
+                    80
+                ]
+            },
+            "aggregate_before": {
+                "rmse": 0.0038252367939981278,
+                "per_clip": [
+                    0.0033369048830976353,
+                    0.004257926591837077
+                ],
+                "samples": [
+                    90,
+                    185
+                ]
+            },
+            "aggregate_after": {
+                "rmse": 0.0018335922960235258,
+                "per_clip": [
+                    0.001705157244503971,
+                    0.0019536018498121045
+                ],
+                "samples": [
+                    90,
+                    185
+                ]
+            },
+            "losses": [
+                1.1986026511294767e-5,
+                7.682919094804675e-6,
+                5.724097716831073e-6,
+                4.519246580126823e-6,
+                3.7350444546808086e-6
+            ]
+        },
+        {
+            "round": 2,
+            "rollouts": [
+                {
+                    "clip": 1,
+                    "requested": 45,
+                    "steps": 45,
+                    "samples": 45,
+                    "failed": false,
+                    "unstable": false,
+                    "normalized_return": 0.9126431
+                },
+                {
+                    "clip": 2,
+                    "requested": 105,
+                    "steps": 79,
+                    "samples": 79,
+                    "failed": true,
+                    "unstable": false,
+                    "normalized_return": 0.57052326
+                }
+            ],
+            "visited_before": {
+                "rmse": 0.0026868702014142824,
+                "per_clip": [
+                    0.0024163914200466324,
+                    0.0029325066860317766
+                ],
+                "samples": [
+                    45,
+                    79
+                ]
+            },
+            "visited_after": {
+                "rmse": 0.0019852960998427835,
+                "per_clip": [
+                    0.0017496756303825558,
+                    0.002195776945991405
+                ],
+                "samples": [
+                    45,
+                    79
+                ]
+            },
+            "aggregate_before": {
+                "rmse": 0.0021368829217781175,
+                "per_clip": [
+                    0.001970961690126906,
+                    0.0022908180326743676
+                ],
+                "samples": [
+                    135,
+                    264
+                ]
+            },
+            "aggregate_after": {
+                "rmse": 0.0016159885761349536,
+                "per_clip": [
+                    0.0014582427589482766,
+                    0.0017596494572420577
+                ],
+                "samples": [
+                    135,
+                    264
+                ]
+            },
+            "losses": [
+                4.328691746669668e-6,
+                3.6611323300068514e-6,
+                3.276100835506454e-6,
+                3.0104289165782824e-6,
+                2.7203118116132034e-6
+            ]
+        },
+        {
+            "round": 3,
+            "rollouts": [
+                {
+                    "clip": 1,
+                    "requested": 45,
+                    "steps": 45,
+                    "samples": 45,
+                    "failed": false,
+                    "unstable": false,
+                    "normalized_return": 0.91274345
+                },
+                {
+                    "clip": 2,
+                    "requested": 105,
+                    "steps": 80,
+                    "samples": 80,
+                    "failed": true,
+                    "unstable": false,
+                    "normalized_return": 0.5720863
+                }
+            ],
+            "visited_before": {
+                "rmse": 0.001997956856055069,
+                "per_clip": [
+                    0.0017589796437266,
+                    0.0022112561611605185
+                ],
+                "samples": [
+                    45,
+                    80
+                ]
+            },
+            "visited_after": {
+                "rmse": 0.0017011090412628381,
+                "per_clip": [
+                    0.001458077142459651,
+                    0.0019135190062210105
+                ],
+                "samples": [
+                    45,
+                    80
+                ]
+            },
+            "aggregate_before": {
+                "rmse": 0.0017149003097221686,
+                "per_clip": [
+                    0.0015389464918508214,
+                    0.0018744091975314327
+                ],
+                "samples": [
+                    180,
+                    344
+                ]
+            },
+            "aggregate_after": {
+                "rmse": 0.0014631737378398514,
+                "per_clip": [
+                    0.0013018356599311988,
+                    0.0016084087442997767
+                ],
+                "samples": [
+                    180,
+                    344
+                ]
+            },
+            "losses": [
+                2.8606530348126037e-6,
+                2.630657034471008e-6,
+                2.484073016631132e-6,
+                2.34213466475005e-6,
+                2.2334257414687126e-6
+            ]
+        }
+    ],
+    "comparisons": [
+        {
+            "motion": "left.npz",
+            "teacher": {
+                "clip": 1,
+                "start": 1,
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.9131991
+            },
+            "offline": {
+                "clip": 1,
+                "start": 1,
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.91202563
+            },
+            "student": {
+                "clip": 1,
+                "start": 1,
+                "steps": 45,
+                "requested": 45,
+                "failed": false,
+                "normalized_return": 0.912795
+            }
+        },
+        {
+            "motion": "right.npz",
+            "teacher": {
+                "clip": 2,
+                "start": 1,
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.57193327
+            },
+            "offline": {
+                "clip": 2,
+                "start": 1,
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.57076025
+            },
+            "student": {
+                "clip": 2,
+                "start": 1,
+                "steps": 80,
+                "requested": 105,
+                "failed": true,
+                "normalized_return": 0.57156783
+            }
+        }
+    ],
+    "reload_matches": true
+}

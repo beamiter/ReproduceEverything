@@ -82,6 +82,107 @@ def audit_profile(profile):
     return profile
 
 
+def float32(value):
+    # JSON3 prints the shortest decimal that round-trips to Float32.
+    # Recover those bits before taking the Float64 average used in Julia.
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def audit_trial(row, index):
+    require(row["clip"] == index and row["start"] == 1, "invalid evaluation start")
+    require(type(row["failed"]) is bool and type(row["requested"]) is int
+            and type(row["steps"]) is int and row["requested"] > 0
+            and 0 <= row["steps"] <= row["requested"], "invalid evaluation length")
+    require(row["failed"] or row["steps"] == row["requested"], "silent truncation")
+    require(type(row["normalized_return"]) in (int, float)
+            and math.isfinite(row["normalized_return"]), "invalid return")
+
+
+def audit_score(candidate):
+    rows = candidate["evaluations"]
+    require(isinstance(rows, list) and rows, "missing full-clip evaluations")
+    for index, row in enumerate(rows, 1):
+        audit_trial(row, index)
+    returns = [float32(row["normalized_return"]) for row in rows]
+    score = (sum(not r["failed"] for r in rows), math.fsum(returns) / len(rows),
+             min(returns), math.fsum(r["steps"] / r["requested"] for r in rows) / len(rows))
+    for key, value in zip(("completed", "mean_return", "worst_return", "mean_completion"), score):
+        require(type(candidate[key]) in (int, float) and
+                math.isclose(candidate[key], value, rel_tol=1e-6, abs_tol=1e-7),
+                f"invalid evaluation {key}")
+    return score
+
+
+def audit_resets(report):
+    """Recompute the training-only curriculum, independent of checkpoint selection."""
+    cfg = report["curriculum"]
+    clips, every, share = cfg["clips"], cfg["every"], cfg["uniform_share"]
+    require(report.get("balance_clips") is True and cfg.get("source") == "training" and
+            isinstance(clips, list) and len(clips) == len(report["before"]) > 0,
+            "invalid training clip set")
+    require(type(every) is int and every > 0 and type(share) in (int, float) and 0 < share <= 1,
+            "invalid curriculum schedule")
+    history = cfg["history"]
+    require([r["iteration"] for r in history] == list(range(0, len(report["history"]), every))
+            and history[0]["evaluations"] == report["before"], "invalid curriculum assessments")
+    horizons = [r["requested"] for r in report["before"]]
+    for assessment in history:
+        rows = assessment["evaluations"]
+        require([r["requested"] for r in rows] == horizons, "training horizons changed")
+        difficulty = []
+        for i, row in enumerate(rows, 1):
+            audit_trial(row, i)
+            difficulty.append(1 - min(1, max(0, float32(row["normalized_return"]))) + row["failed"])
+        total = math.fsum(difficulty)
+        expected = [share / len(clips) + (1 - share) * d / total if total else 1 / len(clips)
+                    for d in difficulty]
+        for key, values in (("difficulty", difficulty), ("probabilities", expected)):
+            actual = assessment[key]
+            require(len(actual) == len(clips) and all(
+                type(a) in (int, float) and math.isclose(a, b, rel_tol=1e-10, abs_tol=1e-14)
+                for a, b in zip(actual, values)), f"invalid reset {key}")
+    counts = [0] * len(clips)
+    for row in report["history"]:
+        c = row["collection"]
+        resets = c["clip_resets"]
+        require(len(resets) == len(clips) and all(type(n) is int and n >= 0 for n in resets)
+                and sum(resets) == c["episodes"], "wrong reset counts")
+        counts = [a + b for a, b in zip(counts, resets)]
+    return dict(**cfg, total_resets=counts)
+
+
+def audit_commands(report):
+    """Check real time, resampling counts and the range of imagined switches."""
+    cfg = report["curriculum"]
+    hold, ramp = cfg["hold_steps"], cfg["ramp_steps"]
+    require(all(type(x) is int and x > 0 for x in (hold, ramp)) and
+            all(type(x) in (int, float) and 0 <= x <= 1
+                for x in (cfg["initial_scale"], cfg["stand_probability"])), "invalid command schedule")
+    elapsed, switches, falls = 0, 0, 0
+    for info in [report["warmup"], *(row["info"] for row in report["history"])]:
+        n = info["transitions"]
+        require(type(n) is int and n > 0 and n % 2 == 0 and
+                all(type(info[k]) is int and 0 <= info[k] <= n for k in ("standing", "switches", "falls")),
+                "invalid command counts")
+        ticks = n // 2  # The CLI uses two independent streams.
+        elapsed += ticks
+        falls += info["falls"]
+        switches += info["switches"]
+        scale = cfg["initial_scale"] + (1 - cfg["initial_scale"]) * min(1, elapsed / ramp)
+        require(info["elapsed"] == elapsed and math.isclose(info["command_scale"], scale, abs_tol=1e-7),
+                "incorrect command progression")
+        if not falls and elapsed < 1000:
+            require(switches == 2 * (elapsed // hold), "wrong number of command switches")
+    batch = 4 if report["smoke"] else 64
+    low, remainder = divmod(report["horizon"] - 1, hold)
+    for row in report["history"]:
+        for metric in row["update"]["metrics"]:
+            count = metric["planned_switches"]
+            require(type(count) is int and batch * low <= count <= batch * (low + bool(remainder)),
+                    "invalid imagined switch count")
+    return dict(**cfg, elapsed=elapsed, switches=switches)
+
+
 def audit_selection(selection, directory, iterations):
     """Recompute the ranking from full-clip rollouts, including iteration zero."""
     every = selection["every"]
@@ -99,28 +200,10 @@ def audit_selection(selection, directory, iterations):
     for candidate in candidates:
         rows = candidate["evaluations"]
         require(len(rows) == len(clips), "wrong validation clip count")
-        for index, row in enumerate(rows, 1):
-            require(row["clip"] == index and row["start"] == 1, "invalid validation start")
-            require(type(row["failed"]) is bool and type(row["requested"]) is int
-                    and type(row["steps"]) is int and row["requested"] > 0
-                    and 0 <= row["steps"] <= row["requested"], "invalid validation length")
-            require(row["failed"] or row["steps"] == row["requested"], "silent truncation")
-            require(type(row["normalized_return"]) in (int, float)
-                    and math.isfinite(row["normalized_return"]), "invalid return")
         horizons = [row["requested"] for row in rows]
         require(plan is None or horizons == plan, "validation horizons changed")
         plan = horizons
-        # JSON3 prints the shortest decimal that round-trips to Float32.
-        # Recover those bits before taking the Float64 average used in Julia.
-        returns = [struct.unpack("f", struct.pack("f", row["normalized_return"]))[0]
-                   for row in rows]
-        score = (sum(not r["failed"] for r in rows), math.fsum(returns) / len(rows),
-                 min(returns), math.fsum(r["steps"] / r["requested"] for r in rows) / len(rows))
-        for key, value in zip(("completed", "mean_return", "worst_return", "mean_completion"), score):
-            require(type(candidate[key]) in (int, float) and
-                    math.isclose(candidate[key], value, rel_tol=1e-6, abs_tol=1e-7),
-                    f"invalid selection {key}")
-        scores.append(score)
+        scores.append(audit_score(candidate))
     best = max(range(len(scores)), key=scores.__getitem__)
     require(schedule[best] == selection["best_iteration"], "incorrect winning checkpoint")
     checkpoint = directory / "best.jls"
@@ -162,6 +245,8 @@ def audit(root, name):
             require(info["noisy"] == info["deterministic"] > 0, "incorrect exploration split")
             require(len(row["update"]["metrics"]) == 2 and
                     all(g["actor_grad_norm"] > 0 for g in row["update"]["metrics"]), "invalid gradient")
+        if "curriculum" in r:
+            result["curriculum"] = audit_commands(r)
         result.update(horizon=r["horizon"], tiles=r["tiles"])
     else:
         require(r["updates"] == n and r["name"] == name and r["fps"] == 60, "wrong tracking setup")
@@ -170,6 +255,8 @@ def audit(root, name):
         if "balance_clips" in r:
             require(type(r["balance_clips"]) is bool, "invalid reset mode")
             result["balance_clips"] = r["balance_clips"]
+        if "curriculum" in r:
+            result["curriculum"] = audit_resets(r)
         require(all(row["collection"]["transitions"] > 0 for row in rows), "no transitions")
         if name == "nablamimic":
             require(r["world_updates"] == 0, "unexpected model training")

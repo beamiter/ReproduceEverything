@@ -8,6 +8,7 @@
 | InstantTrack、BlinkMimic、XMimic v1/v2、XSoma v1/v2、∇Mimic 全规模训练 | `MotionControl.Mimic.XLA` | [GPU 训练与官方评测](xla/README.md) · [DSW 实测](xla/RESULTS.md) |
 | InstantTrack、BlinkMimic、XMimic 和 ∇Mimic 跟踪实验 | `MotionControl.Mimic` | [训练、复测及局限](notes/mimic.md) |
 | 多动作均衡重置、验证集选优、多教师策略蒸馏和连续速度指令 | `MotionControl.Mimic`、`MotionControl.XSoma` | [合成动作生成、G1 闭环实验与结果](notes/multiclip.md) |
+| 按难度采样、DAgger、CEM 输出偏置微调与 XSoma 渐进指令 | `MotionControl.Mimic`、`MotionControl.XSoma` | [长动作跟踪和多种子回放](notes/refinement.md) |
 | XSoma 粗糙地形速度控制 | `MotionControl.XSoma` | [无参考动作的训练](scripts/xsoma.jl) |
 | 落脚预测、地形扫描与 G1 动作 | `MotionControl.WatchYourStep` | [单帧及批量推理](scripts/watch_your_step.jl) |
 | 地形接触、可微动力学与想象轨迹 | `MotionControl.TerrainGroundedImagination` | [行走、离线拟合与冻结模型评估](notes/g1_rollout.md) |
