@@ -1,0 +1,206 @@
+{
+    "name": "nablamimic",
+    "smoke": true,
+    "pilot": false,
+    "fps": 60,
+    "threads": 2,
+    "balance_clips": true,
+    "selection": {
+        "every": 2,
+        "source": "validation",
+        "clips": [
+            "both.npz"
+        ],
+        "candidates": [
+            {
+                "iteration": 0,
+                "completed": 1,
+                "mean_return": 0.7348504066467285,
+                "worst_return": 0.7348504,
+                "mean_completion": 1,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.7348504
+                    }
+                ]
+            },
+            {
+                "iteration": 2,
+                "completed": 1,
+                "mean_return": 0.7253739237785339,
+                "worst_return": 0.7253739,
+                "mean_completion": 1,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.7253739
+                    }
+                ]
+            },
+            {
+                "iteration": 3,
+                "completed": 1,
+                "mean_return": 0.7215875387191772,
+                "worst_return": 0.72158754,
+                "mean_completion": 1,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.72158754
+                    }
+                ]
+            }
+        ],
+        "best_iteration": 0,
+        "reload_matches": true
+    },
+    "warmup": {
+        "transitions": 48,
+        "episodes": 0,
+        "discarded": 0,
+        "simulation_reward": 4.707709,
+        "episode_return": null
+    },
+    "history": [
+        {
+            "collection": {
+                "transitions": 16,
+                "episodes": 1,
+                "discarded": 0,
+                "simulation_reward": 4.5486,
+                "episode_return": 0.9191179
+            },
+            "window_return": 0.40885353,
+            "gradient_rms": 0.11919421,
+            "target_rms": 0.020000001,
+            "losses": [
+                0.00040000008,
+                0.00038435,
+                0.00037204157,
+                0.00036210183
+            ],
+            "critic_loss": 0.03285686
+        },
+        {
+            "collection": {
+                "transitions": 16,
+                "episodes": 0,
+                "discarded": 0,
+                "simulation_reward": 4.7435594,
+                "episode_return": null
+            },
+            "window_return": 0.27522996,
+            "gradient_rms": 0.11514295,
+            "target_rms": 0.020000001,
+            "losses": [
+                0.00040000005,
+                0.0003907737,
+                0.00038181242,
+                0.00037423894
+            ],
+            "critic_loss": 0.029024988
+        },
+        {
+            "collection": {
+                "transitions": 16,
+                "episodes": 1,
+                "discarded": 0,
+                "simulation_reward": 4.5440826,
+                "episode_return": 0.9523595
+            },
+            "window_return": 0.55677086,
+            "gradient_rms": 0.1099221,
+            "target_rms": 0.019999998,
+            "losses": [
+                0.00039999993,
+                0.00038860683,
+                0.00037836572,
+                0.00036973768
+            ],
+            "critic_loss": 0.02076727
+        }
+    ],
+    "before": [
+        {
+            "clip": 1,
+            "start": 1,
+            "steps": 45,
+            "requested": 45,
+            "failed": false,
+            "normalized_return": 0.91251695
+        },
+        {
+            "clip": 2,
+            "start": 1,
+            "steps": 79,
+            "requested": 105,
+            "failed": true,
+            "normalized_return": 0.56888705
+        }
+    ],
+    "prefix": [
+        {
+            "clip": 1,
+            "start": 1,
+            "steps": 25,
+            "requested": 25,
+            "failed": false,
+            "normalized_return": 0.9120902
+        },
+        {
+            "clip": 2,
+            "start": 1,
+            "steps": 25,
+            "requested": 25,
+            "failed": false,
+            "normalized_return": 0.9661281
+        }
+    ],
+    "evaluations": [
+        {
+            "clip": 1,
+            "start": 1,
+            "steps": 45,
+            "requested": 45,
+            "failed": false,
+            "normalized_return": 0.91027504
+        },
+        {
+            "clip": 2,
+            "start": 1,
+            "steps": 80,
+            "requested": 105,
+            "failed": true,
+            "normalized_return": 0.56682
+        }
+    ],
+    "decay_at": 0,
+    "updates": 3,
+    "world_updates": 0,
+    "reload_matches": true,
+    "engine": "native",
+    "gradient": "discrete_adjoint",
+    "solver": {
+        "bodies": 30,
+        "joints": 29,
+        "points": 64,
+        "substeps": 4,
+        "iterations": 8,
+        "friction": 0.8,
+        "erp": 0.2,
+        "cfm": 0.002
+    }
+}

@@ -4,6 +4,7 @@
 
 | 任务 | Julia 模块 | 入口 |
 | --- | --- | --- |
+| 原生 Julia 浮动基座动力学、接触、离散伴随与 NablaMimic | `MotionControl.NablaEngine` | [双连杆示例、G1 梯度核验与跨引擎回放](notes/nablaengine.md) |
 | 全身动作跟踪、训练与策略回放 | `MotionControl.SuperMimic` | [训练与基准](notes/supermimic.md) |
 | InstantTrack、BlinkMimic、XMimic v1/v2、XSoma v1/v2、∇Mimic 全规模训练 | `MotionControl.Mimic.XLA` | [GPU 训练与官方评测](xla/README.md) · [DSW 实测](xla/RESULTS.md) |
 | InstantTrack、BlinkMimic、XMimic 和 ∇Mimic 跟踪实验 | `MotionControl.Mimic` | [训练、复测及局限](notes/mimic.md) |
@@ -19,7 +20,7 @@
 
 ```sh
 julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
-julia --startup-file=no --project=. -e 'using MotionControl; @show SuperMimic WatchYourStep TerrainGroundedImagination'
+julia --startup-file=no --project=. -e 'using MotionControl; @show SuperMimic NablaEngine WatchYourStep TerrainGroundedImagination'
 julia --startup-file=no --project=. test/runtests.jl
 ```
 

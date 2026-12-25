@@ -27,6 +27,8 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
+[原生 Julia NablaEngine 与 ∇Mimic](motion/notes/nablaengine.md)支持浮动基座刚体、地面摩擦和控制步的反向求导。先运行 `julia -O0 --startup-file=no --project=motion motion/scripts/nabla_demo.jl` 优化双连杆末端位置，无需机器人文件。用 G1 训练 NablaMimic 时，给 `motion/scripts/mimic.jl` 加 `--engine native` 即可切换仿真和梯度后端。
+
 [SuperMimic 多动作训练](motion/notes/multiclip.md)用两条长度不同的动作训练四种跟踪器，另用双臂动作选择检查点。还可将两个教师策略蒸馏成一个小网络，或用五段连续指令检查 XSoma 的速度跟踪。运行 `julia -O0 --startup-file=no --project=motion motion/scripts/mimic_distill.jl` 可以先做无需机器人模型的蒸馏实验。
 
 [SuperMimic 闭环微调](motion/notes/refinement.md)通过 DAgger 收集学生实际访问的状态，也可以通过交叉熵方法搜索关节偏置。G1 仿真中，三次搜索都让离线学生完成了原来在第 80 步摔倒的 105 步右臂动作，三次都未完成新的 180 步双臂动作。

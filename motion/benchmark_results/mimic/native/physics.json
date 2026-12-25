@@ -1,0 +1,93 @@
+{
+    "julia": "1.12.6",
+    "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+    "mujoco_library": "libmujoco.so.3.3.7",
+    "dynamics": {
+        "seed": 258021,
+        "states": 32,
+        "points": 960,
+        "metrics": [
+            {
+                "name": "M",
+                "max_abs": 9.836734493617882e-8,
+                "tolerance": 1.0e-6
+            },
+            {
+                "name": "bias",
+                "max_abs": 4.50756613190606e-6,
+                "tolerance": 5.0e-5
+            },
+            {
+                "name": "position",
+                "max_abs": 1.0141911754857347e-8,
+                "tolerance": 2.0e-7
+            },
+            {
+                "name": "jacobian",
+                "max_abs": 1.014191186587965e-8,
+                "tolerance": 2.0e-7
+            },
+            {
+                "name": "point_velocity",
+                "max_abs": 6.587402934243869e-8,
+                "tolerance": 2.0e-6
+            },
+            {
+                "name": "armature",
+                "max_abs": 3.469446951953614e-18,
+                "tolerance": 1.0e-15
+            }
+        ],
+        "passed": true
+    },
+    "control_dt_s": 0.02,
+    "decimation": 4,
+    "control_steps": 10,
+    "metric": "Peak absolute component error, except root orientation uses the shortest relative rotation",
+    "clearance": "Minimum gap to ground over native collision samples in each simulator's state",
+    "scope": "Pass criteria cover unconstrained dynamics and open-loop flight. Landing is diagnostic only.",
+    "flight_tolerance": 0.0001,
+    "flight": {
+        "initial_clearance_m": 1.7415235989462616,
+        "reset_error": {
+            "root_position_m": 0,
+            "root_orientation_rad": 0,
+            "joint_position_rad": 0,
+            "root_linear_velocity_m_per_s": 0,
+            "root_angular_velocity_rad_per_s": 0,
+            "joint_velocity_rad_per_s": 0
+        },
+        "worst": {
+            "root_position_m": 2.384185791015625e-7,
+            "root_orientation_rad": 2.234048013682261e-8,
+            "joint_position_rad": 5.960464477539063e-8,
+            "root_linear_velocity_m_per_s": 1.1920928955078125e-7,
+            "root_angular_velocity_rad_per_s": 1.7881393432617188e-7,
+            "joint_velocity_rad_per_s": 6.034970283508301e-7
+        },
+        "min_native_clearance_m": 1.5086245758684418,
+        "min_reference_clearance_m": 1.5086248209751634
+    },
+    "ground": {
+        "initial_clearance_m": 0.004999970711398247,
+        "reset_error": {
+            "root_position_m": 0,
+            "root_orientation_rad": 0,
+            "joint_position_rad": 0,
+            "root_linear_velocity_m_per_s": 0,
+            "root_angular_velocity_rad_per_s": 0,
+            "joint_velocity_rad_per_s": 0
+        },
+        "worst": {
+            "root_position_m": 0.0014429092407226562,
+            "root_orientation_rad": 0.005154446354553307,
+            "joint_position_rad": 0.02133801579475403,
+            "root_linear_velocity_m_per_s": 0.05209231376647949,
+            "root_angular_velocity_rad_per_s": 0.17079448699951172,
+            "joint_velocity_rad_per_s": 2.913315437734127
+        },
+        "min_native_clearance_m": -3.386451801589384e-5,
+        "min_reference_clearance_m": -0.00364675517929546
+    },
+    "passed": true
+}

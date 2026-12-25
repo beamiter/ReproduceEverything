@@ -1856,3 +1856,23 @@ targeted suites passed 914 checks with verified inputs and logs. The
      and imagined rollouts. In the [paired G1 runs](motion/notes/refinement.md),
      both training modes stopped at step 70 after three iterations and at
      step 71 after twenty iterations.
+
+## Batch BE — native Julia NablaEngine for NablaMimic
+
+340. **Floating-base dynamics.** The [Julia rigid-body solver](motion/src/nablaengine/dynamics.jl)
+     computes joint-space inertia, velocity bias, gravity and point Jacobians.
+     A [MuJoCo comparison](motion/scripts/check_nabla_physics.jl) covers
+     32 G1 states, 960 body points and ten-step open-loop rollouts.
+341. **Contact and differentiation.** [Ground impulses and joint stops](motion/src/nablaengine/contact.jl)
+     use fixed projected Gauss–Seidel sweeps. A [discrete adjoint](motion/src/nablaengine/adjoint.jl)
+     reverses the substeps and accumulates target gradients. All 72
+     [directional checks](motion/benchmark_results/mimic/native/gradients.json)
+     passed with unchanged contact branches.
+342. **Native tracking.** [NablaMimic](motion/src/mimic/nabla.jl) now accepts
+     Julia simulator streams. Use `--engine native` for collection, derivatives
+     and evaluation. MuJoCo remains the default. Both paths validate the
+     original NPZ joint matrix widths before reordering the columns.
+343. **Reproduction and transfer.** A [two-link example](motion/scripts/nabla_demo.jl)
+     reduced the endpoint error from 22.44 cm to 0.96 cm. In [G1 replay](motion/notes/nablaengine.md),
+     both three-iteration policies completed two of three synthetic clips on
+     each engine. Both stopped on step 80 of the 105-step right-arm motion.

@@ -1,6 +1,7 @@
-# NablaMimic-style window updates. Production NablaEngine uses analytic
-# simulator derivatives. This small-batch Julia backend uses centered differences
-# of a complete MuJoCo control step, with identical resets for both sides.
+# Direct simulation gradients. Native Julia streams use the discrete
+# dynamics pullback. External simulators keep the finite-difference adapter.
+import ..NablaEngine as NE
+
 function median_clip(g, kappa=3f0)
     isfinite(kappa) && kappa > 0 || throw(ArgumentError("invalid clipping factor"))
     norms = sqrt.(sum(abs2, g; dims=1))
@@ -23,30 +24,48 @@ function simulate(env, x, target)
     return SM.step!(env, target)
 end
 
+# Derivative rollouts do not change a native environment's clock or state.
+simulate(env::NE.Env, x, target) = eltype(x).(NE.transition(env.model,x,target))
+
 function physics_step(envs, x, target, epsilon)
+    length(envs) == size(x,2) == size(target,2) || throw(DimensionMismatch("physics batch mismatch"))
     return hcat((simulate(env, x[:,i], target[:,i]) for (i,env) in pairs(envs))...)
 end
 
+function _simulation_pullback(env, state, action, epsilon)
+    result = simulate(env,state,action)
+    function vjp(g)
+        dx, da = zero(state), zero(action)
+        for (src, dst) in ((state, dx), (action, da)), j in eachindex(src)
+            original = src[j]
+            src[j] = original + epsilon
+            plus = simulate(env, state, action)
+            src[j] = original - epsilon
+            minus = simulate(env, state, action)
+            src[j] = original
+            dst[j] = sum(g .* (plus .- minus)) / (2epsilon)
+        end
+        return dx,da
+    end
+    return result,vjp
+end
+
+function _simulation_pullback(env::NE.Env, state, action, _epsilon)
+    result, back = NE._with_pullback(env.model,state,action)
+    return eltype(state).(result), back
+end
+
 Zygote.@adjoint function physics_step(envs, x, target, epsilon)
-    result = physics_step(envs, x, target, epsilon)
+    length(envs) == size(x,2) == size(target,2) || throw(DimensionMismatch("physics batch mismatch"))
+    lanes = [_simulation_pullback(env, x[:,i], target[:,i], epsilon) for (i,env) in pairs(envs)]
     function vjp(g)
         dx, da = zero(x), zero(target)
         Threads.@threads for i in eachindex(envs)
-            env = envs[i]
-            state, action = x[:,i], target[:,i]
-            for (src, dst) in ((state, dx), (action, da)), j in eachindex(src)
-                original = src[j]
-                src[j] = original + epsilon
-                plus = simulate(env, state, action)
-                src[j] = original - epsilon
-                minus = simulate(env, state, action)
-                src[j] = original
-                dst[j,i] = sum(g[:,i] .* (plus .- minus)) / (2epsilon)
-            end
+            dx[:,i], da[:,i] = last(lanes[i])(view(g,:,i))
         end
         return nothing, dx, da, nothing
     end
-    return result, vjp
+    return hcat(first.(lanes)...), vjp
 end
 
 function nabla_window(t, envs, starts, perturb, tape, epsilon)
@@ -91,7 +110,9 @@ end
 
 """Update a residual tracker using direct simulator VJPs, no learned dynamics.
 Use one independent derivative simulator per batch column. This uses replay
-starts, a TD(lambda) critic, and several Adam steps on the fixed action targets."""
+starts, a TD(lambda) critic, and several Adam steps on the fixed action targets.
+NablaEngine.Env streams use the discrete adjoint. Only the external simulator
+adapter uses the finite-difference step size `epsilon`."""
 function nabla_iteration!(t::Tracker, envs; collect_steps=8, regression_steps=4,
                           delta=0.02f0, epsilon=0.0005f0)
     t.recipe.name === :nablamimic || throw(ArgumentError("construct a NablaMimic tracker first"))

@@ -4,6 +4,9 @@ using Test
     @testset "SuperMimic" begin
         include("supermimic/runtests.jl")
     end
+    @testset "Native Julia engine" begin
+        include("nablaengine/runtests.jl")
+    end
     @testset "Mimic and XSoma" begin
         include("mimic/runtests.jl")
     end

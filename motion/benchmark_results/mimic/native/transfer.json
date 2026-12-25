@@ -1,0 +1,162 @@
+{
+    "fps": 60,
+    "substeps": 4,
+    "model_order": false,
+    "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+    "clips": [
+        {
+            "name": "left.npz",
+            "sha256": "879ddf7db66ad20c3d8289721f024a0ad3b97f8db7412eb66155657e371cd0d5"
+        },
+        {
+            "name": "right.npz",
+            "sha256": "d19b338577f6a47c67ec7fba79e2b2c6b3ada7937127cd825e509239c2b9762f"
+        },
+        {
+            "name": "both.npz",
+            "sha256": "d85340c6918199ddc51d36a310b5a924f96b161393cd9648262ade17773ac417"
+        }
+    ],
+    "policies": [
+        {
+            "training_engine": "mujoco",
+            "sha256": "5b707240a89eec758d4dc837bc978118bb5dc79a008721940e207a29aa4cbd18",
+            "mujoco": {
+                "completed": 2,
+                "mean_return": 0.7307447195053101,
+                "worst_return": 0.56515837,
+                "mean_completion": 0.9206349206349206,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 45,
+                        "requested": 45,
+                        "failed": false,
+                        "normalized_return": 0.91053754
+                    },
+                    {
+                        "clip": 2,
+                        "start": 1,
+                        "steps": 80,
+                        "requested": 105,
+                        "failed": true,
+                        "normalized_return": 0.56515837
+                    },
+                    {
+                        "clip": 3,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.71653825
+                    }
+                ]
+            },
+            "native": {
+                "completed": 2,
+                "mean_return": 0.73111891746521,
+                "worst_return": 0.56575465,
+                "mean_completion": 0.9206349206349206,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 45,
+                        "requested": 45,
+                        "failed": false,
+                        "normalized_return": 0.91029423
+                    },
+                    {
+                        "clip": 2,
+                        "start": 1,
+                        "steps": 80,
+                        "requested": 105,
+                        "failed": true,
+                        "normalized_return": 0.56575465
+                    },
+                    {
+                        "clip": 3,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.71730787
+                    }
+                ]
+            },
+            "transfer_delta": 0.00037419795989990234,
+            "reload_matches": true
+        },
+        {
+            "training_engine": "native",
+            "sha256": "1bf68e2092468169832231a9c2eb574176a188fda8716f7199705f1d88e21035",
+            "mujoco": {
+                "completed": 2,
+                "mean_return": 0.7326709230740865,
+                "worst_return": 0.566524,
+                "mean_completion": 0.9206349206349206,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 45,
+                        "requested": 45,
+                        "failed": false,
+                        "normalized_return": 0.9107123
+                    },
+                    {
+                        "clip": 2,
+                        "start": 1,
+                        "steps": 80,
+                        "requested": 105,
+                        "failed": true,
+                        "normalized_return": 0.566524
+                    },
+                    {
+                        "clip": 3,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.72077644
+                    }
+                ]
+            },
+            "native": {
+                "completed": 2,
+                "mean_return": 0.7328942020734152,
+                "worst_return": 0.56682,
+                "mean_completion": 0.9206349206349206,
+                "evaluations": [
+                    {
+                        "clip": 1,
+                        "start": 1,
+                        "steps": 45,
+                        "requested": 45,
+                        "failed": false,
+                        "normalized_return": 0.91027504
+                    },
+                    {
+                        "clip": 2,
+                        "start": 1,
+                        "steps": 80,
+                        "requested": 105,
+                        "failed": true,
+                        "normalized_return": 0.56682
+                    },
+                    {
+                        "clip": 3,
+                        "start": 1,
+                        "steps": 75,
+                        "requested": 75,
+                        "failed": false,
+                        "normalized_return": 0.72158754
+                    }
+                ]
+            },
+            "transfer_delta": -0.00022327899932861328,
+            "reload_matches": true
+        }
+    ]
+}

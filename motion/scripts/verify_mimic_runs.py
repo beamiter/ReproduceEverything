@@ -212,6 +212,20 @@ def audit_selection(selection, directory, iterations):
                 checkpoint_sha256=sha(checkpoint), candidates=candidates)
 
 
+def audit_native(report):
+    """Validate the native MJCF and solver settings recorded by the G1 CLI."""
+    require(report.get("engine") == "native" and report.get("gradient") == "discrete_adjoint",
+            "expected native NablaMimic discrete adjoint")
+    solver = report.get("solver")
+    require(isinstance(solver, dict) and
+            all(type(solver.get(k)) is int and solver[k] > 0
+                for k in ("bodies", "joints", "points", "substeps", "iterations")) and
+            solver["bodies"] == 30 and solver["joints"] == 29, "invalid G1 solver sizes")
+    require(all(type(solver.get(k)) in (float, int) and math.isfinite(solver[k]) and solver[k] >= 0
+                for k in ("friction", "erp", "cfm")) and solver["erp"] <= 1, "invalid contact parameters")
+    return dict(engine=report["engine"], gradient=report["gradient"], solver=solver)
+
+
 def audit(root, name):
     directory = root / name
     report = directory / "report.json"
@@ -260,6 +274,8 @@ def audit(root, name):
         require(all(row["collection"]["transitions"] > 0 for row in rows), "no transitions")
         if name == "nablamimic":
             require(r["world_updates"] == 0, "unexpected model training")
+            if any(k in r for k in ("engine", "gradient", "solver")):
+                result.update(audit_native(r))
             for row in rows:
                 require(row["gradient_rms"] > 0 and math.isclose(row["target_rms"], 0.02, abs_tol=1e-6)
                         and len(row["losses"]) == 4, "invalid gradient regression")
@@ -292,10 +308,16 @@ if __name__ == "__main__":
     p.add_argument("motion", type=Path)
     p.add_argument("--extra-motion", type=Path, action="append", default=[],
                    help="additional training or validation file to include in the input hashes")
-    p.add_argument("--tracking-only", action="store_true", help="only check the three world-model trackers")
+    subset = p.add_mutually_exclusive_group()
+    subset.add_argument("--tracking-only", action="store_true", help="only check the three world-model trackers")
+    subset.add_argument("--native-only", action="store_true", help="require and check only native NablaMimic")
     args = p.parse_args()
     names = TRACKERS[:3] if args.tracking_only else (*TRACKERS, "xsoma")
+    if args.native_only:
+        names = ("nablamimic",)
     runs = {name: audit(args.root, name) for name in names}
+    if args.native_only:
+        require(runs["nablamimic"].get("engine") == "native", "missing native engine report")
     summary = dict(xml_sha256=sha(args.xml), motion_sha256=sha(args.motion), runs=runs)
     if args.extra_motion:
         summary["extra_motions"] = [dict(name=f.name, sha256=sha(f)) for f in args.extra_motion]

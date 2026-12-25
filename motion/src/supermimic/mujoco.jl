@@ -5,7 +5,7 @@ struct UnstableSimulation <: Exception
 end
 
 Base.showerror(io::IO, error::UnstableSimulation) =
-    print(io, "MuJoCo discarded an unstable step at simulation t=", error.time)
+    print(io, "Discarded an unstable step at simulation t=", error.time)
 const G1_TRACKED_BODIES = [
     "pelvis", "left_hip_roll_link", "left_knee_link", "left_ankle_roll_link",
     "right_hip_roll_link", "right_knee_link", "right_ankle_roll_link", "torso_link",
@@ -351,6 +351,9 @@ path, destination, target_fps, *arguments = sys.argv[1:]
 separator = arguments.index('--source-order')
 names, supplied_order = arguments[:separator], arguments[separator+1:]
 target_fps = float(target_fps)
+def label(value):
+    return value.decode() if isinstance(value, bytes) else str(value)
+
 with np.load(path, allow_pickle=False) as data:
     if 'fps' not in data:
         raise ValueError('Motion archive must specify fps')
@@ -360,26 +363,27 @@ with np.load(path, allow_pickle=False) as data:
     joints = np.asarray(data['joint_pos'], dtype=np.float32)
     velocities = np.asarray(data['joint_vel'], dtype=np.float32)
     if 'joint_names' in data:
-        source_names = [str(n.decode() if isinstance(n, bytes) else n) for n in data['joint_names']]
+        source_names = [label(n) for n in data['joint_names']]
     elif supplied_order:
         source_names = supplied_order
     else:
         raise ValueError('Motion has no joint_names. Set joint_order=env.joint_names explicitly if this archive uses MuJoCo model order')
     if len(set(source_names)) != len(source_names) or set(source_names) != set(names):
         raise ValueError('Motion joint names must match robot joints exactly')
+    if (joints.ndim != 2 or velocities.shape != joints.shape or joints.shape[0] < 2
+            or joints.shape[1] != len(source_names)):
+        raise ValueError('Motion needs at least two frames and one position and velocity per joint')
+    count = joints.shape[0]
     order = [source_names.index(n) for n in names]
     joints, velocities = joints[:, order], velocities[:, order]
     if 'root_pos_w' in data:
         root = [data[k] for k in ('root_pos_w', 'root_quat_w', 'root_lin_vel_w', 'root_ang_vel_w')]
     else:
         # mjlab motion archives store the floating root as body zero.
-        if 'body_names' in data and str(data['body_names'][0]) not in ('pelvis', 'root', 'base_link'):
+        if 'body_names' in data and label(data['body_names'][0]) not in ('pelvis', 'root', 'base_link'):
             raise ValueError('Expected floating root at body index zero')
         root = [data[k][:, 0, :] for k in ('body_pos_w', 'body_quat_w', 'body_lin_vel_w', 'body_ang_vel_w')]
     positions, quaternions, linear, angular = root
-    count = joints.shape[0]
-    if joints.ndim != 2 or velocities.shape != joints.shape or count < 2:
-        raise ValueError('Motion needs at least two frames and matching joint_pos/joint_vel matrices')
     for values, width in zip(root, (3, 4, 3, 3)):
         if values.shape != (count, width):
             raise ValueError('Root motion arrays have inconsistent shapes')
@@ -407,15 +411,19 @@ their joint order explicitly via `joint_order`.
 """
 function load_motion(path::AbstractString, env::MuJoCoEnv;
                      python=get(ENV, "PYTHON", "python3"), joint_order=nothing)
+    return _load_motion(path, env.task, env.joint_names; python, joint_order)
+end
+
+function _load_motion(path, task, joint_names; python, joint_order)
     isfile(path) || throw(ArgumentError("Motion file does not exist: $path"))
     directory = mktempdir()
     try
         destination = joinpath(directory, "motion.bin")
         supplied_order = joint_order === nothing ? String[] : String.(joint_order)
-        run(`$python -c $_MOTION_NPZ_EXPORT $path $destination $(1 / env.task.dt) $(env.joint_names) --source-order $supplied_order`)
+        run(`$python -c $_MOTION_NPZ_EXPORT $path $destination $(1 / task.dt) $joint_names --source-order $supplied_order`)
         matrix = open(destination, "r") do io
             dimensions, frames = Int(ltoh(read(io, UInt32))), Int(ltoh(read(io, UInt32)))
-            dimensions == 13 + 2env.task.joints || throw(DimensionMismatch("Motion joint count does not match robot"))
+            dimensions == state_dim(task) || throw(DimensionMismatch("Motion joint count does not match robot"))
             values = Vector{Float32}(undef, dimensions * frames)
             read!(io, values)
             eof(io) || throw(ArgumentError("Invalid motion conversion length"))

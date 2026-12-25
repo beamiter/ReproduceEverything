@@ -6,7 +6,7 @@
 
 [多动作训练与评估](multiclip.md)介绍四种跟踪器共用的均衡重置、完整动作选优、策略蒸馏和 XSoma 连续速度指令。当前 XSoma 的 CPU 采集、想象轨迹与评估还会按骨盆离地高度和机体倾角判断摔倒。下方 DSW 历史记录沿用当时的接触近似，旧记录中的完成步数不能直接与新判据比较。
 
-本目录用 Julia 1.12、Lux、Zygote 和原生 MuJoCo 做算法复现。四个跟踪实验接受同一份 G1 参考动作。XSoma 只接收速度指令。使用 `MotionControl.SuperMimic` 的浮动基座、关节顺序、PD 控制、正向运动学、回放和奖励函数。保留了原版 SuperMimic 的训练接口及 v1 策略格式。
+本目录用 Julia 1.12、Lux 和 Zygote 做算法复现。仿真默认使用 MuJoCo。∇Mimic 增加了 [Julia CPU 后端](nablaengine.md)，用 `--engine native` 同时切换采集、求导、验证和回放。四个跟踪实验接受同一份 G1 参考动作。XSoma 只接收速度指令。使用 `MotionControl.SuperMimic` 的浮动基座、关节顺序、PD 控制、正向运动学、回放和奖励函数。保留了原版 SuperMimic 的训练接口及 v1 策略格式。
 
 ## 方法与边界
 
@@ -16,7 +16,7 @@
 | [BlinkMimic](https://arxiv.org/abs/2611.16422) | [部署探测与采样](../src/mimic/sampling.jl)用独立模拟器、无噪声平均策略探查失败。每片 300 帧，从片前 200–450 帧开始。失败统计每轮乘 0.7，覆盖失败处和同片段之前最多 10 个一秒分箱，占重置概率的 15%。 | 正常配置每 125 轮探测一次，从第 1000 轮开始。训练回合均值达到 0.75 或到第 1400 轮后，策略学习率从基准的四倍线性降到一倍，历时 300 轮。探测同步执行。 |
 | [XMimic](https://github.com/nico-bohlinger/xmimic) | [并行训练](../src/mimic/learner.jl)预取窗口与起点，固定上一轮的归一化统计、策略与动力学参数。Julia 任务并行采集、拟合动力学、计算策略梯度及训练价值网络。三项完成后才提交策略更新。 | 模型和仿真运行在 CPU，使用同一进程的多个线程。没有实现上游 JAX/XLA、MuJoCo Warp、多卡流水线或 BlinkMimic 的 CUDA Graph 捕获。 |
 | [XSoma v1](https://arxiv.org/abs/2611.20452) | [无参考动作的速度控制](../src/xsoma/XSoma.jl)在 50 Hz 下预测 48 步，无价值网络。动力学输入包括足底净空和 PD 增益。脚、髋、肩和骨盆由运动学计算。硬终止在反向传播时用 sigmoid 导数。每轮两次策略更新，一半回放起点重新采样速度。 | 复用 mjlab G1。MuJoCo 和预测器共用方块地形。足底偏移及躯干部位包围半径近似接触。随机化环境的 PD 增益。原版 Holosoma 的整套资产、接触力判定与域随机化未移植。 |
-| [∇Mimic / NablaMimic](https://sailab.ai/nablamimic/assets/nablamimic.pdf) | [直接模拟器梯度](../src/mimic/nabla.jl)按每步样本梯度范数中位数的三倍裁剪反向梯度，再对整个窗口裁剪。用 0.02 rad RMS 的动作目标做四次回归，TD(λ) 更新价值网络。 | 采用论文的回放起点方案。对重置后的一次完整 MuJoCo 控制步做中心差分，数值估计向量与雅可比矩阵的乘积。接触切换对差分步长敏感。没有使用 NablaEngine 的解析伴随或 GPU 内核。 |
+| [∇Mimic / NablaMimic](https://sailab.ai/nablamimic/assets/nablamimic.pdf) | [直接模拟器梯度](../src/mimic/nabla.jl)按每步样本梯度范数中位数的三倍裁剪反向梯度，再对整个窗口裁剪。用 0.02 rad RMS 的动作目标做四次回归，TD(λ) 更新价值网络。 | 采用论文的回放起点方案。默认 MuJoCo 对整个控制步做中心差分。`--engine native` 按物理子步用[离散伴随](../src/nablaengine/adjoint.jl)回传，局部投影按实际分支求导。两条 CPU 路径均未使用上游 GPU 内核。 |
 
 前三种方法都在半隐式积分上学习位姿修正，对一半世界模型训练窗口做左右镜像。参考足底标签来自每个动作、每只脚的第 5 百分位高度加 1.5 cm，并要求水平速度小于 0.5 m/s。接触和防滑项仅用于想象训练。评测只用基础跟踪奖励，整段归一化分母包含提前终止后的剩余步。
 

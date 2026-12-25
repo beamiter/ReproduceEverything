@@ -1,0 +1,403 @@
+{
+  "julia": "1.12.6",
+  "mujoco": "3.3.7",
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "method": "nablamimic",
+  "seed": 1,
+  "smoke": true,
+  "fps": 60,
+  "threads": 2,
+  "iterations": 30,
+  "batch": 4,
+  "horizon": 3,
+  "selection_every": 3,
+  "training": [
+    "left.npz",
+    "right.npz"
+  ],
+  "validation": [
+    "both.npz"
+  ],
+  "tests": [
+    "left_slow.npz",
+    "right_slow.npz",
+    "both_slow.npz"
+  ],
+  "mean_return": "Equal-weight average of normalized clip returns, with zero reward after termination.",
+  "clips": {
+    "left.npz": "879ddf7db66ad20c3d8289721f024a0ad3b97f8db7412eb66155657e371cd0d5",
+    "right.npz": "d19b338577f6a47c67ec7fba79e2b2c6b3ada7937127cd825e509239c2b9762f",
+    "both.npz": "d85340c6918199ddc51d36a310b5a924f96b161393cd9648262ade17773ac417",
+    "left_slow.npz": "6849b4d827f1cc7e6c5c94ad59f1d72a68a52c486594bf1f61740641a147e186",
+    "right_slow.npz": "7af12b5ee9ebc6d3228a2e40c438197110ff35bad36d600a4766f22f8772f89a",
+    "both_slow.npz": "617b24cb38952bacda4cf8949b3eef3e792821f7b8b1b5524a5ba009d001bb3a"
+  },
+  "runs": {
+    "mujoco": {
+      "report_sha256": "2fb0683386a555dce32dc23dca8e8829960516258e40ca0c1a02a5d5e17a3906",
+      "policy_sha256": "55a65bcb478a7ab2da472d6f3ff28ca7bac146dd47b9cbeb9994f35fcefc5300",
+      "best_sha256": "8735e2b7fb32b19719a9035ec732aee4dda1055ad68d41e34465e2042524618c",
+      "gradient_rms_min": 0.034717254,
+      "gradient_rms_max": 1.8067154,
+      "world_updates": 0,
+      "warmup_transitions": 48,
+      "training_transitions": 480,
+      "discarded": 0,
+      "iterations_with_lower_final_loss": 30,
+      "best_iteration": 0,
+      "validation_returns": {
+        "0": 0.7342130541801453,
+        "3": 0.7165382504463196,
+        "6": 0.7006816267967224,
+        "9": 0.6922595500946045,
+        "12": 0.6800122857093811,
+        "15": 0.6725576519966125,
+        "18": 0.6607217192649841,
+        "21": 0.6431142687797546,
+        "24": 0.6286571025848389,
+        "27": 0.6231116652488708,
+        "30": 0.6240312457084656
+      }
+    },
+    "native": {
+      "report_sha256": "c2e2fae5a46a85254ce714b4dc5ca156b65ba531077ee7c8508f1a203355d7b8",
+      "policy_sha256": "442c6b5798a0172b9a37ed996f6dc3284dfcccb7d93bc8149b06613610dff8e0",
+      "best_sha256": "295503ab07a7de15a95c33e9a102ab093e0f66d029d6e6a744e6e201ac31a960",
+      "gradient_rms_min": 0.035568196,
+      "gradient_rms_max": 0.15833732,
+      "world_updates": 0,
+      "warmup_transitions": 48,
+      "training_transitions": 480,
+      "discarded": 0,
+      "iterations_with_lower_final_loss": 30,
+      "best_iteration": 0,
+      "validation_returns": {
+        "0": 0.7348504066467285,
+        "3": 0.7215875387191772,
+        "6": 0.7039951086044312,
+        "9": 0.6922598481178284,
+        "12": 0.6764259934425354,
+        "15": 0.6660275459289551,
+        "18": 0.6519374847412109,
+        "21": 0.6334350109100342,
+        "24": 0.6190813779830933,
+        "27": 0.6122475266456604,
+        "30": 0.6110133528709412
+      }
+    }
+  },
+  "replays": {
+    "policy-short": {
+      "clips": [
+        "left.npz",
+        "right.npz",
+        "both.npz"
+      ],
+      "requested": [
+        45,
+        105,
+        75
+      ],
+      "scores": [
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "mujoco",
+          "mean_return": 0.6419889032840729,
+          "completed": 2,
+          "steps": [
+            45,
+            80,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "native",
+          "mean_return": 0.6401460468769073,
+          "completed": 2,
+          "steps": [
+            45,
+            80,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "mujoco",
+          "mean_return": 0.6228115260601044,
+          "completed": 2,
+          "steps": [
+            45,
+            79,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "native",
+          "mean_return": 0.6193787852923075,
+          "completed": 2,
+          "steps": [
+            45,
+            80,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        }
+      ]
+    },
+    "policy-slow": {
+      "clips": [
+        "left_slow.npz",
+        "right_slow.npz",
+        "both_slow.npz"
+      ],
+      "requested": [
+        120,
+        150,
+        180
+      ],
+      "scores": [
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "mujoco",
+          "mean_return": 0.3583304286003113,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "native",
+          "mean_return": 0.36059441169102985,
+          "completed": 0,
+          "steps": [
+            80,
+            81,
+            81
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "mujoco",
+          "mean_return": 0.3422190447648366,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "native",
+          "mean_return": 0.34427623947461444,
+          "completed": 0,
+          "steps": [
+            80,
+            81,
+            81
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        }
+      ]
+    },
+    "best-short": {
+      "clips": [
+        "left.npz",
+        "right.npz",
+        "both.npz"
+      ],
+      "requested": [
+        45,
+        105,
+        75
+      ],
+      "scores": [
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "mujoco",
+          "mean_return": 0.7383814652760824,
+          "completed": 2,
+          "steps": [
+            45,
+            79,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "native",
+          "mean_return": 0.7387824257214864,
+          "completed": 2,
+          "steps": [
+            45,
+            79,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "mujoco",
+          "mean_return": 0.7384363412857056,
+          "completed": 2,
+          "steps": [
+            45,
+            79,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "native",
+          "mean_return": 0.7387514710426331,
+          "completed": 2,
+          "steps": [
+            45,
+            79,
+            75
+          ],
+          "failed": [
+            false,
+            true,
+            false
+          ]
+        }
+      ]
+    },
+    "best-slow": {
+      "clips": [
+        "left_slow.npz",
+        "right_slow.npz",
+        "both_slow.npz"
+      ],
+      "requested": [
+        120,
+        150,
+        180
+      ],
+      "scores": [
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "mujoco",
+          "mean_return": 0.4110194245974223,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "mujoco",
+          "replayed_on": "native",
+          "mean_return": 0.4113459686438243,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "mujoco",
+          "mean_return": 0.41097358862559,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "trained_on": "native",
+          "replayed_on": "native",
+          "mean_return": 0.41128366192181903,
+          "completed": 0,
+          "steps": [
+            80,
+            80,
+            80
+          ],
+          "failed": [
+            true,
+            true,
+            true
+          ]
+        }
+      ]
+    }
+  }
+}

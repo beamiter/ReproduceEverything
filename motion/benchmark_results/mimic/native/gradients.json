@@ -1,0 +1,124 @@
+{
+    "julia": "1.12.6",
+    "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+    "dt": 0.02,
+    "decimation": 4,
+    "contact_points": 64,
+    "atol": 1.0e-7,
+    "rtol": 1.0e-5,
+    "steps": [
+        1.0e-6,
+        1.0e-7
+    ],
+    "directions_per_cotangent": [
+        "height",
+        "state1",
+        "state2",
+        "target1",
+        "target2",
+        "mixed"
+    ],
+    "comparisons": 72,
+    "cases": [
+        {
+            "kind": "air",
+            "seed": 218,
+            "initial_gap": 0.15,
+            "cotangents": 2,
+            "directions": 12,
+            "comparisons": 24,
+            "max_absolute": 3.270832438229121e-9,
+            "max_relative": 1.237542674174671e-8,
+            "candidates": [
+                0,
+                0,
+                0,
+                0
+            ],
+            "loaded": [
+                0,
+                0,
+                0,
+                0
+            ],
+            "sliding": [
+                0,
+                0,
+                0,
+                0
+            ],
+            "max_slip_m_s": 0,
+            "max_balance_error_N_s": 0,
+            "physical": true,
+            "stable": true,
+            "passed": true
+        },
+        {
+            "kind": "land",
+            "seed": 219,
+            "initial_gap": 0.0027,
+            "cotangents": 2,
+            "directions": 12,
+            "comparisons": 24,
+            "max_absolute": 1.052628267661504e-6,
+            "max_relative": 7.030451954715285e-6,
+            "candidates": [
+                22,
+                28,
+                28,
+                28
+            ],
+            "loaded": [
+                21,
+                28,
+                28,
+                28
+            ],
+            "sliding": [
+                4,
+                0,
+                0,
+                0
+            ],
+            "max_slip_m_s": 0.0018739952459715186,
+            "max_balance_error_N_s": 2.530237382117381e-14,
+            "physical": true,
+            "stable": true,
+            "passed": true
+        },
+        {
+            "kind": "slide",
+            "seed": 220,
+            "initial_gap": -0.0019,
+            "cotangents": 2,
+            "directions": 12,
+            "comparisons": 24,
+            "max_absolute": 7.205381269415057e-8,
+            "max_relative": 2.7641374598266336e-7,
+            "candidates": [
+                28,
+                28,
+                28,
+                28
+            ],
+            "loaded": [
+                28,
+                28,
+                27,
+                10
+            ],
+            "sliding": [
+                28,
+                28,
+                27,
+                10
+            ],
+            "max_slip_m_s": 1.0218777743619405,
+            "max_balance_error_N_s": 8.182072533474135e-14,
+            "physical": true,
+            "stable": true,
+            "passed": true
+        }
+    ],
+    "passed": true
+}

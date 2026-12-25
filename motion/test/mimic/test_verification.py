@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from verify_mimic_runs import audit_commands, audit_profile, audit_resets, audit_selection, sha
+from verify_mimic_runs import audit_native, audit_commands, audit_profile, audit_resets, audit_selection, sha
 from verify_refinements import summarize
 
 
@@ -18,6 +18,21 @@ def candidate(iteration, failed):
                  normalized_return=1.0 if failed else 0.75)]
     return dict(iteration=iteration, evaluations=rows, completed=1 if failed else 2,
                 mean_completion=1, mean_return=0.75 if failed else 0.625, worst_return=0.5)
+
+
+class NativeEngineTest(unittest.TestCase):
+    def test_engine_and_gradient_must_match(self):
+        solver = dict(bodies=30, joints=29, points=64, substeps=4, iterations=8,
+                      friction=0.8, erp=0.2, cfm=0.002)
+        data = dict(engine="native", gradient="discrete_adjoint", solver=solver)
+        self.assertEqual(audit_native(data), data)
+        for patch in (dict(engine="mujoco"), dict(gradient="finite_difference"), dict(solver=None)):
+            with self.assertRaises(ValueError):
+                audit_native(dict(data, **patch))
+        for key, invalid in (("joints", 28), ("bodies", 29), ("points", 0), ("substeps", 0),
+                             ("iterations", False), ("friction", -1), ("erp", 1.1), ("cfm", float("nan"))):
+            with self.assertRaises(ValueError):
+                audit_native(dict(data, solver=dict(solver, **{key: invalid})))
 
 
 class SelectionTest(unittest.TestCase):

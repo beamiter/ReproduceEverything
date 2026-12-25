@@ -6,6 +6,7 @@ const methods_by_name = Dict("instanttrack"=>Mimic.InstantTrack, "blinkmimic"=>M
                              "xmimic"=>Mimic.XMimic, "nablamimic"=>Mimic.NablaMimic)
 
 function tracking_options(args)
+    engine = nothing
     every = nothing
     adapt_every = nothing
     uniform_share = nothing
@@ -14,10 +15,14 @@ function tracking_options(args)
     i = 1
     while i <= length(args)
         arg = args[i]
-        if arg in ("--select-every", "--validation", "--adapt-every", "--uniform-share")
+        if arg in ("--engine", "--select-every", "--validation", "--adapt-every", "--uniform-share")
             i += 1
             i <= length(args) && !startswith(args[i], "--") || error("missing value for $arg")
-            if arg == "--select-every"
+            if arg == "--engine"
+                isnothing(engine) || error("duplicate --engine")
+                engine = args[i]
+                engine in ("mujoco","native") || error("--engine expects mujoco or native")
+            elseif arg == "--select-every"
                 isnothing(every) || error("duplicate --select-every")
                 every = parse(Int, args[i])
                 every > 0 || error("--select-every must be positive")
@@ -41,7 +46,7 @@ function tracking_options(args)
     !isempty(validation) && isnothing(every) && error("--validation requires --select-every")
     !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
     balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
-    return (; argv, every, validation, balance_clips, adapt_every,
+    return (; argv, engine=something(engine,"mujoco"), every, validation, balance_clips, adapt_every,
             uniform_share=something(uniform_share,0.2))
 end
 
@@ -50,8 +55,8 @@ function main(args)
     pilot = "--pilot" in args
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
-    (; argv, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+    (; argv, engine, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
+    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -69,6 +74,8 @@ function main(args)
         pilot ? make(; balance_clips, probe_start=100, deadline=200, ramp=100, probe_every=25) :
         make(; balance_clips)
     direct = name == "nablamimic"
+    native = engine == "native"
+    native && !direct && error("--engine native requires nablamimic")
     config = smoke ? SM.TrainingConfig(wm_hidden=(24,24), actor_hidden=(24,24), critic_hidden=(16,),
         learning_rate=4f-4, latent_dim=8, goal_frames=3, goal_stride=2, wm_steps=2, horizon=3,
         wm_batch=8, actor_batch=4, wm_updates=1, critic_epochs=1, critic_minibatches=1,
@@ -78,11 +85,13 @@ function main(args)
         actor_batch=direct ? 4 : 24, wm_updates=3, critic_epochs=2, critic_minibatches=2,
         replay_capacity=8192) : SM.TrainingConfig(learning_rate=4f-4,
             actor_batch=direct ? 4 : 64, horizon=direct ? 64 : 32)
-    skeleton = SM.load_skeleton(xml; tracked_body_names=SM.G1_TRACKED_BODIES)
-    envs = SM.MuJoCoEnv[]
+    dt = inv(Float32(hz))
+    model = native ? NablaEngine.load_g1(xml; dt) : nothing
+    skeleton = native ? model.task.skeleton : SM.load_skeleton(xml; tracked_body_names=SM.G1_TRACKED_BODIES)
+    envs = native ? NablaEngine.Env[] : SM.MuJoCoEnv[]
     try
         for i in 1:(direct ? 2+config.actor_batch : 3)
-            push!(envs, SM.MuJoCoEnv(xml; dt=inv(Float32(hz)), skeleton))
+            push!(envs, native ? NablaEngine.Env(model) : SM.MuJoCoEnv(xml; dt, skeleton))
         end
         env, probe = first(envs), last(envs)
         joint_order = model_order ? env.joint_names : nothing
@@ -150,6 +159,12 @@ function main(args)
             warmup, history, before, prefix, evaluations,
             tracker.decay_at, updates, world_updates=tracker.world_opt.step,
             reload_matches=true)
+        if native
+            solver = (; bodies=length(model.mass), joints=env.task.joints,
+                points=length(model.contacts), substeps=env.task.decimation,
+                model.contact.iterations, model.contact.friction, model.contact.erp, model.contact.cfm)
+            report = (; report..., engine, gradient="discrete_adjoint", solver)
+        end
         if !isnothing(adapt_every)
             curriculum = (; every=adapt_every, uniform_share, source="training",
                           clips=basename.(argv[6:end]), history=assessments)
