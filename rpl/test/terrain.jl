@@ -101,3 +101,25 @@ end
     @test_throws ArgumentError R.delay_depth!(buf,fill(NaN,48,27,2))
     @test buf.cursor == 0
 end
+
+@testset "Stone tops at lane boundaries and pits" begin
+    # A complete cell with touching lanes has a shared, level edge on
+    # each half. A cell with even one missing corner has no top.
+    grid = Float32[0.01 0.02 -1; 0.01 0.02 0.02]
+    tops,pit = R._stone_surfaces(grid)
+    @test pit == -1
+    @test tops == Float32[0.01 0.02 -1 -1; 0.01 0.02 -1 -1]
+    @test first(R._stone_surfaces(transpose(grid))) == transpose(tops)
+    for difficulty in (0.0,0.2,0.5,1.0)
+        t = R.Terrain(:stepping_stones_columns;difficulty,rng=MersenneTwister(33))
+        heights = copy(t.heights)
+        contact,pit = R._stone_surfaces(t.heights)
+        @test size(contact) == (318,318)
+        @test all(iszero,contact[121:198,121:198])
+        @test any(>(pit),contact[205:end,161])
+        @test any(==(pit),contact[205:end,161])
+        xml = R._stone_geometry(t)
+        @test 1 < count("type=\"box\"",xml) < 200
+        @test t.heights == heights
+    end
+end

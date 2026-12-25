@@ -1,10 +1,27 @@
 using Serialization
+@testset "Terrain contact compatibility before opening a simulator" begin
+    # Metadata alone suffices to reject a mixed rollout, even when the
+    # incompatible terrain is last and the first world cannot be loaded.
+    stairs = (;kind=:stairs_up)
+    stones = (;kind=:stepping_stones_columns)
+    old = (;version=1,worlds=[stairs,stones])
+    @test_throws "stepping_stones_columns; use --fresh-episodes=true" R.restore_rollout("",old)
+    first_world = merge(stairs,(;terrain_contact=:heightfield_v1))
+    for w in (stones,merge(stones,(;terrain_contact=:heightfield_v1)))
+        incompatible = (;version=2,worlds=[first_world,w])
+        @test_throws "stepping_stones_columns; use --fresh-episodes=true" R.restore_rollout("",incompatible)
+    end
+end
+
 @testset "Round-trip training world and RNG" begin
     root = ENV["RPL_ROOT"]
     motion = R.UpperMotion(zeros(14,5),zeros(14,5))
     rng = MersenneTwister(145)
-    for (preset,difficulty) in ((:expert,0.3),(:distill,:auto))
-        env = R.TrainingEnv(root,:stairs_up;motion,preset,difficulty,max_steps=7,rng,fast=true)
+    for (kind,preset,difficulty,legacy) in ((:stairs_up,:expert,0.3,true),
+                                            (:stairs_up,:distill,:auto,false),
+                                            (:slopes,:expert,0.3,true),
+                                            (:stepping_stones_columns,:distill,0.2,false))
+        env = R.TrainingEnv(root,kind;motion,preset,difficulty,max_steps=7,rng,fast=true)
         try
             if !isnothing(env.course)
                 # Complete a time-limited traverse from the tile centre.
@@ -22,6 +39,14 @@ using Serialization
                 R.training_step!(env,0.1f0*randn(rng,Float32,29))
             end
             snapshot = R.rollout_snapshot([env],rng)
+            @test snapshot.version == 2
+            world = only(snapshot.worlds)
+            @test world.terrain_contact === (kind === :stepping_stones_columns ? :stone_boxes_v1 : :heightfield_v1)
+            if legacy
+                # Version 1 had no per-world collision model identifier.
+                old = Base.structdiff(world,(;terrain_contact=nothing))
+                snapshot = merge(snapshot,(;version=1,worlds=[old]))
+            end
             io = IOBuffer()
             serialize(io,snapshot)
             seekstart(io)

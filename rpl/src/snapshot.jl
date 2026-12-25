@@ -11,9 +11,14 @@ end
 
 _mjversion(sim) = unsafe_string(ccall(_mj(sim,:mj_versionString),Cstring,()))
 
+# The same height samples produce different contact constraints with boxes
+# and a height field. Keep the collision model separate from the sample hash.
+_terrain_contact(kind) = kind === :stepping_stones_columns ? :stone_boxes_v1 : :heightfield_v1
+
 function _stream_state(e::TrainingEnv)
     s = e.sim
     return (;mujoco=_mjversion(s),kind=s.terrain.kind,
+            terrain_contact=_terrain_contact(s.terrain.kind),
             terrain_sha256=SHA.sha256(reinterpret(UInt8,vec(s.terrain.heights))),
             terrain_rng=e.setup.terrain_rng,dynamics_rng=e.setup.dynamics_rng,
             difficulty=e.setup.difficulty,integration=_integration_state(s),ticks=s.ticks,
@@ -33,7 +38,7 @@ function rollout_snapshot(envs,rng)
     isempty(envs) && throw(ArgumentError("no environments to snapshot"))
     any(e -> e.rng isa Random.TaskLocalRNG,envs) && throw(ArgumentError("use an explicit RNG for checkpoints"))
     rng isa Random.TaskLocalRNG && throw(ArgumentError("use an explicit RNG for checkpoints"))
-    return deepcopy((;version=1,rng,worlds=map(_stream_state,envs)))
+    return deepcopy((;version=2,rng,worlds=map(_stream_state,envs)))
 end
 
 function _restore_stream(root,library,w,motions)
@@ -66,7 +71,15 @@ end
 
 """Rebuild independent MuJoCo worlds and restore their joint rollout RNG."""
 function restore_rollout(root,snapshot;motions=String[],library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
-    snapshot.version == 1 || throw(ArgumentError("unsupported rollout checkpoint version"))
+    snapshot.version in (1,2) || throw(ArgumentError(
+        "unsupported rollout checkpoint version; use --fresh-episodes=true"))
+    # Check the entire rollout before opening any simulator. Version 1 used
+    # height fields on all routes, so only worlds with stones are incompatible.
+    for w in snapshot.worlds
+        saved = snapshot.version == 1 ? :heightfield_v1 : get(w,:terrain_contact,nothing)
+        saved === _terrain_contact(w.kind) || throw(ArgumentError(
+            "terrain contact model differs for $(w.kind); use --fresh-episodes=true"))
+    end
     data = deepcopy(snapshot)
     envs = TrainingEnv[]
     try

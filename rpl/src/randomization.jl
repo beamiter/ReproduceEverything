@@ -92,7 +92,11 @@ function training_xml(robot,scene,kind; preset=:expert, rng=Random.default_rng()
     mu = _ground_friction(kind,preset,rng)
     found = false
     function edit_ground(tag)
-        startswith(tag,"<geom") && _mjattr(tag,"type") in ("plane","hfield") || return tag
+        startswith(tag,"<geom") || return tag
+        shape = _mjattr(tag,"type")
+        stone = kind === :stepping_stones_columns && shape == "box" &&
+                startswith(_mjattr(tag,"name"),"rpl_stone_")
+        stone || shape in ("plane","hfield") || return tag
         found = true
         # Equal priorities would select max(robot, ground), leaving the
         # robot's default 1.0 in effect for every bucket.

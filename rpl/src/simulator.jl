@@ -102,6 +102,8 @@ function _training_robot(xml)
     return out
 end
 
+include("stone_geometry.jl")
+
 # Build a temporary, relocatable scene. Match the official simulator's
 # override of the XML's 2 ms time step by the 5 ms YAML setting.
 function _scene(root,terrain)
@@ -126,6 +128,9 @@ function _scene(root,terrain)
         if lo == hi
             asset = ""
             geom = """<geom type="plane" size="0 0 0.05" pos="0 0 $lo" group="2" solref="0.01 1" priority="1"/>"""
+        elseif terrain.kind === :stepping_stones_columns
+            asset = ""
+            geom = _stone_geometry(terrain)
         else
             data = join(vec(reverse(z;dims=2))," ")
             asset = """<asset><hfield name="tile" size="3.975 3.975 $(hi-lo) 0.1"
