@@ -175,9 +175,16 @@ function apply!(s::Simulator, action)
     _checkopen(s)
     a = _checked_vector(action,29)
     m = s.meta
+    _apply_targets!(s,a,m.default_joint_pos .+ m.action_scale .* a)
+end
+
+# The gait optimizer works directly in radians. Both paths use identical
+# actuator indices, MuJoCo integration, sensor refresh and action history.
+function _apply_targets!(s,a,targets)
+    m = s.meta
     GC.@preserve s begin
         ctrl = _buffer(s.data,_DATA.ctrl,29)
-        ctrl[m.joint_actuator .+ 1] .= m.default_joint_pos .+ m.action_scale .* a
+        ctrl[m.joint_actuator .+ 1] .= targets
         for _ in 1:m.decimation
             ccall(_mj(s,:mj_step),Cvoid,(_Ptr,_Ptr),s.model,s.data)
         end

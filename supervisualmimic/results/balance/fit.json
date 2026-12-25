@@ -1,0 +1,1 @@
+{"clip":"low_step__forward_walk0.5s_step0.5s","variant":0,"base_sha256":"469ef4f44ec48cb9de14704ec0cca29c48c4a1823ae98475fc3e73b473a24d39","policy_sha256":"202079ca56de0adb8bccc866275f15e1cac49b96dade3c0c2b909b32c86047e6","bytes":882186,"period":25,"walk":150,"braking":35,"landing_seed":81,"settle":50,"cycles":6,"penalty":40.0,"damping":10.0}

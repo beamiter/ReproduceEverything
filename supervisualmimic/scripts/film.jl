@@ -183,7 +183,7 @@ function floor!(ctx,offset,frame,box)
         end
         ccall((:cairo_restore,CAIRO),Cvoid,(Ptr{Cvoid},),ctx)
     end
-    shadow(box[1]+0.1,box[2],235,0.33)
+    isnothing(box) || shadow(box[1]+0.1,box[2],235,0.33)
     shadow(frame.x+0.15,frame.y,190,0.20)
     for j in (9,15)
         x,y,z = frame.xpos[:,j]
@@ -283,4 +283,6 @@ function encode(output,frames,parts,box)
     end
 end
 
-film(get(ARGS,1,"runs/dash-vault.mp4"),get(ARGS,2,"1.0"))
+if abspath(PROGRAM_FILE) == @__FILE__
+    film(get(ARGS,1,"runs/dash-vault.mp4"),get(ARGS,2,"1.0"))
+end

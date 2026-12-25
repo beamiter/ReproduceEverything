@@ -6,6 +6,9 @@ using Random, Libdl, Serialization
 import ChainRulesCore: ignore_derivatives
 import SpecialFunctions, NPZ, ZipArchives, Zygote
 
+export GaitPolicy, gait_action!, fit_gait, load_gait, save_gait
+export GaitLQRPolicy, fit_gait_lqr
+export StandingPolicy, standing_action, fit_standing
 export save_checkpoint, load_checkpoint, training_manifest
 export diagnose!, compare_policies!
 export terrain_features, ReturnSampler, sample_start, record_return!, record_step!
@@ -21,6 +24,11 @@ include("depth.jl")
 include("commander.jl")
 include("simulator.jl")
 include("player.jl")
+include("standing.jl")
+include("gait.jl")
+include("gait_fit.jl")
+include("gait_stop.jl")
+include("balance_player.jl")
 include("diagnostics.jl")
 include("clips.jl")
 include("probe.jl")

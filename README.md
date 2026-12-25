@@ -27,7 +27,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
-[SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
+[SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。新增[平地站立、行走与重启实验](supervisualmimic/results/balance/README.md)，包括从零训练的本体反馈步态和周期 LQR。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
 
 [UnitreeRLGym.jl](unitree/README.md) 用 Julia 直接加载宇树 G1、H1 和 H1-2 的官方 LSTM 权重。离线回放 480 帧，或在 MuJoCo 比较[原始直行与循线反馈](unitree/results/paths.svg)的 60 秒轨迹。
 

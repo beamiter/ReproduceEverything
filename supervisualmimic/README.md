@@ -57,6 +57,36 @@ end
 
 单独推理用 `policy_action(policy, history, depth, command)`。历史是 93×10 的矩阵，最新帧在最后一列。每帧依次包含投影重力、陀螺仪、29 个相对关节角、29 个关节速度和 29 个上次动作。深度图为宽 87、高 58 的逐行向量，沿光轴测距并将 0.3–3 米缩放到 [−0.5, 0.5]。相机装在躯干，向下俯视 27°。方向输入是 15 维独热指令。三层卷积得到 128 维投影特征，编码成 32 维有界隐变量，与历史一起解码为 29 个动作。通过元数据中的偏置、缩放和执行器索引转换为目标角度，每个控制周期运行 4 个 5 ms 物理步。
 
+## 从零训练站立和前进
+
+这一组实验先解决 G1 在平地上的平衡。它使用单独的本体反馈控制器，支持站立 `0` 和前进 `1`。没有加载预训练策略。部署时只读取当前传感器和指令。世界模型和视觉跑酷训练仍沿用下文的实现。完整测量和局限见[平衡实验记录](results/balance/README.md)。
+
+完成上面的依赖安装和资源下载后，可直接加载仓库内的[步态参数](results/balance/gait.json)。快速检查用官网路线的舍入初态，移除箱体，独立跑 10 秒站立和 8 秒走停。不需要 PHP5 数据集。
+
+```bash
+julia --project=. scripts/demo_balance.jl
+```
+
+从头训练时，第一条脚本下载 PHP5。随后在真实 MuJoCo 仿真中拟合站立反馈和步态，最后沿基础策略生成的步态轨迹拟合周期 LQR 和落地反馈。最后一步也可以直接使用仓库中的 `results/balance/gait.json` 作为输入。训练目录应为空，LQR 输出选择新文件。只加载可信来源的 Julia 序列化文件。
+
+```bash
+julia --project=. scripts/download.jl php5
+julia -t 3 --project=. scripts/train_balance.jl runs/balance
+julia --project=. scripts/fit_gait_stop.jl runs/balance/gait.json runs/balance/gait-lqr.jls
+julia --project=. scripts/demo_balance.jl runs/balance/gait-lqr.jls
+
+# 标准测试、连续走停与侧向扰动、随机停止时刻。末尾参数是种子数
+julia -t 2 --project=. scripts/balance_eval.jl runs/balance/gait-lqr.jls runs/balance/check.json 11
+julia -t 2 --project=. scripts/balance_stress.jl runs/balance/gait-lqr.jls runs/balance/stress.json 11
+julia -t 2 --project=. scripts/balance_timing.jl runs/balance/gait-lqr.jls runs/balance/timing.json 11
+
+# 把上次训练的 30 轮视觉权重和本轮策略放在同一初态下录制
+# 需要 libcairo.so.2、FFmpeg 的 libx264 编码器和 Noto Sans CJK SC
+julia --project=. scripts/film_balance.jl runs/php5/vision.jls runs/balance/gait-lqr.jls runs/balance.mp4
+```
+
+训练脚本还会保留 `standing.jls`、`nominal.jls` 和每五代的 `robust-*.jls`。三个评测脚本都接受 `gait.json` 或可信的 `.jls`。部署时给每个机器人单独创建 `Player(;policy=load_gait(path))`，或通过 `Serialization.deserialize` 加载 LQR。每次重置会清空步态相位和观测器状态。控制周期为 20 ms，按当前指令调用 `step!(player,command)`。直接处理传感器时，可调用 `gait_action!(policy,obs,command)`，输入与 `proprioception` 一致的 93 维读数，返回 29 维原始动作，开始新回合前调用 `reset!(policy)`。
+
 ## 训练
 
 ```bash
@@ -138,7 +168,7 @@ julia --project=. scripts/score_report.jl runs/scores.html 官网权重=results/
 
 ```bash
 julia -O0 --project=. test/runtests.jl
-# 下载 php5 后启用一次真实采集和完整 32 步反向传播
+# 下载 php5 后启用真实采集、32 步反向传播、站立训练和周期反馈的闭环测试
 SVM_TRAIN_TEST=1 julia -O0 --project=. test/runtests.jl
 ```
 

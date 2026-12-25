@@ -21,8 +21,11 @@ function Player(root=asset_root(); policy=load_policy(joinpath(root,"policy.f32.
 end
 Base.close(p::Player) = close(p.sim)
 
+_reset_policy!(policy) = nothing
+
 function reset!(p::Player, course; seed=1)
     reset!(p.sim, course.qpos, course.qvel, course.boxes)
+    _reset_policy!(p.policy)
     empty!(p.images)
     fill!(p.history, 0)
     p.lag = 0
