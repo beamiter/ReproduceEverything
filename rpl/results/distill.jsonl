@@ -1,0 +1,2 @@
+{"iteration":1,"dones":1,"before":0.06700291,"after":0.0663159,"stats":{"iteration":1,"updates":2,"rate":1.0000001e-6,"loss":0.06689249351620674,"lower_grad_norm":1.0425467789173126,"upper_grad_norm":0.29267585277557373}}
+{"iteration":2,"dones":0,"before":0.021738473,"after":0.018998299,"stats":{"iteration":2,"updates":2,"rate":1.0990001e-5,"loss":0.021256775129586458,"lower_grad_norm":0.7375978231430054,"upper_grad_norm":0.23594501614570618}}

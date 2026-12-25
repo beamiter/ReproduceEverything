@@ -1,0 +1,96 @@
+{
+    "julia": "1.12.6",
+    "onnxruntime": "1.32.0",
+    "torch": "2.16.0+cpu",
+    "samples_per_model": 12,
+    "students": [
+        {
+            "name": "holosoma",
+            "sha256": "9df006e21c0ceb3fb3d43f3ceeb9612c3f7b7e75d2f61aa5ad388d7ab6027ed5",
+            "action": {
+                "max_abs": 3.695488e-6,
+                "mean_abs": 6.0155145e-7,
+                "count": 348
+            },
+            "sim2sim": {
+                "max_abs": 1.66893e-6,
+                "mean_abs": 1.7857477e-7,
+                "frames": 400,
+                "count": 11600
+            }
+        },
+        {
+            "name": "original",
+            "sha256": "0aadbf2d3f5dbce9b2d82d7a9f51b1814b40b31a52de767709745bb7666bd545",
+            "action": {
+                "max_abs": 2.8014183e-6,
+                "mean_abs": 4.7302623e-7,
+                "count": 348
+            },
+            "sim2sim": {
+                "max_abs": 2.1457672e-6,
+                "mean_abs": 2.0087371e-7,
+                "frames": 400,
+                "count": 11600
+            }
+        }
+    ],
+    "experts": [
+        {
+            "name": "stepping_stones_columns",
+            "sha256": "7d78faa7d6ae6a516223e0993d4dd9ce275ce2e969369d1d1bc91cfbf4ea00e0",
+            "action": {
+                "max_abs": 3.33786e-6,
+                "mean_abs": 4.6612897e-7,
+                "count": 348
+            },
+            "value": {
+                "max_abs": 7.6293945e-6,
+                "mean_abs": 1.889964e-6,
+                "count": 24
+            }
+        },
+        {
+            "name": "slopes",
+            "sha256": "923fe1d09f755d1dce56cb1896ee394f40bb634b1d583f7abcd212511393c2b2",
+            "action": {
+                "max_abs": 1.9073486e-6,
+                "mean_abs": 2.9346296e-7,
+                "count": 348
+            },
+            "value": {
+                "max_abs": 3.8146973e-6,
+                "mean_abs": 1.5422702e-6,
+                "count": 24
+            }
+        },
+        {
+            "name": "stairs_up",
+            "sha256": "e89febf95b6e35e7de1ee5cf82531b068db3a7d5603d0d8fb3eddb538cb1c7a5",
+            "action": {
+                "max_abs": 4.7683716e-6,
+                "mean_abs": 3.851467e-7,
+                "count": 348
+            },
+            "value": {
+                "max_abs": 1.04904175e-5,
+                "mean_abs": 2.3320317e-6,
+                "count": 24
+            }
+        },
+        {
+            "name": "stairs_down",
+            "sha256": "e89febf95b6e35e7de1ee5cf82531b068db3a7d5603d0d8fb3eddb538cb1c7a5",
+            "action": {
+                "max_abs": 4.7683716e-6,
+                "mean_abs": 3.851467e-7,
+                "count": 348
+            },
+            "value": {
+                "max_abs": 1.04904175e-5,
+                "mean_abs": 2.3320317e-6,
+                "count": 24
+            }
+        }
+    ]
+}

@@ -1,0 +1,40 @@
+Julia 1.12.6, Linux x86_64, Julia and BLAS threads = 1
+
+No assets or MuJoCo
+RPL                                                                  |  605    605  1m43.1s
+
+With released assets and double-precision MuJoCo 3.3.7
+Test Summary:                                                        | Pass  Total     Time
+RPL                                                                  |  745    745  2m55.6s
+  G1 motor order and exported depth student inputs                   |   18     18     3.7s
+  Time-major histories and depth cadence                             |   12     12     1.2s
+  Distillation measurement noise and validation                      |   14     14     0.7s
+  G1 wrist-locked hand points and translation IK                     |   20     20     4.4s
+  FALCON wireless input events                                       |   21     21     0.4s
+  Gamepad servo gating and depth fault handling                      |   16     16     8.4s
+  FALCON ACCAD upper-body references                                 |   11     11     0.8s
+  Motion reset, lookahead, frozen pose and command timing            |   24     24     0.6s
+  Terrain-dependent stance and independent tapping draws             |   30     30     0.2s
+  FALCON local tiles and teacher scan                                |   41     41     1.4s
+  Dual camera metric depth                                           |   22     22     2.9s
+  10 Hz depth delay                                                  |   45     45     0.3s
+  FALCON training-only G1 dynamics                                   |  111    111     2.3s
+  FALCON decoupled rewards and terminations                          |   92     92     8.9s
+  FALCON force scheduling and effort margins                         |   37     37     0.5s
+  G1 hand wrench equivalence                                         |   10     10     4.8s
+  MuJoCo G1 foot contact forces                                      |   48     48     2.3s
+  Front/back temporal depth, gating and split student                |   22     22     1.6s
+  Full DAgger gradient through both cameras and all attention blocks |   10     10    39.2s
+  Episode-length curricula                                           |    6      6     0.0s
+  Height-map actors and terrain routing                              |   22     22     1.3s
+  PPO-MA credit assignment and episode boundaries                    |    7      7     2.4s
+  Independent lower and upper PPO updates                            |   21     21    20.7s
+  ONNX templates require a known release                             |    3      3     1.0s
+  ONNX template round trip                                           |   36     36     6.9s
+  Released models vs independent oracles                             |    4      4    16.2s
+  Two released depth policies on the G1 sim2sim course               |   25     25    16.5s
+  Training rollouts, command resets and bootstrap                    |   17     17    23.8s
+
+Additional entrypoint tests with training, resume, export, reloading and control
+Test Summary:                      | Pass  Total     Time
+RPL training, inference and resume |   27     27  1m41.3s

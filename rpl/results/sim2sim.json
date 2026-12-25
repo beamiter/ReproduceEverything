@@ -1,0 +1,189 @@
+{
+    "julia": "1.12.6",
+    "mujoco": "3.3.7",
+    "scene_sha256": "4d515affa9c375ed1e5df8a511cd00bec4a54d79df20614815f18805dfe9a3ba",
+    "policy_hz": 50,
+    "camera_hz": 10,
+    "physics_hz": 200,
+    "warmup": 15,
+    "steps": 100,
+    "standing_steps": 24,
+    "results": [
+        {
+            "name": "holosoma",
+            "task": "stand",
+            "vx": 0,
+            "completed": 100,
+            "peak_tilt": 5.558905124664307,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                -0.10884633,
+                -0.011165295,
+                0.7444557
+            ],
+            "displacement": [
+                -0.10884633,
+                -0.011165295,
+                -0.048544288
+            ]
+        },
+        {
+            "name": "holosoma",
+            "task": "forward",
+            "vx": 0.5,
+            "completed": 100,
+            "peak_tilt": 5.558905124664307,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                0.4085188,
+                0.016483169,
+                0.7364143
+            ],
+            "displacement": [
+                0.4085188,
+                0.016483169,
+                -0.05658567
+            ]
+        },
+        {
+            "name": "holosoma",
+            "task": "backward",
+            "vx": -0.5,
+            "completed": 100,
+            "peak_tilt": 5.558905124664307,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                -0.5982322,
+                0.01763433,
+                0.7425939
+            ],
+            "displacement": [
+                -0.5982322,
+                0.01763433,
+                -0.0504061
+            ]
+        },
+        {
+            "name": "holosoma",
+            "task": "platform",
+            "vx": 0,
+            "completed": 100,
+            "peak_tilt": 6.486852169036865,
+            "initial": [
+                2.5,
+                -2.0,
+                1.543
+            ],
+            "final": [
+                2.4204192,
+                -2.0003014,
+                1.5076897
+            ],
+            "displacement": [
+                -0.079580784,
+                -0.00030136108,
+                -0.03531027
+            ]
+        },
+        {
+            "name": "original",
+            "task": "stand",
+            "vx": 0,
+            "completed": 100,
+            "peak_tilt": 5.02359676361084,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                -0.11006697,
+                0.001617895,
+                0.73955125
+            ],
+            "displacement": [
+                -0.11006697,
+                0.001617895,
+                -0.053448737
+            ]
+        },
+        {
+            "name": "original",
+            "task": "forward",
+            "vx": 0.5,
+            "completed": 100,
+            "peak_tilt": 5.02359676361084,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                0.3637951,
+                0.045802634,
+                0.7247351
+            ],
+            "displacement": [
+                0.3637951,
+                0.045802634,
+                -0.0682649
+            ]
+        },
+        {
+            "name": "original",
+            "task": "backward",
+            "vx": -0.5,
+            "completed": 100,
+            "peak_tilt": 6.430534839630127,
+            "initial": [
+                0,
+                0,
+                0.793
+            ],
+            "final": [
+                -0.6620153,
+                0.07455763,
+                0.72196895
+            ],
+            "displacement": [
+                -0.6620153,
+                0.07455763,
+                -0.071031034
+            ]
+        },
+        {
+            "name": "original",
+            "task": "platform",
+            "vx": 0,
+            "completed": 100,
+            "peak_tilt": 4.857081890106201,
+            "initial": [
+                2.5,
+                -2.0,
+                1.543
+            ],
+            "final": [
+                2.3985078,
+                -2.0004432,
+                1.505881
+            ],
+            "displacement": [
+                -0.10149217,
+                -0.00044322014,
+                -0.03711903
+            ]
+        }
+    ]
+}

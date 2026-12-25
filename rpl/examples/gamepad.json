@@ -1,0 +1,14 @@
+[
+  {"key":"start"},
+  {"ticks":23},
+  {"key":"R1+up"},
+  {"ticks":25},
+  {"key":"X+up"},
+  {"ticks":25},
+  {"key":"R2"},
+  {"ly":0.45,"ticks":55},
+  {"key":"L2"},
+  {"key":"R2"},
+  {"ticks":15},
+  {"key":"B+Y"}
+]

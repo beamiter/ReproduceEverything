@@ -1,0 +1,18 @@
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Independent Julia reimplementation based on the Apache-2.0 RPL research
+release and its Holosoma submodule.
+
+https://github.com/amazon-far/RPL
+Revision 1ca0250ba3745381cfbfb2b72ebcf55e995076da
+https://github.com/amazon-far/holosoma
+Revision 91647eed1ba82db3b242cd1057035ab76b63c5c0
+
+The Julia code has been rewritten for native checkpoint loading, CPU
+training, control and headless simulation with MuJoCo. The implementation
+and its test results are independent of the upstream authors. The optional
+assets directory contains unmodified upstream checkpoints and data. Its
+original notices and licenses are retained.
+
+The optional Linux x86-64 bundle includes the unmodified MuJoCo 3.3.7
+shared library. See lib/LICENSE and lib/LICENSES_THIRD_PARTY.md.
