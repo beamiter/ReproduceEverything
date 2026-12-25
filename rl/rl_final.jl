@@ -27,8 +27,29 @@ export GridWorld,
     SweepingModel,
     prioritized_sweeping_update!,
     sweep!,
+    FiniteMDP,
+    policy_evaluation,
+    value_iteration,
+    policy_iteration,
+    soft_value_iteration,
+    backward_induction,
+    cem_plan,
+    mppi_plan,
+    uct_search,
+    puct_search,
+    alphazero_selfplay,
+    alphazero_loss,
+    alphazero_update!,
     smdp_q_update!,
     intra_option_update!,
+    OptionCriticAgent,
+    option_policy,
+    option_termination,
+    select_option,
+    option_action,
+    next_option,
+    option_critic_gradients,
+    option_critic_update!,
     MonteCarloControl,
     mc_update!,
     weighted_mc_update!,
@@ -126,6 +147,10 @@ export GridWorld,
     coma_advantages,
     coma_loss,
     coma_update!,
+    maddpg_actions,
+    maddpg_targets,
+    maddpg_actor_loss,
+    maddpg_update!,
     discrete_sac_loss,
     discrete_sac_update!,
     awac_loss,
@@ -175,6 +200,8 @@ export GridWorld,
     sac_targets,
     sac_update!,
     sac_temperature,
+    continuous_cql_penalty,
+    continuous_cql_update!,
     conjugate_gradient,
     backtracking_line_search,
     dpo_loss,
@@ -182,6 +209,13 @@ export GridWorld,
     grpo_loss
 
 const GRID_ACTIONS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
+# Subtract before temperature scaling to retain small differences. When
+# opposite signs overflow the subtraction, divide each operand first.
+function _scaled_gap(x,y,temperature)
+    gap = x-y
+    return isfinite(gap) || !isfinite(x) ? gap/temperature : x/temperature - y/temperature
+end
 
 function _probability(name::AbstractString, value::Real; closed_upper::Bool = true)
     valid = isfinite(value) && value >= 0 && (closed_upper ? value <= 1 : value < 1)
@@ -1713,5 +1747,12 @@ include("continuous_offline.jl")
 include("vtrace.jl")
 include("options.jl")
 include("monte_carlo.jl")
+include("continuous_cql.jl")
+include("maddpg.jl")
+include("option_critic.jl")
+include("finite_mdp.jl")
+include("tree_search.jl")
+include("alphazero.jl")
+include("shooting.jl")
 
 end # module

@@ -1,0 +1,45 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/finite_mdp.jl
+two_step_values=[1.62, 2.0] actions_at_A=[2, 1]
+optimal_policy=[2, 1] analytic=[1.75609756097561, 2.0]
+value_iteration=[1.7560975609472704, 2.0] backups=15 residual=2.3238300173034077e-11
+policy_iteration=[1.75609756097561, 2.0] evaluations=2 residual=0.0
+soft_p_invest=0.9722906255611797 regularized=[1.8964961238369973, 2.1501412377652755] ordinary=[1.64804218701643, 1.9025877642110105]
+
+julia -O0 --startup-file=no --project=rl examples/shooting.jl
+zero_action stage_cost=75.00000000 horizon=6 steps=12
+CEM samples=1024 stage_cost=10.70793515 final_position=0.03136083 final_velocity=-0.00044977 peak_action=1.00000000
+MPPI samples=4096 stage_cost=10.72285784 final_position=-0.00256114 final_velocity=0.04644437 peak_action=1.00000000
+
+julia -O0 --startup-file=no --project=rl examples/shooting.jl --sweep
+zero_action stage_cost=75.00000000 horizon=6 steps=12
+MPPI samples=1024 seeds=731-740 mean_cost=10.86173572 max_abs_x=0.19143377 max_abs_v=0.30228062 stopped=8/10
+CEM samples=1024 seeds=731-740 mean_cost=10.70926075 max_abs_x=0.04952632 max_abs_v=0.08365682 stopped=10/10
+MPPI samples=4096 seeds=731-740 mean_cost=10.71984637 max_abs_x=0.15071515 max_abs_v=0.18548121 stopped=10/10
+MPPI samples=4096 seeds=741-750 mean_cost=10.72408768 max_abs_x=0.09185668 max_abs_v=0.16336661 stopped=10/10
+
+julia -O0 --startup-file=no --project=rl examples/tree_search.jl
+random_opponent_risky_value=0.75 perfect_opponent_risky_value=-1
+UCT visits=[465, 47] q=[0.0, -0.3617021276595745] choice=1
+PUCT visits=[485, 27] q=[0.0, -0.9629629629629629] choice=1
+
+julia -O0 --startup-file=no --project=rl examples/alphazero.jl
+games=256 positions=771 simulations_per_move=40
+winning_piles=[1, 2, 4, 5, 7, 8] raw_policy=[1, 2, 1, 2, 1, 2] correct=6/6
+value_signs=8/8
+
+julia -O0 --startup-file=no --project=rl examples/continuous_cql.jl
+records=32 updates=300 samples_per_source=32 seed=8137 reference_theta=-1.0533998530809452
+SAC theta=1.0 action=0.96616954 reward=0.0665164 logged_TD_MSE=0
+CQL theta=-1.0529 action=0.019705242 reward=0.9996117 logged_TD_MSE=0
+
+julia -O0 --startup-file=no --project=rl examples/maddpg.jl
+replay=36 updates=240 initial_reward=-0.609375 final_reward=-2.1236346e-12
+actions_at_1=[0.50000066, -0.75000155] max_action_error=1.5497208e-06 held_out_Q_max_error=4.2915344e-06
+
+julia -O0 --startup-file=no --project=rl examples/option_critic.jl
+episodes=30000 greedy_options=[2, 2, 1, 1] actions=[1, 1, 2, 2]
+arrival_beta=(0.004566,0.999480,0.001390)
+expected_correct forced_continue=2.000000 learned=3.996547 optimal=4
+discounted_Q_max_error=0.042112

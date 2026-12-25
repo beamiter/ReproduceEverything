@@ -4,6 +4,20 @@
 
 `rl` 原有 21 个算法文件都是可交互的 Pluto 教学 notebook。算法覆盖较全，但每个文件都重复维护环境、采样、经验回放和训练循环，而且内嵌完整 Manifest；算法正文约占总代码的五分之一。继续逐份复制修补会让实现再次分叉，因此使用 `rl_final.jl` 把可复用且可测试的算法内核统一为一个模块，并删除旧 notebook；旧实现仍可从 Git 历史查阅。
 
+## Batch AZ 模型规划、自我对弈与连续控制
+
+[七个实验的复现步骤](../examples/RL_PLANNING.md)和[输出记录](../evidence/rl-planning/results.txt)覆盖下列模块。算法与测试统一接入 `JuliaFunRL`，无新增依赖。连续 CQL 与 SAC 共用策略、熵系数和目标网络的更新代码。
+
+| 实现 | 重点核对 |
+| --- | --- |
+| [有限 MDP](finite_mdp.jl) | 按状态构造策略评估线性方程，枚举确定性策略核对最优值，区分普通回报与含熵价值 |
+| [CEM、MPPI](shooting.jl) | 按种子重建两轮精英样本拟合，用独立计算的高斯密度比核对加权轨迹 |
+| [UCT、PUCT](tree_search.jl) | 交替行动时的符号变化、合法动作、访问次数、深度上限、根节点探索噪声 |
+| [AlphaZero](alphazero.jl) | 自我对弈的胜负标签、温度、非法动作的零梯度、搜索目标固定与训练步 |
+| [连续动作 CQL](continuous_cql.jl) | 混合密度、tanh 雅可比、惩罚梯度、权重为零时与原 SAC 更新及随机流一致 |
+| [MADDPG](maddpg.jl) | 只替换当前智能体的动作，核对每个智能体的梯度、后继目标和终止屏蔽 |
+| [Option-Critic](option_critic.jl) | 动作策略与终止概率的有限差分、到达状态的梯度、原地转移时的参数快照 |
+
 ## Batch AY 回报估计与多智能体策略
 
 [六个示例的复现方法和指标定义](../examples/RL_RETURNS.md)与[运行记录](../evidence/rl-returns/results.txt)对应下表。新增接口统一从 `JuliaFunRL` 导出，沿用原有的 Julia 和 Flux 环境。

@@ -19,7 +19,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 | 几何与车辆运动 | [轻量 API 和多段车辆推演](core/README.md) · [带约束的轨迹优化](bicycle/OPTIMIZATION_REPORT.md) |
 | 运动规划 | [多轴轨迹、连续时间统计](traj/OPTIMIZATION_REPORT.md) · [A*](astar/OPTIMIZATION_REPORT.md) · [接触检测实验](examples/MOTION_LAB.md) |
 | 流匹配和数值积分 | [自适应容差与训练](diffusion/OPTIMIZATION_REPORT.md) · [跨模块采样](docs/FLOW_SAMPLING.md) |
-| 强化学习 | [算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [回报估计与多智能体策略](examples/RL_RETURNS.md) · [多智能体与模仿学习](examples/RL_TEAMS.md) · [连续控制与离线学习](examples/RL_CONTROL.md) · [策略优化、风险与探索](examples/RL_EXPLORATION.md) |
+| 强化学习 | [算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [模型规划与自我对弈](examples/RL_PLANNING.md) · [回报估计与多智能体策略](examples/RL_RETURNS.md) · [多智能体与模仿学习](examples/RL_TEAMS.md) · [连续控制与离线学习](examples/RL_CONTROL.md) · [策略优化、风险与探索](examples/RL_EXPLORATION.md) |
 | 序列建模与实验 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
 | 车辆视觉闭环 | [E2E](e2e/OPTIMIZATION_REPORT.md) · [CARLA 交付说明](docs/CARLA_BASELINE_DELIVERY.md) |
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
@@ -90,6 +90,18 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch AZ 模型规划、自我对弈与连续控制
+
+[七个 CPU 实验](examples/RL_PLANNING.md)覆盖有限状态动态规划、CEM 和 MPPI、UCT 和 PUCT、AlphaZero、连续动作 CQL、MADDPG 与 Option-Critic。数据均在本地生成，使用现有 `rl` 环境。
+
+在每次取一颗或两颗石子的双人任务中，AlphaZero 用 256 局自我对弈训练。关闭搜索后，策略在有必胜走法的 6 个局面都选对了动作，价值网络在 8 个局面都判断对了胜负。[运行记录](evidence/rl-planning/results.txt)还列出了树搜索面对能识破陷阱的对手时，怎样在收益与风险之间选择。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl examples/tree_search.jl
+julia -O0 --startup-file=no --project=rl examples/alphazero.jl
+```
 
 ### Batch AY 回报估计与多智能体策略
 

@@ -1727,3 +1727,35 @@ targeted suites passed 914 checks with verified inputs and logs. The
      weighting greedy suffixes by inverse behavior probability changed the
      value of continuing from 0.5 to 2/3, above the immediate payoff of 0.6.
      The [run log](evidence/rl-returns/results.txt) contains all six experiments.
+
+## Batch AZ — planning, self-play and continuous control
+
+314. **Finite MDPs.** [A two-stage investment](examples/finite_mdp.jl)
+     changes its optimal action as the deadline approaches. Backward
+     induction, value iteration, policy iteration and soft value iteration
+     share the same transition tensor and legal action mask.
+315. **Trajectory optimization.** [CEM and MPPI](examples/shooting.jl)
+     drove a system from rest to a stop near the origin. Raising the MPPI
+     sample count from 1,024 to 4,096 per iteration increased successful
+     stops from eight to ten on the first ten seeds. All ten additional
+     seeds met the same criteria.
+316. **Adversarial planning.** [UCT and PUCT](examples/tree_search.jl)
+     chose a guaranteed draw over a move that wins against seven of eight
+     replies but loses against optimal play.
+317. **Self-play.** [AlphaZero](examples/alphazero.jl) played 256 games
+     of take-away. With search disabled, the policy chose the winning move
+     at all six winning positions and the value head predicted all eight
+     outcome signs correctly. The [guide](examples/RL_PLANNING.md)
+     describes the game callbacks and training targets.
+318. **Continuous offline learning.** [Continuous CQL](examples/continuous_cql.jl)
+     and SAC fit both logged actions exactly. The conservative penalty
+     raised the deterministic policy reward from 0.0665 to 0.9996 on this
+     quadratic example.
+319. **Cooperative control.** [MADDPG](examples/maddpg.jl) trained two
+     local actors using centralized critics. The maximum absolute error
+     over 32 held-out action values was below 0.000005.
+320. **Learned termination.** [Option-Critic](examples/option_critic.jl)
+     learned to switch skills midway through a four-stage task. Expected
+     correct decisions rose from 2 with forced continuation to 3.996547.
+     The [run log](evidence/rl-planning/results.txt) includes all seven
+     experiments and the planning budget sweep.

@@ -167,6 +167,12 @@ function sac_update!(agent::SACAgent,states,actions,rewards,next_states,terminat
         loss2 = mean(abs2,_critic_values(critics[2],x,a) .- targets)
         (loss1 + loss2,loss1,loss2)
     end
+    return _sac_finish!(agent,x,a,alpha,targets,gc,critic1_loss,critic2_loss,rng)
+end
+
+# SAC and continuous CQL differ in the critic objective. The policy,
+# temperature and target steps share the same pre-update snapshot.
+function _sac_finish!(agent,x,a,alpha,targets,gc,critic1_loss,critic2_loss,rng)
     noise = randn(rng,Float32,size(a))
     critic1,critic2 = agent.critics
     (actor_loss,entropy),ga = _rl_gradient(agent.actor) do actor

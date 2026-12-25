@@ -8,6 +8,7 @@
 - [策略优化、风险与探索](../examples/RL_EXPLORATION.md)用六个 CPU 示例检验连续 PPO、IQN、离散 BCQ、行为克隆、两种资格迹更新、三种多臂老虎机策略和 RND。
 - [多智能体协作与模仿学习](../examples/RL_TEAMS.md)用六个 CPU 示例核对 VDN、QMIX、SQIL、GAIL、Soft Q、离散 SAC、离散 AWAC、TD3+BC、ICM、双表 Q 学习和优先扫描。
 - [回报估计与多智能体策略](../examples/RL_RETURNS.md)用六个 CPU 示例检验 FQF、MAPPO、COMA、连续动作 IQL 和 AWAC、V-trace、两种选项更新和三种蒙特卡洛控制方法。
+- [模型规划、自我对弈与连续控制](../examples/RL_PLANNING.md)用七个 CPU 示例检验动态规划、CEM、MPPI、UCT、PUCT、AlphaZero、连续动作 CQL、MADDPG 和 Option-Critic。
 
 ## 已实现的算法
 
@@ -162,6 +163,8 @@
 
 ### 六、离线强化学习与模仿学习
 
+- [**连续动作 CQL**](continuous_cql.jl) 在 SAC 的每个 critic 中加入保守惩罚，用均匀分布与 tanh 高斯策略的等权混合密度修正积分估计。
+
 - [**连续动作 IQL 与 AWAC**](continuous_offline.jl) 通过优势加权的最大似然训练 tanh 高斯策略。IQL 学习单独的 V 函数，AWAC 用当前策略采样估计基线。
 
 - [**Soft Q-Learning、SQIL 与 GAIL**](imitation.jl) 支持离散软价值自举、专家和学习者样本的均衡重标，以及判别器和 REINFORCE 策略的交替更新。
@@ -199,10 +202,19 @@
 
 - [VDN 和 QMIX](value_decomposition.jl) 共用前馈局部网络和联合 TD 更新。VDN 直接相加，QMIX 通过全局状态产生非负混合权重。执行时每名智能体只使用本地观测。
 - [MAPPO 和 COMA](multiagent_policy.jl) 共享局部分类策略。MAPPO 使用团队价值和逐智能体裁剪，COMA 用集中式联合动作价值计算每名智能体的反事实优势。
+- [MADDPG](maddpg.jl) 为每名智能体维护独立的确定性策略和集中式 critic，支持不同维数的局部观测与连续动作。
 
 ### 十、分层强化学习
 
 - [SMDP Q-Learning 与选项内 Q 学习](options.jl) 采用给定的选项策略。前者在选项结束时更新，后者用每次原始转移同时更新所有会选中该动作的确定性选项。
+- [Option-Critic](option_critic.jl) 用表格参数联合学习选项价值、内部动作策略和到达后继状态时的终止概率。
+
+### 十一、模型规划与自我对弈
+
+- [有限状态动态规划](finite_mdp.jl) 支持策略评估、价值迭代、策略迭代、软价值迭代和有限时域逆向递推。转移概率缺少的部分代表回合终止。
+- [CEM 与 MPPI](shooting.jl) 通过轨迹代价函数优化连续动作序列，支持动作上下界和滚动规划。
+- [UCT 与 PUCT](tree_search.jl) 用于确定性、严格轮流行动的双人零和任务。UCT 做随机模拟，PUCT 使用策略先验与局面估值。
+- [AlphaZero](alphazero.jl) 用 PUCT 自我对弈生成策略和价值目标，按当前行动方的视角训练 Flux 模型。
 
 ---
 
@@ -221,13 +233,13 @@
 
 ### 二、连续控制算法
 
-- 连续动作版本的 BCQ 和 CQL
+- 连续动作版本的 BCQ
 
 ### 三、Model-Based方法
 
 - **MBPO** (Model-Based Policy Optimization)
-  - 短视野模型rollout
-  - 结合model-based和PPO
+  - 从真实状态出发，用学习到的动力学模型生成短轨迹
+  - 混合真实与模拟转移来训练 SAC
 
 - **Dreamer / DreamerV2 / DreamerV3**
   - 世界模型
@@ -237,26 +249,16 @@
   - AlphaZero的model-based扩展
   - 学习价值、策略和动态模型
 
-- **AlphaZero / AlphaGo Zero**
-  - MCTS + 深度学习
-  - 自我对弈
+- **AlphaGo Zero** 的围棋专用训练流程
 
-### 四、多智能体强化学习 (MARL)
-
-- **MADDPG**
-  - Multi-Agent DDPG
-  - 中心化训练、去中心化执行
-
-### 五、Hierarchical RL
-
-- **Option-Critic** 联合学习选项内部策略与终止概率
+### 四、Hierarchical RL
 
 - **Feudal Networks**
   - 分层策略
 
 - **HAC** (Hierarchical Actor-Critic)
 
-### 六、Meta-RL / Few-Shot RL
+### 五、Meta-RL / Few-Shot RL
 
 - **MAML** (Model-Agnostic Meta-Learning)
   - 元学习快速适应
@@ -264,19 +266,19 @@
 - **RL²** (Fast Reinforcement Learning via Slow Reinforcement Learning)
   - RNN-based元学习
 
-### 七、Imitation Learning
+### 六、Imitation Learning
 
 - 连续动作 GAIL 和 SQIL
 
-### 八、Exploration策略扩展
+### 七、Exploration策略扩展
 
 - **NGU** (Never Give Up)
 
-### 九、Offline RL
+### 八、Offline RL
 
 - **Decision Transformer**
 
-### 十、其他现代算法
+### 九、其他现代算法
 
 - **MuZero Unplugged**
 - **Agent57**
@@ -296,14 +298,16 @@
 | 表格方法和模型规划 | [Q-Learning、Expected SARSA、Dyna-Q](../examples/gridworld_planning.jl) |
 | 双表更新与优先规划 | [Double Q-Learning 和优先扫描](../examples/gridworld_sweeping.jl) |
 | 完整回合与离策略轨迹 | [蒙特卡洛控制](../examples/monte_carlo.jl)、[V-trace](../examples/vtrace.jl) |
-| 分层决策 | [SMDP 与选项内 Q 学习](../examples/options.jl) |
-| 多智能体协作 | [VDN 与 QMIX](../examples/cooperative_control.jl)、[MAPPO 与 COMA](../examples/multiagent_policy.jl) |
+| 分层决策 | [SMDP 与选项内 Q 学习](../examples/options.jl)、[Option-Critic](../examples/option_critic.jl) |
+| 多智能体协作 | [VDN 与 QMIX](../examples/cooperative_control.jl)、[MAPPO 与 COMA](../examples/multiagent_policy.jl)、[MADDPG](../examples/maddpg.jl) |
+| 已知模型规划 | [有限 MDP](../examples/finite_mdp.jl)、[CEM 与 MPPI](../examples/shooting.jl) |
+| 双人对弈 | [UCT 与 PUCT](../examples/tree_search.jl)、[AlphaZero](../examples/alphazero.jl) |
 | 模仿学习 | [Soft Q、SQIL 与 GAIL](../examples/imitation.jl) |
 | 延迟奖励 | [SARSA(λ) 与 Watkins Q(λ)](../examples/delayed_credit.jl) |
 | 探索与内在奖励 | [三种多臂老虎机策略](../examples/bandit_exploration.jl)、[RND](../examples/rnd_novelty.jl)、[ICM](../examples/curiosity.jl) |
 | 离散价值学习 | [DQN](../examples/gridworld_dqn.jl)、[多种回放](../examples/gridworld_replay.jl) |
 | 学习回报分布 | [QR-DQN](../examples/gridworld_quantile.jl)、[Rainbow](../examples/gridworld_rainbow.jl)、[IQN](../examples/iqn.jl)、[FQF](../examples/fqf.jl) |
-| 固定离线数据 | [离散 CQL 与 IQL](../examples/gridworld_offline.jl)、[BC 与 BCQ](../examples/gridworld_bcq.jl)、[连续 IQL 与 AWAC](../examples/continuous_offline.jl) |
+| 固定离线数据 | [离散 CQL 与 IQL](../examples/gridworld_offline.jl)、[BC 与 BCQ](../examples/gridworld_bcq.jl)、[连续 IQL 与 AWAC](../examples/continuous_offline.jl)、[连续 CQL](../examples/continuous_cql.jl) |
 | 连续动作 | [SAC 与 TD3](../examples/continuous_control.jl)、[连续 PPO](../examples/continuous_ppo.jl)、[TD3+BC](../examples/td3_bc.jl) |
 | 离散策略优化 | [PPO](../examples/gridworld_ppo.jl)、[离散 SAC 与 AWAC](../examples/discrete_actor_critic.jl) |
 
