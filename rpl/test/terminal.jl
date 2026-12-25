@@ -22,6 +22,7 @@
                 out = R.training_step!(env,fill(0.02f0*i,29))
                 @test !out.reward.done
                 @test out.final === env.observation
+                @test out.state == R.sim_state(env.sim)
                 @test env.commands.step == i+1
                 @test all(≈((i+1)*0.02f0),out.final.cmd.upper)
                 q = R.sim_state(env.sim)[23:36]
@@ -35,6 +36,8 @@
             action = fill(0.125f0,29)
             out = R.training_step!(env,action)
             @test out.reward.reason === :timeout
+            @test out.state != R.sim_state(env.sim)
+            @test out.state[23:36] == out.final.teacher[516:529]  # clean arm angles
             @test out.final.state[461:489] == action
             @test out.final.critic_state[497:525] == action
             @test all(≈(0.12f0),out.final.cmd.upper)

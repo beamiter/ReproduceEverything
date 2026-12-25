@@ -120,6 +120,18 @@ julia -O0 --project=. scripts/assess.jl --compare results/stones/course/teachers
 julia -O0 --project=. scripts/assess.jl --compare-centers results/stones/heightfield/teachers-12-1-0.2.json stones.json
 ```
 
+### 等时长、定速度的跨地块测试
+
+用 `--crossing VX` 评估前进或后退。每回合从片段第 0 秒开始，连续发出 500 个相同的行走指令，保留随机出生位姿、速度、手部载荷和相机噪声。只测踏石，速度单位为米/秒，要求 `0 < |VX| <= 1`。需要能读出足力的 Linux x86-64 双精度 MuJoCo 3.3.7。
+
+```bash
+julia -O0 --project=. scripts/assess.jl --crossing 0.8 "$RPL_ROOT" teachers 4 369 0.2 > teacher.json
+julia -O0 --project=. scripts/assess.jl --crossing 0.8 "$RPL_ROOT" holosoma 4 369 0.2 > student.json
+julia -O0 --project=. scripts/assess.jl --compare teacher.json student.json
+```
+
+跨地块通过数 `total.crossed` 要求走满 10 秒、全程未跌倒、结束时骨盆沿指令方向越过 5.2 米线，且左右脚都曾在这条线外承重。相邻地块从约 5 米处开始。两份同向报告配对后，`gained_crossings` 和 `lost_crossings` 分别统计新增和丢失的通过回合，与跌倒数分开。比较时会按逐回合记录重算汇总，拒绝重复的地形与种子组合、未知终止原因、汇总矛盾和混用两种测试模式。详见[双向跨地块实测](results/stones/crossing/README.md)。
+
 ## 教师策略的配对评估
 
 ```bash

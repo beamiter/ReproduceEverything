@@ -135,8 +135,14 @@ function _resample_commands!(s)
     return s
 end
 
-"""Start an episode at a random phase, or specify `start_time` in seconds."""
-function reset_commands!(s::CommandSampler; start_time=nothing)
+"""Start an episode at a random phase, or specify `start_time` in seconds.
+For a stepping-stone crossing, supply `crossing_vx` instead. Consume the same
+random draws before overriding phase and speed so spawn perturbations match."""
+function reset_commands!(s::CommandSampler; start_time=nothing,crossing_vx=nothing)
+    if !isnothing(crossing_vx)
+        s.kind === :stepping_stones_columns && isnothing(start_time) && 0 < abs(Float32(crossing_vx)) <= 1 ||
+            throw(ArgumentError("crossing requires stones, no start_time and 0 < |vx| <= 1"))
+    end
     duration = isnothing(s.motion) ? 0f0 : s.motion.duration
     t = isnothing(start_time) ? rand(s.rng,Float32)*duration : Float32(start_time)
     0 <= t <= duration || throw(ArgumentError("invalid start time"))
@@ -144,7 +150,12 @@ function reset_commands!(s::CommandSampler; start_time=nothing)
     s.step = 0
     s.frozen = false
     s.frozen_time = 0f0
-    return _resample_commands!(s)
+    _resample_commands!(s)
+    if !isnothing(crossing_vx)
+        s.start_time = 0f0
+        s.command = Command(;vx=crossing_vx,stand=1)
+    end
+    return s
 end
 
 """Initial arm state at the start time plus the preceding episode length.

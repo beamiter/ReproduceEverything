@@ -46,8 +46,11 @@ mutable struct TrainingEnv{R,S,F}
 end
 Base.close(env::TrainingEnv) = close(env.sim)
 
+"""Create a training world. For an independent stepping-stone assessment,
+`crossing_vx` starts only the first clip at time zero with a fixed walk command."""
 function TrainingEnv(root,kind; preset=:expert, difficulty=0.2, motion=nothing, motions=String[], rng=Random.default_rng(),
-                     fast=false, randomize=true, max_steps=500, library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
+                     fast=false, randomize=true, max_steps=500, crossing_vx=nothing,
+                     library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
     max_steps > 0 || throw(ArgumentError("invalid episode length"))
     course = difficulty === :auto ? TerrainCourse(rng) : nothing
     terrain_rng = copy(rng)
@@ -60,7 +63,7 @@ function TrainingEnv(root,kind; preset=:expert, difficulty=0.2, motion=nothing, 
         env = TrainingEnv(sim,setup,course,rng,commands,Vector{String}(motions),forces,Curriculum(preset),RewardHistory(),ObservationHistory(),
                           DepthDelay(),DepthRig(),zeros(Float32,3,5),zeros(Float32,6,5),zeros(Float32,29),
                           false,randomize,fast,max_steps,(;))
-        reset_training!(env)
+        reset_training!(env;crossing_vx)
         return env
     catch
         close(sim)
@@ -90,7 +93,7 @@ function _advance_terrain!(e::TrainingEnv,x,timeout)
     e.course = updated
 end
 
-function reset_training!(e::TrainingEnv)
+function reset_training!(e::TrainingEnv;crossing_vx=nothing)
     (;sim,rng,commands,curriculum) = e
     last = sim.ticks
     last > 0 && advance!(curriculum,last)
@@ -98,7 +101,7 @@ function reset_training!(e::TrainingEnv)
     commands.waist_scale = curriculum.waist
     commands.scale = curriculum.upper
     isempty(e.motions) || (commands.motion = load_upper_motion(rand(rng,e.motions)))
-    reset_commands!(commands)
+    reset_commands!(commands;crossing_vx)
     reset_forces!(e.forces;episode_length=last>0 ? last : nothing)
     reset_rewards!(e.rewards)
     # FALCON retains the last observations and restarts only the push clock.
@@ -201,7 +204,8 @@ function _reward!(e,x,cmd,action)
         motion_start=e.commands.start_time,penalty_scale=e.curriculum.penalty,preset=e.commands.preset)
 end
 
-"""Advance one control tick. Preserve the terminal observation for timeout bootstrapping."""
+"""Advance one control tick. Return the post-physics `state` and `final`
+observation before any automatic reset, including on a timeout."""
 function training_step!(e::TrainingEnv,action)
     a = _motor_action(action)
     applied = e.arm_delay ? vcat(a[1:15],e.previous[16:29]) : a
@@ -221,7 +225,7 @@ function training_step!(e::TrainingEnv,action)
     else
         e.observation = final
     end
-    return (;reward=r,final)
+    return (;reward=r,final,state=x)
 end
 
 function _check_streams(envs,preset,steps)

@@ -1,0 +1,134 @@
+{
+    "model": "teachers",
+    "trials": 4,
+    "seed": 369,
+    "difficulty": 0.2,
+    "julia": "1.12.6",
+    "total": {
+        "episodes": 4,
+        "falls": 0,
+        "survived": 4,
+        "mean_steps": 500,
+        "steps": 2000,
+        "early_falls": 0,
+        "crossed": 4
+    },
+    "by_terrain": [
+        {
+            "kind": "stepping_stones_columns",
+            "episodes": 4,
+            "falls": 0,
+            "survived": 4,
+            "mean_steps": 500,
+            "steps": 2000,
+            "early_falls": 0,
+            "crossed": 4
+        }
+    ],
+    "rows": [
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 369,
+            "terrain_sha256": "d0cbee9ea3d6856a3c6d57b04b534cf97d83a131aa1feee6e1ae3f0573d1d755",
+            "center_sha256": "68c95ad72df3d56cb406ca107acb1f582c9b0d8ca8d5a028f918e14943494bf6",
+            "clip_sha256": "5f6128fa99e9c540bc6d987063243f12b7af99481b453746798fdd5fa985eba0",
+            "clip_start": 0,
+            "state_sha256": "d042dbdbfb95e3f745d146e022d1c6cdac6a49aa8c4424a5388e799f4982fab6",
+            "vx": 0.8,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 500,
+            "reason": "timeout",
+            "start_x": 0.004036794,
+            "last_x": 6.912043,
+            "platform_samples": 187,
+            "downward_samples": 0,
+            "supported_outside": true,
+            "crossing": {
+                "end_x": 6.928348,
+                "neighbor_samples": [
+                    52,
+                    55
+                ]
+            }
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 373,
+            "terrain_sha256": "1d90618c78d2be7235659699350196c38e675c47b6a2ea862641dcc215947bf5",
+            "center_sha256": "3f298ef3d84b7525c99cbdff7e52fc80b90a1bc686e2f1694a8944718b31ea71",
+            "clip_sha256": "0cbcf33c44c681f573104d171de52da971b201c5731f66665d32d90b7f20981e",
+            "clip_start": 0,
+            "state_sha256": "664fa15992ccd61e1f4dae4e0127ae36fc4c4da7cfd1fa64eb7381d012ec9b53",
+            "vx": 0.8,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 500,
+            "reason": "timeout",
+            "start_x": 0.09924509,
+            "last_x": 6.9184556,
+            "platform_samples": 121,
+            "downward_samples": 0,
+            "supported_outside": true,
+            "crossing": {
+                "end_x": 6.933252,
+                "neighbor_samples": [
+                    61,
+                    53
+                ]
+            }
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 377,
+            "terrain_sha256": "ea419964c8e7a17ea863ff223d95d159b858ecb9634c953f7684eea101728743",
+            "center_sha256": "b2d4f1bbe4866270e62a602c155345d9d09539da6f1ec3dbbf0da5f334f679c0",
+            "clip_sha256": "bceffc363526143729cbc0fc40cef7ef7e98e2eedb07bbb3bac99dc345beb272",
+            "clip_start": 0,
+            "state_sha256": "678f218fba42095d6024d8616af8aa11e8bd659f2e01b4c7eb113dca80fe3f81",
+            "vx": 0.8,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 500,
+            "reason": "timeout",
+            "start_x": 0.2498396,
+            "last_x": 7.008354,
+            "platform_samples": 118,
+            "downward_samples": 0,
+            "supported_outside": true,
+            "crossing": {
+                "end_x": 7.0281863,
+                "neighbor_samples": [
+                    63,
+                    53
+                ]
+            }
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 381,
+            "terrain_sha256": "2ebbde8ccf894c26cf6e08ecfbfa5356cf4335294ce23bbf014645754bfff162",
+            "center_sha256": "07782312805e7fddf712beb5a215dc2bf25be4b213ca41ece286ae4c845a92c3",
+            "clip_sha256": "05a78fcf8814655e0de22e21dc2f84cbf6f089c7330877963c8982752500d266",
+            "clip_start": 0,
+            "state_sha256": "d18226f2940b6d131b3c0e8cae88d43f8edba591c221034bc2935528fcb0d0bd",
+            "vx": 0.8,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 500,
+            "reason": "timeout",
+            "start_x": 0.691021,
+            "last_x": 7.4267344,
+            "platform_samples": 67,
+            "downward_samples": 0,
+            "supported_outside": true,
+            "crossing": {
+                "end_x": 7.44132,
+                "neighbor_samples": [
+                    69,
+                    78
+                ]
+            }
+        }
+    ]
+}
