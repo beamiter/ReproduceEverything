@@ -1,1 +1,1 @@
-{"iteration":3,"dones":0,"before":0.064455315,"after":0.057912406,"stats":{"iteration":3,"updates":2,"rate":2.0980002e-5,"loss":0.0632668137550354,"lower_grad_norm":1.0428726971149445,"upper_grad_norm":0.24370087683200836}}
+{"iteration":3,"dones":0,"before":0.02202588,"after":0.017824741,"stats":{"iteration":3,"updates":2,"rate":2.0980002e-5,"loss":0.020674952616294224,"lower_grad_norm":0.7595372051000595,"upper_grad_norm":0.12573586031794548}}

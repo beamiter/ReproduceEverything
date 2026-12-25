@@ -1,6 +1,19 @@
+"""Replay the same geometry and randomized robot when rebuilding a training world."""
+struct WorldSetup
+    root::String
+    library::String
+    difficulty::Float64
+    terrain_rng::AbstractRNG
+    dynamics_rng::AbstractRNG
+end
+
+_course_tile(kind,c) = Terrain(kind;difficulty=c.level/10,rng=Xoshiro(c.seed+UInt64(c.level)))
+
 """One training tile and all of its episode-local histories. Owns a Simulator."""
 mutable struct TrainingEnv{R,S,F}
     sim::Simulator
+    setup::WorldSetup
+    course::Union{Nothing,TerrainCourse}
     rng::R
     commands::S
     motions::Vector{String}
@@ -22,14 +35,17 @@ end
 Base.close(env::TrainingEnv) = close(env.sim)
 
 function TrainingEnv(root,kind; preset=:expert, difficulty=0.2, motion=nothing, motions=String[], rng=Random.default_rng(),
-                     fast=false, randomize=true, max_steps=500, kwargs...)
+                     fast=false, randomize=true, max_steps=500, library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
     max_steps > 0 || throw(ArgumentError("invalid episode length"))
-    terrain = Terrain(kind;difficulty,rng)
+    course = difficulty === :auto ? TerrainCourse(rng) : nothing
+    terrain_rng = copy(rng)
+    terrain = isnothing(course) ? Terrain(kind;difficulty,rng) : _course_tile(kind,course)
     commands = CommandSampler(kind;rng,preset,motion)
     forces = ForceManager(;preset,rng)
-    sim = Simulator(root;terrain,preset,randomize,rng,kwargs...)
+    setup = WorldSetup(abspath(root),library,isnothing(course) ? difficulty : course.level/10,terrain_rng,copy(rng))
+    sim = Simulator(root;terrain,preset,randomize,rng,library)
     try
-        env = TrainingEnv(sim,rng,commands,Vector{String}(motions),forces,Curriculum(preset),RewardHistory(),ObservationHistory(),
+        env = TrainingEnv(sim,setup,course,rng,commands,Vector{String}(motions),forces,Curriculum(preset),RewardHistory(),ObservationHistory(),
                           DepthDelay(),DepthRig(),zeros(Float32,3,5),zeros(Float32,6,5),zeros(Float32,29),
                           false,randomize,fast,max_steps,(;))
         reset_training!(env)
@@ -38,6 +54,28 @@ function TrainingEnv(root,kind; preset=:expert, difficulty=0.2, motion=nothing, 
         close(sim)
         rethrow()
     end
+end
+
+function _advance_terrain!(e::TrainingEnv,x,timeout)
+    c = e.course
+    motion = e.commands.motion
+    (isnothing(c) || isnothing(motion)) && return
+    cmd = e.observation.cmd
+    remaining = max(0f0,motion.duration-e.commands.start_time)
+    updated = next_terrain(c,hypot(x[1],x[2]),hypot(cmd.vx,cmd.vy),remaining,timeout,e.rng)
+    if updated.level != c.level
+        # Build the next scene before releasing the previous one. Reuse the
+        # robot's original domain randomization and retain the episode length
+        # for the independent command, force and penalty curricula.
+        old = e.sim
+        setup = e.setup
+        terrain = _course_tile(old.terrain.kind,updated)
+        e.sim = Simulator(setup.root;terrain,library=setup.library,preset=e.commands.preset,
+                          randomize=e.randomize,rng=copy(setup.dynamics_rng))
+        e.sim.ticks = old.ticks
+        close(old)
+    end
+    e.course = updated
 end
 
 function reset_training!(e::TrainingEnv)
@@ -60,25 +98,39 @@ function reset_training!(e::TrainingEnv)
     reset_sim!(sim)
     pose = upper_reset(commands;previous_steps=last)
     x = _qv(sim)
+    # Holosoma training spawns the G1 at 0.8 m above the maximum elevation
+    # of the tile's central square [-0.5,0.5)², before applying XY jitter.
+    # The sim2sim deployment scene uses its own fixed initial pose.
+    radius = round(Int,0.5/_CELL)
+    center = (1+_TILE÷2-radius):(_TILE÷2+radius)
+    x[3] = 0.8 + maximum(view(sim.terrain.heights,center,center))
     if e.randomize
         x[1] = rand(rng)*1.5 - 0.75
         x[2] = (rand(rng)-0.5) * (sim.terrain.kind == :stepping_stones_columns ? 0.5 : 1.5)
         x[8:22] .*= 0.5 .+ rand(rng,15)
+        # Root orientation is identity at reset, so world and body angular
+        # velocities agree in MuJoCo's free-joint state.
+        x[37:42] .= rand(rng,6) .- 0.5
     end
     x[23:36] .= pose.position
     x[58:71] .= pose.velocity
     _set_state!(sim,x,6)
     _forward!(sim)
-    e.observation = _training_obs!(e,sim_state(sim))
+    e.observation = _training_obs!(e,sim_state(sim),command_step!(commands,0f0))
     return e.observation
 end
 
-function _training_obs!(e,x)
-    (;sim,rng,history,commands) = e
-    root = _reward_root(x)
-    yaw = atan(root[2,1],root[1,1])
-    cmd = command_step!(commands,yaw)
-    _push_frame!(e.loads,vec(e.forces.base))
+function _training_obs!(e,x,cmd; modify_history=true,root=_reward_root(x))
+    (;sim,rng,history,commands,linear,loads,delay) = e
+    # A terminal observation is used for value bootstrapping only. The
+    # next episode inherits the frames actually consumed by the policy.
+    if !modify_history
+        history = deepcopy(history)
+        linear,loads = copy(linear),copy(loads)
+        history.tick % 5 == 0 && commands.preset === :distill && (delay = deepcopy(delay))
+    end
+    yaw = _heading_of(root)
+    _push_frame!(loads,vec(e.forces.base))
     if commands.step > 1 && commands.step % 500 == 1
         reset_forces!(e.forces)
     end
@@ -89,13 +141,13 @@ function _training_obs!(e,x)
             pose = body_pose(sim,sim.ids.torso)
             img = depth_pair(sim.terrain,pose.position,pose.rotation;
                              rig=e.rig,fast=e.fast,noise,occlusion=noise,rng)
-            delay_depth!(e.delay,img)
+            delay_depth!(delay,img)
         else
             fill(1.05f0,48,27,2)   # experts do not consume any camera inputs
         end
     end
     obs = observe!(history,x,cmd,e.previous,frame;noise,rng,preclipped=true)
-    _push_frame!(e.linear,transpose(root)*x[37:39])
+    _push_frame!(linear,transpose(root)*x[37:39])
     # In PPO, the two history buffers represent actor and privileged
     # critic. Apply noise once as a frame enters the history, after scaling.
     if !student && noise
@@ -108,7 +160,7 @@ function _training_obs!(e,x)
         perturb!(history.teacher,70:98,0.0005f0)
     end
     clean = copy(vec(history.teacher))
-    critic = vec(expert_critic_state(reshape(clean,:,1),reshape(e.linear,:,1),reshape(e.loads,:,1)))
+    critic = vec(expert_critic_state(reshape(clean,:,1),reshape(linear,:,1),reshape(loads,:,1)))
     scan = height_scan(sim.terrain,x[1:3],yaw)
     stairs = sim.terrain.kind in (:stairs_up,:stairs_down)
     noisy(delta) = scan .+ delta .* (2f0 .* rand(rng,Float32,160) .- 1f0)
@@ -118,7 +170,7 @@ function _training_obs!(e,x)
             velocity=obs.command_lin_vel_obs,scan=actor_scan,critic_state=critic,critic_scan)
 end
 
-function _reward!(e,x,action)
+function _reward!(e,x,cmd,action)
     s = e.sim
     torso = body_pose(s,s.ids.torso)
     feet = map(id -> body_pose(s,id),s.ids.feet)
@@ -126,7 +178,7 @@ function _reward!(e,x,action)
     hands = map(id -> body_pose(s,id),s.ids.hands)
     columns(pair,key) = hcat(getproperty.(pair,key)...)
     motion = e.commands.motion
-    return reward_step!(e.rewards,s.terrain,x,e.observation.cmd,action;
+    return reward_step!(e.rewards,s.terrain,x,cmd,action;
         torques=s.controls[7:end],torso_rotation=torso.rotation,torso_angular_velocity=torso.omega,
         foot_positions=columns(feet,:position), foot_rotations=getproperty.(feet,:rotation),
         foot_velocities=columns(feet,:velocity), foot_forces=foot_forces(s), knee_positions=columns(knees,:position),
@@ -143,10 +195,15 @@ function training_step!(e::TrainingEnv,action)
     forces = hand_forces!(e.forces,e.sim,e.observation.cmd)
     torques = hand_torques(e.forces,e.sim,forces)
     x = sim_step!(e.sim,applied;forces,torques)
-    r = _reward!(e,x,a)
+    # As in the IsaacGym task, advance once after physics. Both the reward
+    # and next observation track the updated heading and motion reference.
+    root = _reward_root(x)
+    cmd = command_step!(e.commands,_heading_of(root))
+    r = _reward!(e,x,cmd,a)
     e.previous .= a
-    final = _training_obs!(e,x)
+    final = _training_obs!(e,x,cmd; modify_history=!r.done,root)
     if r.done
+        _advance_terrain!(e,x,r.timeout)
         reset_training!(e)
     else
         e.observation = final

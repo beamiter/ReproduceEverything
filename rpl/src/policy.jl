@@ -1,10 +1,13 @@
 """One online G1 controller. Never share history between robots or episodes."""
-struct DepthPolicy{S}
+struct DepthPolicy{S,W}
     student::S
     history::ObservationHistory
     delay::DepthDelay
     previous::Vector{Float32}
+    workspace::W
 end
+DepthPolicy(s::Student,h::ObservationHistory,d::DepthDelay,a::Vector{Float32}) =
+    DepthPolicy(s,h,d,a,StudentWorkspace())
 DepthPolicy(s::Student; delay=1,names=G1_JOINT_NAMES) =
     DepthPolicy(s,ObservationHistory(names),DepthDelay(;delay),zeros(Float32,29))
 
@@ -35,7 +38,9 @@ function control!(p::DepthPolicy,x,cmd::Command,depth=nothing;local_angular=fals
         delay_depth!(p.delay,depth)
     end
     obs = observe!(p.history,x,cmd,p.previous,frame;local_angular)
-    action = _motor_action(student_action(p.student,obs))
+    pred = student_action!(similar(p.previous),p.workspace,p.student,obs.actor_state_obs,
+                           obs.perception_obs,obs.command_lin_vel_obs)
+    action = _motor_action(pred)
     p.previous .= action
     return (;action,targets=joint_targets(p.history,action),obs)
 end

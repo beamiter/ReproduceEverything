@@ -48,6 +48,60 @@ function _forward!(s)
     ccall(_mj(s,:mj_forward),Cvoid,(_HANDLE,_HANDLE),s.model,s.data)
 end
 
+# Match the G1 revision named by RPL's training config. The deployment
+# scene carries an extra 2.5 kg on each wrist and uses an older trunk.
+# These are the three changed principal inertias after fixed-link merging
+# in holosoma 91647ee, data/robots/g1/g1_29dof_rev_1_0.xml. Both models
+# already include the mass of the rubber hand in wrist_yaw_link.
+const _REV1_INERTIALS = Dict(
+    "waist_yaw_link" => (mass=0.214,pos="0.003494 0.000233 0.018034",
+        quat="0.289697 0.591001 -0.337795 0.672821",diaginertia="0.000163531 0.000107714 0.000102205"),
+    "waist_roll_link" => (mass=0.086,pos="0 2.3e-05 0",
+        quat="0.5 0.5 -0.5 0.5",diaginertia="8.245e-06 7.079e-06 6.339e-06"),
+    "torso_link" => (mass=7.818,pos="0.00203158 0.000339683 0.184568",
+        quat="0.999803 -6.03319e-05 0.0198256 0.00131986",diaginertia="0.121847 0.109825 0.0273735"))
+
+function _training_robot(xml)
+    offsets = Dict("waist_roll_link"=>"-0.0039635 0 0.044","torso_link"=>"0 0 0",
+                   "left_shoulder_pitch_link"=>"0.0039563 0.10022 0.24778",
+                   "right_shoulder_pitch_link"=>"0.0039563 -0.10021 0.24778")
+    # Keep the original fixed child frames for contact sensing but remove
+    # their deployment-only loads before sampling domain randomization.
+    inertials = copy(_REV1_INERTIALS)
+    fixed = Set(["left_rubber_hand","right_rubber_hand",_SOLE_BODIES[1]...,_SOLE_BODIES[2]...])
+    body = ""
+    function edit(tag)
+        if startswith(tag,"<body")
+            body = _mjattr(tag,"name")
+            haskey(offsets,body) && return _set_mjattr(tag,"pos",pop!(offsets,body))
+        elseif startswith(tag,"<inertial")
+            if body in fixed
+                delete!(fixed,body)
+                return """<inertial pos="0 0 0" mass="0" diaginertia="0 0 0"/>"""
+            elseif haskey(inertials,body)
+                for (key,value) in pairs(pop!(inertials,body))
+                    tag = _set_mjattr(tag,string(key),value)
+                end
+            end
+        elseif startswith(tag,"<mesh")
+            name = _mjattr(tag,"name")
+            name == "waist_support_link" && return ""
+            haskey(_REV1_INERTIALS,name) && return _set_mjattr(tag,"file",name*"_rev_1_0.STL")
+        elseif startswith(tag,"<geom")
+            mesh = _mjattr(tag,"mesh")
+            mesh == "waist_support_link" && return ""
+            mesh in ("logo_link","head_link") && return _set_mjattr(tag,"pos","0.0039635 0 -0.044")
+        elseif startswith(tag,"<site") && _mjattr(tag,"name") == "imu"
+            return _set_mjattr(tag,"pos","-0.03959 -0.00224 0.14792")
+        end
+        return tag
+    end
+    out = replace(xml,r"<!--.*?-->|<(?:body|inertial|mesh|geom|site)\b[^>]*>"s => edit)
+    isempty(offsets) && isempty(inertials) && isempty(fixed) ||
+        throw(ArgumentError("incomplete G1 model for training"))
+    return out
+end
+
 # Build a temporary, relocatable scene. Match the official simulator's
 # override of the XML's 2 ms time step by the 5 ms YAML setting.
 function _scene(root,terrain)
@@ -60,23 +114,56 @@ function _scene(root,terrain)
     if isnothing(terrain)
         xml = replace(read(scene,String),"timestep=\"0.002\""=>"timestep=\"0.005\"")
     else
+        robot = _training_robot(robot)
+        # Use an elliptic friction cone and increased tangential impedance
+        # for the four 5 mm contact spheres on each training foot. A 10 ms
+        # reference time equals two physics substeps (MuJoCo refsafe limit).
+        # Terrain priority keeps the requested friction and contact time.
         # MuJoCo's first row is positive y. Each terrain has its own
         # vertical origin, including a negative pit floor under the stones.
         z = terrain.heights
         lo,hi = extrema(z)
         if lo == hi
             asset = ""
-            geom = """<geom type="plane" size="0 0 0.05" pos="0 0 $lo" group="2"/>"""
+            geom = """<geom type="plane" size="0 0 0.05" pos="0 0 $lo" group="2" solref="0.01 1" priority="1"/>"""
         else
             data = join(vec(reverse(z;dims=2))," ")
             asset = """<asset><hfield name="tile" size="3.975 3.975 $(hi-lo) 0.1"
                          nrow="160" ncol="160" elevation="$data"/></asset>"""
-            geom = """<geom type="hfield" hfield="tile" pos="-0.025 -0.025 $lo" group="2"/>"""
+            geom = """<geom type="hfield" hfield="tile" pos="-0.025 -0.025 $lo" group="2" solref="0.01 1" priority="1"/>"""
         end
-        xml = """<mujoco><option timestep="0.005" iterations="50" solver="Newton"/>
+        xml = """<mujoco><option timestep="0.005" iterations="50" solver="Newton" cone="elliptic" impratio="10"/>
                  <include file="g1_29dof_freebase.xml"/>$asset<worldbody>$geom</worldbody></mujoco>"""
     end
     return robot,xml
+end
+
+function _open_mujoco(library)
+    # Unloading MuJoCo 3.3.7 on Linux leaves its native mesh cache behind.
+    # Keep one mapping so subsequent worlds reuse it. Every Simulator still
+    # balances its dlopen and frees both its data and model in close.
+    Sys.islinux() || return Libdl.dlopen(library)
+    flags = Libdl.RTLD_LAZY | Libdl.RTLD_DEEPBIND | Libdl.RTLD_LOCAL | Libdl.RTLD_NODELETE
+    return Libdl.dlopen(library,flags)
+end
+
+function _compile_scene(s,path)
+    # mj_loadXML would retain the last XML spec globally for mj_saveLastXML.
+    # Compile our own spec and release it without affecting any other user.
+    msg = zeros(UInt8,2048)
+    spec = ccall(_mj(s,:mj_parseXML),_HANDLE,(Cstring,_HANDLE,Ptr{UInt8},Cint),
+                 path,C_NULL,msg,length(msg))
+    spec == C_NULL && error("MuJoCo XML: "*unsafe_string(pointer(msg)))
+    try
+        model = ccall(_mj(s,:mj_compile),_HANDLE,(_HANDLE,_HANDLE),spec,C_NULL)
+        if model == C_NULL
+            err = ccall(_mj(s,:mjs_getError),Cstring,(_HANDLE,),spec)
+            error("MuJoCo model: "*(err == C_NULL ? "compile failed" : unsafe_string(err)))
+        end
+        return model
+    finally
+        ccall(_mj(s,:mj_deleteSpec),Cvoid,(_HANDLE,),spec)
+    end
 end
 
 """
@@ -91,7 +178,7 @@ function Simulator(root; library=get(ENV,"MUJOCO_LIBRARY","libmujoco"),terrain=n
     if !isnothing(terrain)
         robot,scene = training_xml(robot,scene,terrain.kind;preset,randomize,rng)
     end
-    s = Simulator(Libdl.dlopen(library),C_NULL,C_NULL,(;),Float64[],zeros(6,0),zeros(35),terrain,0)
+    s = Simulator(_open_mujoco(library),C_NULL,C_NULL,(;),Float64[],zeros(6,0),zeros(35),terrain,0)
     try
         version = ccall(_mj(s,:mj_version),Cint,())
         330 <= version < 340 || throw(ArgumentError("expected libmujoco 3.3.x, got $version"))
@@ -100,10 +187,7 @@ function Simulator(root; library=get(ENV,"MUJOCO_LIBRARY","libmujoco"),terrain=n
             write(joinpath(dir,"g1_29dof_freebase.xml"),robot)
             path = joinpath(dir,"scene.xml")
             write(path,scene)
-            msg = zeros(UInt8,2048)
-            s.model = ccall(_mj(s,:mj_loadXML),_HANDLE,(Cstring,_HANDLE,Ptr{UInt8},Cint),
-                            path,C_NULL,msg,length(msg))
-            s.model == C_NULL && error("MuJoCo XML: "*unsafe_string(pointer(msg)))
+            s.model = _compile_scene(s,path)
         end
         _state_size(s,2) == 36 && _state_size(s,4) == 35 && _state_size(s,32) == 35 ||
             throw(ArgumentError("expected free G1 with 35 controls"))

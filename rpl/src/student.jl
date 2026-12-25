@@ -111,3 +111,5 @@ function student_action(s::Student,state::AbstractVector,depth::AbstractVector,
                        upper=reshape(upper,:,1)))
 end
 student_action(s::Student,obs) = student_action(s,obs.actor_state_obs,obs.perception_obs,obs.command_lin_vel_obs)
+
+include("inference.jl")

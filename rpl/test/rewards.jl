@@ -34,6 +34,18 @@
         onstep[3] = R.ground_height(stairs,onstep[1],0)+0.26f0
         @test onstep[3] > 0.3
         @test R.termination(stairs,onstep,1).reason === :low_height
+        # Rz(0) Ry(2 atan(1/3)) Rx(2 atan(1/3)) has zero yaw despite
+        # nonzero quaternion z. Exactly one row of the 3×5 grid is high.
+        onstep[1] = 0.955f0
+        rise = R.ground_height(stairs,1.005,0)
+        @test rise > 0
+        onstep[3] = 0.3f0 + 0.26f0*rise
+        tilted = copy(onstep)
+        tilted[4:7] .= (0.9f0,0.3f0,0.3f0,-0.1f0)
+        status = R.termination(stairs,tilted,1)
+        @test status.base_height ≈ onstep[3]-rise/3
+        @test status.base_height == R.termination(stairs,onstep,1).base_height
+        @test status.reason === :low_height
         low[1:2] .= 2 # a deep pit, where raw pelvis z is used
         @test R.termination(stones,low,1).base_height == low[3]
     end

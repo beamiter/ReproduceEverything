@@ -1,0 +1,20 @@
+{
+  "julia": "1.12.6",
+  "mujoco": "3.3.7",
+  "seed": 42,
+  "steps": 8,
+  "minibatches": 2,
+  "epochs": 1,
+  "snapshot_iteration": 1,
+  "comparison_iteration": 2,
+  "stairs": {
+    "metrics_byte_identical": true,
+    "metrics_sha256": "f8f19289d344bdc9292d49d1115e41e2510ec192360a3a5b8b74489e63f069ad"
+  },
+  "distill": {
+    "metrics_byte_identical": true,
+    "metrics_sha256": "5e75d8f475e0437d4ff417f4fc8d075fbf8deac8ff2e8bf770d3582200898a30",
+    "onnx_byte_identical": true,
+    "onnx_sha256": "ab604ae40922e8a36565a3f1f7eac7859feccfa1ec50b24cfd5bcdba17a6a6d5"
+  }
+}

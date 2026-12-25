@@ -5,6 +5,8 @@ BLAS.set_num_threads(1)
     include("observations.jl")
     include("teleop.jl")
     include("commands.jl")
+    include("curriculum.jl")
+    include("assessment.jl")
     include("terrain.jl")
     include("randomization.jl")
     include("rewards.jl")
@@ -24,6 +26,9 @@ BLAS.set_num_threads(1)
         end
         if haskey(ENV,"MUJOCO_LIBRARY")
             include("simulation.jl")
+            include("snapshot.jl")
+            include("terminal.jl")
+            include("terrain_alignment.jl")
         end
     end
 end

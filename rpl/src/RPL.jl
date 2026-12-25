@@ -22,5 +22,6 @@ include("contacts.jl")
 include("policy.jl")
 include("forces.jl")
 include("training.jl")
+include("snapshot.jl")
 
 end

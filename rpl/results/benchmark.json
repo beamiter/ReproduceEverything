@@ -1,0 +1,52 @@
+{
+    "julia": "1.12.6",
+    "cpu": "znver4",
+    "repeats": 3,
+    "threads": 1,
+    "blas_threads": 1,
+    "optimization": 2,
+    "students": [
+        {
+            "model": "holosoma",
+            "frames": 400,
+            "samples": 1200,
+            "baseline": {
+                "median_us": 2516.654,
+                "p95_us": 5001.803349999999,
+                "mean_us": 3180.185363333333,
+                "bytes_per_frame": 2323920
+            },
+            "optimized": {
+                "median_us": 1693.5315,
+                "p95_us": 2040.2591999999997,
+                "mean_us": 1794.4092616666667,
+                "bytes_per_frame": 3744
+            },
+            "workspace_bytes": 327004,
+            "median_speedup": 1.486039084599253,
+            "julia_max_abs": 0,
+            "onnx_max_abs": 1.4305115e-6
+        },
+        {
+            "model": "original",
+            "frames": 400,
+            "samples": 1200,
+            "baseline": {
+                "median_us": 2647.035,
+                "p95_us": 8235.72625,
+                "mean_us": 4164.9841175,
+                "bytes_per_frame": 2323920
+            },
+            "optimized": {
+                "median_us": 1830.1770000000001,
+                "p95_us": 3517.3583999999933,
+                "mean_us": 2468.829323333333,
+                "bytes_per_frame": 3744
+            },
+            "workspace_bytes": 327004,
+            "median_speedup": 1.446327322439305,
+            "julia_max_abs": 0,
+            "onnx_max_abs": 2.1457672e-6
+        }
+    ]
+}

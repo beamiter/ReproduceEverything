@@ -23,11 +23,11 @@ end
 
 Apply each teacher's mean action directly on its own terrain. The distillation
 observations, commands and episode resets are the same as for student training.
-The four terrain tiles stay at the requested difficulty throughout the run.
+Pass `difficulty=:auto` to use the motion-time curriculum instead of a fixed level.
 """
 function evaluate(root; steps::Int=500, seed::Int=1, difficulty=0.2)
     steps > 0 || throw(ArgumentError("steps must be positive"))
-    0 <= difficulty <= 1 || throw(ArgumentError("difficulty must be in [0,1]"))
+    difficulty===:auto || 0 <= difficulty <= 1 || throw(ArgumentError("difficulty must be auto or in [0,1]"))
     rng = MersenneTwister(seed)
     teachers = RPL.load_teachers(root)
     paths = RPL.checkpoint_paths(root).teachers
@@ -58,7 +58,9 @@ function evaluate(root; steps::Int=500, seed::Int=1, difficulty=0.2)
             end
         end
         by_terrain = map(eachindex(envs)) do i
-            (;terrain=RPL.TERRAINS[i],route=routes[i],teacher_sha256=bytes2hex(open(sha256,paths[i])),
+            course = envs[i].course
+            progress = isnothing(course) ? (;) : (;course.level,course.highest,course.promotions,course.demotions)
+            (;terrain=RPL.TERRAINS[i],route=routes[i],teacher_sha256=bytes2hex(open(sha256,paths[i])),progress...,
               summarize(lengths[i],reasons[i],current[i])...)
         end
         total = summarize(reduce(vcat,lengths),reduce(vcat,reasons),sum(current))
@@ -66,7 +68,7 @@ function evaluate(root; steps::Int=500, seed::Int=1, difficulty=0.2)
         mujoco = unsafe_string(ccall(RPL._mj(sim,:mj_versionString),Cstring,()))
         return (;julia=string(VERSION),mujoco,preset=:distill,seed,steps,envs=length(envs),
                 max_episode_length=first(envs).max_steps,randomize=true,motions=length(motions),
-                fixed_difficulty=difficulty,total...,by_terrain)
+                fixed_difficulty=difficulty===:auto ? nothing : difficulty,total...,by_terrain)
     finally
         foreach(close,envs)
     end
@@ -77,7 +79,7 @@ if abspath(PROGRAM_FILE)==(@__FILE__)
     BLAS.set_num_threads(1)
     steps = parse(Int,get(ARGS,2,get(ENV,"EVAL_STEPS","500")))
     seed = parse(Int,get(ARGS,3,"1"))
-    difficulty = parse(Float64,get(ARGS,4,"0.2"))
+    difficulty = get(ARGS,4,"")=="auto" ? :auto : parse(Float64,get(ARGS,4,"0.2"))
     JSON3.pretty(evaluate(ARGS[1];steps,seed,difficulty))
     println()
 end

@@ -1,0 +1,45 @@
+{
+    "baseline": "5de678b",
+    "contact": {
+        "matched": 32,
+        "before": {
+            "episodes": 32,
+            "falls": 15,
+            "survived": 17,
+            "mean_steps": 158.46875,
+            "steps": 5071,
+            "early_falls": 0
+        },
+        "after": {
+            "episodes": 32,
+            "falls": 12,
+            "survived": 20,
+            "mean_steps": 189.5625,
+            "steps": 6066,
+            "early_falls": 0
+        },
+        "prevented": 8,
+        "regressed": 5
+    },
+    "held_out": {
+        "matched": 16,
+        "before": {
+            "episodes": 16,
+            "falls": 9,
+            "survived": 7,
+            "mean_steps": 122.125,
+            "steps": 1954,
+            "early_falls": 1
+        },
+        "after": {
+            "episodes": 16,
+            "falls": 7,
+            "survived": 9,
+            "mean_steps": 183.9375,
+            "steps": 2943,
+            "early_falls": 0
+        },
+        "prevented": 3,
+        "regressed": 1
+    }
+}

@@ -28,3 +28,37 @@ function advance!(c::Curriculum,n::Integer; mean_steps=n)
     end
     return c
 end
+
+"""
+A column of ten 8 m terrain tiles, as in MotionTimeTerrainCurriculum.
+Levels 0–9 correspond to difficulties 0.0–0.9. The initial level is
+sampled from 0–2. Returning to a level reuses the same tile geometry.
+"""
+struct TerrainCourse
+    level::Int
+    highest::Int
+    seed::UInt64
+    promotions::Int
+    demotions::Int
+end
+function TerrainCourse(rng::AbstractRNG; level=rand(rng,0:2))
+    level isa Integer && 0 <= level <= 9 || throw(ArgumentError("invalid terrain level"))
+    return TerrainCourse(level,level,rand(rng,UInt64),0,0)
+end
+
+"""
+    next_terrain(course, distance, speed, remaining, timeout, rng)
+
+Distance is measured from the tile centre, including spawn jitter. Remaining
+time is the clip length minus its initial phase, not the time left at reset.
+Only a timeout can promote. Passing the hardest row resamples a level.
+"""
+function next_terrain(c::TerrainCourse,distance,speed,remaining,timeout::Bool,rng::AbstractRNG)
+    all(x -> isfinite(x) && x >= 0,(distance,speed,remaining)) ||
+        throw(ArgumentError("expected finite nonnegative terrain progress"))
+    up = timeout && distance > 8 * 0.3125
+    down = !up && distance < speed * remaining * 0.5 && c.level > 0
+    level = c.level + up - down
+    level == 10 && (level = rand(rng,0:9))
+    return TerrainCourse(level,max(level,c.highest),c.seed,c.promotions+up,c.demotions+down)
+end

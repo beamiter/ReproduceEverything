@@ -1,0 +1,247 @@
+{
+    "model": "teachers",
+    "trials": 4,
+    "seed": 33,
+    "difficulty": 0.2,
+    "julia": "1.12.6",
+    "total": {
+        "episodes": 16,
+        "falls": 7,
+        "survived": 9,
+        "mean_steps": 183.9375,
+        "steps": 2943,
+        "early_falls": 0
+    },
+    "by_terrain": [
+        {
+            "kind": "stepping_stones_columns",
+            "episodes": 4,
+            "falls": 4,
+            "survived": 0,
+            "mean_steps": 129.25,
+            "steps": 517,
+            "early_falls": 0
+        },
+        {
+            "kind": "slopes",
+            "episodes": 4,
+            "falls": 1,
+            "survived": 3,
+            "mean_steps": 158.5,
+            "steps": 634,
+            "early_falls": 0
+        },
+        {
+            "kind": "stairs_up",
+            "episodes": 4,
+            "falls": 2,
+            "survived": 2,
+            "mean_steps": 238.25,
+            "steps": 953,
+            "early_falls": 0
+        },
+        {
+            "kind": "stairs_down",
+            "episodes": 4,
+            "falls": 0,
+            "survived": 4,
+            "mean_steps": 209.75,
+            "steps": 839,
+            "early_falls": 0
+        }
+    ],
+    "rows": [
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 33,
+            "terrain_sha256": "bad2c65d661b257518d8013612a330e3bfc7cfd891f603ddf369e861f02131b8",
+            "clip_sha256": "69b079e482c769b37ec3e9357162c183a7ad96b5643480c589bb4dcdf16f9524",
+            "clip_start": 5.6906023,
+            "vx": 0.56082296,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 148,
+            "reason": "low_height"
+        },
+        {
+            "kind": "slopes",
+            "seed": 34,
+            "terrain_sha256": "5d264acebce396a2a93e7d0ed4979c4c8c19d423689f036393f64e3ecdd734ba",
+            "clip_sha256": "935bb11c539286013109f63c0dc252b1fd495611d1a3481ee0a2cea711aa09e1",
+            "clip_start": 4.4344354,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 279,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stairs_up",
+            "seed": 35,
+            "terrain_sha256": "16f96b71c29e021f85514c5bec28f00b5d36dc6b3481bd56aca4d26e06f0b97b",
+            "clip_sha256": "507a5f501544f2a449da3beea8ff402d10230529dfbdb0d4f9a2c0a4075e11c7",
+            "clip_start": 2.340498,
+            "vx": 0.50893617,
+            "yaw_rate": -0.5654223,
+            "stand": 1,
+            "step": 171,
+            "reason": "gravity"
+        },
+        {
+            "kind": "stairs_down",
+            "seed": 36,
+            "terrain_sha256": "6f9cc994c845dbb3e99d6404954f493887bae22e98ad9fe0ec01551547985a3a",
+            "clip_sha256": "0ef53b6aa406c2c84eb5ae5a27b8d7c3897874558cb6f543da17c87f838d88c5",
+            "clip_start": 8.435002,
+            "vx": 0,
+            "yaw_rate": -1,
+            "stand": 1,
+            "step": 79,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 37,
+            "terrain_sha256": "7d49ec1575682eb62c1dc0d6379c24b846e50158ad648e87b1613e74f237b6e6",
+            "clip_sha256": "975083642cd9c4d8d83b8ef760d55cc48fe0c2efb039db7875758d59b667130c",
+            "clip_start": 5.2814713,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 53,
+            "reason": "gravity"
+        },
+        {
+            "kind": "slopes",
+            "seed": 38,
+            "terrain_sha256": "6e310511f93a6c6953ab3336d5944ec4616cf25a0ec4bec628ba8a62e03fa076",
+            "clip_sha256": "a15a57e88c0c20fb206ff6fa2e82e13488f4082ad1b4259b2322e6e337827c01",
+            "clip_start": 9.795504,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 11,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stairs_up",
+            "seed": 39,
+            "terrain_sha256": "c46bd078dbb82cfa3b5eb86928373639ddc78e2f38a9a5645f1bd7f18af4a37e",
+            "clip_sha256": "c679183f5f91d2da082b977415d43e406ddf04527a61e7878536feb7f8feb1cf",
+            "clip_start": 0.6259084,
+            "vx": 0,
+            "yaw_rate": 0.482602,
+            "stand": 1,
+            "step": 469,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stairs_down",
+            "seed": 40,
+            "terrain_sha256": "aee6c55a83b11fe70cae9c0080865da432457cdbeb314dcbbddad20271460e38",
+            "clip_sha256": "914108b9065563551fca44e110e263a4507bacfaca99ae32e9160843c1d2332e",
+            "clip_start": 5.316201,
+            "vx": 0,
+            "yaw_rate": 0.6686214,
+            "stand": 1,
+            "step": 235,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 41,
+            "terrain_sha256": "61a39e46fee0ec8db39f04f74fc2e00713c770b2f8d5622991a19cc19c4aec0a",
+            "clip_sha256": "bde459ebf86ec7122d226741c39f18de73226387f6a713d41ea58471e3c0697e",
+            "clip_start": 8.458724,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 70,
+            "reason": "gravity"
+        },
+        {
+            "kind": "slopes",
+            "seed": 42,
+            "terrain_sha256": "94281449430539817dc6e8761eaae5eb9d74c8976e49c758b329219e79d49ac7",
+            "clip_sha256": "947184564c1773010782d61f4b17793ca5424b297c20398ce4ded4cd3755f9c8",
+            "clip_start": 6.034372,
+            "vx": 0,
+            "yaw_rate": -1,
+            "stand": 1,
+            "step": 199,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stairs_up",
+            "seed": 43,
+            "terrain_sha256": "ad103bf6d7f576fa0cac3226c9cad3239b6ccb5c66060963311114d74060f87a",
+            "clip_sha256": "fa0ec6f4f64a75dfeed904547877f6d8ad0281cee8b6353eda66d14be8515241",
+            "clip_start": 3.2149625,
+            "vx": 0.9968984,
+            "yaw_rate": -1,
+            "stand": 1,
+            "step": 208,
+            "reason": "gravity"
+        },
+        {
+            "kind": "stairs_down",
+            "seed": 44,
+            "terrain_sha256": "6147460c7c84289e3c22d98e49a3b4652418c2a8adc1f24678ea49472222a37a",
+            "clip_sha256": "a8571d178c386c15297d91157099dfc2ff0def00d08b6bacb88582bdc532047b",
+            "clip_start": 7.081685,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 146,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stepping_stones_columns",
+            "seed": 45,
+            "terrain_sha256": "a2d7109207a854bf4a15918d48166885b0dc5aee2789efb8b6bc70c0c230ecf8",
+            "clip_sha256": "088a250dc36e06b2f2358083431d2b683a48e6a07dcb7e7e63295c289800d125",
+            "clip_start": 1.7182863,
+            "vx": -0.32543612,
+            "yaw_rate": 0,
+            "stand": 1,
+            "step": 246,
+            "reason": "gravity"
+        },
+        {
+            "kind": "slopes",
+            "seed": 46,
+            "terrain_sha256": "3beb7557ba30fe019732d7dea160d9a250709317c10b20e1a8e6400983573973",
+            "clip_sha256": "a8571d178c386c15297d91157099dfc2ff0def00d08b6bacb88582bdc532047b",
+            "clip_start": 0.99796176,
+            "vx": 0,
+            "yaw_rate": -1,
+            "stand": 1,
+            "step": 145,
+            "reason": "gravity"
+        },
+        {
+            "kind": "stairs_up",
+            "seed": 47,
+            "terrain_sha256": "6ff201a75bc98bf7009ba6ed2d0b240d1a37e12eb22ae95cb2a15f3691ad60af",
+            "clip_sha256": "cd3f9ae1f45045b82e1e209543b4aa3e8c019d1fecad9e193d28083ebfab1e2f",
+            "clip_start": 7.9156184,
+            "vx": -0.8136244,
+            "yaw_rate": 0.552071,
+            "stand": 1,
+            "step": 105,
+            "reason": "motion_end"
+        },
+        {
+            "kind": "stairs_down",
+            "seed": 48,
+            "terrain_sha256": "df0c6ef1022316ee95dc336a418591ad34d3fb16d1aaed9752b99192c27dc73e",
+            "clip_sha256": "f85829b47ab0283df97ce68cb23100df3fa3db48f7131450c6deccf7616c5e90",
+            "clip_start": 2.423315,
+            "vx": 0,
+            "yaw_rate": 0,
+            "stand": 0,
+            "step": 379,
+            "reason": "motion_end"
+        }
+    ]
+}

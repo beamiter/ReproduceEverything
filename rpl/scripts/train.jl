@@ -6,10 +6,12 @@ const USAGE = """
 julia --project=. scripts/train.jl TASK RPL_ROOT NEW_OUT [--name=value ...]
 TASK is stones, stairs, slopes or distill.
 Options: --iterations=1 --steps=24 --epochs=5 --minibatches=4 --seed=1
-         --init=random|official --difficulty=0.2 --fast=false --randomize=true
+         --init=random|official --difficulty=0.2|auto --fast=false --randomize=true
          --resume=TRAINER.jls --teachers=DIR --save-every=100 --copies=1
-Only load trusted Julia checkpoints. --resume restores the optimizer and model,
-with new simulation episodes. --teachers expects stones/stairs/slopes subfolders.
+         --fresh-episodes=false
+Only load trusted Julia checkpoints. --resume continues simulation episodes
+and RNG streams when present. --fresh-episodes=true starts new episodes.
+--teachers expects stones/stairs/slopes subfolders.
 """
 
 function arguments(args)
@@ -24,15 +26,20 @@ function arguments(args)
         haskey(opts,key) && error("duplicate option $key")
         opts[key]=pair[2]
     end
+    provided = Tuple(Symbol(replace(k,"-"=>"_")) for k in sort(collect(keys(opts))))
     take(key,x) = parse(typeof(x),pop!(opts,key,string(x)))
+    value = pop!(opts,"difficulty","0.2")
+    difficulty = value=="auto" ? :auto : parse(Float64,value)
     positive(key,x) = (v=take(key,x); v>0 || error("$key must be positive"); v)
     cfg = (;task,root,out,iterations=positive("iterations",1),epochs=positive("epochs",5),
            steps=positive("steps",24),minibatches=positive("minibatches",4),seed=take("seed",1),
            init=pop!(opts,"init","random"),resume=pop!(opts,"resume",""),teachers=pop!(opts,"teachers",""),
-           difficulty=take("difficulty",0.2),fast=take("fast",false),randomize=take("randomize",true),
+           difficulty,provided,fast=take("fast",false),randomize=take("randomize",true),
+           fresh_episodes=take("fresh-episodes",false),
            save_every=positive("save-every",100),copies=positive("copies",1))
     isempty(opts) || error("unknown options $(keys(opts))")
-    cfg.init in ("random","official") && 0 <= cfg.difficulty <= 1 || error(USAGE)
+    cfg.init in ("random","official") && (difficulty===:auto || 0 <= difficulty <= 1) || error(USAGE)
+    cfg.fresh_episodes && isempty(cfg.resume) && error("--fresh-episodes requires --resume")
     isempty(cfg.resume) || cfg.init=="random" || error("choose resume or initial weights")
     isempty(cfg.teachers) || task=="distill" || error("--teachers requires distill")
     (ispath(out) || islink(out)) && error("choose a new output directory")
@@ -91,12 +98,45 @@ function tiles(c)
     return repeat(kinds,c.copies)
 end
 
+# These values determine the environment and random streams. A change
+# requires a new episode. Update hyperparameters may change at any iteration.
+const WORLD_OPTIONS = (:difficulty,:randomize,:fast,:copies,:seed)
+const SAVED_OPTIONS = (WORLD_OPTIONS...,:steps,:epochs,:minibatches,:teachers)
+
+function resumed_options(c,saved)
+    opts = map(SAVED_OPTIONS) do k
+        if k in c.provided
+            k in WORLD_OPTIONS && c[k]!=saved[k] &&
+                error("changing $k requires --fresh-episodes=true")
+            return c[k]
+        end
+        return saved[k]
+    end
+    return merge(c,NamedTuple{SAVED_OPTIONS}(opts))
+end
+
+function checkpoint(c,iteration,trainer,envs,rng,path)
+    settings = NamedTuple{SAVED_OPTIONS}(c)
+    rollout = RPL.rollout_snapshot(envs,rng)
+    mktempdir(c.out) do dir
+        tmp = joinpath(dir,"checkpoint.jls")
+        serialize(tmp,(;task=c.task,iteration,trainer,settings,rollout))
+        mv(tmp,joinpath(c.out,path))
+    end
+end
+
 function train(c)
     distill = c.task=="distill"
-    kinds = tiles(c)
-    c.minibatches <= c.steps*length(kinds) || error("more minibatches than samples")
     rng = MersenneTwister(c.seed)
     start = setup(c,rng)
+    continuing = hasproperty(start,:rollout) && !c.fresh_episodes
+    if continuing
+        c = resumed_options(c,start.settings)
+    elseif !isempty(c.resume) && !c.fresh_episodes
+        @warn "Legacy checkpoint has no simulator state. Starting new episodes."
+    end
+    kinds = tiles(c)
+    c.minibatches <= c.steps*length(kinds) || error("more minibatches than samples")
     trainer = start.trainer
     models = distill ? teachers(c) : nothing
     folder = joinpath(c.root,"rpl_training","data","motions","g1","falcon_accad_all")
@@ -104,27 +144,35 @@ function train(c)
     isempty(archive) && error("no ACCAD motions")
     envs = RPL.TrainingEnv[]
     try
-        for kind in kinds
-            push!(envs,RPL.TrainingEnv(c.root,kind; preset=distill ? :distill : :expert,
-                  difficulty=c.difficulty,rng,fast=c.fast,randomize=c.randomize,
-                  motions=archive))
+        if continuing
+            (;envs,rng) = RPL.restore_rollout(c.root,start.rollout;motions=archive)
+            [e.sim.terrain.kind for e in envs]==kinds || error("unexpected terrain layout")
+        else
+            for kind in kinds
+                push!(envs,RPL.TrainingEnv(c.root,kind; preset=distill ? :distill : :expert,
+                      difficulty=c.difficulty,rng,fast=c.fast,randomize=c.randomize,
+                      motions=archive))
+            end
         end
         if isnothing(RPL.foot_forces(first(envs).sim))
             @warn "Foot forces unavailable on this MuJoCo build. Contact-dependent rewards are disabled."
         end
         mkpath(c.out)
-        write(joinpath(c.out,"config.json"),JSON3.write(c))
+        write(joinpath(c.out,"config.json"),JSON3.write((;c...,continued_rollout=continuing)))
         open(joinpath(c.out,"history.jsonl"),"w") do io
             for i in 1:c.iterations
                 iteration = start.iteration+i
                 stats = update!(trainer,models,envs,c,rng)
-                line = JSON3.write((;iteration,stats...))
+                terrain = c.difficulty === :auto ?
+                    (;levels=[e.course.level for e in envs],highest=[e.course.highest for e in envs],
+                     promotions=sum(e.course.promotions for e in envs),demotions=sum(e.course.demotions for e in envs)) : (;)
+                line = JSON3.write((;iteration,stats...,terrain...))
                 println(io,line)
                 flush(io)
                 println(line)
                 if i==c.iterations || iteration%c.save_every==0
                     path = i==c.iterations ? "trainer.jls" : "trainer-$iteration.jls"
-                    serialize(joinpath(c.out,path),(;task=c.task,iteration,trainer))
+                    checkpoint(c,iteration,trainer,envs,rng,path)
                 end
             end
         end

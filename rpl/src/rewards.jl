@@ -48,9 +48,11 @@ end
 # FALCON's pelvis height is the mean clearance over 15 points. Each
 # sample takes the lower of three adjacent cells. Stones use raw root z
 # to avoid treating gaps as a sudden jump in the robot's height.
-function _base_clearance(t,x)
+function _base_clearance(t,x,root)
     t.kind === :stepping_stones_columns && return Float32(x[3])
-    s,c = sincos(2atan(Float64(x[7]),Float64(x[4])))
+    # Holosoma's quat_apply_yaw projects the body forward vector onto XY.
+    # Dropping quaternion x,y instead mixes roll and pitch into the heading.
+    s,c = sincos(_heading_of(root))
     total = 0f0
     z = t.heights
     for a in -1:1, b in -2:2
@@ -64,7 +66,7 @@ end
 function _episode_status(t,x,root,step,dt,max_steps,motion_length,motion_start)
     step >= 0 && max_steps > 0 && 0 < dt < Inf && 0 <= motion_start <= motion_length &&
         isfinite(motion_start) || throw(ArgumentError("invalid episode or motion timing"))
-    base_height = _base_clearance(t,x)
+    base_height = _base_clearance(t,x,root)
     gravity = max(abs(root[3,1]),abs(root[3,2])) > 0.8
     low_height = base_height < 0.3f0
     timed_out = step >= max_steps

@@ -1,0 +1,64 @@
+{
+    "julia": "1.12.6",
+    "unit": "MiB",
+    "malloc_trim": true,
+    "rounds": 8,
+    "rows": [
+        {
+            "iteration": 1,
+            "loaded": 917.46484375,
+            "closed": 837.015625,
+            "collected": 836.828125,
+            "trimmed": 695.828125
+        },
+        {
+            "iteration": 2,
+            "loaded": 930.83984375,
+            "closed": 850.390625,
+            "collected": 696.67578125,
+            "trimmed": 696.671875
+        },
+        {
+            "iteration": 3,
+            "loaded": 931.5078125,
+            "closed": 851.05859375,
+            "collected": 850.03125,
+            "trimmed": 696.69140625
+        },
+        {
+            "iteration": 4,
+            "loaded": 931.56640625,
+            "closed": 851.1171875,
+            "collected": 850.6796875,
+            "trimmed": 696.7109375
+        },
+        {
+            "iteration": 5,
+            "loaded": 931.56640625,
+            "closed": 851.1171875,
+            "collected": 850.6796875,
+            "trimmed": 696.734375
+        },
+        {
+            "iteration": 6,
+            "loaded": 931.55078125,
+            "closed": 851.1015625,
+            "collected": 850.6640625,
+            "trimmed": 696.76953125
+        },
+        {
+            "iteration": 7,
+            "loaded": 931.55078125,
+            "closed": 851.1015625,
+            "collected": 850.6640625,
+            "trimmed": 696.78125
+        },
+        {
+            "iteration": 8,
+            "loaded": 931.578125,
+            "closed": 851.12890625,
+            "collected": 850.69140625,
+            "trimmed": 696.7890625
+        }
+    ]
+}

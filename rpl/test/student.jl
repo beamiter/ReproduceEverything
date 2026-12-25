@@ -82,3 +82,42 @@ end
     @test e.height ≈ 0.12f0 && e.penalty > 0.1f0
     @test_throws ArgumentError R.advance!(e,-1)
 end
+
+@testset "Reusable single-frame student and controller isolation" begin
+    rng = Xoshiro(87)
+    net = R.random_student(rng)
+    ws = R.StudentWorkspace()
+    x,z,u = (randn(rng,Float32,n) for n in (575,5184,575))
+    dest = zeros(Float32,29)
+    for (threshold,vx) in ((0.05f0,0.65f0),(0.2f0,-0.65f0),(0.2f0,0f0))
+        model = R.Student(net.params,threshold)
+        v = Float32[vx,0]
+        @test R.student_action!(dest,ws,model,x,z,v;upper=u) === dest
+        @test dest ≈ R.student_action(model,x,z,v;upper=u) atol=1f-5
+    end
+    v = zeros(Float32,2)
+    # A reused workspace must observe an in-place model update, even for
+    # identical camera frames and commands on consecutive inference calls.
+    R.student_action!(dest,ws,net,x,z,v)
+    original = copy(dest)
+    net.params.front[3].b .+= 0.5f0
+    R.student_action!(dest,ws,net,x,z,v)
+    @test dest != original
+    @test dest ≈ R.student_action(net,x,z,v) atol=1f-5
+    @test_throws ArgumentError R.student_action!(dest,ws,net,x,z,[Inf32,0f0])
+    @test_throws DimensionMismatch R.student_action!(dest,ws,net,x,z[2:end],v)
+    @test_throws DimensionMismatch R.student_action!(zeros(30),ws,net,x,z,v)
+    a,b = R.DepthPolicy(net),R.DepthPolicy(net)
+    @test a.workspace.tokens !== b.workspace.tokens
+    q = Float32[0,0,0.793,1,0,0,0,R.DEFAULT_ANGLES...,zeros(35)...]
+    image = fill(1.05f0,48,27,2)
+    previous = R.control!(a,q,R.Command(),image)
+    first_action = copy(previous.action)
+    for i in 1:10
+        c = R.Command(;vx=0.15*i,stand=1)
+        out = R.control!(a,q,c,i%5==0 ? image : nothing)
+        @test out.action ≈ R.student_action(net,out.obs) atol=1f-5
+    end
+    @test previous.action == first_action
+    @test R.control!(b,q,R.Command(),image).action == first_action
+end
