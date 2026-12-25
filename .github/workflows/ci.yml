@@ -70,7 +70,8 @@ jobs:
 
   active-modules:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The robotics jobs also precompile their dependencies before the suite timeout starts.
+    timeout-minutes: ${{ matrix.test && 20 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +119,7 @@ jobs:
           SUITE: ${{ matrix.module }}
         run: |
           out="$RUNNER_TEMP/robotics"
-          python3 scripts/check_all.py --only "$SUITE" --output "$out" || {
+          python3 scripts/check_all.py --only "$SUITE" --timeout 1800 --output "$out" || {
             cat "$out/$SUITE.log"
             exit 1
           }

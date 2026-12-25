@@ -106,9 +106,11 @@ for project in motion unitree rpl supervisualmimic
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate()' || exit 1
 done
-python3 scripts/check_all.py --profile robotics --jobs 2 --output ../robotics-tests
+python3 scripts/check_all.py --profile robotics --jobs 2 --timeout 1800 --output ../robotics-tests
 python3 scripts/check_report.py --current --require-profile robotics ../robotics-tests
 ```
+
+上面的 `--timeout 1800` 为每套测试留出 30 分钟。MotionControl 的首次编译比较耗时，安装依赖时的预编译时间另计。
 
 `--require-profile` 按当前定义核对所有来源保留的套件，允许同时包含其他检查。缺项会使命令失败，JSON 中可查看 `coverage.profile.missing`。顶层 `coverage.complete` 仍表示是否覆盖完整矩阵。补测时把新报告放在旧报告之后。
 
