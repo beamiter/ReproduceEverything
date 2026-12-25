@@ -8,8 +8,19 @@ function _full(s::Simulator)
     q,v = sim_state(s)
     vec(_full(reshape(q,:,1),reshape(v,:,1)))
 end
+const _GOAL_OFFSETS = 0:5:45
 function _frame_window(ref,k)
-    ref[:,min.(k:5:k+45,size(ref,2))]
+    ref[:,min.(k .+ _GOAL_OFFSETS,size(ref,2))]
+end
+
+# Copy only reference frames reachable from a pre-action state in this
+# window, including the critic bootstrap and its furthest lookahead goal.
+# Keeping a view into the whole clip would retain it in replay/checkpoints.
+function _replay_reference(clip,start,cfg)
+    stop = min(clip.frames,start + cfg.wm_steps - 1 + cfg.horizon)
+    frames = start:min(clip.frames,stop + last(_GOAL_OFFSETS))
+    ref = _full(view(clip.positions,:,frames),view(clip.velocities,:,frames))
+    (;ref, commands=clip.directions[:,start:stop])
 end
 
 const _PROPRIO_WIDTHS = vcat(fill(0.05f0,3), fill(0.2f0,3), fill(0.01f0,29),
@@ -23,46 +34,54 @@ function _collect_window!(tr,s,clip,start,tracker)
     steps = cfg.wm_steps
     0 <= clip.variant <= 7 || throw(ArgumentError("training requires terrain variants 0 to 7"))
     1 <= start <= clip.frames-steps || throw(ArgumentError("insufficient frames for a world-model window"))
-    ref = _full(clip.positions,clip.velocities)
+    ref, commands = _replay_reference(clip,start,cfg)
     p = Player(s,tr.camera,nothing,zeros(Float32,93,10),Vector{Float32}[],0,rand(tr.rng,UInt32))
     reset!(s,clip.positions[:,start],clip.velocities[:,start],clip.boxes)
     noise = DepthNoise(tr.rng)
     states = zeros(Float32,71,steps+1)
     actions = zeros(Float32,29,steps)
     obs = zeros(Float32,93,steps)
+    sensors = similar(obs)
     goals = zeros(Float32,670,steps)
     states[:,1] = _full(s)
-    last_step, terminal = steps, false
+    last_step = steps
+    # The motion encoder never consumes pixels. Keep the mixed-action
+    # interface without raycasting or running camera noise for its slots.
+    blank = tracker ? zeros(Float32,5046) : nothing
     for k in 1:steps
-        t = start+k-1
-        image = _sense!(p)
-        if cfg.camera_noise && !tracker
-            image = noisy_depth(tr.rng,noise,tr.camera,image)
+        image = if tracker
+            _sense_history!(p,k == 1)
+            blank
+        else
+            clean = _sense!(p)
+            cfg.camera_noise ? noisy_depth(tr.rng,noise,tr.camera,clean) : clean
         end
+        sensors[:,k] .= p.history[:,end]
         if cfg.proprio_noise
             p.history[:,end] .+= vec(_proprio_noise(tr.rng,1))
             k == 1 && (p.history .= p.history[:,end])
         end
         obs[:,k] = p.history[:,end]
         h = _history(tr.obs,p.history)
-        goals[:,k] = policy_goal(tr.task,states[:,k:k],reshape(_frame_window(ref,t),71,1,10)).critic
+        goals[:,k] = policy_goal(tr.task,states[:,k:k],reshape(_frame_window(ref,k),71,1,10)).critic
         g = _normal(tr.goal,goals[:,k:k])
-        out = mixed_action(tr.actor.params,h,reshape(image,:,1),clip.directions[:,t:t],g;
+        out = mixed_action(tr.actor.params,h,reshape(image,:,1),commands[:,k:k],g;
                            tracker_count=Int(tracker))
         actions[:,k] .= clamp.(vec(out.action) .+ cfg.exploration .* randn(tr.rng,Float32,29),-10f0,10f0)
         apply!(s,actions[:,k])
         states[:,k+1] = _full(s)
         post = _sm_parts(tr.task,states[:,k+1:k+1])
-        target = _sm_parts(tr.task,ref[:,t:t])
+        target = _sm_parts(tr.task,ref[:,k:k])
         if only(_termination(tr.task,post,target)) >= 0.5f0
-            last_step, terminal = k, true
+            last_step = k
             break
         end
     end
     # Never learn a transition across an episode reset, or seed imagination
     # with a terminal (fallen) robot. Keep the last transition for dynamics.
     (;states=states[:,1:last_step+1],actions=actions[:,1:last_step],
-      obs=obs[:,1:last_step],goals=goals[:,1:last_step],boxes=s.boxes,tracker,terminal)
+      sensors=sensors[:,1:last_step],obs=obs[:,1:last_step],goals=goals[:,1:last_step],
+      boxes=s.boxes,tracker,ref,commands)
 end
 
 function _observe_window!(tr,w)
@@ -70,7 +89,9 @@ function _observe_window!(tr,w)
     _observe!(tr.obs,w.obs)
     _observe!(tr.state,state_features(tr.task,w.states[:,1:end-1]))
     _observe!(tr.target,processed_action(tr.task,w.actions))
-    push!(tr.replay,w)
+    # Normalization consumes actual noisy observations once. Future imagined
+    # rollouts draw fresh noise from the clean sensors, like sample_causal.
+    push!(tr.replay,(;w.states,w.actions,w.sensors,w.boxes,w.ref,w.commands))
     length(tr.replay) <= tr.config.replay_windows || popfirst!(tr.replay)
 end
 
@@ -105,30 +126,46 @@ function _render_at(s,cam,x,boxes)
     end
 end
 
-function _imagination(tr,clips,starts,windows)
+# Sample pre-action states uniformly, including in short, terminated windows.
+# The last post-action state is a dynamics target only. Sampling windows
+# uniformly first would overrepresent short episodes.
+function _sample_causal(rng,replay,batch)
+    isempty(replay) && throw(ArgumentError("cannot sample empty replay"))
+    ends = cumsum([size(w.actions,2) for w in replay])
+    map(rand(rng,1:last(ends),batch)) do i
+        j = searchsortedfirst(ends,i)
+        current = i - (j == 1 ? 0 : ends[j-1])
+        (replay[j],current)
+    end
+end
+
+function _imagination(tr,samples)
     cfg = tr.config
-    b = length(clips)
+    b = length(samples)
     tmax = cfg.horizon+1
     refs = Array{Float32}(undef,71,b,10,tmax)
     commands = Array{Float32}(undef,15,b,tmax)
-    history = Array{Float32}(undef,930,b)
+    history = Array{Float32}(undef,9*93,b)
     poses = Array{Float32}(undef,71,b,tmax+4)
     prev = zeros(Float32,29,b)
-    for (j,(clip,w)) in enumerate(zip(clips,windows))
-        current = size(w.states,2) - w.terminal
-        ref = _full(clip.positions,clip.velocities)
+    for (j,(w,current)) in enumerate(samples)
         for t in 1:tmax
-            k = min(starts[j]+current-1+t-1,clip.frames)
-            refs[:,j,:,t] .= _frame_window(ref,k)
-            commands[:,j,t] .= clip.directions[:,k]
+            k = min(current+t-1,size(w.commands,2))
+            refs[:,j,:,t] .= _frame_window(w.ref,k)
+            commands[:,j,t] .= w.commands[:,k]
         end
-        # Prepend nine older frames. The tenth, current sensor is synthesized below.
-        history[:,j] .= vec(w.obs[:,max.(1,current-10:current-1)])
+        # Noise each real predecessor once before repeating the oldest
+        # reading to fill reset padding. The current sensor is synthesized
+        # from the model state in _actor_loss.
+        first = max(1,current-9)
+        past = w.sensors[:,first:max(1,current-1)]
+        cfg.proprio_noise && (past .+= _proprio_noise(tr.rng,size(past,2)))
+        history[:,j] .= vec(past[:,max.(1,size(past,2)-8:size(past,2))])
         poses[:,j,1:5] .= w.states[:,max.(1,current-4:current)]
         current > 1 && (prev[:,j] .= w.actions[:,current-1])
     end
-    noise = [DepthNoise(tr.rng) for _ in clips]
-    boxes = [w.boxes for w in windows]
+    noise = [DepthNoise(tr.rng) for _ in samples]
+    boxes = [w.boxes for (w,_) in samples]
     lags = rand(tr.rng,3:4,b,cfg.horizon)
     jitter = cfg.proprio_noise ? _proprio_noise(tr.rng,b*cfg.horizon) : zeros(Float32,93,b*cfg.horizon)
     (;refs,commands,history,poses,prev,boxes,noise,lags,jitter=reshape(jitter,93,b,:))
@@ -138,7 +175,7 @@ function _read_camera!(tr,s,data,x,t)
     n = size(x,2)
     data.poses[:,:,t+4] .= x
     pixels = zeros(Float32,5046,n)
-    for j in n÷2+1:n
+    for j in _tracker_count(tr.config,n)+1:n
         old = view(data.poses,:,j,t+4-data.lags[j,t])
         frame = _render_at(s,tr.camera,old,data.boxes[j])
         pixels[:,j] = tr.config.camera_noise ? noisy_depth(tr.rng,data.noise[j],tr.camera,frame) : frame
@@ -166,9 +203,10 @@ function _actor_loss(tr,s,data,trace,params)
             return objective - cfg.gamma^cfg.horizon * mean(survival .* v)
         end
         sensed = vcat(rep[2:4,:],rep[8:10,:],rep[11:39,:] .- tr.task.neutral_position,rep[40:68,:],prev)
-        history = vcat(history[94:end,:],sensed .+ data.jitter[:,:,t])
+        history = vcat(history,sensed .+ data.jitter[:,:,t])
         pixels = ignore_derivatives(() -> _read_camera!(tr,s,data,x,t))
-        out = mixed_action(params,_history(tr.obs,history),pixels,data.commands[:,:,t],_normal(tr.goal,goal))
+        out = mixed_action(params,_history(tr.obs,history),pixels,data.commands[:,:,t],_normal(tr.goal,goal);
+                           tracker_count=_tracker_count(cfg,size(x,2)))
         a = clamp.(out.action,-10f0,10f0)
         x = _predict(tr,tr.world.params,x,a,terrain)
         reward, done = _tracking(tr.task,x,data.refs[:,:,1,t],a,prev)
@@ -180,6 +218,7 @@ function _actor_loss(tr,s,data,trace,params)
         objective += cfg.latent_bc*mean(out.aux) - cfg.gamma^(t-1)*mean(survival .* reward)
         survival = survival .* (1f0 .- done)
         prev = a
+        history = history[94:end,:]
     end
 end
 
@@ -206,23 +245,26 @@ end
 """
     train_iteration!(trainer, simulator, clips; starts=nothing)
 
-Collect equal motion/vision batches, fit multi-step dynamics from replay, then
-differentiate the survival-weighted imagined return through those dynamics.
+Collect equal motion/vision batches (`:ours`) or vision only (`:no_tracker`),
+fit multi-step dynamics from replay, then differentiate the survival-weighted
+imagined return through those dynamics. Vision-only training skips latent BC.
+Each imagined trajectory starts at a uniformly sampled pre-action replay
+frame with its own causal sensor history, terrain and reference.
 The simulator is scratch space and is reset at the start of each sample.
 """
 function train_iteration!(tr::Trainer,s::Simulator,clips; starts=nothing, sampler=nothing, clip_ids=eachindex(clips))
     cfg, b = tr.config,length(clips)
-    b >= 2 && iseven(b) || throw(ArgumentError("use an even batch for the 50/50 slot split"))
+    trackers = _tracker_count(cfg,b)
     all(c -> c.frames > cfg.wm_steps && 0 <= c.variant <= 7,clips) ||
         throw(ArgumentError("expected training clips with a full model window and variant 0 to 7"))
     isnothing(starts) && (starts = [rand(tr.rng,1:c.frames-cfg.wm_steps) for c in clips])
     length(starts) == b || throw(DimensionMismatch("one start per clip"))
-    windows = [_collect_window!(tr,s,c,starts[i],i<=b÷2) for (i,c) in enumerate(clips)]
+    windows = [_collect_window!(tr,s,c,starts[i],i<=trackers) for (i,c) in enumerate(clips)]
     if !isnothing(sampler)
         length(clip_ids) == b || throw(DimensionMismatch("one sampler ID per clip"))
         for (w,c,idx,start) in zip(windows,clips,clip_ids,starts)
             k = start:start+size(w.actions,2)-1
-            ref = _full(c.positions[:,k],c.velocities[:,k])
+            ref = w.ref[:,1:length(k)]
             prev = hcat(zeros(Float32,29),w.actions[:,1:end-1])
             real = _tracking(tr.task,w.states[:,2:end],ref,w.actions,prev)
             for j in eachindex(k)
@@ -234,8 +276,9 @@ function train_iteration!(tr::Trainer,s::Simulator,clips; starts=nothing, sample
         end
     end
     foreach(w -> _observe_window!(tr,w), windows)
+    tr.world isa _ResidualWorld && _fit_response!(tr.world,tr.task,tr.replay)
     world = mean(_fit_world!(tr,s,b) for _ in 1:cfg.wm_updates)
-    data = _imagination(tr,clips,starts,windows)
+    data = _imagination(tr,_sample_causal(tr.rng,tr.replay,b))
     h = cfg.horizon
     trace = (obs=zeros(Float32,68+670+tr.probe.dim,b,h+1),rewards=zeros(Float32,b,h),
              dones=zeros(Float32,b,h),aux=zeros(Float32,b,h))

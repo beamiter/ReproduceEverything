@@ -4,7 +4,7 @@
 
 ![Unitree G1 撑越 76 厘米高的箱子，右上角为延迟深度图](results/dash.png)
 
-部署使用[官网公开的 seed-2 视觉权重](https://github.com/SuperVisualMimic/supervisualmimic.github.io/tree/6097b0c1c79d595d81f4466935e57253b1bb2411/web_demo)，训练按[官方源码](https://github.com/SuperVisualMimic/SuperVisualMimic/tree/cf889b3f23abd894812b4dd0877268d08aa7a052)的 `ours` 实现。两条路径独立。公开 ONNX 只含部署所需的视觉网络、历史归一化和解码器。训练从随机参数开始。本文的跑酷成绩来自公开权重。
+部署使用[官网公开的 seed-2 视觉权重](https://github.com/SuperVisualMimic/supervisualmimic.github.io/tree/6097b0c1c79d595d81f4466935e57253b1bb2411/web_demo)，训练按[官方源码](https://github.com/SuperVisualMimic/SuperVisualMimic/tree/cf889b3f23abd894812b4dd0877268d08aa7a052)的 `ours` 和 `no-tracker` 实现。两条路径独立。公开 ONNX 只含部署所需的视觉网络、历史归一化和解码器。训练从随机参数开始。官网权重和从头训练的结果分别列出。
 
 ## 运行官方策略
 
@@ -63,7 +63,8 @@ end
 julia --project=. scripts/download.jl php5 parkour16
 julia -O0 --project=. scripts/audit_clips.jl
 # 参数依次为数据集、轮数、输出目录、偶数批量、想象步数
-julia -O0 --project=. scripts/train.jl php5 30 runs/php5 2 32
+SVM_SNAPSHOT_INTERVAL=6 julia -O0 --project=. scripts/train.jl php5 12 runs/php5 2 32
+SVM_SNAPSHOT_INTERVAL=6 julia -O0 --project=. scripts/train.jl php5 30 runs/php5 2 32 --resume
 SVM_LOCAL_POLICY=runs/php5/vision.jls julia --project=. scripts/evaluate.jl low_step__forward_walk0.8s_step0s commander runs/php5-low-step.json
 julia -O0 --project=. scripts/train.jl parkour16 3 runs/parkour16 2 32
 ```
@@ -72,10 +73,14 @@ julia -O0 --project=. scripts/train.jl parkour16 3 runs/parkour16 2 32
 
 1. 按参考动作回报分布抽取起点，一半样本跟踪未来 10 帧目标，间隔 5 个控制步，另一半用视觉和方向。两个编码器共享一个解码器。真实 MuJoCo 轨迹用于更新归一化和回放缓冲。
 2. 世界模型读取广义坐标状态、关节目标、48 个碰撞探针的间距与法向，共 192 个地形特征。用 8 个状态内的 7 次转移拟合速度变化，提前结束的片段只用有效前缀。四元数、状态积分和 14 个刚体的运动学复用[仓库内的 Julia 实现](../motion/src/supermimic/gencoord.jl)。
-3. 展开可微世界模型。每一步从预测位姿更新探针及延迟图像。梯度经过状态、运动学与探针，在深度图处停止。用带生存概率的折扣收益、末端价值和隐变量模仿损失更新策略。模仿目标取自同一视觉样本的运动编码器，梯度只更新视觉分支。价值函数用 GAE 更新，折扣 0.99，λ 为 0.95。
+3. 从回放中按有效转移数均匀采样动作前的状态。历史只包含同一片段的过去帧，开头缺帧时重复最早的记录。末次动作后的状态只作为世界模型的学习目标。用采样状态展开可微世界模型。每一步从预测位姿更新探针及延迟图像。梯度经过状态、运动学与探针，在深度图处停止。用带生存概率的折扣收益、末端价值和隐变量模仿损失更新策略。模仿目标取自同一视觉样本的运动编码器，梯度只更新视觉分支。价值函数用 GAE 更新，折扣 0.99，λ 为 0.95。
 4. MLP 内部线性层权重使用 Muon，其余参数使用 Adam。整体梯度范数上限为 1，策略另按元素裁到 ±0.1。CPU 的 Newton–Schulz 迭代使用 Float32。
 
-训练输出每轮指标 `metrics.jsonl` 和纯视觉策略 `vision.jls`。只反序列化本地可信文件。首次反向传播会花数分钟编译。
+### 保存和续训
+
+每轮完成后原子替换 `checkpoint.jls`，其中包含三个网络及优化器、归一化统计、随机数状态、回放和回报采样器。随后追加 `metrics.jsonl` 并导出纯视觉策略 `vision.jls`。设置 `SVM_SNAPSHOT_INTERVAL=6` 每六轮另存 `snapshots/6/vision.jls` 等策略快照，默认不保留历史快照。首次反向传播会花数分钟编译。
+
+`--resume` 指定的轮数是目标总轮数。上例先跑 12 轮，再补到 30 轮。恢复时检查 Julia 版本、训练参数、训练文件顺序和内容摘要。如最后一行日志因中断没有写完，可从断点补齐。已有训练目录需显式续训。请使用同一 Julia 和包版本，只加载可信的本地 `.jls` 文件。
 
 ```julia
 using Serialization, SuperVisualMimic
@@ -88,7 +93,46 @@ finally
 end
 ```
 
-默认采用较窄的 CPU 网络和小批量，按片段顺序采集。设置 `SVM_WIDTH=full` 可采用上游策略宽度 2048/1024/512/256、视觉特征 128、世界模型 2048/2048/2048、价值网络 256/128 及每轮 10 次世界模型更新。两种配置均使用固定 MJB 物理参数与相机安装位姿，训练加入本体感知噪声和图像扰动。未实现 4,096 个 GPU 并行环境、完整物理域随机化、硬件控制或全部基线，也未进行论文的 90,000 轮 Parkour16 训练。
+默认采用较窄的 CPU 网络和小批量，按片段顺序采集。设置 `SVM_WIDTH=full` 可采用上游策略宽度 2048/1024/512/256、视觉特征 128、世界模型 2048/2048/2048、价值网络 256/128。两种宽度均默认每轮更新世界模型 10 次，`SVM_WM_UPDATES=1` 可恢复早期紧凑配置的更新频率。两种配置均使用固定 MJB 物理参数与相机安装位姿，训练加入本体感知噪声和图像扰动。未实现 4,096 个 GPU 并行环境、完整物理域随机化、硬件控制或全部基线，也未进行论文的 90,000 轮 Parkour16 训练。
+
+### 训练对照与动力学验证
+
+```bash
+# 只训练视觉分支，允许奇数批量，跳过隐变量模仿
+SVM_RECIPE=no-tracker julia -O0 --project=. scripts/train.jl php5 3 runs/vision 2 32
+# 仍按 50/50 混合两条路径，每轮只更新一次世界模型
+SVM_WM_UPDATES=1 julia -O0 --project=. scripts/train.jl php5 30 runs/one 2 32
+# 可选的小样本实验
+SVM_JOINT_RESIDUAL=1 julia -O0 --project=. scripts/train.jl php5 30 runs/residual 2 32
+julia --project=. scripts/world_eval.jl runs/world.json runs/one/checkpoint.jls runs/php5/checkpoint.jls runs/residual/checkpoint.jls
+```
+
+`SVM_JOINT_RESIDUAL=1` 是本仓库新增的实验，默认关闭。它在当前回放的真实转移上为每个关节拟合带正则的两参数模型，用目标角误差和当前速度估计下一步速度变化。世界模型从全零输出层开始，预测剩余变化及根部运动。系数拟合独立于反向传播，动作梯度仍可经过关节响应项。这个开关同时改变初始化和模型结构。
+
+`world_eval.jl` 在每条 `test/` 轨迹的四分之一、二分之一和四分之三处重置。给定相同的参考关节目标及固定随机扰动，在 MuJoCo 中各采 7 步。模型只读取初态和同一串动作，每步根据自己预测的位置重新计算地形探针，不用真实下一帧校正。输出每步的训练损失、根部位置、关节角与关节速度的均方根误差，并列出速度保持不变的对照。这项检验不运行策略。
+
+### 对留出轨迹评分
+
+```bash
+# 参数依次为数据集、权重或训练目录、输出目录、地形变体、文件名前缀、相机延迟种子
+julia -t 2 --project=. scripts/score.jl php5 official runs/official 8
+SVM_TRACKING=1 julia -t 2 --project=. scripts/score.jl php5 runs/php5 runs/scores 8 low_step__ 1
+julia -t 2 --project=. scripts/score.jl php5 runs/residual/vision.jls runs/residual-eval 8 low_step__ 1
+```
+
+脚本只选择 `test/` 和变体 8、9。独立权重用轮次 0 标记，训练目录会按数值顺序读取全部策略快照。每个快照各跑一次 `clock` 和 `commander`，输出 `itN_clock.json`、`itN_commander.json`。按[上游 score.py](https://github.com/SuperVisualMimic/SuperVisualMimic/blob/cf889b3f23abd894812b4dd0877268d08aa7a052/src/supervisualmimic/scripts/score.py)的汇总规则，`summary.json` 先取两种模式的平均条数，再取最后四个快照的均值。少于四个时使用全部可用快照。单一官网权重只能代表一个快照。
+
+- `crossed_all_on_feet` 只统计有障碍、越过全部障碍且末步仍符合参考高度和倾斜要求的路线。途中失衡后恢复也可计入。无障碍路线只参与其他诊断。
+- `strayed` 表示曾经偏离，`lost` 表示最后一步仍偏离。默认阈值为骨盆高度差超过 0.25 米或投影重力竖直分量相差超过 0.8。另记首次偏离的步号、参考帧和原因。`failed` 表示未到最后参考帧、末步偏离或距终点至少 0.5 米。
+- `SVM_TRACKING=1` 另算 14 个身体的全局及重对齐后的位置误差和 29 个关节的平均绝对角误差。Julia 接口 `diagnose!(p,tables,clip; tracking=true)` 和 `compare_policies!(a,b,tables,clip)` 支持单条 NPZ 轨迹及同种子成对比较，差值为后者减前者。
+- 这里沿用本地 MuJoCo 的干净相机与动作后计分，按时间控制时从第 2 个参考帧开始计分。上游训练环境在动作前计分，包含重置帧。均值、步数及超时末帧可能有差异。评分使用原始 NPZ 精度，无第 269 号路线的专用提示。网页复现仍使用 `scripts/evaluate.jl`。
+
+可在第一处障碍前截断测试，比较保留箱体、移除箱体、移除箱体并保持站立三种条件。第二条命令根据仓库内的实测记录生成离线中文报告，可筛选低台阶、偏离或失败的片段和不同轮次的结果。
+
+```bash
+julia --project=. scripts/approach.jl runs/php5/vision.jls runs/approach.json
+julia --project=. scripts/score_report.jl runs/scores.html 官网权重=results/php5/official 双编码器=results/php5/ours 关节响应实验=results/php5/residual 旧版短训=results/php5/previous
+```
 
 ## 测试和证据
 

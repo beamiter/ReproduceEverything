@@ -82,33 +82,48 @@ mutable struct Commander{C}
     done::Bool
 end
 
-function Commander(tables,meta,course)
+_pelvis_yaw(q) = atan(2*(q[4]*q[7]+q[5]*q[6]),1-2*(q[6]^2+q[7]^2))
+
+function _steering_path(course,n,web_demo)
+    if !web_demo
+        hasproperty(course,:positions) ||
+            throw(ArgumentError("unquantized steering requires an NPZ reference from load_clip"))
+        q = course.positions
+        size(q) == (36,n) || throw(DimensionMismatch("expected 36 positions per frame"))
+        path = [SVector{2,Float64}(q[1,i],q[2,i]) for i in 1:n]
+        heading = [_pelvis_yaw(view(q,:,i)) for i in 1:n]
+        return path,heading
+    end
+    steps = collect(Int,course.path_mm)
+    angles = collect(Int,course.heading_e4)
+    length(steps) == 2n && length(angles) == n ||
+        throw(DimensionMismatch("route must supply an xy offset and a heading offset per frame"))
+    # Accumulate the quantized deltas as integers before converting to SI units.
+    path = Vector{SVector{2,Float64}}(undef,n)
+    x = y = 0
+    for i in 1:n
+        x += steps[2i-1]
+        y += steps[2i]
+        path[i] = SVector(x/1000,y/1000)
+    end
+    return path,cumsum(angles) ./ 10000
+end
+
+function Commander(tables,meta,course;web_demo=true)
     cfg = (; (Symbol(k)=>v for (k,v) in pairs(tables.commander))...)
     dt = Float64(meta.control_dt)
     dt > 0 && cfg.slow > 0 && cfg.reach >= 0 && cfg.window >= 0 ||
         throw(ArgumentError("invalid steering parameters"))
     commands = commands_of(course)
     n = length(commands)
-    steps = collect(Int,course.path_mm)
-    angles = collect(Int,course.heading_e4)
-    length(steps) == 2n && length(angles) == n ||
-        throw(DimensionMismatch("route must supply an xy offset and a heading offset per frame"))
+    path,heading = _steering_path(course,n,web_demo)
     rates = meta.command_turn_rate
     maximum(commands) < length(rates) == length(tables.left_of) == length(tables.right_of) ||
         throw(ArgumentError("invalid command table"))
-    # Accumulate the quantized deltas as integers before converting to SI units.
-    path = Vector{SVector{2,Float64}}(undef,n)
     travelled = zeros(n)
-    x = y = 0
-    for i in 1:n
-        x += steps[2i-1]
-        y += steps[2i]
-        path[i] = SVector(x/1000,y/1000)
-        if i > 1
-            travelled[i] = travelled[i-1] + hypot((path[i]-path[i-1])...)
-        end
+    for i in 2:n
+        travelled[i] = travelled[i-1] + hypot((path[i]-path[i-1])...)
     end
-    heading = cumsum(angles) ./ 10000
     stride = max(1,round(Int,cfg.stride/dt,RoundNearestTiesUp))
     window = round(Int,cfg.window/dt,RoundNearestTiesUp)
     speed, tangent = zeros(n), zeros(n)
@@ -129,7 +144,7 @@ function Commander(tables,meta,course)
     end
     steers = BitVector(commands[i] in (_WALK,_RUN) && !timed[i] && !near[i] for i in 1:n)
     return Commander(cfg,dt,window,path,heading,commands,speed,tangent,timed,turn,steers,
-        collect(Int,tables.left_of),collect(Int,tables.right_of),_roll_guide(course,commands),
+        collect(Int,tables.left_of),collect(Int,tables.right_of),web_demo ? _roll_guide(course,commands) : nothing,
         0,0.0,0,n==1)
 end
 
@@ -231,8 +246,8 @@ end
 """Select the web demo's live command from MuJoCo qpos before each control step.
 Call `update!(crossings,x,y)` with the resulting pelvis position after stepping."""
 function route_command!(c::Commander,crossings::Crossings,qpos)
-    x,y,h,w,qx,qy,qz = qpos
-    yaw = atan(2*(w*qz+qx*qy),1-2*(qy*qy+qz*qz))
+    x,y,h,_,qx,qy = qpos
+    yaw = _pelvis_yaw(qpos)
     base = steer!(c,x,y,yaw)
     guide = c.guide
     isnothing(guide) && return base

@@ -30,16 +30,23 @@ function reset!(p::Player, course; seed=1)
     p
 end
 
-function _sense!(p; robot=true)
+function _sense_history!(p,initial)
     obs = proprioception(p.sim)
-    image = depth(p.sim, p.camera; robot)
-    low, high = p.sim.meta.camera.lag
-    if isempty(p.images)
+    if initial
         p.history .= obs
-        append!(p.images, fill(image, high+1))
     else
         p.history[:,1:9] .= p.history[:,2:10]
         p.history[:,10] .= obs
+    end
+end
+
+function _sense!(p; robot=true)
+    _sense_history!(p,isempty(p.images))
+    image = depth(p.sim, p.camera; robot)
+    low, high = p.sim.meta.camera.lag
+    if isempty(p.images)
+        append!(p.images, fill(image, high+1))
+    else
         popfirst!(p.images)
         push!(p.images,image)
     end
@@ -58,21 +65,23 @@ function step!(p::Player, command::Integer; robot=true)
 end
 
 """
-    play!(player, tables, course; mode=:commander, seed=1, record=nothing)
+    play!(player, tables, course; mode=:commander, seed=1, record=nothing, web_demo=true)
 
 Run one complete G1 episode. A callback receives (step, command, action, qpos, qvel)
 after each step. Reference poses after reset never overwrite the simulated state.
+For a full NPZ clip, `web_demo=false` steers along its unquantized path without
+the web demo's course-specific roll cue.
 """
-function play!(p::Player, tables, course; mode=:commander, seed=1, record=nothing, robot=true)
+function play!(p::Player, tables, course; mode=:commander, seed=1, record=nothing, robot=true, web_demo=true)
     mode in (:clock, :commander) || throw(ArgumentError("choose :clock or :commander"))
     reset!(p, course; seed)
     commands = commands_of(course)
-    c = mode == :commander ? Commander(tables, p.sim.meta, course) : nothing
+    c = mode == :commander ? Commander(tables, p.sim.meta, course; web_demo) : nothing
     limit = isnothing(c) ? course.frames - 1 : ceil(Int, c.cfg.time_limit * course.frames)
     crossings = Crossings(course)
     q = sim_state(p.sim).qpos
     lowest, taken = Inf, 0
-    check_roll = !isnothing(c) && course.name == ROLL_CLIMB_COURSE
+    check_roll = !isnothing(c) && !isnothing(c.guide)
     inverted = recovered = false
     for t in 1:limit
         cmd = isnothing(c) ? commands[t] : route_command!(c, crossings, q)

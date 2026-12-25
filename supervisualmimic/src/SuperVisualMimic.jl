@@ -6,6 +6,8 @@ using Random, Libdl, Serialization
 import ChainRulesCore: ignore_derivatives
 import SpecialFunctions, NPZ, ZipArchives, Zygote
 
+export save_checkpoint, load_checkpoint, training_manifest
+export diagnose!, compare_policies!
 export terrain_features, ReturnSampler, sample_start, record_return!, record_step!
 export DepthNoise, noisy_depth, training_task, TrainingConfig, Trainer, train_iteration!, vision_policy, gae_returns
 export policy_features, TerrainProbe, probe_features, init_actor, mixed_action
@@ -19,6 +21,7 @@ include("depth.jl")
 include("commander.jl")
 include("simulator.jl")
 include("player.jl")
+include("diagnostics.jl")
 include("clips.jl")
 include("probe.jl")
 include("actor.jl")
@@ -27,8 +30,10 @@ include("noise.jl")
 include("../../motion/src/supermimic/gencoord.jl")
 include("skeleton.jl")
 include("optimizer.jl")
+include("residual.jl")
 include("learning.jl")
 include("sampling.jl")
 include("training.jl")
+include("checkpoint.jl")
 
 end

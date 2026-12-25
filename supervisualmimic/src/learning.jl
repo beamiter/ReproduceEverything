@@ -7,7 +7,7 @@ Base.@kwdef struct TrainingConfig
     critic_hidden::Tuple = (128,64)
     wm_steps::Int = 7  # eight states
     horizon::Int = 32
-    wm_updates::Int = 1
+    wm_updates::Int = 10  # independent replay minibatches per policy update
     critic_epochs::Int = 5
     replay_windows::Int = 32
     lr::Float32 = 2f-4
@@ -17,9 +17,11 @@ Base.@kwdef struct TrainingConfig
     exploration::Float32 = 0.1f0
     camera_noise::Bool = true
     proprio_noise::Bool = true
+    recipe::Symbol = :ours
 end
 
 function _validate(cfg)
+    cfg.recipe in (:ours,:no_tracker) || throw(ArgumentError("expected :ours or :no_tracker"))
     for group in (cfg.actor_hidden,cfg.dynamics_hidden,cfg.critic_hidden)
         !isempty(group) && all(x -> x isa Int && x>0, group) || throw(ArgumentError("invalid widths"))
     end
@@ -27,6 +29,13 @@ function _validate(cfg)
                cfg.critic_epochs,cfg.replay_windows)) || throw(ArgumentError("expected positive counts"))
     0 < cfg.gamma < 1 && 0 <= cfg.lambda <= 1 && 0 < cfg.lr < Inf &&
         0 <= cfg.latent_bc < Inf && 0 <= cfg.exploration < Inf || throw(ArgumentError("invalid learning parameters"))
+end
+
+function _tracker_count(cfg,batch)
+    batch > 0 || throw(ArgumentError("expected a positive batch"))
+    cfg.recipe == :no_tracker && return 0
+    iseven(batch) || throw(ArgumentError("use an even batch for the 50/50 slot split"))
+    batch ÷ 2
 end
 
 # Online population moments, applied to each frame with the same transform.
@@ -83,15 +92,17 @@ struct Trainer{A,W,V,R}
 end
 
 """Initialize both encoders, the shared decoder, terrain-conditioned dynamics and critic from scratch."""
-function Trainer(s::Simulator; config=TrainingConfig(), seed=1)
+function Trainer(s::Simulator; config=TrainingConfig(), seed=1, joint_residual=false)
     _validate(config)
     rng = Xoshiro(seed)
     probe = TerrainProbe(s)
     actor = init_actor(rng,670; hidden=config.actor_hidden,feature_dim=config.feature_dim)
     dynamics = _actor_mlp(rng,68+29+probe.dim,config.dynamics_hidden,35)
     critic = _actor_mlp(rng,68+670+probe.dim,config.critic_hidden,1)
+    world = _network(dynamics,config.lr)
+    joint_residual && (world = _residual_world(world,29))
     Trainer(config, training_task(s), probe, DepthCamera(s.meta), _network(actor,config.lr;actor=true),
-            _network(dynamics,config.lr), _network(critic,config.lr),
+            world, _network(critic,config.lr),
             _Moments(93), _Moments(670), _Moments(68), _Moments(29), NamedTuple[], rng)
 end
 
@@ -104,8 +115,12 @@ end
 
 function _predict(tr, params, x, action, terrain)
     state = _normal(tr.state,state_features(tr.task,x))
-    target = _normal(tr.target,processed_action(tr.task,action))
+    command = processed_action(tr.task,action)
+    target = _normal(tr.target,command)
     delta = _policy_mlp(params,vcat(state,target,terrain))
+    if tr.world isa _ResidualWorld
+        delta = _joint_residual(tr.world,tr.task,x,command,delta)
+    end
     integrate_state(tr.task,x,delta)
 end
 
