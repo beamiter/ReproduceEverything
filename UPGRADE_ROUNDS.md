@@ -1784,3 +1784,32 @@ targeted suites passed 914 checks with verified inputs and logs. The
      rollouts with real transitions for 200 SAC updates. On the true
      dynamics, mean discounted cost fell from 0.23684 to 0.02439.
      The [run log](evidence/rl-batch/results.txt) covers all five examples.
+
+## Batch BB — sequence learning and task adaptation
+
+326. **Contextual bandits.** [LinUCB and linear Thompson sampling](examples/contextual_bandits.jl)
+     use the features of five new candidates each round. Over 800 rounds
+     their mean cumulative pseudo-regret was 3.16 and 9.45 respectively.
+     UCB1, which tracks only slot numbers, averaged 248.82 over the same
+     ten seeds. See the [guide](examples/RL_ADAPTATION.md) for the setup.
+327. **Exact policy search.** [Tabular policy gradients, natural gradients and TRPO](examples/policy_search.jl)
+     optimize a delayed choice in a known finite MDP. TRPO reached the
+     analytic return of 1.532258 to six decimal places. Its largest mean
+     old-to-new KL was 0.02956 under a limit of 0.03.
+328. **Meta-learning.** [MAML, FOMAML and Reptile](examples/meta_policy.jl)
+     learn an initialization for two kinds of reward model. After one
+     inner gradient update, MAML matched the best return found by an
+     independent grid search. Its outer gradient differentiates through
+     every adaptation step using Hessian-vector products.
+329. **Memory across episodes.** [RL²](examples/rl2.jl) learned to exploit
+     the outcome of an earlier pull. Clearing memory and feedback at the
+     episode boundary reduced success on the second pull from 99.998% to
+     50% across the enumerated training paths.
+330. **Recurrent replay.** [Recurrent Double DQN](examples/recurrent_dqn.jl)
+     trained a GRU with prioritized fragments, separate burn-in for the
+     two networks and multi-step targets. The single-process learner
+     recalled both cues. Its largest report-time Q error was 0.000650.
+331. **Return conditioning.** A discrete [Decision Transformer](examples/decision_transformer.jl)
+     followed two recorded paths from identical observations. Changing
+     the requested return from 0 to 2 reversed its first action. The
+     [run log](evidence/rl-adaptation/results.txt) includes all six CPU examples.

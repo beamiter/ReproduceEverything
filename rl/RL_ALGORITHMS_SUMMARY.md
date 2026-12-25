@@ -10,6 +10,7 @@
 - [回报估计与多智能体策略](../examples/RL_RETURNS.md)用六个 CPU 示例检验 FQF、MAPPO、COMA、连续动作 IQL 和 AWAC、V-trace、两种选项更新和三种蒙特卡洛控制方法。
 - [模型规划、自我对弈与连续控制](../examples/RL_PLANNING.md)用七个 CPU 示例检验动态规划、CEM、MPPI、UCT、PUCT、AlphaZero、连续动作 CQL、MADDPG 和 Option-Critic。
 - [离线评估与策略改进](../examples/RL_BATCH.md)用五个 CPU 示例核对重要性采样与双重稳健估计、表格批量学习、连续动作 BCQ、SQIL、GAIL 与 MBPO。
+- [策略搜索、任务适应与序列决策](../examples/RL_ADAPTATION.md)用六个 CPU 示例检验上下文老虎机、表格策略搜索、表格元学习、RL²、循环 Double DQN 和离散 Decision Transformer。
 
 ## 已实现的算法
 
@@ -88,6 +89,9 @@
   - `RainbowNetwork` 在每个原子上分离价值和优势，使用因子化噪声层。
   - `rainbow_replay_update!` 串联优先回放、Double 动作选择、C51 多步投影和 KL 优先级回写。
 
+- [**循环 Double DQN**](recurrent_dqn.jl) 在单进程学习端采用 R2D2 的序列回放方法。`RecurrentQNetwork` 默认使用 GRU。在线网络和目标网络分别用前缀预热，学习区间使用多步目标。
+  - `recurrent_dqn_replay_update!` 按整段抽样，按段加权训练，用绝对 TD 误差的最大值和均值更新优先级。同批片段须等长，每段限于一个回合。调用者负责同步目标网络。
+
 ### 二、策略梯度方法 (Policy Gradient Methods)
 
 - **REINFORCE** (`reinforce.jl`)
@@ -95,9 +99,9 @@
   - 蒙特卡洛回报
   - 回报归一化作为baseline
 
-- **Policy Gradient** (`policy_gradient.jl`)
-  - 策略梯度定理的直接实现
-  - `∇J(θ) = E[∇log π(a|s) * G_t]`
+- [**表格策略梯度、自然策略梯度与 TRPO**](policy_search.jl) 在已知的有限 MDP 上优化期望折扣回报。每个状态都有一组独立的动作 logits。
+  - `policy_gradient` 根据初始状态分布求精确期望回报、折扣访问次数和梯度。`policy_hessian_vector` 计算回报的 Hessian 与给定方向的乘积。
+  - `natural_policy_step` 解析求解自然梯度方向。`tabular_trpo` 沿该方向回溯，检查代理目标的改善和从旧策略到新策略的平均 KL 散度。KL 按旧策略的折扣访问次数加权，默认上限为 0.01。
 
 ### 三、Actor-Critic方法
 
@@ -114,13 +118,6 @@
   - 独立的Actor和Critic网络
   - 多轮mini-batch更新 (4 epochs)
   - 梯度裁剪、值函数裁剪等工程优化
-
-- **TRPO** (`trpo.jl`)
-  - Trust Region Policy Optimization
-  - KL散度约束 (δ=0.01)
-  - 共轭梯度法求解Fisher向量积
-  - 回溯线搜索
-  - 数学上最严格的信赖域方法
 
 ### 四、Off-Policy Actor-Critic
 
@@ -164,6 +161,9 @@
 
 ### 六、离线强化学习与模仿学习
 
+- [**离散 Decision Transformer**](decision_transformer.jl) 用一层因果注意力按剩余回报、状态、动作的顺序读取离线轨迹。在状态位置预测动作，只能看到当前目标和状态以及先前的历史。
+  - `decision_transformer_update!` 仅对有效步计算动作负对数似然。`decision_transformer_action` 接收前 t 步的状态与目标，以及前 t−1 个已执行动作。
+
 - [**离线策略评估**](off_policy_evaluation.jl) 支持轨迹和逐决策重要性采样（IS、PDIS）、对应的自归一化估计（WIS、WPDIS）、双重稳健估计（DR、WDR）和逐步有效样本量。
 
 - [**表格批量学习**](batch_control.jl) 从一步转移构建经验 MDP。FQE 评估给定策略，FQI 在有记录的动作中择优，SPIBB 保留低计数动作的概率，KL 正则化限制策略向参考分布之外偏移。
@@ -204,6 +204,7 @@
 ### 八、探索与内在奖励
 
 - [UCB1、Bernoulli Thompson Sampling 和 EXP3](bandits.jl) 共用 `select_action` 和 `bandit_update!`，支持逐步反馈。
+- [LinUCB 和线性 Thompson 采样](contextual_bandits.jl) 让不同候选动作共享线性奖励模型。`contextual_scores` 按列读取上下文与动作的联合特征。LinUCB 按奖励的置信上界打分，`LinearThompson` 每轮抽取一组参数给所有合法动作打分。
 - [随机网络蒸馏 RND](rnd.jl) 用固定随机特征的预测误差生成内在奖励，`rnd_update!` 仅更新预测器。
 - [内在好奇心模块 ICM](icm.jl) 以逆动力学学习动作相关特征，用前向模型的预测误差产生奖励。
 
@@ -227,20 +228,22 @@
 - [UCT 与 PUCT](tree_search.jl) 用于确定性、严格轮流行动的双人零和任务。UCT 做随机模拟，PUCT 使用策略先验与局面估值。
 - [AlphaZero](alphazero.jl) 用 PUCT 自我对弈生成策略和价值目标，按当前行动方的视角训练 Flux 模型。
 
+### 十二、元强化学习
+
+- [**表格 MAML、FOMAML 与 Reptile**](meta_policy.jl) 在一组已知的有限 MDP 上学习共享策略初值。`adapt_policy` 在单个任务内做梯度上升，`meta_policy_update!` 汇总各任务的更新方向。
+  - MAML 对每一步适应求导。FOMAML 直接使用适应后的评估梯度。Reptile 用适应前后的参数差更新初值。
+- [**离散 RL²**](rl2.jl) 用循环策略在同一任务的多个回合间保留记忆。`rl2_step` 读取观测和上一步的动作、奖励、回合结束标志，新任务开始时清空记忆和反馈。`rl2_update!` 在完整、无填充的任务历史上用 REINFORCE 沿时间反向传播。
+
 ---
 
-## 未实现的常见算法
+## 尚未实现的算法与扩展
 
-### 一、Value-Based方法的扩展
+### 一、分布式训练
 
-#### 分布式训练
-- **Ape-X DQN**
-  - 分布式优先经验回放
-  - Actor-Learner架构
-
-- **R2D2**
-  - Recurrent Replay Distributed DQN
-  - 处理部分可观测环境
+- **Ape-X DQN** 的多进程采集和分布式优先经验回放。
+- **R2D2** 的分布式采集、参数广播和非线性价值变换。现有循环 Double DQN 示例仅验证单进程学习端。
+- **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
+- **A3C** 的异步训练。
 
 ### 二、基于模型的方法
 
@@ -254,39 +257,24 @@
 
 - **AlphaGo Zero** 的围棋专用训练流程
 
-### 三、Hierarchical RL
+### 三、分层强化学习
 
 - **Feudal Networks**
   - 分层策略
 
 - **HAC** (Hierarchical Actor-Critic)
 
-### 四、Meta-RL / Few-Shot RL
-
-- **MAML** (Model-Agnostic Meta-Learning)
-  - 元学习快速适应
-
-- **RL²** (Fast Reinforcement Learning via Slow Reinforcement Learning)
-  - RNN-based元学习
-
-### 五、Exploration策略扩展
+### 四、探索策略
 
 - **NGU** (Never Give Up)
 
-### 六、Offline RL
-
-- **Decision Transformer**
-
-### 七、其他现代算法
+### 五、其他扩展
 
 - **MuZero Unplugged**
 - **Agent57**
   - 结合多种探索策略
-- **IMPALA 的分布式采集与通信**
-  - 学习端已有 V-trace
-- **A3C**
-  - 异步版本的A2C
-  - 虽然现在不太流行
+- 基于采样轨迹的神经网络 TRPO 与 MAML。现有表格实现需要已知转移模型和奖励。
+- 连续动作 Decision Transformer 和大规模轨迹预训练。
 
 ---
 
@@ -295,6 +283,11 @@
 | 任务 | 入口 |
 | --- | --- |
 | 表格方法和模型规划 | [Q-Learning、Expected SARSA、Dyna-Q](../examples/gridworld_planning.jl) |
+| 根据候选特征选择动作 | [LinUCB 与线性 Thompson 采样](../examples/contextual_bandits.jl) |
+| 已知模型下的策略搜索 | [表格策略梯度、自然梯度与 TRPO](../examples/policy_search.jl) |
+| 适应不同任务 | [表格 MAML、FOMAML 与 Reptile](../examples/meta_policy.jl)、[跨回合记忆 RL²](../examples/rl2.jl) |
+| 根据历史线索选择动作 | [循环 Double DQN 与序列优先回放](../examples/recurrent_dqn.jl) |
+| 按目标回报选择动作 | [离散 Decision Transformer](../examples/decision_transformer.jl) |
 | 双表更新与优先规划 | [Double Q-Learning 和优先扫描](../examples/gridworld_sweeping.jl) |
 | 从行为日志估计回报 | [IS、WIS、PDIS、WPDIS、DR 与 WDR](../examples/off_policy_evaluation.jl) |
 | 批量学习与基线约束 | [FQE、FQI、SPIBB 与 KL 正则化](../examples/batch_control.jl) |

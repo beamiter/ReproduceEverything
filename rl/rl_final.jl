@@ -1,6 +1,7 @@
 module JuliaFunRL
 
 import Flux
+import LinearAlgebra
 using LinearAlgebra: dot
 using NNlib: logsoftmax, logsigmoid, softmax
 using Random
@@ -39,6 +40,18 @@ export GridWorld,
     fitted_q_iteration,
     kl_regularized_iteration,
     spibb,
+    policy_gradient,
+    policy_hessian_vector,
+    natural_policy_step,
+    tabular_trpo,
+    adapt_policy,
+    meta_policy_gradient,
+    meta_policy_update!,
+    RL2Policy,
+    rl2_step,
+    rl2_logits,
+    rl2_loss,
+    rl2_update!,
     cem_plan,
     mppi_plan,
     uct_search,
@@ -63,6 +76,9 @@ export GridWorld,
     sarsa_lambda_update!,
     watkins_q_lambda_update!,
     UCB1,
+    LinUCB,
+    LinearThompson,
+    contextual_scores,
     BernoulliThompson,
     EXP3,
     bandit_update!,
@@ -94,6 +110,16 @@ export GridWorld,
     td_errors,
     DQNConfig,
     dqn_update!,
+    RecurrentQNetwork,
+    RecurrentSequence,
+    recurrent_dqn_targets,
+    recurrent_dqn_update!,
+    recurrent_dqn_replay_update!,
+    DecisionTransformer,
+    decision_transformer_logits,
+    decision_transformer_action,
+    decision_transformer_loss,
+    decision_transformer_update!,
     c51_expected_values,
     c51_projection,
     c51_loss,
@@ -1779,5 +1805,11 @@ include("continuous_imitation.jl")
 include("mbpo.jl")
 include("off_policy_evaluation.jl")
 include("batch_control.jl")
+include("contextual_bandits.jl")
+include("policy_search.jl")
+include("meta_policy.jl")
+include("rl2.jl")
+include("recurrent_dqn.jl")
+include("decision_transformer.jl")
 
 end # module

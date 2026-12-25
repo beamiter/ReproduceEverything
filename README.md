@@ -19,7 +19,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 | 几何与车辆运动 | [轻量 API 和多段车辆推演](core/README.md) · [带约束的轨迹优化](bicycle/OPTIMIZATION_REPORT.md) |
 | 运动规划 | [多轴轨迹、连续时间统计](traj/OPTIMIZATION_REPORT.md) · [A*](astar/OPTIMIZATION_REPORT.md) · [接触检测实验](examples/MOTION_LAB.md) |
 | 流匹配和数值积分 | [自适应容差与训练](diffusion/OPTIMIZATION_REPORT.md) · [跨模块采样](docs/FLOW_SAMPLING.md) |
-| 强化学习 | [算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [离线评估与策略改进](examples/RL_BATCH.md) · [模型规划与自我对弈](examples/RL_PLANNING.md) · [回报估计与多智能体策略](examples/RL_RETURNS.md) · [多智能体与模仿学习](examples/RL_TEAMS.md) · [连续控制与离线学习](examples/RL_CONTROL.md) · [策略优化、风险与探索](examples/RL_EXPLORATION.md) |
+| 强化学习 | [算法索引](rl/RL_ALGORITHMS_SUMMARY.md) · [序列决策与任务适应](examples/RL_ADAPTATION.md) · [离线评估与策略改进](examples/RL_BATCH.md) · [模型规划与自我对弈](examples/RL_PLANNING.md) · [回报估计与多智能体策略](examples/RL_RETURNS.md) · [多智能体与模仿学习](examples/RL_TEAMS.md) · [连续控制与离线学习](examples/RL_CONTROL.md) · [策略优化、风险与探索](examples/RL_EXPLORATION.md) |
 | 序列建模与实验 | [Transformer](dl/OPTIMIZATION_REPORT.md) · [实验模块](exp/OPTIMIZATION_REPORT.md) |
 | 车辆视觉闭环 | [E2E](e2e/OPTIMIZATION_REPORT.md) · [CARLA 交付说明](docs/CARLA_BASELINE_DELIVERY.md) |
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
@@ -90,6 +90,18 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 可用 `--verify` 核对各来源是否一致，`--current` 同时比对当前检出目录，`--require-all` 还要求覆盖所有当前套件。旧报告可以继续查阅。失败、未完成、测试项数缺失或已记录摘要的日志不匹配时，汇总命令会返回非零退出码。详见[离线回归结果核对](docs/OFFLINE_REGRESSION.md)。
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
+
+### Batch BB 序列决策与任务适应
+
+两根拉杆中只有一根能得分，换回合后最优臂保持不变。RL² 在第一回合试一次，第二回合就有 99.998% 的概率选对。清空记忆和上次反馈，成功率回到 50%。这两个结果来自对同一组训练任务的全部 16 条路径求和。
+
+[六个 CPU 实验](examples/RL_ADAPTATION.md)还演示了 LinUCB 和线性 Thompson 采样、精确策略梯度和自然策略梯度、表格 TRPO、MAML、FOMAML、Reptile、带序列回放的循环 Double DQN 和离散动作 Decision Transformer。下列命令分别演示跨回合记忆和按目标回报选动作。全部数值见[运行记录](evidence/rl-adaptation/results.txt)。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl examples/rl2.jl
+julia -O0 --startup-file=no --project=rl examples/decision_transformer.jl
+```
 
 ### Batch BA 离线评估与策略改进
 

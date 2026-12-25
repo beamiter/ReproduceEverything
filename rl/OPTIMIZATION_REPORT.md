@@ -2,7 +2,20 @@
 
 ## 结论
 
-`rl` 原有 21 个算法文件都是可交互的 Pluto 教学 notebook。算法覆盖较全，但每个文件都重复维护环境、采样、经验回放和训练循环，而且内嵌完整 Manifest；算法正文约占总代码的五分之一。继续逐份复制修补会让实现再次分叉，因此使用 `rl_final.jl` 把可复用且可测试的算法内核统一为一个模块，并删除旧 notebook；旧实现仍可从 Git 历史查阅。
+`rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
+
+## Batch BB 策略适应与序列学习
+
+[六个 CPU 实验](../examples/RL_ADAPTATION.md)检验策略如何利用候选动作的特征、已知动力学和历史反馈。表格策略搜索和元学习从有限 MDP 计算期望回报。三个序列模型对历史的使用方式不同，测试分别检查哪些信息应当保留、何时重置，以及哪些信息不能提前用于决策。
+
+| 实现 | 学习或决策方式 | 验证方法 |
+| --- | --- | --- |
+| [LinUCB 与线性 Thompson 采样](contextual_bandits.jl) | 用所选动作的特征和奖励更新共享线性模型 | [重建岭回归方程](test_contextual_bandits.jl)，核对预测均值和置信半径。用固定种子检查同一轮所有候选是否共用一组采样参数 |
+| [表格策略搜索](policy_search.jl) | 支持普通策略梯度、自然策略梯度和带回溯的 TRPO | [用中心差分核对梯度和 Hessian 向量积](test_policy_search.jl)，从新旧策略的概率复算 KL 散度，检查回溯接受和拒绝两种结果 |
+| [MAML、FOMAML 与 Reptile](meta_policy.jl) | 在支持任务上适应，再用查询任务评估。三种方法对内层更新的处理不同 | [对适应后的平均回报做有限差分](test_meta_policy.jl)核对 MAML，分别用查询梯度和适应前后的参数差核对 FOMAML 与 Reptile |
+| [RL²](rl2.jl) | 同一任务跨回合保留隐藏状态，切换任务时清空历史反馈 | [比较逐步执行与批量预测](test_rl2.jl)，核对跨回合回报和任务边界的梯度截断，确认本步奖励不会影响本步决策 |
+| [循环 Double DQN](recurrent_dqn.jl) | 单进程学习端按整段回放，在线网络和目标网络分别预热 | [手算两张网络的隐藏状态和多步目标](test_recurrent_dqn.jl)，区分终止和片段截断，检查预热梯度隔离、重要性权重及优先级回写 |
+| [Decision Transformer](decision_transformer.jl) | 用目标剩余回报、状态和历史动作预测当前离散动作 | [改写当前动作标签与未来输入](test_decision_transformer.jl)，确认当前预测不变。替换填充值后对照损失和参数更新 |
 
 ## Batch BA 离线评估与策略改进
 
@@ -92,7 +105,7 @@
 | REINFORCE/A2C/PPO | 常量 advantage 标准化可能除零；log-softmax/entropy 重复且数值路径不统一 | 稳定的 advantage RMS 标准化；共享 log-probability、entropy、GAE；PPO 同时返回 KL 和 clip fraction；Round 45：GAE 区分 truncation / termination，并提供 `explained_variance`；Round 65：导出 `approximate_kl` / `policy_clip_fraction`；Round 88：`n_step_returns`；Round 97：`importance_sampling_ratio`；Round 106：`clipped_importance_ratio` |
 | Retrace/ACER | ACER 只保存所选动作的 behavior probability，无法正确计算全动作 bias correction | `acer_loss` 要求完整 behavior-policy 概率矩阵，实现截断 IS、全动作 correction、熵和平均策略 KL |
 | DDPG | OU 噪声按标量生成，多维动作共享同一噪声 | `OUNoise` 按动作维度维护状态；actor/critic loss 与 target 计算独立可测 |
-| TRPO | 更新时替换模型对象会让优化器或其他引用失效；共轭梯度边界保护不足 | 提供不替换模型的 CG 与回溯线搜索数值内核，检查有限值、约束和退化分母 |
+| TRPO | 替换模型可能使优化器引用失效，共轭梯度还需处理退化分母 | 保留共轭梯度和回溯线搜索工具。已知有限 MDP 可另用 `tabular_trpo` 解析求解局部 Fisher 方程，按代理目标和实际 KL 散度决定是否接受候选步 |
 | DPO/GRPO | 偏好差值与组内 reward 相同时容易产生不稳定结果 | DPO 使用稳定 `logsigmoid`；GRPO 共用零方差安全的组内标准化 |
 
 ## 已删除旧文件映射
@@ -116,20 +129,21 @@
 
 ## 使用方式
 
-在 `rl` 目录执行：
+从仓库根目录安装依赖并运行 RL 测试。最后一行 `JULIAFUN_TEST_TOTALS` 给出这次运行的统计，后文各批次的测试数仅对应当时的版本。
 
 ```bash
-julia --project=. rl_final_test.jl
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl scripts/test_entry.jl rl/rl_final_test.jl
 ```
 
-在代码中加载：
+在仓库根目录启动 `julia --project=rl` 后可加载模块。
 
 ```julia
-include("rl_final.jl")
+include("rl/rl_final.jl")
 using .JuliaFunRL
 ```
 
-`rl_final_test.jl` 对上述每类算法分别验证状态转移、target 数值、概率质量、损失有限性、网络维度、回放边界和数值优化工具。
+`rl_final_test.jl` 覆盖状态转移、学习目标、概率质量、损失有限性、网络维度、回放边界和数值优化工具。
 
 ## Batch H：梯度与回合边界修正
 
@@ -178,7 +192,7 @@ Float32/Float64 输出类型及 Double DQN 的 row-batch 输入。
 折扣乘积及 log 回退仍受浮点舍入影响。本轮验证为 CPU 模块和回放 benchmark，
 未执行完整训练或 GPU。
 
-最终完整 RL CPU 模块测试 330/330 通过，本轮新增 64 条断言。
+Batch M 当时的 RL CPU 模块测试 330/330 通过，其中新增 64 条断言。
 现有 replay benchmark 的 smoke 校验通过，固定随机种子的采样索引一致，
 归一化重要性权重在 rtol=1e-6 内匹配参考实现。
 
@@ -222,7 +236,7 @@ Float32/Float64 极大值和不同权重。真实 `dqn_update!` 使用相同初�
 residual 和更新后参数，三者一致。旧版十条定向回归有九条失败，另一次
 DQN loss 因错误残差形状报维度错误。
 
-本次端到端复核新增 60 条断言，完整 RL CPU 模块测试 390/390 通过。
+这次端到端复核新增 60 条断言，当时的 RL CPU 模块测试 390/390 通过。
 replay benchmark smoke 的固定索引与权重参考检查通过。未执行 GPU 或完整训练。
 
 ## Batch U 策略梯度、分布型 DQN 与完整小型训练

@@ -1,0 +1,35 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/contextual_bandits.jl
+rounds=800 slots=5 seeds=7261:7270
+UCB1 pseudo_regret mean=248.824626 min=239.856196 max=262.354287
+LinUCB pseudo_regret mean=3.163727 min=1.271637 max=6.073396
+LinearThompson pseudo_regret mean=9.445905 min=4.563224 max=13.066329
+
+julia -O0 --startup-file=no --project=rl examples/policy_search.jl
+initial=0.36587171 optimal=1.53225806 visits_B=0.04719225 steps=20
+gradient return=0.38565905 enter_B=0.02079576 stay_action=0.14098686
+natural return=1.53225779 enter_B=0.99999976 stay_action=1.00000000
+trpo return=1.53225806 enter_B=1.00000000 stay_action=1.00000000
+TRPO accepted=18 largest_mean_KL=0.02955504 limit=0.03
+
+julia -O0 --startup-file=no --project=rl examples/meta_policy.jl
+one_step inner_lr=3.0 uniform_after=1.61070823 grid_best=1.65401643
+maml initial_left=0.69013360 before=0.82746660 after=1.65401643
+fomaml initial_left=0.78984051 before=0.80253987 after=1.61750084
+reptile initial_left=0.01199895 before=0.99700026 after=1.00059948
+
+julia -O0 --startup-file=no --project=rl examples/rl2.jl
+paths=16 updates=150 first_pull=0.5000000 initial_second=0.5020853
+second_pull retained=0.9999801 reset=0.5000000 uniform_middle=0.9999758
+total_reward=1.4999801 optimal=1.5
+
+julia -O0 --startup-file=no --project=rl examples/recurrent_dqn.jl
+sequences=16 updates=200 burn_in=2 n_steps=2 target_period=10
+cue1_Q=Float32[1.4054925, -0.5952565] cue2_Q=Float32[-0.59527826, 1.4043503]
+with_memory=2/2 reset_before_report=1/2 report_Q_max_error=0.00064971924
+
+julia -O0 --startup-file=no --project=rl examples/decision_transformer.jl
+trajectories=2 steps=4 updates=160 seed=7402 loss_before=0.9704541528255164 loss_after=0.0004996257410544141
+goal=0 first_P(action=2)=0.00052553025 actions=[1, 2] total=0
+goal=2 first_P(action=2)=0.9993749 actions=[2, 1] total=2
