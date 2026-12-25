@@ -74,9 +74,11 @@ julia --startup-file=no --project=. scripts/nabla_recovery.jl "$G1_XML" "$P" "$O
 
 ## 带反馈训练和偏置微调
 
+下列结果保留原先的策略目标，显式传入 `--actor-objective bootstrap` 即可复现。当前 `--g1-balance` 默认使用有限窗口回报，完整对照和末轮验收见[30 轮训练稳定性](stability.md)。前文的四组回放固定的是未开反馈训练的网络，训练方式没有改变。
+
 ```bash
-train_arms native balance3 3 2 --g1-balance
-train_arms native balance30 30 3 --g1-balance
+train_arms native balance3 3 2 --g1-balance --actor-objective bootstrap
+train_arms native balance30 30 3 --g1-balance --actor-objective bootstrap
 P30="$OUT/balance30/nablamimic/policy.jls"
 for seed in 215 216 217; do
     julia --startup-file=no --project=. scripts/mimic_refine.jl \
@@ -110,8 +112,8 @@ done
 "${J[@]}" scripts/nabla_ablation.jl --mujoco "$G1_XML" "$P" "$OUT/paired" "${CLIPS[@]}"
 julia --startup-file=no --project=. scripts/nabla_recovery.jl --mujoco \
     "$G1_XML" "$P" "$OUT/recovery-paired.json"
-train_arms mujoco mujoco3 3 2 --g1-balance
-train_arms mujoco mujoco30 30 3 --g1-balance
+train_arms mujoco mujoco3 3 2 --g1-balance --actor-objective bootstrap
+train_arms mujoco mujoco30 30 3 --g1-balance --actor-objective bootstrap
 for pair in 3-policy 30-policy 30-best; do
     n=${pair%-*}
     kind=${pair#*-}

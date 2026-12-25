@@ -1,0 +1,362 @@
+{
+  "julia": "1.12.6",
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "hz": 60,
+  "decimation": 4,
+  "horizon": 3,
+  "batch": 1,
+  "gamma": 0.99,
+  "controller": "G1Balance without a learned residual",
+  "critic": "fixed affine probe",
+  "step_rad": 1e-07,
+  "atol": 1e-07,
+  "rtol": 1e-05,
+  "cases": [
+    {
+      "kind": "air",
+      "seed": 221,
+      "loads": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physical": true,
+      "reward_sum": 0.17850944373599648,
+      "total": 0.6490696858379097,
+      "reward_gradient_norm": 0.1395904179247643,
+      "total_gradient_norm": 0.2900407189746421,
+      "difference": [
+        0.06271566157896348,
+        0.09172316773995609,
+        0.1875682477975077
+      ],
+      "cosine": 0.69258025410165,
+      "checks": [
+        {
+          "step": 1,
+          "objective": "reward_sum",
+          "ad": -0.006330313649740953,
+          "fd": -0.0063303139119508245,
+          "absolute": 2.622098718707555e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 1,
+          "objective": "total",
+          "ad": 0.0006445028357426504,
+          "fd": 0.0006445022293632974,
+          "absolute": 6.063793529798023e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "reward_sum",
+          "ad": -0.009302875409816084,
+          "fd": -0.009302875553229839,
+          "absolute": 1.4341375483006846e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "total",
+          "ad": -0.02252560597350562,
+          "fd": -0.022525605825052253,
+          "absolute": 1.4845336765434425e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "reward_sum",
+          "ad": -0.000494802535650396,
+          "fd": -0.0004948025322804028,
+          "absolute": 3.369993195091736e-12,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "total",
+          "ad": 0.03131777610475248,
+          "fd": 0.031317776150174836,
+          "absolute": 4.5422353378565816e-11,
+          "stable": true,
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "kind": "air",
+      "seed": 222,
+      "loads": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "physical": true,
+      "reward_sum": 0.1776782818922853,
+      "total": 0.6480655399945892,
+      "reward_gradient_norm": 0.14076110964637503,
+      "total_gradient_norm": 0.2912958386153663,
+      "difference": [
+        0.06300616182297722,
+        0.0918534170140891,
+        0.1877238585169635
+      ],
+      "cosine": 0.6953114087798923,
+      "checks": [
+        {
+          "step": 1,
+          "objective": "reward_sum",
+          "ad": 0.017529349020223718,
+          "fd": 0.017529349222167312,
+          "absolute": 2.019435937916647e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 1,
+          "objective": "total",
+          "ad": 0.0510883025854351,
+          "fd": 0.05108830303246492,
+          "absolute": 4.4702982288091775e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "reward_sum",
+          "ad": 0.023274652715409037,
+          "fd": 0.023274652483085134,
+          "absolute": 2.323239031709612e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "total",
+          "ad": 0.04521330637715299,
+          "fd": 0.0452133053219228,
+          "absolute": 1.0552301879518389e-09,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "reward_sum",
+          "ad": 0.00040277933843930113,
+          "fd": 0.0004027793376604194,
+          "absolute": 7.788817334153375e-13,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "total",
+          "ad": -0.00036677671220177116,
+          "fd": -0.0003667771641957529,
+          "absolute": 4.519939817392016e-10,
+          "stable": true,
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "kind": "land",
+      "seed": 223,
+      "loads": [
+        0,
+        0,
+        25,
+        28,
+        28,
+        28,
+        28,
+        28,
+        26,
+        26,
+        26,
+        26
+      ],
+      "physical": true,
+      "reward_sum": 0.24444436455695015,
+      "total": 0.732475244039954,
+      "reward_gradient_norm": 0.014270751323404936,
+      "total_gradient_norm": 0.21887191070744,
+      "difference": [
+        0.041877336007750114,
+        0.06056833735334261,
+        0.20493589981033067
+      ],
+      "cosine": 0.11007158617766753,
+      "checks": [
+        {
+          "step": 1,
+          "objective": "reward_sum",
+          "ad": -0.005007054173097422,
+          "fd": -0.005007054354466689,
+          "absolute": 1.813692668273248e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 1,
+          "objective": "total",
+          "ad": -0.0006930347776163246,
+          "fd": -0.0006930356288847861,
+          "absolute": 8.512684615373523e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "reward_sum",
+          "ad": 0.00021875469481333083,
+          "fd": 0.0002187547365473108,
+          "absolute": 4.173397998713524e-11,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "total",
+          "ad": -0.005343297196168935,
+          "fd": -0.00534329969159586,
+          "absolute": 2.495426924993549e-09,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "reward_sum",
+          "ad": -0.0003839905941787414,
+          "fd": -0.00038399061708105364,
+          "absolute": 2.2902312262363528e-11,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "total",
+          "ad": -0.0530810273739776,
+          "fd": -0.05308102624113076,
+          "absolute": 1.1328468441096362e-09,
+          "stable": true,
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "kind": "slide",
+      "seed": 224,
+      "loads": [
+        28,
+        28,
+        28,
+        28,
+        20,
+        18,
+        18,
+        19,
+        18,
+        19,
+        20,
+        20
+      ],
+      "physical": true,
+      "reward_sum": 0.23686085866463377,
+      "total": 0.7415521555171887,
+      "reward_gradient_norm": 0.02306940115589286,
+      "total_gradient_norm": 0.22457958994909616,
+      "difference": [
+        0.04557155374112649,
+        0.06845278081135239,
+        0.20439122576441252
+      ],
+      "cosine": 0.23450161177647963,
+      "checks": [
+        {
+          "step": 1,
+          "objective": "reward_sum",
+          "ad": -0.003182549643962065,
+          "fd": -0.003182549918046007,
+          "absolute": 2.7408394217415255e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 1,
+          "objective": "total",
+          "ad": -0.025864932355601982,
+          "fd": -0.025864934083408286,
+          "absolute": 1.727806304280266e-09,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "reward_sum",
+          "ad": -0.0041734190103766815,
+          "fd": -0.004173419249076105,
+          "absolute": 2.3869942307463976e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 2,
+          "objective": "total",
+          "ad": -0.026026505060230708,
+          "fd": -0.02602650595040501,
+          "absolute": 8.901743023259634e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "reward_sum",
+          "ad": 0.0001185508007688141,
+          "fd": 0.000118551002348255,
+          "absolute": 2.0157944089708568e-10,
+          "stable": true,
+          "passed": true
+        },
+        {
+          "step": 3,
+          "objective": "total",
+          "ad": 0.05616666228860504,
+          "fd": 0.056166661877021795,
+          "absolute": 4.115832466511371e-10,
+          "stable": true,
+          "passed": true
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "comparisons": 24,
+  "passed": true
+}

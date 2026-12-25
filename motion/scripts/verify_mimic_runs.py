@@ -27,17 +27,18 @@ def finite(data):
     return not isinstance(data, float) or math.isfinite(data)
 
 
+def number(x):
+    try:
+        return type(x) in (int, float) and math.isfinite(x)
+    except OverflowError:
+        return False
+
+
 def audit_profile(profile):
     """Check the five-command XSoma CLI schedule and step-weighted errors."""
     schedule = ((50, [0, 0, 0]), (150, [0.4, 0, 0]), (100, [0.1, 0, 0.5]),
                 (100, [0, -0.25, -0.5]), (100, [0, 0, 0]))
     metrics = ("mean_velocity_error", "mean_yaw_rate_error")
-
-    def number(x):
-        try:
-            return type(x) in (int, float) and math.isfinite(x)
-        except OverflowError:
-            return False
 
     def matches(values, target):
         return isinstance(values, list) and len(values) == len(target) and all(
@@ -236,12 +237,69 @@ def audit_controller(report, require_balance=False):
     return dict(controller=report["controller"])
 
 
+def audit_nabla(report):
+    """Check the action regression and the objective used for its gradient."""
+    require(report.get("name") == "nablamimic", "expected NablaMimic")
+    rows = report.get("history")
+    require(isinstance(rows, list) and rows, "missing NablaMimic history")
+    legacy = "nabla_update" not in report
+    target = 0.02
+    if not legacy:
+        cfg = report["nabla_update"]
+        require(isinstance(cfg, dict) and cfg.get("objective") in ("window", "bootstrap"),
+                "invalid NablaMimic objective")
+        require(type(cfg.get("seed")) is int and cfg["seed"] >= 0 and
+                type(cfg.get("horizon")) is int and cfg["horizon"] > 0,
+                "invalid NablaMimic seed or horizon")
+        require(number(cfg.get("target_rms")) and cfg["target_rms"] > 0 and
+                number(cfg.get("exploration")) and cfg["exploration"] >= 0 and
+                number(cfg.get("gamma")) and 0 < cfg["gamma"] < 1,
+                "invalid NablaMimic update settings")
+        target = cfg["target_rms"]
+
+    for row in rows:
+        require(isinstance(row, dict) and number(row.get("gradient_rms")) and row["gradient_rms"] > 0
+                and number(row.get("window_return")) and number(row.get("critic_loss"))
+                and row["critic_loss"] >= 0, "invalid NablaMimic metrics")
+        rms, losses = row.get("target_rms"), row.get("losses")
+        # The first regression evaluates the unmodified network. Its MSE is
+        # the squared displacement of the fixed targets, up to Float32 error.
+        require(number(rms) and rms > 0 and math.isclose(rms, target, rel_tol=5e-5)
+                and isinstance(losses, list) and len(losses) == 4
+                and all(number(x) and x >= 0 for x in losses)
+                and losses[0] > 0 and math.isclose(losses[0], float(rms) * rms, rel_tol=5e-5),
+                "invalid gradient regression")
+        if legacy:
+            require("reward_return" not in row and "bootstrap_return" not in row,
+                    "missing NablaMimic update settings")
+            continue
+        reward, bootstrap = row.get("reward_return"), row.get("bootstrap_return")
+        require(number(reward) and number(bootstrap) and
+                math.isclose(row["window_return"], float(reward) + bootstrap, rel_tol=1e-6, abs_tol=1e-7),
+                "invalid NablaMimic return components")
+        require(cfg["objective"] == "bootstrap" or bootstrap == 0,
+                "unexpected bootstrap in window objective")
+        if "samples" in row:
+            # The smoke and pilot CLIs both draw four replay starts. Only
+            # the finite-window objective drops samples past a clip end.
+            full = 4 * cfg["horizon"]
+            require(type(row["samples"]) is int and 4 <= row["samples"] <= full and
+                    (cfg["objective"] == "window" or row["samples"] == full),
+                    "invalid NablaMimic sample count")
+    result = dict(last_losses=rows[-1]["losses"], target_rms=rows[-1]["target_rms"])
+    if not legacy:
+        result.update(nabla_update=cfg, window_return=rows[-1]["window_return"],
+                      reward_return=rows[-1]["reward_return"], bootstrap_return=rows[-1]["bootstrap_return"])
+    return result
+
+
 def audit(root, name, *, require_balance=False):
     directory = root / name
     report = directory / "report.json"
     checkpoint = directory / "policy.jls"
     r = json.loads(report.read_text())
     require(finite(r), f"{name} non-finite metric")
+    require(name == "nablamimic" or "nabla_update" not in r, "unexpected NablaMimic update settings")
     require((r["smoke"] or r.get("pilot")) and r["reload_matches"] and checkpoint.stat().st_size > 0,
             f"{name} missing reload check or policy")
     rows = r["history"]
@@ -287,10 +345,7 @@ def audit(root, name, *, require_balance=False):
             require(r["world_updates"] == 0, "unexpected model training")
             if any(k in r for k in ("engine", "gradient", "solver")):
                 result.update(audit_native(r))
-            for row in rows:
-                require(row["gradient_rms"] > 0 and math.isclose(row["target_rms"], 0.02, abs_tol=1e-6)
-                        and len(row["losses"]) == 4, "invalid gradient regression")
-            result.update(last_losses=rows[-1]["losses"], target_rms=rows[-1]["target_rms"])
+            result.update(audit_nabla(r))
         else:
             require(r["world_updates"] == (n if r["smoke"] else 3*n) and
                     all(row["update"]["actor_grad_norm"] > 0 for row in rows),

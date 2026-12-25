@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from verify_mimic_runs import audit_controller, audit_native, audit_commands, audit_profile, audit_resets, audit_selection, sha
+from verify_mimic_runs import (audit, audit_commands, audit_controller, audit_nabla, audit_native,
+                               audit_profile, audit_resets, audit_selection, sha)
 from verify_refinements import summarize
 
 
@@ -45,6 +46,98 @@ class NativeEngineTest(unittest.TestCase):
                              ("iterations", False), ("friction", -1), ("erp", 1.1), ("cfm", float("nan"))):
             with self.assertRaises(ValueError):
                 audit_native(dict(data, solver=dict(solver, **{key: invalid})))
+
+
+class NablaUpdateTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = dict(objective="window", target_rms=0.002, exploration=0, seed=0, horizon=3, gamma=0.99)
+        self.row = dict(collection=dict(transitions=16), gradient_rms=0.03, target_rms=0.002000001,
+                        losses=[4.000002e-6, 3.9e-6, 3.5e-6, 3.2e-6], critic_loss=0,
+                        window_return=0.2, reward_return=0.2, bootstrap_return=0)
+        self.report = dict(name="nablamimic", nabla_update=self.cfg,
+                           history=[deepcopy(self.row) for _ in range(3)])
+
+    def test_window_and_bootstrap(self):
+        summary = audit_nabla(self.report)
+        self.assertEqual(summary["nabla_update"], self.cfg)
+        self.assertEqual(summary["target_rms"], self.row["target_rms"])
+        self.cfg.update(objective="bootstrap", exploration=0.1, seed=17)
+        self.report["history"][1].update(window_return=0.90000004, bootstrap_return=0.7, critic_loss=0.2)
+        self.assertEqual(audit_nabla(self.report)["nabla_update"]["objective"], "bootstrap")
+        self.report["history"][1]["bootstrap_return"] = 0.6
+        with self.assertRaises(ValueError):
+            audit_nabla(self.report)
+
+    def test_old_fixed_target_and_partial_reports(self):
+        old = dict(self.row, target_rms=0.019999998, losses=[0.00039999996, 0.00038, 0.00037, 0.00035])
+        del old["reward_return"], old["bootstrap_return"]
+        legacy = dict(name="nablamimic", history=[old])
+        self.assertEqual(audit_nabla(legacy), dict(target_rms=old["target_rms"], last_losses=old["losses"]))
+        for patch in (dict(target_rms=0.002, losses=self.row["losses"]),
+                      dict(bootstrap_return=0), dict(reward_return=0.2)):
+            with self.assertRaises(ValueError):
+                audit_nabla(dict(legacy, history=[dict(old, **patch)]))
+        with self.assertRaises(ValueError):
+            audit_nabla(dict(legacy, nabla_update=dict(self.cfg, target_rms=0.02)))
+
+    def test_bad_update_settings(self):
+        for key, bad in (("seed", [-1, 1.0, True, "1"]), ("horizon", [0, 3.0, True]),
+                         ("objective", ["legacy", None]), ("gamma", [0, 1, True, float("nan")]),
+                         ("exploration", [-0.01, False, float("inf")]),
+                         ("target_rms", [0, -1, True, float("nan"), 0.02])):
+            for value in bad:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    audit_nabla(dict(self.report, nabla_update=dict(self.cfg, **{key: value})))
+        for key in self.cfg:
+            cfg = self.cfg.copy()
+            del cfg[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                audit_nabla(dict(self.report, nabla_update=cfg))
+        with self.assertRaises(ValueError):
+            audit_nabla(dict(self.report, nabla_update=None))
+
+    def test_clip_end_sample_counts(self):
+        row = self.report["history"][0]
+        row["samples"] = 4
+        audit_nabla(self.report)
+        for invalid in (3, 13, 12.0):
+            row["samples"] = invalid
+            with self.assertRaises(ValueError):
+                audit_nabla(self.report)
+        self.cfg["objective"] = "bootstrap"
+        row["samples"] = 12
+        audit_nabla(self.report)
+        row["samples"] = 11
+        with self.assertRaises(ValueError):
+            audit_nabla(self.report)
+
+    def test_all_iterations_checked(self):
+        for patch in (dict(window_return=0.21), dict(reward_return=False), dict(bootstrap_return=None),
+                      dict(reward_return=0.1, bootstrap_return=0.1), dict(bootstrap_return=1e-9),
+                      dict(gradient_rms=True), dict(critic_loss=-0.1), dict(target_rms=0.02),
+                      dict(losses=[0, 0, 0, 0]), dict(losses=[4e-6, 1, float("inf"), 0]),
+                      dict(losses=[4e-6, 0, 0]), dict(losses=[4e-6, 0, 0, -1])):
+            report = deepcopy(self.report)
+            report["history"][1].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                audit_nabla(report)
+
+    def test_top_level_audit_only_accepts_nabla_settings_on_nablamimic(self):
+        rows = [dict(steps=25, requested=25, failed=False)]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("nablamimic", "instanttrack", "xsoma"):
+                folder = root / name
+                folder.mkdir()
+                (folder / "policy.jls").write_bytes(b"policy")
+                data = dict(self.report, name=name, smoke=True, fps=60, updates=3, world_updates=0,
+                            reload_matches=True, before=rows, prefix=rows, evaluations=rows)
+                (folder / "report.json").write_text(json.dumps(data))
+                if name == "nablamimic":
+                    self.assertEqual(audit(root, name)["nabla_update"], self.cfg)
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected NablaMimic"):
+                        audit(root, name)
 
 
 class SelectionTest(unittest.TestCase):

@@ -10,7 +10,9 @@ include("centroidal.jl")
 include("contact.jl")
 include("g1.jl")
 include("integration.jl")
+include("windows.jl")
 include("motion.jl")
 include("trace.jl")
+include("drift.jl")
 
 end

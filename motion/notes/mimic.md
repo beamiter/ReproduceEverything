@@ -16,7 +16,7 @@
 | [BlinkMimic](https://arxiv.org/abs/2611.16422) | [部署探测与采样](../src/mimic/sampling.jl)用独立模拟器、无噪声平均策略探查失败。每片 300 帧，从片前 200–450 帧开始。失败统计每轮乘 0.7，覆盖失败处和同片段之前最多 10 个一秒分箱，占重置概率的 15%。 | 正常配置每 125 轮探测一次，从第 1000 轮开始。训练回合均值达到 0.75 或到第 1400 轮后，策略学习率从基准的四倍线性降到一倍，历时 300 轮。探测同步执行。 |
 | [XMimic](https://github.com/nico-bohlinger/xmimic) | [并行训练](../src/mimic/learner.jl)预取窗口与起点，固定上一轮的归一化统计、策略与动力学参数。Julia 任务并行采集、拟合动力学、计算策略梯度及训练价值网络。三项完成后才提交策略更新。 | 模型和仿真运行在 CPU，使用同一进程的多个线程。没有实现上游 JAX/XLA、MuJoCo Warp、多卡流水线或 BlinkMimic 的 CUDA Graph 捕获。 |
 | [XSoma v1](https://arxiv.org/abs/2611.20452) | [无参考动作的速度控制](../src/xsoma/XSoma.jl)在 50 Hz 下预测 48 步，无价值网络。动力学输入包括足底净空和 PD 增益。脚、髋、肩和骨盆由运动学计算。硬终止在反向传播时用 sigmoid 导数。每轮两次策略更新，一半回放起点重新采样速度。 | 复用 mjlab G1。MuJoCo 和预测器共用方块地形。足底偏移及躯干部位包围半径近似接触。随机化环境的 PD 增益。原版 Holosoma 的整套资产、接触力判定与域随机化未移植。 |
-| [∇Mimic / NablaMimic](https://sailab.ai/nablamimic/assets/nablamimic.pdf) | [直接模拟器梯度](../src/mimic/nabla.jl)按每步样本梯度范数中位数的三倍裁剪反向梯度，再对整个窗口裁剪。用 0.02 rad RMS 的动作目标做四次回归，TD(λ) 更新价值网络。 | 采用论文的回放起点方案。默认 MuJoCo 对整个控制步做中心差分。`--engine native` 按物理子步用[离散伴随](../src/nablaengine/adjoint.jl)回传，局部投影按实际分支求导。两条 CPU 路径均未使用上游 GPU 内核。 |
+| [∇Mimic / NablaMimic](https://sailab.ai/nablamimic/assets/nablamimic.pdf) | [直接模拟器梯度](../src/mimic/nabla.jl)按每步样本梯度范数中位数的三倍裁剪反向梯度，再对整个窗口裁剪。默认用 0.02 rad RMS 的动作目标做四次回归，TD(λ) 更新价值网络。G1 站立控制器默认按有限窗口的仿真奖励更新策略，普通残差策略默认加入末端价值。 | 采用论文的回放起点方案。默认 MuJoCo 对整个控制步做中心差分。`--engine native` 按物理子步用[离散伴随](../src/nablaengine/adjoint.jl)回传，局部投影按实际分支求导。两条 CPU 路径均未使用上游 GPU 内核。 |
 
 前三种方法都在半隐式积分上学习位姿修正，对一半世界模型训练窗口做左右镜像。参考足底标签来自每个动作、每只脚的第 5 百分位高度加 1.5 cm，并要求水平速度小于 0.5 m/s。接触和防滑项仅用于想象训练。评测只用基础跟踪奖励，整段归一化分母包含提前终止后的剩余步。
 
@@ -43,7 +43,9 @@ julia -O0 --startup-file=no --project=. scripts/nabla_trace.jl \
 
 在 [`mimic.jl`](../scripts/mimic.jl) 中，`--engine native` 和 `--g1-balance` 都只适用于 ∇Mimic，可以独立使用。前者把采集、求导、验证和回放切换到 [Julia CPU 后端](nablaengine.md)。后者在网络残差之前加入重力补偿、动作前馈和姿态反馈，针对 60 Hz 双脚站立抬臂设计，也可配合默认 MuJoCo 后端使用。`--balance-clips` 单独控制训练片段的重置概率。要区分控制器和网络各自的作用，见[四组对照与逐步回放](balance.md)。
 
-脚本用左臂和右臂训练，用双臂验证。`policy.jls` 是末轮策略，`best.jls` 从含第 0 轮在内的验证候选中选出。上例用末轮策略回放右臂，`right.json` 逐步记录质心、骨盆姿态、关节误差与终止原因。三个 `_slow` 片段留给[后续微调测试](refinement.md)。普通残差策略仍保存为 `residual_v1`，启用站立控制的策略保存为 `g1_balance_v1`，均用 `Mimic.load_policy` 加载。回放时沿用训练时的模型关节顺序和控制频率。
+脚本用左臂和右臂训练，用双臂验证。NablaMimic 使用 `--select-every` 时，`initial.jls` 保存预采集后、首次更新前的策略。`policy.jls` 是末轮策略，`best.jls` 从含第 0 轮在内的验证候选中选出。上例用末轮策略回放右臂，`right.json` 逐步记录质心、骨盆姿态、关节误差与终止原因。三个 `_slow` 片段留给[后续微调测试](refinement.md)。普通残差策略仍保存为 `residual_v1`，启用站立控制的策略保存为 `g1_balance_v1`，均用 `Mimic.load_policy` 加载。回放时沿用训练时的模型关节顺序和控制频率。
+
+要复现旧版带反馈训练，可显式传入 `--actor-objective bootstrap`。新默认值 `window` 在参考片段结束时截断每个样本，策略不使用末端价值梯度。两种模式都训练价值网络。见[目标函数、训练种子和第 30 轮复测](stability.md)。
 
 ### NPZ 参考动作
 

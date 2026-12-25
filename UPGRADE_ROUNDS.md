@@ -1902,3 +1902,22 @@ targeted suites passed 914 checks with verified inputs and logs. The
      checkpoint. [Native CEM](motion/scripts/mimic_refine.jl) changed only
      output biases of the final Julia policy. Three search seeds completed
      17 of 18 replays on each engine in the [paired evaluation](motion/benchmark_results/mimic/balance/refinement.json).
+
+## Batch BG — NablaMimic training stability at 30 updates
+
+349. **Actor objective.** [NablaMimic](motion/src/mimic/nabla.jl) now uses
+     discounted simulated rewards by default with G1 standing feedback.
+     The critic still learns from TD(λ) targets. The original actor
+     objective remains available via `--actor-objective bootstrap`.
+350. **Variable-length windows.** The last valid target contributes one
+     reward. Finished lanes skip the physics step and its pullback.
+     [Tests](motion/test/nablaengine/windows.jl) cover mixed clip lengths,
+     gradient clipping and regression on valid samples.
+351. **Gradient checks.** A [three-step G1 test](motion/scripts/check_nabla_window.jl)
+     compares the simulator adjoint with centered differences under both
+     objectives. All 24 directional derivatives passed with unchanged
+     contact branches.
+352. **Deployment and validation.** [Paired replay](motion/scripts/nabla_drift.jl)
+     compares neural residuals on identical reference states and tracks
+     each checkpoint in closed loop. [Thirty-update tests](motion/notes/stability.md)
+     check initial and final policies separately from model selection.

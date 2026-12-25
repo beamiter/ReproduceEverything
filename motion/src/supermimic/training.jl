@@ -272,7 +272,7 @@ function gae_targets(values, rewards, dones, gamma, lambda, maximum_value)
     return targets
 end
 
-function fit_critic!(trainer, trace)
+function fit_critic!(trainer, trace; valid=nothing)
     cfg = trainer.config
     width = size(trace.observations, 1)
     all_observations = reshape(trace.observations, width, :)
@@ -280,11 +280,15 @@ function fit_critic!(trainer, trace)
     limit = max_step_reward(trainer.task) / (1f0 - cfg.gamma)
     targets = reshape(gae_targets(values, trace.rewards, trace.dones, cfg.gamma, cfg.lambda, limit), 1, :)
     observations = view(all_observations, :, 1:size(targets, 2))
-    samples = axes(targets, 2)
-    minibatch_size = cld(length(samples), cfg.critic_minibatches)
+    # Shuffle all slots before dropping padded ones. For a fixed batch
+    # shape, masking individual lanes consumes no extra random numbers.
+    n = size(targets,2)
+    minibatch_size = cld(isnothing(valid) ? n : count(valid), cfg.critic_minibatches)
     loss, updates = 0f0, 0
     for _ in 1:cfg.critic_epochs
-        for indices in Iterators.partition(randperm(trainer.rng, length(samples)), minibatch_size)
+        order = randperm(trainer.rng,n)
+        isnothing(valid) || filter!(i -> valid[i],order)
+        for indices in Iterators.partition(order,minibatch_size)
             x, y = observations[:, indices], targets[:, indices]
             fit = Zygote.withgradient(trainer.critic.parameters) do parameters
                 mean(abs2, predict(trainer.critic.model, x, parameters, trainer.critic.state) .- y)

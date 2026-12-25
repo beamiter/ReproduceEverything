@@ -2,7 +2,7 @@
 
 [MotionControl.NablaEngine](../src/nablaengine/NablaEngine.jl) 是本仓库面向 CPU 的独立复现。[NablaMimic](../src/mimic/nabla.jl) 可以直接对这个仿真器求导，无需先拟合世界模型。给定 G1 XML，Julia 可以生成参考动作、读写 NPZ、训练、选优并逐步回放。训练脚本默认使用 MuJoCo，指定 `--engine native` 即可使用 Julia 后端。原有的 [Lux/XLA 训练与官方评测](../xla/README.md) 使用独立环境。
 
-本页保留未开启平衡反馈的基线。要比较同一组网络权重在开启与关闭反馈时的表现，见 [G1 平衡控制与消融实验](balance.md)。
+本页保留未开启平衡反馈的基线。要比较同一组网络权重在开启与关闭反馈时的表现，见 [G1 平衡控制与消融实验](balance.md)。使用 [30 轮训练与梯度核验](stability.md) 可以比较同一控制器下的两种策略目标。
 
 | 目标 | 安装 Julia 依赖后还需要什么 |
 | --- | --- |

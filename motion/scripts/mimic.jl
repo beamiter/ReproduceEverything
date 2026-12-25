@@ -6,7 +6,7 @@ const methods_by_name = Dict("instanttrack"=>Mimic.InstantTrack, "blinkmimic"=>M
                              "xmimic"=>Mimic.XMimic, "nablamimic"=>Mimic.NablaMimic)
 
 function tracking_options(args)
-    engine = nothing
+    engine = objective = target_rms = exploration = seed = nothing
     every = nothing
     adapt_every = nothing
     uniform_share = nothing
@@ -15,13 +15,30 @@ function tracking_options(args)
     i = 1
     while i <= length(args)
         arg = args[i]
-        if arg in ("--engine", "--select-every", "--validation", "--adapt-every", "--uniform-share")
+        if arg in ("--engine", "--actor-objective", "--target-rms", "--exploration", "--seed",
+                   "--select-every", "--validation", "--adapt-every", "--uniform-share")
             i += 1
             i <= length(args) && !startswith(args[i], "--") || error("missing value for $arg")
             if arg == "--engine"
                 isnothing(engine) || error("duplicate --engine")
                 engine = args[i]
                 engine in ("mujoco","native") || error("--engine expects mujoco or native")
+            elseif arg == "--actor-objective"
+                isnothing(objective) || error("duplicate --actor-objective")
+                args[i] in ("window","bootstrap") || error("--actor-objective expects window or bootstrap")
+                objective = Symbol(args[i])
+            elseif arg == "--target-rms"
+                isnothing(target_rms) || error("duplicate --target-rms")
+                target_rms = parse(Float32,args[i])
+                isfinite(target_rms) && target_rms > 0 || error("expected a positive target RMS in radians")
+            elseif arg == "--exploration"
+                isnothing(exploration) || error("duplicate --exploration")
+                exploration = parse(Float32,args[i])
+                isfinite(exploration) && exploration >= 0 || error("expected a nonnegative exploration scale")
+            elseif arg == "--seed"
+                isnothing(seed) || error("duplicate --seed")
+                seed = parse(Int,args[i])
+                seed >= 0 || error("seed must be nonnegative")
             elseif arg == "--select-every"
                 isnothing(every) || error("duplicate --select-every")
                 every = parse(Int, args[i])
@@ -47,7 +64,7 @@ function tracking_options(args)
     !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
     balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
     return (; argv, engine=something(engine,"mujoco"), balance="--g1-balance" in args,
-            every, validation, balance_clips, adapt_every,
+            every, validation, balance_clips, adapt_every, objective, target_rms, exploration, seed,
             uniform_share=something(uniform_share,0.2))
 end
 
@@ -56,8 +73,9 @@ function main(args)
     pilot = "--pilot" in args
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
-    (; argv, engine, balance, every, validation, balance_clips, adapt_every, uniform_share) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+    (; argv, engine, balance, every, validation, balance_clips, adapt_every, uniform_share,
+       objective, target_rms, exploration, seed) = tracking_options(args)
+    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--actor-objective window|bootstrap] [--target-rms RAD] [--exploration STD] [--seed N] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -78,14 +96,21 @@ function main(args)
     native = engine == "native"
     native && !direct && error("--engine native requires nablamimic")
     balance && !direct && error("--g1-balance requires nablamimic")
-    config = smoke ? SM.TrainingConfig(wm_hidden=(24,24), actor_hidden=(24,24), critic_hidden=(16,),
+    !direct && any(!isnothing,(objective,target_rms,exploration,seed)) &&
+        error("actor objective, target RMS, exploration and seed options require nablamimic")
+    defaults = Mimic.nabla_defaults(balance)
+    objective = something(objective,defaults.objective)
+    delta = something(target_rms,defaults.target_rms)
+    exploration = something(exploration,0.1f0)
+    seed = something(seed,1)
+    config = smoke ? SM.TrainingConfig(; exploration, wm_hidden=(24,24), actor_hidden=(24,24), critic_hidden=(16,),
         learning_rate=4f-4, latent_dim=8, goal_frames=3, goal_stride=2, wm_steps=2, horizon=3,
         wm_batch=8, actor_batch=4, wm_updates=1, critic_epochs=1, critic_minibatches=1,
-        replay_capacity=2048) : pilot ? SM.TrainingConfig(wm_hidden=(96,96,96),
+        replay_capacity=2048) : pilot ? SM.TrainingConfig(; exploration, wm_hidden=(96,96,96),
         actor_hidden=(96,64,32), critic_hidden=(64,32), learning_rate=4f-4, latent_dim=16,
         goal_frames=5, goal_stride=3, wm_steps=4, horizon=10, wm_batch=32,
         actor_batch=direct ? 4 : 24, wm_updates=3, critic_epochs=2, critic_minibatches=2,
-        replay_capacity=8192) : SM.TrainingConfig(learning_rate=4f-4,
+        replay_capacity=8192) : SM.TrainingConfig(; exploration, learning_rate=4f-4,
             actor_batch=direct ? 4 : 64, horizon=direct ? 64 : 32)
     dt = inv(Float32(hz))
     model = native ? NablaEngine.load_g1(xml; dt) : nothing
@@ -101,7 +126,7 @@ function main(args)
         selection_lib = isempty(validation) ? lib :
             SM.MotionLibrary([SM.load_motion(f, env; joint_order) for f in validation])
         feet = [only(findall(==(side * "_ankle_roll_link"), SM.G1_TRACKED_BODIES)) for side in ("left","right")]
-        tracker = Mimic.Tracker(recipe, envs[1:2], lib; config, feet, joint_names=env.joint_names, balance)
+        tracker = Mimic.Tracker(recipe, envs[1:2], lib; config, feet, rng=MersenneTwister(seed), joint_names=env.joint_names, balance)
         mkpath(out)
         warmup = Mimic.collect!(tracker, smoke ? 24 : 64)
         evaluate(p, steps) = [Mimic.evaluate!(probe, p, lib; clip=i, steps)
@@ -111,6 +136,9 @@ function main(args)
             result = Mimic.refresh_curriculum!(tracker, probe; uniform_share)
             push!(assessments, (; iteration, result...))
             return result.evaluations
+        end
+        if direct && !isnothing(every)
+            Mimic.save_policy(joinpath(out,"initial.jls"),Mimic.deploy(tracker))
         end
         before = isnothing(adapt_every) ? evaluate(Mimic.deploy(tracker),typemax(Int)) : adapt(0)
         candidates = NamedTuple[]
@@ -128,7 +156,7 @@ function main(args)
         isnothing(every) || consider(0)
         history = []
         for i in 1:count
-            result = direct ? Mimic.nabla_iteration!(tracker, envs[3:end]) :
+            result = direct ? Mimic.nabla_iteration!(tracker, envs[3:end]; objective, delta) :
                 Mimic.train_iteration!(tracker; collect_steps=smoke ? 8 : 16, probe_env=probe)
             push!(history, result)
             if !isnothing(adapt_every) && i < count && i % adapt_every == 0
@@ -161,6 +189,10 @@ function main(args)
             warmup, history, before, prefix, evaluations,
             tracker.decay_at, updates, world_updates=tracker.world_opt.step,
             reload_matches=true)
+        if direct
+            nabla_update = (; objective, target_rms=delta, exploration, seed, config.horizon, config.gamma)
+            report = (; report..., nabla_update)
+        end
         if native
             solver = (; bodies=length(model.mass), joints=env.task.joints,
                 points=length(model.contacts), substeps=env.task.decimation,

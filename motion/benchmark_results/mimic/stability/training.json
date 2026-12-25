@@ -1,0 +1,601 @@
+{
+  "julia": "1.12.6",
+  "mujoco": "3.3.7",
+  "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+  "clips": [
+    {
+      "name": "left.npz",
+      "sha256": "f88e92479c8323cd10a8774c3fc3a9dcc58fbd2caf604c1e01dda084541ea671"
+    },
+    {
+      "name": "right.npz",
+      "sha256": "4e9709287b74e6bd5f2fe6deeeb4d50f5dee7c7aa1e6715faa344dceb30d5dbf"
+    },
+    {
+      "name": "both.npz",
+      "sha256": "c3b85b3a50dc85705d500dcf5368c8e38544b875437a8eb06ff56af1d94f3edf"
+    },
+    {
+      "name": "left_slow.npz",
+      "sha256": "fb7d53fc94f0075c69d8b447934d4eb076b7ed5ce1e69df65da8727720e67f33"
+    },
+    {
+      "name": "right_slow.npz",
+      "sha256": "cfa6dec293cba620d639cb4fcf6be2da3b3cc5cf88e1c545979f16c81bc0e47f"
+    },
+    {
+      "name": "both_slow.npz",
+      "sha256": "9030e963b8c2b174ffefb9e14428d3c0c376a06a8669a283571fe4ab68ebfe26"
+    }
+  ],
+  "config": {
+    "native": {
+      "engine": "native",
+      "solver": {
+        "bodies": 30,
+        "joints": 29,
+        "points": 64,
+        "substeps": 4,
+        "iterations": 8,
+        "friction": 0.8,
+        "erp": 0.2,
+        "cfm": 0.002
+      },
+      "size": "smoke",
+      "fps": 60,
+      "threads": 1,
+      "balance_clips": true,
+      "training_steps": [
+        45,
+        105
+      ],
+      "validation_steps": 75,
+      "every": 3,
+      "update": {
+        "target_rms": 0.02,
+        "exploration": 0.1,
+        "horizon": 3,
+        "gamma": 0.99
+      }
+    },
+    "mujoco": {
+      "engine": "mujoco",
+      "solver": null,
+      "size": "smoke",
+      "fps": 60,
+      "threads": 1,
+      "balance_clips": true,
+      "training_steps": [
+        45,
+        105
+      ],
+      "validation_steps": 75,
+      "every": 3,
+      "update": {
+        "target_rms": 0.02,
+        "exploration": 0.1,
+        "horizon": 3,
+        "gamma": 0.99
+      }
+    }
+  },
+  "validation_iterations": [
+    0,
+    3,
+    6,
+    9,
+    12,
+    15,
+    18,
+    21,
+    24,
+    27,
+    30
+  ],
+  "runs": [
+    {
+      "training_engine": "native",
+      "seed": 1,
+      "objective": "bootstrap",
+      "initial_sha256": "3aa2c9f998debdfe98d88dde94555a7ec830bced95093f6f8e9f0a92a3c58a00",
+      "final_sha256": "408f5fbc000b76a4e1437ae14d1be0a8a73054637bbdbf7cab107e447e096d98",
+      "validation": [
+        0.9869613647460938,
+        0.9845419526100159,
+        0.979138195514679,
+        0.9711530208587646,
+        0.9578567743301392,
+        0.9427661299705505,
+        0.930743932723999,
+        0.9125107526779175,
+        0.8994097113609314,
+        0.8963404297828674,
+        0.8861352801322937
+      ],
+      "best_iteration": 0,
+      "training_mean": 0.87579815,
+      "first_gradient_rms": 0.1299854,
+      "last_window": {
+        "reward_return": 0.23830101,
+        "bootstrap_return": 1.7589996,
+        "window_return": 1.9973006
+      },
+      "samples_used": 360,
+      "residual_rms_rad": {
+        "initial": 0.0027945535563419655,
+        "final": 0.05234222996964101,
+        "drift": 0.052439756314614165
+      },
+      "largest_drift_joint": "right_shoulder_pitch_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9888523320357004,
+            "worst_return": 0.9512525
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.988843580087026,
+            "worst_return": 0.9512826
+          },
+          "slow_mean_on_training_engine": 0.9989994666666666
+        },
+        "final": {
+          "native": {
+            "completed": 4,
+            "mean_return": 0.8303534090518951,
+            "worst_return": 0.70936066
+          },
+          "mujoco": {
+            "completed": 4,
+            "mean_return": 0.8094400664170583,
+            "worst_return": 0.64519966
+          },
+          "slow_mean_on_training_engine": 0.78146294
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 1,
+      "objective": "bootstrap",
+      "initial_sha256": "3ee1aa6bf56c1c4208e914ad45e62c1d088d10b0c6782cbe3288c1400364709c",
+      "final_sha256": "cc458714dfde9e227320ef2c1accc640bfcc82b55487325aea10885a2d01dd23",
+      "validation": [
+        0.986890971660614,
+        0.9843747019767761,
+        0.9765090346336365,
+        0.9650556445121765,
+        0.9483859539031982,
+        0.9271755814552307,
+        0.9049426317214966,
+        0.880058228969574,
+        0.8640714287757874,
+        0.8574811816215515,
+        0.8484711647033691
+      ],
+      "best_iteration": 0,
+      "training_mean": 0.84587613,
+      "first_gradient_rms": 0.13111,
+      "last_window": {
+        "reward_return": 0.23613098,
+        "bootstrap_return": 1.7461925,
+        "window_return": 1.9823234
+      },
+      "samples_used": 360,
+      "residual_rms_rad": {
+        "initial": 0.0027850104493713185,
+        "final": 0.058927425667051045,
+        "drift": 0.058953157369767015
+      },
+      "largest_drift_joint": "left_hip_pitch_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9888402620951334,
+            "worst_return": 0.9512062
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9888356029987335,
+            "worst_return": 0.9512927
+          },
+          "slow_mean_on_training_engine": 0.9989869733333333
+        },
+        "final": {
+          "native": {
+            "completed": 4,
+            "mean_return": 0.8088488082091013,
+            "worst_return": 0.7049162
+          },
+          "mujoco": {
+            "completed": 4,
+            "mean_return": 0.7834528883298238,
+            "worst_return": 0.6314887
+          },
+          "slow_mean_on_training_engine": 0.7201646333333334
+        }
+      }
+    },
+    {
+      "training_engine": "native",
+      "seed": 1,
+      "objective": "window",
+      "initial_sha256": "3aa2c9f998debdfe98d88dde94555a7ec830bced95093f6f8e9f0a92a3c58a00",
+      "final_sha256": "e341865f528b3db72b1495f8122eb3a9f2d32e0cf9b4125a7d06d1e57b55e78a",
+      "validation": [
+        0.9869613647460938,
+        0.9868978261947632,
+        0.9881578683853149,
+        0.9891818761825562,
+        0.99086594581604,
+        0.9924060702323914,
+        0.9926062226295471,
+        0.9919043183326721,
+        0.9924799203872681,
+        0.9908434152603149,
+        0.990864634513855
+      ],
+      "best_iteration": 18,
+      "training_mean": 0.98298445,
+      "first_gradient_rms": 0.00030805834,
+      "last_window": {
+        "reward_return": 0.24558191,
+        "bootstrap_return": 0,
+        "window_return": 0.24558191
+      },
+      "samples_used": 357,
+      "residual_rms_rad": {
+        "initial": 0.0027945535563419655,
+        "final": 0.012373789846448328,
+        "drift": 0.012452989804238281
+      },
+      "largest_drift_joint": "left_shoulder_pitch_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9888523320357004,
+            "worst_return": 0.9512525
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.988843580087026,
+            "worst_return": 0.9512826
+          },
+          "slow_mean_on_training_engine": 0.9989994666666666
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9909542798995972,
+            "worst_return": 0.967746
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9905250668525696,
+            "worst_return": 0.9657075
+          },
+          "slow_mean_on_training_engine": 0.99629737
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 1,
+      "objective": "window",
+      "initial_sha256": "3ee1aa6bf56c1c4208e914ad45e62c1d088d10b0c6782cbe3288c1400364709c",
+      "final_sha256": "c599314ff7b8d1b5d90204f95073e1710ffbbfc91e5f006ac5a30caa07ce4fe2",
+      "validation": [
+        0.986890971660614,
+        0.9873820543289185,
+        0.9888215661048889,
+        0.9897401332855225,
+        0.9909213781356812,
+        0.9922000765800476,
+        0.9922967553138733,
+        0.9915287494659424,
+        0.9920884966850281,
+        0.9900814890861511,
+        0.9904036521911621
+      ],
+      "best_iteration": 18,
+      "training_mean": 0.9810929500000001,
+      "first_gradient_rms": 0.00031543177,
+      "last_window": {
+        "reward_return": 0.24560323,
+        "bootstrap_return": 0,
+        "window_return": 0.24560323
+      },
+      "samples_used": 357,
+      "residual_rms_rad": {
+        "initial": 0.0027850104493713185,
+        "final": 0.012621830062296549,
+        "drift": 0.012660099816016616
+      },
+      "largest_drift_joint": "left_shoulder_pitch_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9888402620951334,
+            "worst_return": 0.9512062
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9888356029987335,
+            "worst_return": 0.9512927
+          },
+          "slow_mean_on_training_engine": 0.9989869733333333
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9908167719841003,
+            "worst_return": 0.96673256
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9902712007363638,
+            "worst_return": 0.964878
+          },
+          "slow_mean_on_training_engine": 0.9963458733333334
+        }
+      }
+    },
+    {
+      "training_engine": "native",
+      "seed": 2,
+      "objective": "window",
+      "initial_sha256": "b23849c5e7d90541e5a918484746942e876eb1ed3c76fe5582624b27d40d2db4",
+      "final_sha256": "7965cd0b47660905f855414eacec6255ac69030c9f8d952d56df0ee18f305c23",
+      "validation": [
+        0.9867374300956726,
+        0.9857789874076843,
+        0.986259937286377,
+        0.9864836931228638,
+        0.9875530004501343,
+        0.9870362877845764,
+        0.9883322715759277,
+        0.9885111451148987,
+        0.9890795946121216,
+        0.9894692897796631,
+        0.989432156085968
+      ],
+      "best_iteration": 27,
+      "training_mean": 0.9739288500000001,
+      "first_gradient_rms": 0.00027980408,
+      "last_window": {
+        "reward_return": 0.24123164,
+        "bootstrap_return": 0,
+        "window_return": 0.24123164
+      },
+      "samples_used": 345,
+      "residual_rms_rad": {
+        "initial": 0.0025053236083364874,
+        "final": 0.009163754025842808,
+        "drift": 0.009311425924286727
+      },
+      "largest_drift_joint": "right_elbow_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9889126817385355,
+            "worst_return": 0.95137346
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9888959527015686,
+            "worst_return": 0.9514541
+          },
+          "slow_mean_on_training_engine": 0.9991420333333333
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9878252446651459,
+            "worst_return": 0.9522201
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9882557491461436,
+            "worst_return": 0.95289195
+          },
+          "slow_mean_on_training_engine": 0.9965538833333333
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 2,
+      "objective": "window",
+      "initial_sha256": "c7d2893daf3521879277f085ee1c6cfcf7bae82e4e352a7df51bfa65f1f680ce",
+      "final_sha256": "40360fb9e0c0e2f230ab73f4b7f4b09e72649be4864c594fe7094c4b61a97e8d",
+      "validation": [
+        0.9866735339164734,
+        0.9851641058921814,
+        0.985660195350647,
+        0.9852902293205261,
+        0.9870693683624268,
+        0.9867216348648071,
+        0.9876188635826111,
+        0.9879692792892456,
+        0.988576352596283,
+        0.988882839679718,
+        0.9886938333511353
+      ],
+      "best_iteration": 27,
+      "training_mean": 0.97481247,
+      "first_gradient_rms": 0.00028008464,
+      "last_window": {
+        "reward_return": 0.24118367,
+        "bootstrap_return": 0,
+        "window_return": 0.24118367
+      },
+      "samples_used": 345,
+      "residual_rms_rad": {
+        "initial": 0.0024969186912082446,
+        "final": 0.009257620321992155,
+        "drift": 0.009479266488312073
+      },
+      "largest_drift_joint": "right_elbow_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9889133969942728,
+            "worst_return": 0.9513617
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9889022807280222,
+            "worst_return": 0.9514615
+          },
+          "slow_mean_on_training_engine": 0.9991307666666667
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.98811075091362,
+            "worst_return": 0.9521915
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9883388777573904,
+            "worst_return": 0.9528055
+          },
+          "slow_mean_on_training_engine": 0.99723815
+        }
+      }
+    },
+    {
+      "training_engine": "native",
+      "seed": 3,
+      "objective": "window",
+      "initial_sha256": "388243f43c4abaf339e52c4fd849f473362118a14892894383f61f1ba663a623",
+      "final_sha256": "d2e62feb998db5986fccae65327bca999e2f78f9526f6c56cb0d3ee538661618",
+      "validation": [
+        0.9868389964103699,
+        0.9848834872245789,
+        0.9844882488250732,
+        0.9851374626159668,
+        0.9889559745788574,
+        0.9877655506134033,
+        0.9874924421310425,
+        0.9868853688240051,
+        0.9859331250190735,
+        0.9858457446098328,
+        0.9864612817764282
+      ],
+      "best_iteration": 12,
+      "training_mean": 0.9862803250000001,
+      "first_gradient_rms": 0.00053000497,
+      "last_window": {
+        "reward_return": 0.24407831,
+        "bootstrap_return": 0,
+        "window_return": 0.24407831
+      },
+      "samples_used": 350,
+      "residual_rms_rad": {
+        "initial": 0.0023752710561390834,
+        "final": 0.01907349948515697,
+        "drift": 0.019496483661053943
+      },
+      "largest_drift_joint": "left_elbow_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9881696204344431,
+            "worst_return": 0.950112
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9881010552247366,
+            "worst_return": 0.9503133
+          },
+          "slow_mean_on_training_engine": 0.9981220133333334
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9884198407332102,
+            "worst_return": 0.97930425
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9875227709611257,
+            "worst_return": 0.9791338
+          },
+          "slow_mean_on_training_engine": 0.9904990566666667
+        }
+      }
+    },
+    {
+      "training_engine": "mujoco",
+      "seed": 3,
+      "objective": "window",
+      "initial_sha256": "0f99f60f48e9a86785e626960f7376eb4529221563fcac76f2cd64920696fdc5",
+      "final_sha256": "63c2c3eb301417e7a1c9665ca3561c029016a41c18c7a03fb84fc810dc9623d9",
+      "validation": [
+        0.9867805242538452,
+        0.9844417572021484,
+        0.984549343585968,
+        0.9859215021133423,
+        0.9892397522926331,
+        0.9873145818710327,
+        0.9860934615135193,
+        0.9840871691703796,
+        0.984027624130249,
+        0.9837246537208557,
+        0.9842684864997864
+      ],
+      "best_iteration": 12,
+      "training_mean": 0.98666935,
+      "first_gradient_rms": 0.0005395095,
+      "last_window": {
+        "reward_return": 0.2438303,
+        "bootstrap_return": 0,
+        "window_return": 0.2438303
+      },
+      "samples_used": 350,
+      "residual_rms_rad": {
+        "initial": 0.0023516937805540244,
+        "final": 0.01936104873846302,
+        "drift": 0.01965269561437058
+      },
+      "largest_drift_joint": "left_elbow_joint",
+      "replay": {
+        "initial": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9882330894470215,
+            "worst_return": 0.95008177
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9881618817647299,
+            "worst_return": 0.95027834
+          },
+          "slow_mean_on_training_engine": 0.9980776133333333
+        },
+        "final": {
+          "native": {
+            "completed": 6,
+            "mean_return": 0.9889439344406128,
+            "worst_return": 0.9802006
+          },
+          "mujoco": {
+            "completed": 6,
+            "mean_return": 0.9887787898381551,
+            "worst_return": 0.9798679
+          },
+          "slow_mean_on_training_engine": 0.9916885366666667
+        }
+      }
+    }
+  ]
+}

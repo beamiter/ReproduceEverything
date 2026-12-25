@@ -1,0 +1,360 @@
+{
+  "six_seconds": {
+    "xml_sha256": "febdcbeffbbf84051556ae41a5ac1b43fb479a5d76bdb3f54824dbc2721c20aa",
+    "engine": "native",
+    "fps": 60,
+    "steps": 360,
+    "clips": [
+      {
+        "tag": "stand",
+        "profile": [],
+        "sha256": "f1ce04a01915f4e5b1de77ec33ab488362cd4e6fe362041c1a9de8ced4ae24dd"
+      },
+      {
+        "tag": "alternating",
+        "profile": [
+          [
+            "left",
+            0,
+            90
+          ],
+          [
+            "right",
+            90,
+            90
+          ],
+          [
+            "left",
+            180,
+            90
+          ],
+          [
+            "right",
+            270,
+            90
+          ]
+        ],
+        "sha256": "ceb50c4cbcb8847a4f2e78c510ddf2e21164e43971b43692c52412dcdd5554b1"
+      },
+      {
+        "tag": "repeated",
+        "profile": [
+          [
+            "left",
+            0,
+            120
+          ],
+          [
+            "right",
+            0,
+            120
+          ],
+          [
+            "left",
+            120,
+            120
+          ],
+          [
+            "right",
+            120,
+            120
+          ],
+          [
+            "left",
+            240,
+            120
+          ],
+          [
+            "right",
+            240,
+            120
+          ]
+        ],
+        "sha256": "16b3e9d3c257c3153ea18791870e8c60585f9950c6d4f78e383402ca797f6427"
+      },
+      {
+        "tag": "staggered",
+        "profile": [
+          [
+            "left",
+            0,
+            180
+          ],
+          [
+            "left",
+            180,
+            180
+          ],
+          [
+            "right",
+            45,
+            120
+          ],
+          [
+            "right",
+            195,
+            120
+          ]
+        ],
+        "sha256": "8be10a5238c7f9718550371deb25b0358d363652992a153c878f437a4e6f0d5e"
+      }
+    ],
+    "entries": [
+      {
+        "tag": "seed1",
+        "kind": "initial",
+        "sha256": "3aa2c9f998debdfe98d88dde94555a7ec830bced95093f6f8e9f0a92a3c58a00",
+        "scores": {
+          "completed": 4,
+          "mean_return": 0.9979245960712433,
+          "worst_return": 0.9953115,
+          "mean_completion": 1,
+          "evaluations": [
+            {
+              "clip": 1,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9998011
+            },
+            {
+              "clip": 2,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9953115
+            },
+            {
+              "clip": 3,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9980966
+            },
+            {
+              "clip": 4,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9984892
+            }
+          ]
+        }
+      },
+      {
+        "tag": "seed1",
+        "kind": "policy",
+        "sha256": "e341865f528b3db72b1495f8122eb3a9f2d32e0cf9b4125a7d06d1e57b55e78a",
+        "scores": {
+          "completed": 4,
+          "mean_return": 0.9946344345808029,
+          "worst_return": 0.9922894,
+          "mean_completion": 1,
+          "evaluations": [
+            {
+              "clip": 1,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.99817175
+            },
+            {
+              "clip": 2,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9936542
+            },
+            {
+              "clip": 3,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9944224
+            },
+            {
+              "clip": 4,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9922894
+            }
+          ]
+        }
+      },
+      {
+        "tag": "seed2",
+        "kind": "policy",
+        "sha256": "7965cd0b47660905f855414eacec6255ac69030c9f8d952d56df0ee18f305c23",
+        "scores": {
+          "completed": 4,
+          "mean_return": 0.9948225170373917,
+          "worst_return": 0.9917231,
+          "mean_completion": 1,
+          "evaluations": [
+            {
+              "clip": 1,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9968644
+            },
+            {
+              "clip": 2,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9917231
+            },
+            {
+              "clip": 3,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.99645716
+            },
+            {
+              "clip": 4,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9942454
+            }
+          ]
+        }
+      },
+      {
+        "tag": "seed3",
+        "kind": "policy",
+        "sha256": "d2e62feb998db5986fccae65327bca999e2f78f9526f6c56cb0d3ee538661618",
+        "scores": {
+          "completed": 4,
+          "mean_return": 0.9939641058444977,
+          "worst_return": 0.9927651,
+          "mean_completion": 1,
+          "evaluations": [
+            {
+              "clip": 1,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.99589264
+            },
+            {
+              "clip": 2,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9927651
+            },
+            {
+              "clip": 3,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9942731
+            },
+            {
+              "clip": 4,
+              "start": 1,
+              "steps": 360,
+              "requested": 360,
+              "failed": false,
+              "normalized_return": 0.9929255
+            }
+          ]
+        }
+      },
+      {
+        "tag": "legacy",
+        "kind": "policy",
+        "sha256": "408f5fbc000b76a4e1437ae14d1be0a8a73054637bbdbf7cab107e447e096d98",
+        "scores": {
+          "completed": 0,
+          "mean_return": 0.35035592317581177,
+          "worst_return": 0.28135392,
+          "mean_completion": 0.4555555555555555,
+          "evaluations": [
+            {
+              "clip": 1,
+              "start": 1,
+              "steps": 135,
+              "requested": 360,
+              "failed": true,
+              "normalized_return": 0.28135392
+            },
+            {
+              "clip": 2,
+              "start": 1,
+              "steps": 167,
+              "requested": 360,
+              "failed": true,
+              "normalized_return": 0.35924852
+            },
+            {
+              "clip": 3,
+              "start": 1,
+              "steps": 206,
+              "requested": 360,
+              "failed": true,
+              "normalized_return": 0.45129156
+            },
+            {
+              "clip": 4,
+              "start": 1,
+              "steps": 148,
+              "requested": 360,
+              "failed": true,
+              "normalized_return": 0.3095297
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "without_balance": {
+    "window": {
+      "initial_sha256": "295503ab07a7de15a95c33e9a102ab093e0f66d029d6e6a744e6e201ac31a960",
+      "final_sha256": "fe1bd43ab087276a0f4431d1c2983b7e0ee81012d99c07e9a75e446754a10fd7",
+      "initial": {
+        "completed": 2,
+        "mean_return": 0.575017566482226,
+        "worst_return": 0.3307219
+      },
+      "final": {
+        "completed": 2,
+        "mean_return": 0.6373397260904312,
+        "worst_return": 0.37479421
+      }
+    },
+    "bootstrap": {
+      "initial_sha256": "295503ab07a7de15a95c33e9a102ab093e0f66d029d6e6a744e6e201ac31a960",
+      "final_sha256": "442c6b5798a0172b9a37ed996f6dc3284dfcccb7d93bc8149b06613610dff8e0",
+      "initial": {
+        "completed": 2,
+        "mean_return": 0.575017566482226,
+        "worst_return": 0.3307219
+      },
+      "final": {
+        "completed": 2,
+        "mean_return": 0.481827512383461,
+        "worst_return": 0.2772765
+      }
+    }
+  }
+}
