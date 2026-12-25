@@ -189,7 +189,7 @@ julia -O0 --project=. scripts/eval_teacher.jl "$RPL_ROOT" 500 1 auto
 
 ## 测试与范围
 
-[测试记录](results/tests.txt) 包含完整回归 1296 项和独立入口检查 43 项，均已通过。[续训对照](results/continuation.json) 从第 1 轮断点重跑第 2 轮，楼梯 PPO 和学生蒸馏的指标与连续运行逐字相同，学生 ONNX 也逐字节一致。
+本次双向跨地块实验通过 757 项无外部资源测试，另用官方资源运行 `test/assessment.jl` 和 `test/terminal.jl`，通过 159 项。两组有重叠。[此前的测试记录](results/tests.txt)包含当时的完整回归 1296 项和独立入口检查 43 项。[续训对照](results/continuation.json) 从第 1 轮断点重跑第 2 轮，楼梯 PPO 和学生蒸馏的指标与连续运行逐字相同，学生 ONNX 也逐字节一致。
 
 ```bash
 # 只运行无需资源的测试

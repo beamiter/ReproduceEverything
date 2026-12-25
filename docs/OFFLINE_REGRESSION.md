@@ -114,6 +114,7 @@ python3 scripts/check_report.py --current --require-profile robotics ../robotics
 
 | 套件 | 离线覆盖范围 |
 | --- | --- |
+| [motion](../motion/README.md) | 合成数据上的可微运动学、训练与回放、权重读取及离线评测 |
 | [unitree](../unitree/README.md) | 随仓库提供的三款策略和 480 帧参考回放、分段指令积分、位置反馈计算与记忆重置 |
 | [rpl](../rpl/README.md) | 观测、地形、训练更新、跨地块支撑条件和配对报告核验 |
 | [supervisualmimic](../supervisualmimic/README.md) | 合成深度和训练、步态与制动、随机走停实测记录配对、检查点 |
@@ -121,7 +122,7 @@ python3 scripts/check_report.py --current --require-profile robotics ../robotics
 
 直接运行各机器人包的 Julia 测试入口时，本地的环境变量和资源可能开启仿真。统一回归对 `unitree`、`rpl`、`supervisualmimic` 隔离 `UNITREE_ROOT`、`RPL_ROOT`、`MUJOCO_LIBRARY`、`SVM_ROOT` 和 `SVM_TRAIN_TEST`。要重跑仿真，请按各模块说明使用独立入口。RPL 和 SuperVisualMimic 沿用模块文档中的 `-O0`。
 
-`motion` 运行 [MotionControl](../motion/README.md) 的 CPU 测试，使用合成数据验证可微运动学、训练与回放、权重读取及离线评测。[Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。
+MotionControl 的 [Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。
 
 轨迹实验室由 `motion_lab` 检查导出结果，
 `motion_replay` 再用自适应积分器独立核对每个窗口。两者均属于便携检查。
