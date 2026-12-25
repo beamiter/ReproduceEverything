@@ -7,6 +7,7 @@
 | 原生 Julia 浮动基座动力学、接触、离散伴随与 NablaMimic | `MotionControl.NablaEngine` | [双连杆示例、G1 梯度核验与跨引擎回放](notes/nablaengine.md) |
 | 纯 Julia 生成动作、G1 站立反馈和抗扰测试 | `NablaEngine`、`Mimic.G1Balance` | [四组对照、质心诊断与原生偏置微调](notes/balance.md) |
 | NablaMimic 有限窗口训练、策略漂移和末轮验证 | `Mimic.nabla_iteration!` | [30 轮对照与跨引擎回放](notes/stability.md) |
+| NablaMimic 在线策略、权重平均和离线重建 | `Mimic.deploy` | [60 轮对照与长动作回放](notes/averaging.md) |
 | 全身动作跟踪、训练与策略回放 | `MotionControl.SuperMimic` | [训练与基准](notes/supermimic.md) |
 | InstantTrack、BlinkMimic、XMimic v1/v2、XSoma v1/v2、∇Mimic 全规模训练 | `MotionControl.Mimic.XLA` | [GPU 训练与官方评测](xla/README.md) · [DSW 实测](xla/RESULTS.md) |
 | InstantTrack、BlinkMimic、XMimic 和 ∇Mimic 跟踪实验 | `MotionControl.Mimic` | [训练、复测及局限](notes/mimic.md) |

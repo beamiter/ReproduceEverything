@@ -158,7 +158,15 @@ function collect!(t::Tracker, steps)
     return isnothing(resets) ? summary : (; summary..., clip_resets=resets)
 end
 
-function deploy(t::Tracker)
+"""
+    deploy(tracker; online=false)
+
+Snapshot the deployment policy, or the current optimizer weights with
+`online=true`. Both use the same, latest input statistics. Neither
+snapshot shares mutable arrays with the trainer.
+"""
+function deploy(t::Tracker; online::Bool=false)
+    online && return deepcopy(Policy(t.core.policy,t.averaged.head,t.recipe.name))
     model = deepcopy(t.averaged)
     # Inference normalizers are empirical statistics, not gradient parameters.
     for field in (:sensor_moments, :goal_moments)

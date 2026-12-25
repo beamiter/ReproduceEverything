@@ -8,8 +8,10 @@ end
 """
     refresh_curriculum!(tracker, env; uniform_share=0.2)
 
-Replay the deployed policy from frame one of every **training** clip in
-a simulator separate from collection. Use between training iterations of
+Replay each **training** clip from frame one in a dedicated simulator.
+NablaMimic uses the online policy so deployment averaging cannot change
+the reset distribution. Other recipes use their deployed policy.
+Use between training iterations of
 a tracker created with `balance_clips=true`. Existing streams keep their
 state until the next reset. No validation clip is used for this update.
 
@@ -26,7 +28,8 @@ function refresh_curriculum!(t::Tracker, env; uniform_share::Real=0.2)
     share = Float64(uniform_share)
     !(uniform_share isa Bool) && 0 < share <= 1 ||
         throw(ArgumentError("uniform_share must be in (0, 1]"))
-    result = evaluate_library!(env, deploy(t), t.core.library)
+    snapshot = deploy(t; online=t.recipe.name === :nablamimic)
+    result = evaluate_library!(env, snapshot, t.core.library)
     difficulty = [1.0 - clamp(Float64(e.normalized_return),0.0,1.0) + e.failed
                   for e in result.evaluations]
     probabilities = _curriculum_weights(difficulty, share)

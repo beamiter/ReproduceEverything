@@ -19,6 +19,11 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def checkpoint_hash(path):
+    require(path.is_file() and path.stat().st_size > 0, f"missing or empty checkpoint: {path}")
+    return sha(path)
+
+
 def finite(data):
     if isinstance(data, list):
         return all(map(finite, data))
@@ -90,17 +95,17 @@ def float32(value):
 
 
 def audit_trial(row, index):
-    require(row["clip"] == index and row["start"] == 1, "invalid evaluation start")
-    require(type(row["failed"]) is bool and type(row["requested"]) is int
-            and type(row["steps"]) is int and row["requested"] > 0
+    require(isinstance(row, dict) and type(row.get("clip")) is int and row["clip"] == index
+            and type(row.get("start")) is int and row["start"] == 1, "invalid evaluation start")
+    require(type(row.get("failed")) is bool and type(row.get("requested")) is int
+            and type(row.get("steps")) is int and row["requested"] > 0
             and 0 <= row["steps"] <= row["requested"], "invalid evaluation length")
     require(row["failed"] or row["steps"] == row["requested"], "silent truncation")
-    require(type(row["normalized_return"]) in (int, float)
-            and math.isfinite(row["normalized_return"]), "invalid return")
+    require(number(row.get("normalized_return")), "invalid return")
 
 
 def audit_score(candidate):
-    rows = candidate["evaluations"]
+    rows = candidate.get("evaluations")
     require(isinstance(rows, list) and rows, "missing full-clip evaluations")
     for index, row in enumerate(rows, 1):
         audit_trial(row, index)
@@ -108,7 +113,7 @@ def audit_score(candidate):
     score = (sum(not r["failed"] for r in rows), math.fsum(returns) / len(rows),
              min(returns), math.fsum(r["steps"] / r["requested"] for r in rows) / len(rows))
     for key, value in zip(("completed", "mean_return", "worst_return", "mean_completion"), score):
-        require(type(candidate[key]) in (int, float) and
+        require(number(candidate.get(key)) and
                 math.isclose(candidate[key], value, rel_tol=1e-6, abs_tol=1e-7),
                 f"invalid evaluation {key}")
     return score
@@ -195,7 +200,8 @@ def audit_selection(selection, directory, iterations):
             "missing validation clips")
     candidates = selection["candidates"]
     schedule = [*range(0, iterations, every), iterations]
-    require([c["iteration"] for c in candidates] == schedule, "incomplete validation schedule")
+    require(all(type(c["iteration"]) is int for c in candidates) and
+            [c["iteration"] for c in candidates] == schedule, "incomplete validation schedule")
     plan = None
     scores = []
     for candidate in candidates:
@@ -207,10 +213,8 @@ def audit_selection(selection, directory, iterations):
         scores.append(audit_score(candidate))
     best = max(range(len(scores)), key=scores.__getitem__)
     require(schedule[best] == selection["best_iteration"], "incorrect winning checkpoint")
-    checkpoint = directory / "best.jls"
-    require(checkpoint.is_file() and checkpoint.stat().st_size > 0, "missing best checkpoint")
     return dict(source=selection["source"], clips=clips, best_iteration=schedule[best],
-                checkpoint_sha256=sha(checkpoint), candidates=candidates)
+                checkpoint_sha256=checkpoint_hash(directory / "best.jls"), candidates=candidates)
 
 
 def audit_native(report):
@@ -257,6 +261,11 @@ def audit_nabla(report):
                 "invalid NablaMimic update settings")
         target = cfg["target_rms"]
 
+    decay = 0 if legacy else cfg.get("policy_ema", 0)
+    require(number(decay) and (decay == 0 or 0 < decay < 1 and 0 < float32(decay) < 1),
+            "invalid NablaMimic policy EMA decay")
+    require(("online" in report) == (decay > 0), "online comparison must accompany policy EMA")
+
     for row in rows:
         require(isinstance(row, dict) and number(row.get("gradient_rms")) and row["gradient_rms"] > 0
                 and number(row.get("window_return")) and number(row.get("critic_loss"))
@@ -293,13 +302,73 @@ def audit_nabla(report):
     return result
 
 
+def audit_online(report, directory):
+    """Compare the online and averaged policies on the same full-clip schedule."""
+    online = report["online"]
+    require(isinstance(online, dict) and online.get("reload_matches") is True,
+            "online policy was not checked on reload")
+
+    def horizons(rows):
+        require(isinstance(rows, list) and rows, "missing paired evaluations")
+        for i, row in enumerate(rows, 1):
+            audit_trial(row, i)
+            require(row["normalized_return"] <= row["steps"] / row["requested"] + 1e-5,
+                    "return exceeds the maximum for the executed steps")
+        return [row["requested"] for row in rows]
+
+    trials = online.get("evaluations")
+    require(horizons(trials) == horizons(report["evaluations"]) == horizons(report["before"]),
+            "online and averaged training horizons differ")
+    selection = report.get("selection")
+    paired = selection["candidates"] if selection else []
+    candidates = online.get("candidates")
+    require(isinstance(candidates, list) and len(candidates) == len(paired),
+            "incomplete online validation schedule")
+    for current, averaged in zip(candidates, paired):
+        require(isinstance(current, dict) and type(current.get("iteration")) is int
+                and current["iteration"] == averaged["iteration"], "wrong online validation iteration")
+        require(horizons(current.get("evaluations")) == horizons(averaged["evaluations"]),
+                "online and averaged validation horizons differ")
+        audit_score(current)
+        # The averaged policy starts from the same initialization and
+        # copies the first actor update before applying the EMA recurrence.
+        if current["iteration"] <= 1:
+            require(current["evaluations"] == averaged["evaluations"], "initial policies disagree")
+    if selection and selection["source"] == "training":
+        require(candidates[0]["evaluations"] == report["before"] and
+                candidates[-1]["evaluations"] == trials and
+                paired[-1]["evaluations"] == report["evaluations"], "training evaluations disagree")
+    return dict(checkpoint_sha256=checkpoint_hash(directory / "online.jls"), reload_matches=True,
+                evaluations=trials, candidates=candidates)
+
+
+def audit_snapshots(report, directory):
+    """Check all intermediate checkpoints. Final policies live in the run directory."""
+    cfg = report["snapshots"]
+    require(isinstance(cfg, dict) and type(cfg.get("every")) is int and cfg["every"] > 0,
+            "invalid snapshot interval")
+    iterations = cfg.get("iterations")
+    require(isinstance(iterations, list) and all(type(i) is int for i in iterations)
+            and iterations == list(range(cfg["every"], len(report["history"]), cfg["every"])),
+            "incorrect snapshot schedule")
+    checkpoints = []
+    for i in iterations:
+        folder = directory / "snapshots" / str(i)
+        entry = dict(iteration=i, checkpoint_sha256=checkpoint_hash(folder / "policy.jls"))
+        if "online" in report:
+            entry["online_sha256"] = checkpoint_hash(folder / "online.jls")
+        checkpoints.append(entry)
+    return dict(every=cfg["every"], iterations=iterations, checkpoints=checkpoints)
+
+
 def audit(root, name, *, require_balance=False):
     directory = root / name
     report = directory / "report.json"
     checkpoint = directory / "policy.jls"
     r = json.loads(report.read_text())
     require(finite(r), f"{name} non-finite metric")
-    require(name == "nablamimic" or "nabla_update" not in r, "unexpected NablaMimic update settings")
+    require(name == "nablamimic" or not any(k in r for k in ("nabla_update", "online", "snapshots")),
+            "unexpected NablaMimic update settings")
     require((r["smoke"] or r.get("pilot")) and r["reload_matches"] and checkpoint.stat().st_size > 0,
             f"{name} missing reload check or policy")
     rows = r["history"]
@@ -346,6 +415,10 @@ def audit(root, name, *, require_balance=False):
             if any(k in r for k in ("engine", "gradient", "solver")):
                 result.update(audit_native(r))
             result.update(audit_nabla(r))
+            if "online" in r:
+                result["online"] = audit_online(r, directory)
+            if "snapshots" in r:
+                result["snapshots"] = audit_snapshots(r, directory)
         else:
             require(r["world_updates"] == (n if r["smoke"] else 3*n) and
                     all(row["update"]["actor_grad_norm"] > 0 for row in rows),

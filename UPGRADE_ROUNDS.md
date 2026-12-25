@@ -1921,3 +1921,23 @@ targeted suites passed 914 checks with verified inputs and logs. The
      compares neural residuals on identical reference states and tracks
      each checkpoint in closed loop. [Thirty-update tests](motion/notes/stability.md)
      check initial and final policies separately from model selection.
+
+## Batch BH — NablaMimic online and averaged policies
+
+353. **Deployment averaging.** The [training CLI](motion/scripts/mimic.jl)
+     optionally maintains an exponential moving average of the actor
+     weights. Save the online policy beside the deployment policy and
+     replay both on the same validation schedule. Adaptive resets still
+     use the online actor for NablaMimic.
+354. **Offline reconstruction.** With one [snapshot per update](motion/notes/averaging.md),
+     rebuild a deployment checkpoint for a different decay or stop at an
+     earlier iteration. [The Julia tool](motion/scripts/nabla_average.jl)
+     checks intermediate weights and normalization when the decay matches.
+355. **Sustained references.** The [native generator](motion/scripts/nabla_references.jl)
+     now creates four six-second motions, including overlapping reaches.
+     [Tests](motion/test/nablaengine/references.jl) check joint order,
+     timing, velocities and continuity.
+356. **Sixty-update comparison.** [Paired evaluations](motion/notes/averaging.md)
+     cover three seeds per simulator and distinguish training, validation
+     and held-out clips. The [Python audit](motion/scripts/verify_mimic_runs.py)
+     checks both validation schedules and the intermediate checkpoint files.

@@ -47,6 +47,8 @@ julia -O0 --startup-file=no --project=. scripts/nabla_trace.jl \
 
 要复现旧版带反馈训练，可显式传入 `--actor-objective bootstrap`。新默认值 `window` 在参考片段结束时截断每个样本，策略不使用末端价值梯度。两种模式都训练价值网络。见[目标函数、训练种子和第 30 轮复测](stability.md)。
 
+NablaMimic 还可以通过 `--policy-ema 0.95` 单独平滑部署权重，同时保留 `online.jls` 用于比较。默认关闭。加上 `--save-every 1` 后，训练结束也能用不同的系数离线重建策略。见[60 轮对照和分轮保存](averaging.md)。
+
 ### NPZ 参考动作
 
 使用 `NablaEngine.Env` 时，[`SuperMimic.load_motion(path, env)`](../src/nablaengine/motion.jl) 默认用 Julia 解码，返回 71 行、每列一帧的 G1 状态矩阵。归档需要 `fps`、`joint_pos`、`joint_vel` 和世界系根状态。可以直接提供 `root_pos_w`、`root_quat_w`、`root_lin_vel_w`、`root_ang_vel_w`，也可以使用 mjlab 对应的 `body_*` 数组，此时第一个刚体必须是浮动根。四元数顺序为 wxyz。帧率须与控制频率匹配，加载时不重采样。

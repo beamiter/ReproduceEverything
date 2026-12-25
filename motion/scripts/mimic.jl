@@ -7,7 +7,7 @@ const methods_by_name = Dict("instanttrack"=>Mimic.InstantTrack, "blinkmimic"=>M
 
 function tracking_options(args)
     engine = objective = target_rms = exploration = seed = nothing
-    every = nothing
+    every = save_every = policy_ema = nothing
     adapt_every = nothing
     uniform_share = nothing
     validation = String[]
@@ -16,7 +16,8 @@ function tracking_options(args)
     while i <= length(args)
         arg = args[i]
         if arg in ("--engine", "--actor-objective", "--target-rms", "--exploration", "--seed",
-                   "--select-every", "--validation", "--adapt-every", "--uniform-share")
+                   "--select-every", "--validation", "--adapt-every", "--uniform-share",
+                   "--policy-ema", "--save-every")
             i += 1
             i <= length(args) && !startswith(args[i], "--") || error("missing value for $arg")
             if arg == "--engine"
@@ -39,6 +40,14 @@ function tracking_options(args)
                 isnothing(seed) || error("duplicate --seed")
                 seed = parse(Int,args[i])
                 seed >= 0 || error("seed must be nonnegative")
+            elseif arg == "--policy-ema"
+                isnothing(policy_ema) || error("duplicate --policy-ema")
+                policy_ema = parse(Float32,args[i])
+                0 <= policy_ema < 1 || error("--policy-ema must be in [0, 1)")
+            elseif arg == "--save-every"
+                isnothing(save_every) || error("duplicate --save-every")
+                save_every = parse(Int,args[i])
+                save_every > 0 || error("--save-every must be positive")
             elseif arg == "--select-every"
                 isnothing(every) || error("duplicate --select-every")
                 every = parse(Int, args[i])
@@ -64,7 +73,7 @@ function tracking_options(args)
     !isnothing(uniform_share) && isnothing(adapt_every) && error("--uniform-share requires --adapt-every")
     balance_clips = "--balance-clips" in args || !isnothing(adapt_every)
     return (; argv, engine=something(engine,"mujoco"), balance="--g1-balance" in args,
-            every, validation, balance_clips, adapt_every, objective, target_rms, exploration, seed,
+            every, validation, balance_clips, adapt_every, objective, target_rms, exploration, seed, policy_ema, save_every,
             uniform_share=something(uniform_share,0.2))
 end
 
@@ -74,8 +83,8 @@ function main(args)
     smoke && pilot && error("select only one training size")
     model_order = "--model-order" in args
     (; argv, engine, balance, every, validation, balance_clips, adapt_every, uniform_share,
-       objective, target_rms, exploration, seed) = tracking_options(args)
-    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--actor-objective window|bootstrap] [--target-rms RAD] [--exploration STD] [--seed N] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
+       objective, target_rms, exploration, seed, policy_ema, save_every) = tracking_options(args)
+    length(argv) >= 6 || error("usage: mimic.jl [--engine mujoco|native] [--g1-balance] [--actor-objective window|bootstrap] [--target-rms RAD] [--exploration STD] [--seed N] [--policy-ema D] [--save-every N] [--smoke | --pilot] [--model-order] [--balance-clips] [--adapt-every N [--uniform-share P]] [--select-every N [--validation FILE]...] METHOD XML FPS ITERATIONS OUTDIR CLIP.npz ...")
     name, xml, fps, rounds, out = argv[1:5]
     name = string(Mimic.XLA.canonical(Symbol(name)))
     count, hz = parse(Int, rounds), parse(Int, fps)
@@ -89,15 +98,17 @@ function main(args)
             error("use separate, distinct --validation files")
     end
     make = methods_by_name[name]
-    recipe = smoke ? make(; balance_clips, probe_start=2, deadline=1, ramp=2, probe_every=10) :
-        pilot ? make(; balance_clips, probe_start=100, deadline=200, ramp=100, probe_every=25) :
-        make(; balance_clips)
     direct = name == "nablamimic"
     native = engine == "native"
     native && !direct && error("--engine native requires nablamimic")
     balance && !direct && error("--g1-balance requires nablamimic")
-    !direct && any(!isnothing,(objective,target_rms,exploration,seed)) &&
-        error("actor objective, target RMS, exploration and seed options require nablamimic")
+    !direct && any(!isnothing,(objective,target_rms,exploration,seed,policy_ema,save_every)) &&
+        error("actor objective, target RMS, exploration, seed, policy EMA and save interval require nablamimic")
+    schedule = smoke ? (; probe_start=2, deadline=1, ramp=2, probe_every=10) :
+        pilot ? (; probe_start=100, deadline=200, ramp=100, probe_every=25) : (;)
+    recipe = isnothing(policy_ema) ? make(; balance_clips, schedule...) :
+        make(; balance_clips, schedule..., decay=policy_ema)
+    paired = direct && recipe.decay > 0
     defaults = Mimic.nabla_defaults(balance)
     objective = something(objective,defaults.objective)
     delta = something(target_rms,defaults.target_rms)
@@ -142,18 +153,25 @@ function main(args)
         end
         before = isnothing(adapt_every) ? evaluate(Mimic.deploy(tracker),typemax(Int)) : adapt(0)
         candidates = NamedTuple[]
+        online_candidates = NamedTuple[]
         best = 0
         best_path = joinpath(out, "best.jls")
         function consider(iteration)
             snapshot = Mimic.deploy(tracker)
             score = Mimic.evaluate_library!(probe, snapshot, selection_lib)
             push!(candidates, (; iteration, score...))
+            # Only deployment scores participate in checkpoint selection.
+            if paired
+                online = Mimic.evaluate_library!(probe, Mimic.deploy(tracker; online=true), selection_lib)
+                push!(online_candidates, (; iteration, online...))
+            end
             if best == 0 || Mimic._prefer_candidate(score, candidates[best])
                 best = length(candidates)
                 Mimic.save_policy(best_path, snapshot)
             end
         end
         isnothing(every) || consider(0)
+        saved_iterations = Int[]
         history = []
         for i in 1:count
             result = direct ? Mimic.nabla_iteration!(tracker, envs[3:end]; objective, delta) :
@@ -164,6 +182,12 @@ function main(args)
             end
             if !isnothing(every) && (i % every == 0 || i == count)
                 consider(i)
+            end
+            if !isnothing(save_every) && i < count && i % save_every == 0
+                folder = joinpath(out,"snapshots",string(i))
+                Mimic.save_policy(joinpath(folder,"policy.jls"),Mimic.deploy(tracker))
+                paired && Mimic.save_policy(joinpath(folder,"online.jls"),Mimic.deploy(tracker; online=true))
+                push!(saved_iterations,i)
             end
             println("iteration=$i ", result)
             flush(stdout)
@@ -191,6 +215,17 @@ function main(args)
             reload_matches=true)
         if direct
             nabla_update = (; objective, target_rms=delta, exploration, seed, config.horizon, config.gamma)
+            if paired
+                nabla_update = (; nabla_update..., policy_ema=recipe.decay)
+                online = Mimic.deploy(tracker; online=true)
+                online_path = Mimic.save_policy(joinpath(out,"online.jls"),online)
+                trials = evaluate(Mimic.load_policy(online_path),typemax(Int))
+                trials == evaluate(online,typemax(Int)) || error("online checkpoint reload changed deterministic evaluation")
+                report = (; report..., online=(; evaluations=trials, reload_matches=true, candidates=online_candidates))
+            end
+            if !isnothing(save_every)
+                report = (; report..., snapshots=(; every=save_every, iterations=saved_iterations))
+            end
             report = (; report..., nabla_update)
         end
         if native

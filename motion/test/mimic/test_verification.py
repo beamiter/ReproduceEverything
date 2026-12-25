@@ -14,8 +14,8 @@ from verify_refinements import summarize
 
 
 def candidate(iteration, failed):
-    rows = [dict(clip=1, start=1, steps=1, requested=1, failed=False, normalized_return=0.5),
-            dict(clip=2, start=1, steps=3, requested=3, failed=failed,
+    rows = [dict(clip=1, start=1, steps=45, requested=45, failed=False, normalized_return=0.5),
+            dict(clip=2, start=1, steps=105, requested=105, failed=failed,
                  normalized_return=1.0 if failed else 0.75)]
     return dict(iteration=iteration, evaluations=rows, completed=1 if failed else 2,
                 mean_completion=1, mean_return=0.75 if failed else 0.625, worst_return=0.5)
@@ -138,6 +138,111 @@ class NablaUpdateTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "unexpected NablaMimic"):
                         audit(root, name)
+
+    def make_ema_run(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "nablamimic"
+        self.folder.mkdir()
+        for name in ("policy", "online", "best"):
+            (self.folder / f"{name}.jls").write_text(name)
+        prefix = [dict(clip=i, start=1, failed=False, steps=25, requested=25, normalized_return=0.5)
+                  for i in (1, 2)]
+        self.cfg["policy_ema"] = 0.95
+        self.report.update(smoke=True, fps=60, updates=3, world_updates=0, reload_matches=True,
+                           before=candidate(0, True)["evaluations"], prefix=prefix,
+                           evaluations=candidate(3, False)["evaluations"],
+                           online=dict(evaluations=candidate(3, True)["evaluations"],
+                                       reload_matches=True, candidates=[]))
+
+    def check_run(self, **patch):
+        (self.folder / "report.json").write_text(json.dumps(dict(self.report, **patch)))
+        return audit(self.folder.parent, "nablamimic")
+
+    def test_online_comparison_requires_ema_and_reloaded_policy(self):
+        self.make_ema_run()
+        expected = dict(self.report["online"], checkpoint_sha256=sha(self.folder / "online.jls"))
+        self.assertEqual(self.check_run()["online"], expected)
+        for decay in (-0.1, 0, 1, False, "0.9", 1e-50, 0.9999999999):
+            with self.subTest(decay=decay), self.assertRaises(ValueError):
+                self.check_run(nabla_update=dict(self.cfg, policy_ema=decay))
+        for patch in (dict(reload_matches=1), dict(candidates=[candidate(0, True)]),
+                      dict(evaluations=[]), dict(evaluations=self.report["prefix"])):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.check_run(online=dict(self.report["online"], **patch))
+        # A fall at step 10 of 45 cannot earn half the full-clip score.
+        partial = deepcopy(self.report["online"])
+        partial["evaluations"][0].update(failed=True, steps=10)
+        with self.assertRaises(ValueError):
+            self.check_run(online=partial)
+        partial["evaluations"][0]["normalized_return"] = 0.2
+        self.assertEqual(self.check_run(online=partial)["online"]["evaluations"], partial["evaluations"])
+        (self.folder / "online.jls").unlink()
+        with self.assertRaises(ValueError):
+            self.check_run()
+        del self.report["online"]
+        with self.assertRaises(ValueError):
+            self.check_run()
+        del self.cfg["policy_ema"]
+        self.assertNotIn("online", self.check_run())
+
+    def test_online_comparison_pairs_the_selection_schedule(self):
+        self.make_ema_run()
+        averaged = [candidate(i, i < 2) for i in range(4)]
+        selection = dict(every=1, source="training", clips=["a", "b"], candidates=averaged,
+                         best_iteration=2, reload_matches=True)
+        self.report["selection"] = selection
+        online = self.report["online"]
+        online["candidates"] = [candidate(i, True) for i in range(4)]
+        self.assertEqual(self.check_run()["online"]["candidates"], online["candidates"])
+        for i in (0, 1, 3):
+            rows = deepcopy(online["candidates"])
+            rows[i] = candidate(i, False)
+            with self.subTest(iteration=i), self.assertRaises(ValueError):
+                self.check_run(online=dict(online, candidates=rows))
+        selection["source"] = "validation"
+        for patch in (dict(iteration=3), dict(iteration=2.0), dict(mean_return=0.5),
+                      dict(completed=2), dict(mean_completion=0.9)):
+            rows = deepcopy(online["candidates"])
+            rows[2].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.check_run(online=dict(online, candidates=rows))
+        for patch in (dict(clip=True), dict(start=0), dict(normalized_return=None),
+                      dict(steps=2, requested=2), dict(requested=3, failed=True)):
+            rows = deepcopy(online["candidates"])
+            rows[2]["evaluations"][0].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.check_run(online=dict(online, candidates=rows))
+        online["candidates"].pop()
+        with self.assertRaises(ValueError):
+            self.check_run()
+
+    def test_snapshot_schedule_and_both_policy_hashes(self):
+        self.make_ema_run()
+        for i in (1, 2):
+            folder = self.folder / "snapshots" / str(i)
+            folder.mkdir(parents=True)
+            for name in ("online", "policy"):
+                (folder / f"{name}.jls").write_text(f"{name}{i}")
+        cfg = dict(every=1, iterations=[1, 2])
+        snapshots = self.check_run(snapshots=cfg)["snapshots"]
+        expected = dict(iteration=2, checkpoint_sha256=sha(folder / "policy.jls"),
+                        online_sha256=sha(folder / "online.jls"))
+        self.assertEqual(snapshots["checkpoints"][1], expected)
+        self.assertEqual(self.check_run(snapshots=dict(every=3, iterations=[]))["snapshots"]["checkpoints"], [])
+        for patch in (dict(every=0), dict(every=True), dict(iterations=[1.0, 2]),
+                      dict(iterations=[1]), dict(iterations=[2, 1]), dict(iterations=[1, 2, 3])):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                self.check_run(snapshots=dict(cfg, **patch))
+        (folder / "online.jls").write_bytes(b"")
+        with self.assertRaises(ValueError):
+            self.check_run(snapshots=cfg)
+        del self.report["online"], self.cfg["policy_ema"]
+        entry = self.check_run(snapshots=dict(every=2, iterations=[2]))["snapshots"]["checkpoints"][0]
+        self.assertEqual(entry, dict(iteration=2, checkpoint_sha256=sha(folder / "policy.jls")))
+        (folder / "policy.jls").unlink()
+        with self.assertRaises(ValueError):
+            self.check_run(snapshots=cfg)
 
 
 class SelectionTest(unittest.TestCase):

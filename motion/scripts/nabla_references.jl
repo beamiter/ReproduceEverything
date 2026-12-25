@@ -5,13 +5,21 @@ using MotionControl
 
 const FPS = 60
 const HELP = """
-Usage: julia --project=motion motion/scripts/nabla_references.jl G1.xml OUT [--long-tests]
+Usage: julia --project=motion motion/scripts/nabla_references.jl G1.xml OUT [--long-tests] [--sustained]
 
 Write left.npz and right.npz for training and both.npz for validation to
-a new directory. --long-tests adds three slower held-out motions. These
-60 Hz references prescribe arm trajectories with the pelvis fixed in
-space. Only the mjlab G1 XML is needed.
+a new directory. --long-tests adds three slower held-out motions.
+--sustained adds four six-second tests named stand, alternating, repeated
+and staggered. These 60 Hz references prescribe arm trajectories with the
+pelvis fixed in space. Only the mjlab G1 XML is needed.
 """
+
+# Each entry gives the arm, zero-based start step and duration in steps.
+const SUSTAINED = (
+    stand=(),
+    alternating=[(isodd(i) ? "right" : "left",90*i,90) for i in 0:3],
+    repeated=[(side,120*i,120) for i in 0:2 for side in ("left","right")],
+    staggered=[("left",0,180),("left",180,180),("right",45,120),("right",195,120)])
 
 function reference(env, steps, arms)
     n = env.task.joints
@@ -19,7 +27,12 @@ function reference(env, steps, arms)
     clip[3,:] .= 0.758f0
     clip[4,:] .= 1
     clip[8:7+n,:] .= env.task.neutral_position
+    isempty(arms) || reach!(clip,env,arms)
+    return clip
+end
 
+function reach!(clip, env, arms)
+    n, steps = env.task.joints, size(clip,2)-1
     # Match mimic_references.py's inclusive linspace and analytic velocities.
     # Compute moving joints in Float64 before rounding the final samples.
     phase = [i * (2pi / steps) for i in 0:steps]
@@ -34,24 +47,44 @@ function reference(env, steps, arms)
     return clip
 end
 
+function sustained_reference(env, pulses)
+    clip = reference(env,6*FPS,())
+    for (side,start,duration) in pulses
+        # Neighbouring reaches share a neutral endpoint. Only write the
+        # moving arm so independent left and right phases can overlap.
+        reach!(view(clip,:,start+1:start+1+duration),env,(side,))
+    end
+    return clip
+end
+
+function options(args)
+    flags = filter(startswith("--"),args)
+    paths = filter(!startswith("--"),args)
+    length(paths) == 2 && allunique(flags) &&
+        all(f -> f in ("--long-tests","--sustained"),flags) || error(HELP)
+    return (paths[1],paths[2],"--long-tests" in flags,"--sustained" in flags)
+end
+
 function main(args)
     args == ["--help"] && return print(HELP)
-    paths = filter(!=("--long-tests"),args)
-    length(paths) == 2 && length(args) <= 3 && !any(startswith("--"),paths) || error(HELP)
-    xml, out = paths
+    xml, out, slow_tests, sustained = options(args)
     (ispath(out) || islink(out)) && error("choose a fresh output directory")
     env = NablaEngine.Env(NablaEngine.load_g1(xml;dt=inv(Float32(FPS))))
     mkpath(dirname(abspath(out)))
     mkdir(out)
-    function write_clip(name,steps,arms)
-        clip = reference(env,steps,arms)
-        file = NablaEngine.save_motion(joinpath(out,name*".npz"),env,clip)
+    function write_clip(name,clip)
+        file = NablaEngine.save_motion(joinpath(out,string(name,".npz")),env,clip)
         SuperMimic.load_motion(file,env) == clip || error("round-trip mismatch for $name")
     end
     for (name,steps,slow,arms) in (("left",45,120,("left",)), ("right",105,150,("right",)),
                                    ("both",75,180,("left","right")))
-        write_clip(name,steps,arms)
-        "--long-tests" in args && write_clip(name*"_slow",slow,arms)
+        write_clip(name,reference(env,steps,arms))
+        slow_tests && write_clip(name*"_slow",reference(env,slow,arms))
+    end
+    if sustained
+        for (name,pulses) in pairs(SUSTAINED)
+            write_clip(name,sustained_reference(env,pulses))
+        end
     end
 end
 
