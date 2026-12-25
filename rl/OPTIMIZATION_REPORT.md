@@ -4,6 +4,18 @@
 
 `rl` 原有 21 个算法文件都是可交互的 Pluto 教学 notebook。算法覆盖较全，但每个文件都重复维护环境、采样、经验回放和训练循环，而且内嵌完整 Manifest；算法正文约占总代码的五分之一。继续逐份复制修补会让实现再次分叉，因此使用 `rl_final.jl` 把可复用且可测试的算法内核统一为一个模块，并删除旧 notebook；旧实现仍可从 Git 历史查阅。
 
+## Batch BA 离线评估与策略改进
+
+[五个 CPU 实验](../examples/RL_BATCH.md)覆盖有行为概率的回合日志、固定转移记录、连续动作示范和动力学模拟。新增方法复用 `FiniteMDP`、SAC、连续 PPO 与现有 Flux 环境。各例的命令和数值输出见[运行记录](../evidence/rl-batch/results.txt)。
+
+| 实现 | 独立检查 |
+| --- | --- |
+| [离线策略评估](off_policy_evaluation.jl) | 手算提前终止时的归一化分母、前缀有效样本量、零概率和零折扣。用 1,080 步轨迹核对最终权重抵消极小折扣的情况 |
+| [表格批量学习](batch_control.jl) | FQE 和 FQI 核对 Bellman 方程及返回残差，SPIBB 核对低计数概率冻结和阈值退化，KL 正则化核对变分恒等式与零概率支持 |
+| [连续 BCQ](continuous_bcq.jl) | 条件 VAE 的 KL 与重参数化、候选分组、动作扰动上限、双 Q 混合、梯度隔离和目标网络同步 |
+| [连续 SQIL 和 GAIL](continuous_imitation.jl) | 对照手动重标后的 SAC 更新，核对判别器更新后的奖励、分回合回报和 PPO 更新 |
+| [MBPO](mbpo.jl) | 高斯对数似然、独立重采样、分支逐步终止、混合批次索引与直接调用 SAC 的等价性 |
+
 ## Batch AZ 模型规划、自我对弈与连续控制
 
 [七个实验的复现步骤](../examples/RL_PLANNING.md)和[输出记录](../evidence/rl-planning/results.txt)覆盖下列模块。算法与测试统一接入 `JuliaFunRL`，无新增依赖。连续 CQL 与 SAC 共用策略、熵系数和目标网络的更新代码。

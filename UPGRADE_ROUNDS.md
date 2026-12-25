@@ -1759,3 +1759,28 @@ targeted suites passed 914 checks with verified inputs and logs. The
      correct decisions rose from 2 with forced continuation to 3.996547.
      The [run log](evidence/rl-planning/results.txt) includes all seven
      experiments and the planning budget sweep.
+
+## Batch BA — policy evaluation and learning from logged decisions
+
+321. **Off-policy evaluation.** [Six estimators](examples/off_policy_evaluation.jl)
+     score every possible log of three episodes in a two-stage task.
+     With a misspecified value model, DR still recovered the correct mean
+     of 3.275. The [guide](examples/RL_BATCH.md) explains how early
+     termination changes the normalization of per-decision weights.
+322. **Batch control.** [FQE, FQI, SPIBB and KL regularization](examples/batch_control.jl)
+     use a log with one lucky jackpot. FQI chose the rare action with
+     probability one. Keeping its baseline probability at 5% with SPIBB
+     raised the true expected return from −0.9 to 1.665 in this task.
+323. **Continuous offline actions.** [BCQ](examples/continuous_bcq.jl)
+     trained a conditional VAE, a bounded perturbation policy and twin
+     critics. Selecting among 16 candidates and perturbing them raised
+     the mean reward from 0.257 for the first unmodified draw to 0.565.
+324. **Continuous imitation.** [SQIL and GAIL](examples/continuous_imitation.jl)
+     learned to reproduce a continuous expert action. SQIL used balanced
+     replay with SAC. GAIL used fresh policy samples and a discriminator
+     to supply rewards to a PPO learner.
+325. **Model-based policy optimization.** [MBPO](examples/mbpo.jl)
+     trained three Gaussian dynamics networks and combined short simulated
+     rollouts with real transitions for 200 SAC updates. On the true
+     dynamics, mean discounted cost fell from 0.23684 to 0.02439.
+     The [run log](evidence/rl-batch/results.txt) covers all five examples.

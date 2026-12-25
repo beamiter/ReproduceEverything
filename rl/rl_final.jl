@@ -33,6 +33,12 @@ export GridWorld,
     policy_iteration,
     soft_value_iteration,
     backward_induction,
+    off_policy_estimate,
+    TabularDataset,
+    fitted_q_evaluation,
+    fitted_q_iteration,
+    kl_regularized_iteration,
+    spibb,
     cem_plan,
     mppi_plan,
     uct_search,
@@ -202,6 +208,20 @@ export GridWorld,
     sac_temperature,
     continuous_cql_penalty,
     continuous_cql_update!,
+    ContinuousBCQAgent,
+    continuous_bcq_vae_loss,
+    continuous_bcq_candidates,
+    continuous_bcq_action,
+    continuous_bcq_update!,
+    continuous_sqil_batch,
+    continuous_sqil_update!,
+    continuous_gail_rewards,
+    continuous_gail_update!,
+    MBPOEnsemble,
+    mbpo_nll,
+    mbpo_fit!,
+    mbpo_rollout,
+    mbpo_update!,
     conjugate_gradient,
     backtracking_line_search,
     dpo_loss,
@@ -1754,5 +1774,10 @@ include("finite_mdp.jl")
 include("tree_search.jl")
 include("alphazero.jl")
 include("shooting.jl")
+include("continuous_bcq.jl")
+include("continuous_imitation.jl")
+include("mbpo.jl")
+include("off_policy_evaluation.jl")
+include("batch_control.jl")
 
 end # module

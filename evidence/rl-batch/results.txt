@@ -1,0 +1,38 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/off_policy_evaluation.jl
+target=3.275000 separate_fit=2.768750 logs=64 episodes_per_log=3
+example_routes=(1,3,3) final_ESS=2.409639
+is example=7.233333 mean=3.275000 RMSE=2.359069
+wis example=4.340000 mean=2.856563 RMSE=1.198230
+pdis example=6.733333 mean=3.275000 RMSE=2.111625
+wpdis example=4.382857 mean=2.835701 RMSE=1.273200
+dr example=4.118750 mean=3.275000 RMSE=0.506250
+wdr example=3.578750 mean=3.145532 RMSE=0.355083
+exact_Q DR_and_WDR_correct=64/64
+
+julia -O0 --startup-file=no --project=rl examples/batch_control.jl
+records=60 rare_count=1 optimal=1.800000
+logged continue=0.500000 rare=0.050000 in_sample_FQE=1.332500 true_return=1.130000
+FQI continue=1.000000 rare=1.000000 in_sample_FQE=7.200000 true_return=-0.900000
+SPIBB continue=1.000000 rare=0.050000 in_sample_FQE=2.070000 true_return=1.665000
+KL_T0.25 continue=1.000000 rare=1.000000 in_sample_FQE=7.200000 true_return=-0.900000
+KL_T4 continue=0.565793 rare=0.208539 in_sample_FQE=1.923701 true_return=0.967983
+
+julia -O0 --startup-file=no --project=rl examples/continuous_bcq.jl
+records=64 updates=400 train_seed=4191 eval_seed=4192 states=512 candidates=16
+reward_one=0.25661078 reward_one_perturbed=0.3263409 reward_best_base=0.4951203 reward_BCQ=0.56500757
+max_perturbation=0.06988588 logged_Q_max_error=1.7881393e-7
+
+julia -O0 --startup-file=no --project=rl examples/continuous_imitation.jl
+rounds=300 examples_per_source=128 evaluation_draws=8192
+initial actions=(0.000000,0.000000) sampled_MAE=1.001597
+SQIL max_Q_error=0.00000012
+SQIL actions=(-0.959030,0.962975) sampled_MAE=0.065056
+GAIL reward_match=0.696021 reward_opposite=0.256410
+GAIL actions=(-0.993579,0.993659) sampled_MAE=0.006602
+
+julia -O0 --startup-file=no --project=rl examples/mbpo.jl
+real=320 held_out=128 ensemble=3 initial_RMSE=0.52339762 fitted_RMSE=0.0010009205
+branches=1280 generated=2697 terminated=872 SAC_updates=200 real_per_batch=32 model_per_batch=32
+true_dynamics_cost initial=0.23684064 final=0.024390022
