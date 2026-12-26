@@ -12,7 +12,12 @@
 ```
 astar/
   astar_final.jl       # module JuliaFunAStar（无 Plots / 无副作用）
-  astar_final_test.jl  # 契约测试 + fancy 场景 + 绘图 gallery
+  clearance.jl         # 连续车距约束
+  lookahead.jl         # 最优搜索的可达范围估计
+  workspace.jl         # 连续搜索工作区
+  astar_final_test.jl  # 契约测试 + 场景测试 + 绘图
+  test_*.jl            # 可单独运行的数值测试
+  benchmark_*.jl       # 状态合并和存储复用基准
   Project.toml         # DataStructures + Plots + Test
   plots/               # 测试写出的 PNG gallery
   OPTIMIZATION_REPORT.md
@@ -24,7 +29,7 @@ astar/
 
 | 范围 | 原状 | 现状 |
 | --- | --- | --- |
-| **依赖边界** | Pluto + Plots + PlutoUI + 内嵌 Manifest | 核心仅 `DataStructures`；测试侧加 `Plots` |
+| **依赖边界** | Pluto + Plots + PlutoUI + 内嵌 Manifest | 搜索核心只用 Julia Base，绘图测试需要 `Plots` |
 | **副作用** | include 即 `@show` / `@time` / 画图 / `@bind` | `include` 无副作用；显式 `search_path`；图只在测试写出 |
 | **`Node` 相等** | `==(a,b) = hash(a)==hash(b)` | 逐字段比较，哈希包含加速度 |
 | **邻居类型** | `neighbors = []` → `Any[]` | `Vector{Node{T}}` |
@@ -58,6 +63,9 @@ start = Node(0, 0, 12.2148, 0, 0)
 goal = Node(5, 17.6424, 0, 0, 0)
 result = search_path(start, goal; lim=lim)
 ```
+
+连续重规划可传入 `workspace=SearchWorkspace()`，在循环外构造一次后复用。
+[工作区示例与基准](#连续重规划中的工作区复用)给出了使用方法和测量结果。
 
 ## Fancy 场景与 plots/
 
@@ -466,3 +474,60 @@ julia --startup-file=no --project=astar astar/benchmark_dominance.jl
 
 八组对照的路径代价逐组相等。耗时受编译器和机器负载影响。
 当不同动作序列很少抵达同一浮点状态时，扩展数的收益也会有限。
+
+## 连续重规划中的工作区复用
+
+在同一控制循环里多次调用 `search_path` 时，可以只创建一次
+`SearchWorkspace()`。例如下面两次搜索改变了起点、目标和搜索模式。
+第一条路径由第一次返回的结果持有，第二次搜索不会改写它。
+
+```julia
+include("astar/astar_final.jl")
+using .JuliaFunAStar
+
+ws = SearchWorkspace()
+lim = SearchLimits(t_step=.5, t_max=4., a_min=-2., a_max=2., a_num=5)
+plan1 = search_path(Node(0,0,6,0,0), Node(4,24,6,0,0); lim, workspace=ws)
+plan2 = search_path(Node(0,3,6,0,0), Node(4,27,6,0,0);
+                    lim, workspace=ws, goal_mode=GoalExact, optimal=true, lookahead=6)
+@assert plan1.found && plan2.found
+@assert first(plan1.path).s == 0 && first(plan2.path).s == 3
+```
+
+工作区共享节点、父索引、代价、关闭标记、候选堆和邻居缓冲区。
+加权 A* 的格子索引、最优搜索的四元组索引以及带边谓词的五元组索引
+各有一张具体类型的哈希表。每次搜索前清空本次使用的索引和缓冲区，
+从新起点重新计算。通过父索引先确定路径长度，再直接填入独立的结果向量。
+
+工作区会保留已申请的容量。极大的搜索后可丢弃工作区，交由垃圾回收器释放。
+并发搜索各用一个工作区。回调递归调用或多个任务同时使用同一工作区会抛出
+`ArgumentError`。即使回调中途抛出异常，后续仍能重新使用该工作区。
+非默认精度可按起点、目标和搜索限制的提升类型构造 `SearchWorkspace{T}()`。
+
+### 重现测试与测量
+
+在仓库根目录运行以下命令。单独的[工作区测试](test_workspace.jl)和
+[基准](benchmark_workspace.jl)都无需绘图依赖。
+
+```sh
+julia --startup-file=no --project=astar -e 'include("astar/astar_final.jl"); include("astar/test_workspace.jl")'
+julia --startup-file=no --threads=1 --project=astar astar/benchmark_workspace.jl
+```
+
+同一批四次规划分别从不同位置和速度出发，使用五秒时域、半秒步长和五种
+加速度。每次检查路径、代价、终止原因、扩展和生成节点数与无工作区结果
+完全一致，并独立核对路径运动学、累计代价和车辆间距。每组预热后交替运行
+九轮，统计每批四次调用的累计分配字节中位数，包含结果向量及所有返回路径。
+
+Julia 1.12.6 单线程下测得以下结果。
+
+| 搜索方式 | 扩展节点 | 每次新建（字节） | 复用（字节） | 分配量降幅 |
+| --- | ---: | ---: | ---: | ---: |
+| 加权 A* | 40 | 125,760 | 4,288 | 96.590% |
+| 一致代价 | 44,586 | 28,789,984 | 4,288 | 99.985% |
+| 最优搜索，前瞻 8 步 | 4,024 | 2,386,752 | 4,288 | 99.820% |
+| 前瞻 8 步，加前后车约束和边谓词 | 2,670 | 1,760,800 | 4,912 | 99.721% |
+
+以上数字衡量预热后新增的分配量，未计入工作区已保留的容量。首次搜索、
+工作区扩容以及切换到未使用过的索引模式仍会申请内存。脚本也打印耗时
+中位数，便于在目标机器上核对重规划延迟。

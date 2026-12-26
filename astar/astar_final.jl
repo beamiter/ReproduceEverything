@@ -11,6 +11,7 @@ module JuliaFunAStar
 
 export
     SearchLimits,
+    SearchWorkspace,
     Node,
     SearchResult,
     GoalMode,
@@ -603,14 +604,38 @@ function _heap_delete!(h::_OpenHeap, id::Int)
     return nothing
 end
 
+include("workspace.jl")
+
+# A result must outlive reuse of the node pool. Count the parent chain
+# first so the owned path needs a fixed-size buffer and no reversal.
+function _trace_path(nodes, parent, last_id)
+    n = 0
+    id = last_id
+    while id != 0
+        n += 1
+        id = parent[id]
+    end
+    path = similar(nodes, n)
+    id = last_id
+    for i in n:-1:1
+        path[i] = nodes[id]
+        id = parent[id]
+    end
+    return path
+end
+
 """
     search_path(start, goal; lim=SearchLimits(), max_expansions=200_000,
-                feasible=nothing, edge_feasible=nothing, traffic=(), optimal=false, lookahead=0)
+                feasible=nothing, edge_feasible=nothing, traffic=(), optimal=false,
+                lookahead=0, workspace=nothing)
 
 A* on the longitudinal lattice.  Returns a `SearchResult`; `found=false` and an
 empty path when the open set is exhausted or the expansion budget is hit.
 `termination` records `:goal`, `:budget`, `:exhausted`, `:invalid_start`, or
 `:rejected_start` (a start excluded by the node predicate).
+
+Pass a `SearchWorkspace()` as `workspace` to reuse storage across sequential
+calls. Search options may change between calls. Each result owns its path.
 
 Optional `feasible(node)::Bool` rejects neighbors (and the start, if it fails)
 — used for yield / traffic gap constraints.
@@ -654,6 +679,7 @@ function search_path(
     traffic=(),
     optimal::Bool=false,
     lookahead::Integer=0,
+    workspace::Union{Nothing,SearchWorkspace}=nothing,
 )
     !(lookahead isa Bool) && 0 <= lookahead <= typemax(Int) ||
         throw(ArgumentError("lookahead must be a nonnegative number of layers"))
@@ -667,8 +693,20 @@ function search_path(
     if goal_mode == GoalHorizon && !(t_tol isa Real && isfinite(t_tol) && t_tol >= 0)
         throw(ArgumentError("t_tol must be finite and nonnegative"))
     end
-    return _search_path(start, goal, lim, max_expansions, goal_mode, t_tol, feasible,
-                        edge_feasible, _traffic_rules(traffic), Int(lookahead), Val(optimal))
+    if workspace !== nothing
+        T = promote_type(typeof(start.t), typeof(goal.t), typeof(lim.t_step))
+        workspace isa SearchWorkspace{T} ||
+            throw(ArgumentError("this search requires SearchWorkspace{$T}()"))
+        Threads.atomic_cas!(workspace.busy, false, true) &&
+            throw(ArgumentError("workspace is already in use by another search"))
+    end
+    try
+        return _search_path(start, goal, lim, max_expansions, goal_mode, t_tol, feasible,
+                            edge_feasible, _traffic_rules(traffic), Int(lookahead),
+                            Val(optimal), workspace)
+    finally
+        workspace === nothing || (workspace.busy[] = false)
+    end
 end
 
 # Once the node predicate has passed, the cheapest prefix dominates all
@@ -679,7 +717,8 @@ _search_key(n, t0, lim, ::Val{true}, edge) = (n.t, n.s, n.v, n.a, n.j)
 _search_key(n, t0, lim, ::Val{false}, edge) = _search_bins(n, t0, lim)
 
 function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
-                      feasible, edge_feasible, traffic, lookahead, strategy::Val{optimal}) where {optimal}
+                      feasible, edge_feasible, traffic, lookahead, strategy::Val{optimal},
+                      workspace) where {optimal}
     max_expansions = Int(max_expansions)
     max_expansions < 1 && throw(ArgumentError("max_expansions must be positive"))
     T = promote_type(typeof(start.t), typeof(goal.t), typeof(lim.t_step))
@@ -743,14 +782,9 @@ function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
     # positions live in arrays indexed by id.
     t0 = start.t
     key = _search_key(start, t0, limT, strategy, edge_feasible)
-    ids = Dict{typeof(key),Int}(key => 1)
-    nodes = Node{T}[start]
-    g_costs = T[zero(T)]
-    parent = Int[0]
-    closed = Bool[false]
-    open_set = _OpenHeap{T}(Int[], T[], Int[0])
-    _heap_push!(open_set, 1, first_cost)
-    buffer = Node{T}[]
+    ids, buffers = _prepare_search(workspace, start, key, first_cost)
+    (; nodes, g_costs, parent, closed, open_set) = buffers
+    buffer = buffers.neighbors
 
     expanded = 0
     generated = 1
@@ -759,15 +793,8 @@ function _search_path(start, goal, lim, max_expansions, goal_mode, t_tol,
         current_id = _heap_pop!(open_set)
         current = nodes[current_id]
         if reach_goal(current, goal, limT; mode=goal_mode, t_tol=t_tol)
-            path = Node{T}[]
-            id = current_id
-            while id != 0
-                push!(path, nodes[id])
-                id = parent[id]
-            end
-            return SearchResult{T}(
-                reverse!(path), g_costs[current_id], expanded, generated, true, :goal,
-            )
+            path = _trace_path(nodes, parent, current_id)
+            return SearchResult{T}(path, g_costs[current_id], expanded, generated, true, :goal)
         end
         if expanded >= max_expansions
             return SearchResult{T}(Node{T}[], typemax(T), expanded, generated, false, :budget)
