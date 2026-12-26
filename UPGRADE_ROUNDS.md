@@ -1960,3 +1960,21 @@ targeted suites passed 914 checks with verified inputs and logs. The
      use six saved 60-update runs. Validation covers a short reach and a
      six-second sequence. Both engines evaluate the three new test clips.
      A separate comparison limits selection to the first 30 updates.
+
+## Batch BJ — reusable Julia buffers and policy regression
+
+361. **Replay sampling.** [Uniform and prioritized replay](rl/OPTIMIZATION_REPORT.md#复用回放采样数组)
+     accept caller-owned outputs. Tests compare samples, slot indices, weights and
+     random streams with the allocating reference across priorities and wraparound.
+362. **Repeated planning.** A [search workspace](astar/workspace.jl) reuses the
+     open set, node pool and state indices across A* calls. Returned paths remain
+     independent when the workspace is reset or a predicate interrupts a search.
+363. **Walker inference.** The [buffered controller](tdmpc2/src/scratch_controller.jl)
+     shares read-only weights between episodes and keeps per-environment state.
+     The [benchmark](tdmpc2/scripts/benchmark_walk.jl) compares both gait policies
+     against the original actions before timing the same observations.
+364. **Policy evidence.** The [offline audit](examples/policy_audit.py) checks
+     archived Playground, PushT, BimanualACT and TD-MPC2 results. The
+     [policies profile](docs/OFFLINE_REGRESSION.md#机器人策略回归) adds four
+     independent Julia suites to the Python checks. Reports track the inputs
+     that produced these results, including archived trajectories and policies.

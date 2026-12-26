@@ -52,7 +52,7 @@ using Random
         bytes[end] ⊻= 0x01
         write(p,bytes)
         @test_throws ErrorException load_policy(p)
-        if isfile(TDMPC2.LIB)
+        if mj
             cfg = PlanConfig(samples=8,elites=2,policy=1,horizon=2,iterations=2)
             kwargs = (;steps=5,updates=2,batch=4,warmup=1,config=cfg)
             @test_throws ArgumentError train_episode!(s;steps=2,horizon=3)
@@ -69,7 +69,7 @@ using Random
 end
 
 @testset "Random walker without official weights" begin
-    if isfile(TDMPC2.LIB)
+    if mj
         t = ControlTask("walker-walk")
         l = Learner(t;seed=16,hidden=16,latent=8)
         ep = walk_mpc_rollout(;model=l.model,seed=103,steps=3,launch_candidates=1)

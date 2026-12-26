@@ -100,15 +100,17 @@ class EvidenceTests(unittest.TestCase):
     def test_robotics_profile_requires_all_suites_across_reports(self):
         first = self.run_fixtures(('unitree', 'motion', 'robotics_lab', 'inventory'))
         second = self.run_fixtures(('rpl', 'supervisualmimic', 'holosoma', 'mimicnow'))
+        policies = self.run_fixtures(('act', 'pusht', 'tdmpc2', 'playground', 'policy_audit'))
+        self.assertTrue(self.read('--current', '--require-profile', 'policies', policies)['coverage']['profile']['complete'])
         flags = ('--current', '--require-profile', 'robotics')
-        partial = self.read(*flags, first, code=1)
+        partial = self.read(*flags, first, policies, code=1)
         self.assertEqual(partial['coverage']['profile']['missing'], ['holosoma', 'mimicnow', 'rpl', 'supervisualmimic'])
-        merged = self.read(*flags, first, second)
+        merged = self.read(*flags, first, second, policies)
         self.assertTrue(merged['coverage']['profile']['complete'])
         self.assertFalse(merged['coverage']['complete'])
-        self.assertEqual(merged['test_counts']['passed'], 56)
+        self.assertEqual(merged['test_counts']['passed'], 94)
         (second / 'rpl.log').unlink()
-        self.assertEqual(self.read(*flags, first, second, code=1)['verification']['logs']['missing'], ['rpl'])
+        self.assertEqual(self.read(*flags, first, second, policies, code=1)['verification']['logs']['missing'], ['rpl'])
 
     def test_robotics_inputs_include_fixtures_but_exclude_external_assets(self):
         inputs = ['unitree/models/g1.pt', 'unitree/models/h1.pt', 'unitree/models/h1_2.pt',
@@ -119,10 +121,17 @@ class EvidenceTests(unittest.TestCase):
                   'supervisualmimic/results/balance/timing.json',
                   'supervisualmimic/results/balance/restart-timing.json', 'rpl/src/lib/source.jl',
                   'examples/robotics_lab.html', 'unitree/results/turns.json',
-                  'rpl/results/stones/crossing/teachers-backward.json']
+                  'rpl/results/stones/crossing/teachers-backward.json', 'playground/assets.tsv',
+                  'playground/assets/onnx/g1_policy.onnx', 'playground/test/reference.json',
+                  'pusht/test/geometry.json', 'pusht/results/trajectories.zip', 'act/test/lerobot.zip',
+                  'act/results/handoff/policy.zip', 'act/results/handoff/trajectories.zip',
+                  'tdmpc2/test/reference.json', 'tdmpc2/results/scratch/td/gait.tdm',
+                  'tdmpc2/results/scratch/trained.walk', 'tdmpc2/results/scratch/td/fresh.json']
         external = [f'{package}/{folder}/external.xml'
-                    for package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow')
+                    for package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow', 'pusht', 'act', 'tdmpc2')
                     for folder in ('assets', 'runs', 'lib')]
+        external += ['playground/assets/scene.xml', 'playground/assets/mujoco/model.xml',
+                     'playground/traces/generated.py']
         for name in inputs + external:
             path = self.checkout / name
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -6,12 +6,16 @@ include(joinpath(@__DIR__, "..", "..", "scripts", "repository_walk.jl"))
     @test prune_generated_dirs!(copy(entries), root, joinpath(root, "motion")) == ["src", "test"]
     @test prune_generated_dirs!(copy(entries), root, joinpath(root, "other")) == ["src", "runs", "test"]
     @test prune_generated_dirs!(copy(entries), root, root) == ["src", "runs", "test"]
-    for package in ("unitree", "rpl", "supervisualmimic", "holosoma")
+    for package in ("unitree", "rpl", "supervisualmimic", "holosoma", "mimicnow",
+                    "pusht", "act", "tdmpc2")
         directory = joinpath(root, package)
         entries = ["assets", "runs", "src", "test", "models", "lib", "results"]
         @test prune_generated_dirs!(copy(entries), root, directory) == ["src", "test", "models", "results"]
         @test prune_generated_dirs!(copy(entries), root, joinpath(directory, "src")) == entries
     end
+    directory = joinpath(root, "playground")
+    @test prune_generated_dirs!(["assets", "traces", "src"], root, directory) == ["assets", "src"]
+    @test prune_generated_dirs!(["mujoco", "onnx", "models"], root, joinpath(directory, "assets")) == ["onnx"]
 end
 
 function syntax_errors(expression)

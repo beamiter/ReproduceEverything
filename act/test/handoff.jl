@@ -39,7 +39,8 @@ end
     @test size(a) == (14,300)
     @test all(isfinite,a)
     @test all(x->0<=x<=1,a[[7,14],:])
-    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || isfile(ACT.library())
+    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" ||
+       (get(ENV,"REPRODUCE_OFFLINE","0") != "1" && isfile(ACT.library()))
         World() do env
             for seed in (1001,1045,1099)
                 r = rollout(env,p,seed)

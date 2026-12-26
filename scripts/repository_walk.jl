@@ -6,7 +6,12 @@ function prune_generated_dirs!(names, root, directory)
     package = relpath(directory, root)
     if package == "motion"
         generated = (generated..., "runs")
-    elseif package in ("unitree", "rpl", "supervisualmimic", "holosoma", "mimicnow")
+    elseif package == "playground"
+        generated = (generated..., "traces")
+    elseif package == joinpath("playground", "assets")
+        return filter!(==("onnx"), names)
+    elseif package in ("unitree", "rpl", "supervisualmimic", "holosoma", "mimicnow",
+                       "pusht", "act", "tdmpc2")
         generated = (generated..., "assets", "runs", "lib")
     end
     return filter!(name -> !(name in generated), names)

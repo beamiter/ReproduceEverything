@@ -10,9 +10,9 @@ python3 scripts/check_report.py --current --require-all /tmp/juliafun-full
 
 ## 先跑无需安装依赖的子集
 
-完整矩阵包含 53 套检查。在 Linux 上使用官方 Julia 1.12.6、Python 3 标准库和系统 gzip 即可
-运行其中 32 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
-固定端点 jerk 投影、并联踝、DesktopVisual、运控实验记录核对和回归工具本身。
+完整矩阵包含 59 套检查。在 Linux 上使用官方 Julia 1.12.6、Python 3 标准库和系统 gzip 即可
+运行其中 33 套，包含数值核心、车辆与轨迹示例、扩散积分、A* 穷举对照、
+固定端点 jerk 投影、并联踝、DesktopVisual、运控与机器人策略记录核对和回归工具本身。
 DesktopVisual 测试会启动本地 Unix 域套接字服务。测试服务在编译处理函数后
 才发出就绪信号，避免高并发时把首次编译时间计入 100 毫秒的握手时限。
 若该项失败，可用 `--only desktop_visual` 在独立目录中复测，并保留原始日志。
@@ -84,7 +84,7 @@ python3 scripts/check_report.py --current --require-profile portable --require-s
 Julia depot 和 Python 环境。核心包直接由项目目录加载，不必初始化仓库根环境。
 
 ```sh
-for project in astar traj embedding diffusion rl motion unitree rpl supervisualmimic holosoma mimicnow dl exp e2e bicycle waterlily
+for project in astar traj embedding diffusion rl motion unitree rpl supervisualmimic holosoma mimicnow playground pusht act tdmpc2 dl exp e2e bicycle waterlily
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)' || break
 done
@@ -97,12 +97,43 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 编译，尤其是并行运行多个学习模块时。大规模测试前可先运行
 `--only astar,traj` 核对绘图环境。
 
-## G1 运控回归
+## 机器人策略回归
 
-`robotics` 包含六个 Julia 项目和一套 Python 标准库检查。使用 Julia 1.12.6 首次联网初始化后，回归不需要 GPU、MuJoCo、外部权重或数据集。在仓库根目录运行，输出目录必须尚不存在。
+用 Python 3 标准库复核四个项目随仓库发布的评测结果。两条命令读取相同的证据，任一核对失败都会返回非零退出码。
 
 ```sh
-for project in motion unitree rpl supervisualmimic holosoma mimicnow
+python3 examples/policy_audit.py
+python3 examples/policy_audit.py --json > policy-metrics.json
+```
+
+| 项目 | [离线核验](../examples/policy_audit.py)读取的内容 | Julia 测试覆盖示例 |
+| --- | --- | --- |
+| [Playground](../playground/README.md) | Julia 和上游的 15 次移动、6 次手部旋转结果。区分曾经到达与最终成功，核对六个网络的最大误差 | 仓库内六个 ONNX 网络的批量与单帧前向 |
+| [PushT](../pusht/README.md) | 按种子配对 50 个初态，从压缩轨迹中的覆盖率复算终止、得分和与 Python 的差值 | 初态、关键点、几何覆盖率、扩散训练目标 |
+| [BimanualACT](../act/TRAINING.md) | 逐帧读取 100 段双臂轨迹，核对奖励、首次成功及末段稳握记录，校验交接策略摘要 | 图像定位、示范、训练、策略序列化及再观察 |
+| [TD-MPC2](../tdmpc2/SCRATCH.md) | 用 16 个开发初态重算检查点选择，与 20 个标准初态、100 个新初态分开。校验起身参数的来源、文件摘要、回放误差、步行条件和分组统计 | 模型更新、训练状态恢复、从零训练策略与缓冲推理的一致性 |
+
+例如手部旋转有 2/6 次曾经到达目标，结束时保持目标的为 0/6。双臂交接的峰值奖励和末段左手稳握也分开统计。双足检查使用已存的逐回合指标，核对初始及训练后策略声明的 500 次动作、500 次环境步、零前瞻与未用官方权重。该脚本不会重新训练、运行物理引擎或从图像重新识别接触。
+
+`--profile policies` 在上述核验和双足诊断单元测试之外，运行四个独立的 Julia 1.12 项目。首次安装依赖后可以断网执行。
+
+```sh
+for project in playground pusht act tdmpc2
+do
+    julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate()' || exit 1
+done
+python3 scripts/check_all.py --profile policies --jobs 2 --timeout 1800 --output ../policy-tests
+python3 scripts/check_report.py --current --require-profile policies ../policy-tests
+```
+
+统一入口对这四个 Julia 子进程设置 `REPRODUCE_OFFLINE=1`，禁用本地仿真库和下载模型的自动检测，并清除会强制仿真或指定外部路径的环境变量。报告中 TD-MPC2 的六项 `@test_skip` 会计入 `broken`。若要执行带仿真和外部权重的测试，使用各模块的独立入口。仅检查归档和双足诊断可用 `--only policy_audit`，也包含在 `portable` 中。
+
+## G1 运控回归
+
+`robotics` 包含 `policies` 的全部五套检查和下表的七套运控检查。使用 Julia 1.12.6 首次联网初始化后，回归不需要 GPU、MuJoCo、外部权重或数据集。在仓库根目录运行，输出目录必须尚不存在。
+
+```sh
+for project in motion unitree rpl supervisualmimic holosoma mimicnow playground pusht act tdmpc2
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate()' || exit 1
 done
@@ -180,7 +211,7 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-r
 | 对照同一输入下的多份报告 | `--verify` | 所有保留套件都有可核对的日志，运行前后输入未变化，各份报告的输入一致 |
 | 确认当前检出的代码能对应结果 | `--current` | 包含 `--verify`，并要求输入与当前仓库匹配 |
 | 检查完整覆盖 | `--require-all` | 所选套件集合与当前 `check_all.py --list` 完全相同 |
-| 检查指定子集 | `--require-profile robotics` | 覆盖指定子集的所有套件，允许额外套件。也可指定 `portable` |
+| 检查指定子集 | `--require-profile robotics` | 覆盖指定子集的所有套件，允许额外套件。也可指定 `portable` 或 `policies` |
 | 检查分片覆盖 | `--require-shards` | 同一分片计划下的所有编号恰好各一份，没有混入其它报告 |
 | 供其它程序读取 | `--json` | 输出结构化结果，退出条件不变 |
 
@@ -219,8 +250,9 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
   场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、[G1 训练与评测版本](../motion/xla/releases.json)、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
 - 运控实验室 HTML 模板及十份 JSON 输入，Unitree 三份策略、参考回放及指令样例，SuperVisualMimic 的步态参数和原始走停记录，Holosoma 的六套 ONNX 和参考输入输出，MimicNow 的四段参考动作、关节树和资源校验清单。
+- 四个策略项目的测试 JSON、ZIP、原生接口源码、Playground 的资源索引和 ONNX、TD-MPC2 的权重清单，以及归档核验使用的轨迹、策略文件和结果报告。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
-  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/`、`supervisualmimic/`、`holosoma/` 和 `mimicnow/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
+  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/`、`supervisualmimic/`、`holosoma/`、`mimicnow/`、`pusht/`、`act/` 和 `tdmpc2/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。Playground 跳过 `traces/` 和 `assets/` 中除 `onnx/` 外的目录。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
 
 每套退出后记录其日志摘要，整个矩阵结束时重新核对。若成功套件的日志
 在本轮结束前已经变化，运行器会报告 `log_error`。移动报告时请把日志
@@ -310,7 +342,7 @@ JULIAFUN_E2E_ISOLATED=1 python3 scripts/check_all.py --only full_e2e --timeout 3
 
 核心语法检查和 Pluto 索引使用[相同的目录过滤规则](../scripts/repository_walk.jl)
 跳过本地依赖、`.upgrade_loop`、`motion/runs` 等生成目录。这样保存历史代码
-快照不会改变当前检出的测试数量。四个运控模块以外名为 `runs` 的目录仍参与扫描。
+快照不会改变当前检出的测试数量。只有[上文列出的项目](#记录内容)会跳过一级 `runs/` 目录，其他项目中的同名目录仍参与扫描。
 笔记本清单还会单独跳过普通包、测试与示例目录。
 
 ## 跨地图选点检查

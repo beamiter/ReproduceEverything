@@ -105,6 +105,13 @@ def posture(ep):
     return stable, _falls(stable, down)
 
 
+def walk_success(falls, fraction, end_stable, speed, tail_speed, swaps, end_swaps):
+    """Apply the same gait thresholds to traces and archived episode metrics."""
+    return (falls == 0 and fraction >= FRACTION and end_stable and
+            min(speed, tail_speed) >= SPEED and swaps/((STEPS-WARMUP)*DT) >= RATE and
+            end_swaps/(TAIL*DT) >= RATE)
+
+
 def measure(ep):
     """Use post-action samples 61..500, with a second window over 401..500."""
     _validate(ep)
@@ -127,9 +134,7 @@ def measure(ep):
               for i in range(WARMUP+PACE_STEPS, STEPS+1, PACE_STEPS)]
     pace = fmean(SPEED <= v <= MAX_PACE for v in speeds)
     clear = fmean(both_feet_clear(p) for p in poses[WARMUP+1:])
-    success = (falls == 0 and frac >= FRACTION and end_stable and
-               min(speed, tail_speed) >= SPEED and swaps/duration >= RATE and
-               end_swaps/(TAIL*DT) >= RATE)
+    success = walk_success(falls, frac, end_stable, speed, tail_speed, swaps, end_swaps)
     return dict(seed=ep["seed"], score=ep["score"], falls=falls, first_fall_step=first,
                 stable_fraction=frac, tail_stable_fraction=tail, tail_stable=end_stable,
                 mean_height_m=fmean(o[14] for o in obs[WARMUP+1:]),
@@ -284,6 +289,15 @@ def iter_episodes(inputs):
             yield name, path, ep
 
 
+def settings():
+    return dict(step_s=DT, steps=STEPS, warmup=WARMUP, tail=TAIL,
+                min_height_m=HEIGHT, min_vertical=VERTICAL, fall_height_m=LOW,
+                fall_vertical=TIPPED, persistence=PERSIST, min_lead_m=LEAD,
+                min_changes_s=RATE, min_speed_m_s=SPEED, min_stable_fraction=FRACTION,
+                max_pace_m_s=MAX_PACE, pace_window_steps=PACE_STEPS,
+                min_foot_clearance_m=CLEARANCE)
+
+
 def evaluate(inputs, do_replay=False):
     return evaluate_episodes(iter_episodes(inputs), do_replay)
 
@@ -304,12 +318,7 @@ def evaluate_episodes(episodes, do_replay=False, *, contacts=False):
                 replay_controls=("Executed Float64 MuJoCo controls with native [-1, 1] bounds, "
                                  "replayed directly in dm_control without rescaling."
                                  if do_replay else None),
-                settings=dict(step_s=DT, steps=STEPS, warmup=WARMUP, tail=TAIL,
-                              min_height_m=HEIGHT, min_vertical=VERTICAL, fall_height_m=LOW,
-                              fall_vertical=TIPPED, persistence=PERSIST, min_lead_m=LEAD,
-                              min_changes_s=RATE, min_speed_m_s=SPEED, min_stable_fraction=FRACTION,
-                              max_pace_m_s=MAX_PACE, pace_window_steps=PACE_STEPS,
-                              min_foot_clearance_m=CLEARANCE),
+                settings=settings(),
                 groups={name: summarize([r for r in rows if r["group"] == name]) for name in names},
                 episodes=rows)
 

@@ -4,7 +4,7 @@ import JSON3, SHA
 BLAS.set_num_threads(1)
 const reference = JSON3.read(read(joinpath(@__DIR__, "reference.json"), String))
 const root = assets_root()
-const physics = isfile(joinpath(root, "mujoco", "libmujoco.so.3.3.7"))
+const physics = get(ENV, "REPRODUCE_OFFLINE", "0") != "1" && isfile(joinpath(root, "mujoco", "libmujoco.so.3.3.7"))
 maxerr(a, b) = maximum(abs.(a .- b))
 
 @testset "Six official exports" begin

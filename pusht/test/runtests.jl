@@ -7,9 +7,10 @@ maxerr(a,b) = maximum(abs.(a .- b))
 const ref = fixture("reference")
 const geo = fixture("geometry")
 const full = get(ENV, "PUSHT_REQUIRE_FULL", "0") == "1"
-const has_env = isfile(PushT.LIB)
-const has_model = isfile(PushT.CHECKPOINT)
-const has_data = isfile(PushT.DEMOS)
+const offline_tests = get(ENV, "REPRODUCE_OFFLINE", "0") == "1"
+const has_env = !offline_tests && isfile(PushT.LIB)
+const has_model = !offline_tests && isfile(PushT.CHECKPOINT)
+const has_data = !offline_tests && isfile(PushT.DEMOS)
 
 @testset "Seeded inputs and geometry" begin
     @test initial_pose(100000) ≈ [235.,124.,335.,128.,-0.9049274284249247]

@@ -2,7 +2,7 @@ using Test, TDMPC2, LinearAlgebra
 BLAS.set_num_threads(1)
 @testset "Walker model-based launch" begin
     path = joinpath(TDMPC2.ASSETS,"walker-run-1.pt")
-    if isfile(path) && isfile(TDMPC2.LIB)
+    if mj && isfile(path)
         model = load_model(Symbol("walker-run"))
         @test_throws ArgumentError WalkController(;model,candidates=0)
         w = World(ControlTask("walker-walk");seed=102)
@@ -35,13 +35,13 @@ BLAS.set_num_threads(1)
         @test ep.score==sum(ep.rewards)
         @test_throws ArgumentError walk_rollout(;model,steps=501)
     else
-        @test_skip isfile(path) && isfile(TDMPC2.LIB)
+        @test_skip mj && isfile(path)
     end
 end
 
 @testset "Walker receding-horizon feedback" begin
     path = joinpath(TDMPC2.ASSETS,"walker-walk-1.pt")
-    if isfile(path) && isfile(TDMPC2.LIB)
+    if mj && isfile(path)
         model = load_model(Symbol("walker-walk"))
         @test_throws ArgumentError TDMPC2.WalkPlanner(;model,candidates=0)
         w = World(ControlTask("walker-walk");seed=102)
@@ -66,6 +66,6 @@ end
         @test ep.config.simulated==48
         @test ep.score==sum(ep.rewards)
     else
-        @test_skip isfile(path) && isfile(TDMPC2.LIB)
+        @test_skip mj && isfile(path)
     end
 end

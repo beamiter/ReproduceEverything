@@ -121,8 +121,9 @@ include("readout.jl")
 include("handoff.jl")
 include("reacquire.jl")
 
-has_models = all(name->isfile(joinpath(ACT.ASSETS,"$name.safetensors")),("lerobot","original","stats"))
-if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || (isfile(ACT.library()) && has_models)
+has_models = get(ENV,"REPRODUCE_OFFLINE","0") != "1" &&
+             all(name->isfile(joinpath(ACT.ASSETS,"$name.safetensors")),("lerobot","original","stats"))
+if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || (has_models && isfile(ACT.library()))
     ACT.library() == ACT.LIB || error("Fixtures require the default MuJoCo 3.3.7 backend")
     include("full_gradient.jl")
     include("full_io.jl")

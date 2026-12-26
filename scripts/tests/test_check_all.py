@@ -20,7 +20,28 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 
-class RunnerTests(unittest.TestCase):
+def sleeping_process_group(marker, pidfile, *, ignore_term):
+    # Use only a POSIX shell and sleep for these subsecond deadlines. The
+    # descendant leaves a marker if it survives cleanup. Pass paths as data.
+    trap = 'trap "" TERM; ' if ignore_term else ''
+    script = trap + '(sleep 1; : > "$1") & echo "$!" > "$2"; exec sleep 60'
+    return ['/bin/sh', '-c', script, 'fixture', str(marker), str(pidfile)]
+
+
+class RunnerFixture(unittest.TestCase):
+    def setUp(self):
+        # Exercise real input hashing on a small fixture. Process and timeout
+        # tests should be independent of local simulators and checkout size.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
+        (root / 'model.jl').write_text('x = 1\n')
+        checkout = patch.object(runner, 'ROOT', root)
+        checkout.start()
+        self.addCleanup(checkout.stop)
+
+
+class RunnerTests(RunnerFixture):
     def test_new_module_commands_use_selected_julia(self):
         rows = dict(runner.commands('/selected/julia'))
         for name in ('intercept', 'timed_trajectory', 'position_extrema', 'closest_approach', 'plateau_trajectory',
@@ -82,7 +103,12 @@ class RunnerTests(unittest.TestCase):
 
     def test_robotics_profile_uses_independent_projects_and_counted_entrypoints(self):
         names = ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow')
-        self.assertEqual(runner.PROFILES['robotics'], names + ('robotics_lab',))
+        projects = ('playground', 'pusht', 'act', 'tdmpc2')
+        self.assertEqual(runner.PROFILES['policies'], projects + ('policy_audit',))
+        self.assertEqual(runner.PROFILES['robotics'], names + ('robotics_lab',) + runner.PROFILES['policies'])
+        self.assertIn('policy_audit', runner.PROFILES['portable'])
+        self.assertIn('policy_audit', runner._PYTHON_SUITES)
+        names += projects
         self.assertIn('robotics_lab', runner.PROFILES['portable'])
         self.assertIn('robotics_lab', runner._PYTHON_SUITES)
         self.assertFalse(set(names) & set(runner.PROFILES['portable']))
@@ -111,6 +137,17 @@ class RunnerTests(unittest.TestCase):
                     child = json.loads((out / f'{name}.log').read_text())
                     self.assertEqual(child, parent if name == 'other' else {'SVM_ROOT': str(out / 'no-simulator')})
                 self.assertFalse((out / 'no-simulator').exists())
+
+    def test_policy_runs_isolate_simulators_without_affecting_direct_tests(self):
+        keys = ('ACT_REQUIRE_FULL', 'ACT_VISION_SAMPLES', 'ACT_MUJOCO', 'PLAYGROUND_ROOT',
+                'PLAYGROUND_REQUIRE_PHYSICS', 'PUSHT_REQUIRE_FULL', 'TDMPC_REQUIRE_FULL')
+        parent = dict.fromkeys(keys, '1')
+        parent.update(JULIA_PKG_OFFLINE='true', REPRODUCE_OFFLINE='0')
+        for name in ('playground', 'pusht', 'act', 'tdmpc2'):
+            child = runner.suite_environment(name, None, parent)
+            self.assertEqual(child, dict(JULIA_PKG_OFFLINE='true', REPRODUCE_OFFLINE='1'))
+        self.assertEqual(parent['REPRODUCE_OFFLINE'], '0')
+        self.assertTrue(set(parent) >= set(keys))
 
     def test_stability_inputs_include_policies_and_reference(self):
         for mode in ('native', 'controlled'):
@@ -380,7 +417,7 @@ class RunnerTests(unittest.TestCase):
                       f'pathlib.Path({str(ready)!r}).touch(); time.sleep(60)')
             supervisor = (
                 f'import sys,pathlib,signal; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
-                'import check_all as r; '
+                f'import check_all as r; r.ROOT=pathlib.Path({str(runner.ROOT)!r}); '
                 'signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt())); '
                 f'raise SystemExit(r.run_matrix([("work",[sys.executable,"-c",{worker!r}])], '
                 f'pathlib.Path({str(out)!r}), dict(r.os.environ), 60, full_run=False))'
@@ -410,13 +447,7 @@ class RunnerTests(unittest.TestCase):
             out = pathlib.Path(directory)
             marker = out / 'escaped-worker'
             pidfile = out / 'worker.pid'
-            worker = ('import pathlib,time; time.sleep(1.5); '
-                      f'pathlib.Path({str(marker)!r}).write_text("escaped")')
-            parent = ("import pathlib,signal,subprocess,sys,time; "
-                      "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                      f"p=subprocess.Popen([sys.executable,'-c',{worker!r}]); "
-                      f"pathlib.Path({str(pidfile)!r}).write_text(str(p.pid)); "
-                      "time.sleep(60)")
+            parent = sleeping_process_group(marker, pidfile, ignore_term=True)
             unrelated = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
                                          start_new_session=True)
             try:
@@ -424,7 +455,7 @@ class RunnerTests(unittest.TestCase):
                 stop = runner.stop_process
                 with patch.object(runner, 'stop_process',
                                   side_effect=lambda child: stop(child, grace_seconds=0.1)):
-                    result = runner.run_suite('timeout', [sys.executable, '-c', parent],
+                    result = runner.run_suite('timeout', parent,
                                               out, dict(os.environ), 0.5)
                 self.assertEqual(result['status'], 'timeout')
                 self.assertIsNotNone(result['exit'])
@@ -443,7 +474,7 @@ class RunnerTests(unittest.TestCase):
                         pass
 
 
-class ParallelRunnerTests(unittest.TestCase):
+class ParallelRunnerTests(RunnerFixture):
     def test_jobs_validation_and_default(self):
         for jobs in ('0', '-1', '1.5', 'nan', 'inf'):
             with tempfile.TemporaryDirectory() as directory:
@@ -582,13 +613,10 @@ class ParallelRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             marker = root / 'escaped'
-            worker = ('import pathlib,time; time.sleep(0.8); '
-                      f'pathlib.Path({str(marker)!r}).touch()')
-            parent = ('import subprocess,sys,time; '
-                      f'subprocess.Popen([sys.executable,"-c",{worker!r}]); time.sleep(60)')
-            rows = [('timeout', [sys.executable, '-c', parent]),
-                    ('ok', [sys.executable, '-c', 'pass']),
-                    ('later', [sys.executable, '-c', 'pass'])]
+            pidfile = root / 'worker.pid'
+            rows = [('timeout', sleeping_process_group(marker, pidfile, ignore_term=False)),
+                    ('ok', ['/bin/sh', '-c', 'exit 0']),
+                    ('later', ['/bin/sh', '-c', 'exit 0'])]
             out = root / 'run'
             with contextlib.redirect_stdout(io.StringIO()):
                 code = runner.run_matrix(rows, out, dict(os.environ), 0.3,
@@ -598,18 +626,19 @@ class ParallelRunnerTests(unittest.TestCase):
             self.assertTrue(report['complete'])
             self.assertEqual([r['status'] for r in report['results']],
                              ['timeout', 'passed', 'passed'])
-            time.sleep(0.9)
+            self.assertTrue(pidfile.exists(), 'worker must have started before timeout')
+            time.sleep(1.1)
             self.assertFalse(marker.exists())
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX timeout cleanup')
     def test_slow_timeout_cleanup_does_not_delay_other_deadlines_or_work(self):
         with tempfile.TemporaryDirectory() as directory:
             out = pathlib.Path(directory) / 'run'
-            stubborn = ('import signal,time; '
-                        'signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)')
-            rows = [('stubborn', [sys.executable, '-c', stubborn]),
+            # Avoid timing Python startup against the 300 ms deadline. Ignored
+            # signals survive exec, so only the first sleeper needs SIGKILL.
+            rows = [('stubborn', ['/bin/sh', '-c', "trap '' TERM; exec sleep 60"]),
                     ('also_timeout', [sys.executable, '-c', 'import time; time.sleep(0.7)']),
-                    ('next', [sys.executable, '-c', 'pass'])]
+                    ('next', ['/bin/sh', '-c', 'exit 0'])]
             snapshots = []
             write = runner.atomic_json
             def save(path, report):
@@ -636,16 +665,12 @@ class ParallelRunnerTests(unittest.TestCase):
             root = pathlib.Path(directory)
             out = root / 'run'
             escaped = root / 'escaped'
-            worker = ('import pathlib,time; time.sleep(1); '
-                      f'pathlib.Path({str(escaped)!r}).touch()')
-            parent = ('import signal,subprocess,sys,time; '
-                      'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
-                      f'subprocess.Popen([sys.executable,"-c",{worker!r}]); time.sleep(60)')
-            rows = [('timeout', [sys.executable, '-c', parent]),
-                    ('next', [sys.executable, '-c', 'pass'])]
+            pidfile = root / 'worker.pid'
+            rows = [('timeout', sleeping_process_group(escaped, pidfile, ignore_term=True)),
+                    ('next', ['/bin/sh', '-c', 'exit 0'])]
             supervisor = (
                 f'import sys,pathlib,os; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
-                'import check_all as r; original=r.stop_process; '
+                f'import check_all as r; r.ROOT=pathlib.Path({str(runner.ROOT)!r}); original=r.stop_process; '
                 'r.stop_process=lambda child, grace_seconds=0.1: '
                 'original(child,grace_seconds=min(grace_seconds,0.1)); '
                 f'raise SystemExit(r.run_matrix({rows!r}, pathlib.Path({str(out)!r}), '
@@ -665,6 +690,7 @@ class ParallelRunnerTests(unittest.TestCase):
                             break
                     time.sleep(0.02)
                 self.assertTrue(ready, 'must observe live timeout cleanup before interrupting')
+                self.assertTrue(pidfile.exists(), 'worker must have started before timeout')
                 child.terminate()
                 _, stderr = child.communicate(timeout=5)
                 self.assertEqual(child.returncode, 130, stderr)
@@ -697,7 +723,7 @@ class ParallelRunnerTests(unittest.TestCase):
                 rows.append((str(i), [sys.executable, '-c', parent]))
             supervisor = (
                 f'import sys,pathlib,os; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
-                'import check_all as r; original=r.stop_process; '
+                f'import check_all as r; r.ROOT=pathlib.Path({str(runner.ROOT)!r}); original=r.stop_process; '
                 'r.stop_process=lambda child, grace_seconds=0.3: '
                 'original(child,grace_seconds=min(grace_seconds,0.3)); '
                 f'raise SystemExit(r.run_matrix({rows!r}, pathlib.Path({str(out)!r}), '

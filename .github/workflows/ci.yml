@@ -29,7 +29,9 @@ jobs:
       - name: Test offline regression reporting and process cleanup
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Check paired robotics experiments and standalone HTML export
-        run: python3 examples/test_robotics_lab.py
+        run: |
+          python3 examples/test_robotics_lab.py
+          python3 -m unittest examples.test_policy_audit tdmpc2.validation.test_walking tdmpc2.validation.test_scratch
 
   test:
     runs-on: ubuntu-latest
@@ -92,6 +94,10 @@ jobs:
           - module: supervisualmimic
           - module: holosoma
           - module: mimicnow
+          - module: playground
+          - module: pusht
+          - module: act
+          - module: tdmpc2
           - module: dl
             test: transformer_final_test.jl
           - module: exp

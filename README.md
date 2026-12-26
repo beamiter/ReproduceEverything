@@ -27,6 +27,8 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## 机器人策略复现
 
+在仓库根目录运行 `python3 examples/policy_audit.py`，只用 Python 标准库就能复核四个项目的归档结果。加 `--json` 可导出指标。脚本分别统计灵巧手曾经到达与最终保持目标的次数、PushT 逐回合分数、双臂交接与末段稳握，以及两组双足测试中的跌倒次数和步速。[策略回归说明](docs/OFFLINE_REGRESSION.md#机器人策略回归)列出了数据来源和重跑命令。
+
 [TDMPC2.jl](tdmpc2/README.md) 已加入[无官方权重、无仿真前瞻的双足从零训练](tdmpc2/SCRATCH.md)。CMA-ES 起身搭配残差 PPO 或自训数据迁移出的 TD-MPC2 策略，两者各在 120 个测试初态上走稳。还提供[紧凑 TD-MPC2 训练和前瞻对照](tdmpc2/TRAINING.md)、14 个官方模型的 Julia 推理和 12 个 DMControl 任务的[逐回合回报](tdmpc2/results/returns.csv)。
 
 [![双足跑动、猎豹跑动、机械臂到达和双连杆摆起](tdmpc2/results/preview.png)](tdmpc2/README.md)
@@ -70,7 +72,7 @@ python3 examples/robotics_lab.py robotics.html
 - **走停重启**　制动后增加等待，在原有扰动中从 35/60 提高到 36/60，在新增扰动中从 40/60 降到 33/60。逐回合查看延迟帧数和跌倒时刻。[随机走停实测](supervisualmimic/results/balance/README.md#制动后的重启时机)
 - **踏石跨区**　同样四个起点，三种策略分别前进和后退。教师后退时有一局走满 10 秒、骨盆越界，但只测到一只脚在界外承重。[双向跨地块评估](rpl/results/stones/crossing/README.md)
 
-要运行五个 Julia 包的 CPU 测试和报告校验，按[运控回归说明](docs/OFFLINE_REGRESSION.md#g1-运控回归)安装各包依赖后使用 `python3 scripts/check_all.py --profile robotics --jobs 2 --timeout 1800 --output ../robotics-tests`。这些检查可离线运行，重跑闭环仿真需要按各包说明另备场景和动态库。
+要运行十个 Julia 项目的 CPU 测试和两套 Python 检查，按[运控回归说明](docs/OFFLINE_REGRESSION.md#g1-运控回归)安装各包依赖后使用 `python3 scripts/check_all.py --profile robotics --jobs 2 --timeout 1800 --output ../robotics-tests`。这些检查可离线运行，重跑闭环仿真需要按各包说明另备场景和动态库。
 
 [SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。新增[平地站立、行走与重启实验](supervisualmimic/results/balance/README.md)，包括从零训练的本体反馈步态和周期 LQR。另见[随机重启与长距离横漂](supervisualmimic/results/balance/recovery/README.md)和[最后停步稳定性](supervisualmimic/results/balance/stops/README.md)的配对实测。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
 
@@ -106,11 +108,19 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、unitree、rpl、supervisualmimic、holosoma、mimicnow、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
+CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、unitree、rpl、supervisualmimic、holosoma、mimicnow、playground、pusht、act、tdmpc2、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
+
+### 复用训练与推理缓冲区
+
+| 如果在循环中反复执行 | 可复用的接口 | 每次调用后需要保留的内容 |
+| --- | --- | --- |
+| 强化学习经验回放 | [`sample_batch!`](rl/OPTIMIZATION_REPORT.md#复用回放采样数组) 支持均匀、累积分布和索引树采样 | 下一批会覆盖输出数组。跨批保留的槽位、样本和权重需自行复制 |
+| 车辆轨迹重规划 | [`search_path(...; workspace=ws)`](astar/OPTIMIZATION_REPORT.md#连续重规划中的工作区复用) | 返回路径有独立存储。并行搜索各用一个工作区 |
+| 双足策略逐步推理 | [`ScratchWalk.Controller`](tdmpc2/SCRATCH.md#推理基准) 支持残差 PPO 和 TD-MPC2 | 每个环境单独保存控制器和动作向量。新回合从第 0 步开始 |
 
 ### 统一离线回归
 
-在 Linux 上使用 Julia 1.12.6、Python 3 标准库和系统 gzip 即可跑 32 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
+在 Linux 上使用 Julia 1.12.6、Python 3 标准库和系统 gzip 即可跑 33 套轻量检查。先选择一个新目录，再核对代码与日志。最后一条命令列出需要复测的套件，全部通过时列表为空。
 
 ```sh
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
@@ -133,7 +143,7 @@ python3 scripts/check_all.py --only core,embedding,diffusion,python,runner --out
 
 默认串行运行。`--jobs N` 最多并发 N 套检查，适合内存充足的多核 CPU。每套检查各自计时，报告按选择顺序排列。并行运行期间可以读取 `summary.json` 查看正在执行的套件。超时清理不会暂停其它套件的计时。POSIX 上中断会清理本次创建的进程组，Windows 仅清理直接子进程。
 
-完整矩阵现有 53 套检查，涵盖 G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
+完整矩阵现有 59 套检查，涵盖机器人策略、G1 运控、车辆轨迹实验室、固定端点 jerk 投影、流匹配跨模块梯度验证、自适应积分解析解核对、A* 穷举对照、回报和策略梯度交叉核验、网格世界训练、Transformer 合成序列复制训练、定时轨迹、位置极值、触限运动、自由终点、移动目标拦截、并联踝数值、路点规划联用与 notebook 执行、DesktopVisual、WaterLily 及无消费者生命周期。A* 和轨迹测试生成的图保存在本次输出目录的 `plots/astar/` 和 `plots/traj/` 下。直接运行模块测试时仍写入各模块的 `plots/`。
 
 最终报告的 `test_counts` 分开列出通过、broken、跳过和预期失败项。只有正常退出且输出完整统计的测试套件才贡献通过项数。无法计数的套件列入 `unavailable`，无断言总数的示例与数值审计列入 `other`。后两类的执行状态仍可在 `results` 中查看。
 

@@ -37,7 +37,8 @@ using BimanualACT, Test
         end
     end
 
-    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || isfile(A.library())
+    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" ||
+       (get(ENV,"REPRODUCE_OFFLINE","0") != "1" && isfile(A.library()))
         World() do env
             reset!(env,2003)
             before = pose(env)

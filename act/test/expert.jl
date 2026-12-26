@@ -20,7 +20,8 @@ using BimanualACT, Test
         @test a[:,200:end] == center[:,200:end]
     end
 
-    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || isfile(BimanualACT.library())
+    if get(ENV,"ACT_REQUIRE_FULL","0") == "1" ||
+       (get(ENV,"REPRODUCE_OFFLINE","0") != "1" && isfile(BimanualACT.library()))
         World() do e
             for seed in (2000,2001,2002,2003)
                 reset!(e,seed)

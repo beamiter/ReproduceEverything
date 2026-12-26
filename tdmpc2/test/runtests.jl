@@ -2,9 +2,10 @@ using Test, TDMPC2, LinearAlgebra, JSON3
 BLAS.set_num_threads(1)
 const full = get(ENV,"TDMPC_REQUIRE_FULL","0")=="1"
 const fixtures = JSON3.read(read(joinpath(@__DIR__,"reference.json")))
-const mj = isfile(TDMPC2.LIB)
+const offline_tests = get(ENV,"REPRODUCE_OFFLINE","0") == "1"
+const mj = !offline_tests && isfile(TDMPC2.LIB)
 const official = TDMPC2.SHA_MODEL
-const available = [k for k in keys(official) if isfile(joinpath(TDMPC2.ASSETS,TDMPC2.modelname(k)))]
+const available = [k for k in keys(official) if !offline_tests && isfile(joinpath(TDMPC2.ASSETS,TDMPC2.modelname(k)))]
 
 @testset "Task metadata and offline math" begin
     @test length(TASKS)==length(unique(TASKS))==12

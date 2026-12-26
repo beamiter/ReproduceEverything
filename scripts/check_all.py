@@ -20,6 +20,9 @@ from fractions import Fraction
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 _TERMINATION_GRACE_SECONDS = 5
+_POLICY_PROJECTS = ('playground', 'pusht', 'act', 'tdmpc2')
+_POLICY_TEST_DIRS = tuple(f'{project}/test/' for project in _POLICY_PROJECTS)
+_POLICY_SUITES = _POLICY_PROJECTS + ('policy_audit',)
 PROFILES = {
     # Stock Julia 1.12.6 and Python's standard library, no package setup.
     'portable': (
@@ -29,9 +32,10 @@ PROFILES = {
         'free_acceleration', 'intercept', 'jerk_coordinates', 'ankle', 'planned_ankle',
         'ankle_notebook', 'desktop_visual', 'runner', 'core_example', 'inventory',
         'gridworld_stability', 'gridworld_scale', 'gridworld_refresh', 'checkpoint_selection',
-        'gridworld_transfer', 'gridworld_picker', 'gridworld_budget', 'robotics_lab',
+        'gridworld_transfer', 'gridworld_picker', 'gridworld_budget', 'robotics_lab', 'policy_audit',
     ),
-    'robotics': ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow', 'robotics_lab'),
+    'robotics': ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow', 'robotics_lab') + _POLICY_SUITES,
+    'policies': _POLICY_SUITES,
 }
 
 
@@ -53,6 +57,7 @@ def commands(julia, *, fast_e2e=False):
         ('supervisualmimic', 'supervisualmimic', 'supervisualmimic/test/runtests.jl'),
         ('holosoma', 'holosoma', 'holosoma/test/runtests.jl'),
         ('mimicnow', 'mimicnow', 'mimicnow/test/runtests.jl'),
+        *((name, name, f'{name}/test/runtests.jl') for name in _POLICY_PROJECTS),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
         ('bicycle', 'bicycle', 'bicycle/bicycle_final_test.jl'),
@@ -62,11 +67,14 @@ def commands(julia, *, fast_e2e=False):
         (name, [julia, '--startup-file=no']
          + (['--compiled-modules=existing'] if name == 'bicycle' else [])
          + (['-O0'] if name in ('rpl', 'supervisualmimic') or (name == 'full_e2e' and fast_e2e) else [])
+         + (['-O1'] if name in _POLICY_PROJECTS else [])
          + ['--project=' + str(ROOT / project), wrap, str(ROOT / script)])
         for name, project, script in entries
     ]
     rows += [
         ('robotics_lab', [sys.executable, 'examples/test_robotics_lab.py']),
+        ('policy_audit', [sys.executable, '-m', 'unittest', 'examples.test_policy_audit',
+                          'tdmpc2.validation.test_walking', 'tdmpc2.validation.test_scratch']),
         ('flow_consistency', [julia, '--startup-file=no', '--project=e2e',
                               'benchmarks/flow_consistency.jl']),
         ('adaptive_flow', [julia, '--startup-file=no', '--project=diffusion',
@@ -162,6 +170,18 @@ INPUT_PROFILE = 'juliafun-offline-v1'
 _INPUT_EXCLUDES = frozenset(('.git', '.julia', '.upgrade_loop', '.venv', 'depot',
                              '__pycache__', '.cuda-toolkit', 'artifacts'))
 _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'motion/xla/releases.json',
+                             'playground/assets.tsv', 'tdmpc2/checkpoints.sha256',
+                             'playground/results/evaluation.json', 'playground/results/upstream.json',
+                             'pusht/results/evaluation.json', 'pusht/results/python.json',
+                             'pusht/results/trajectories.zip', 'act/results/handoff/trajectories.zip',
+                             'pusht/results/comparison.json', 'act/results/handoff/policy.zip',
+                             'act/results/handoff/evaluation.json', 'act/results/handoff/verified.json',
+                             'act/results/handoff/generalization.json',
+                             'tdmpc2/results/scratch/initial.walk', 'tdmpc2/results/scratch/trained.walk',
+                             'tdmpc2/results/scratch/primary.json', 'tdmpc2/results/scratch/fresh.json',
+                             'tdmpc2/results/scratch/td/primary.json', 'tdmpc2/results/scratch/td/fresh.json',
+                             'tdmpc2/results/scratch/td/rise.json',
+                             'tdmpc2/results/scratch/td/gait.tdm', 'tdmpc2/results/scratch/td/selection.json',
                              'unitree/models/g1.pt', 'unitree/models/h1.pt', 'unitree/models/h1_2.pt',
                              'unitree/test/data/reference.zip', 'unitree/test/data/upstream.json',
                              'unitree/examples/commands.json', 'unitree/examples/turns.json',
@@ -210,6 +230,10 @@ def input_id(files):
 def _source_file(relative, name):
     return (name.endswith(('.jl', '.py', '.xml'))
             or (relative.startswith('mimicnow/data/') and name.endswith(('.npy', '.txt', '.sha256')))
+            or (relative.startswith('playground/assets/onnx/') and name.endswith('.onnx'))
+            or (relative.startswith(_POLICY_TEST_DIRS)
+                and name.endswith(('.json', '.zip')))
+            or relative in ('act/src/camera.c', 'tdmpc2/src/bridge.c', 'playground/validation/offsets.c')
             or relative == 'holosoma/test/golden.json'
             or (relative.startswith('holosoma/models/') and name.endswith('.onnx'))
             or relative in _INPUT_FIXTURES
@@ -232,7 +256,13 @@ def source_snapshot(root):
             package = pathlib.Path(directory).relative_to(root).as_posix()
             if package == 'motion' and 'runs' in children:
                 children.remove('runs')
-            elif package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow'):
+            elif package == 'playground' and 'traces' in children:
+                children.remove('traces')
+            elif package == 'playground/assets':
+                children[:] = [d for d in children if d == 'onnx']
+                continue
+            elif package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow',
+                             'pusht', 'act', 'tdmpc2'):
                 children[:] = [d for d in children if d not in ('assets', 'runs', 'lib')]
             for name in names:
                 path = pathlib.Path(directory) / name
@@ -444,7 +474,7 @@ _JULIA_TOTALS = re.compile(
 _PYTHON_TOTALS = re.compile(r'Ran ([0-9]+) tests? in [0-9.]+s')
 _PYTHON_OK = re.compile(r'OK(?: \((.+)\))?')
 _COUNT_FIELDS = ('passed', 'broken', 'skipped', 'expected_failures')
-_PYTHON_SUITES = {'python', 'runner', 'robotics_lab', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
+_PYTHON_SUITES = {'python', 'runner', 'robotics_lab', 'policy_audit', 'waterlily_lifecycle', 'gridworld_stability', 'gridworld_scale',
                   'gridworld_refresh', 'checkpoint_selection', 'gridworld_transfer', 'gridworld_budget'}
 _JULIA_SUITES = {name for name, command in commands('julia')
                  if str(ROOT / 'scripts/test_entry.jl') in command} | {'waterlily'}
@@ -584,6 +614,13 @@ def suite_environment(name, out, env):
     if name in ('astar', 'traj'):
         # Never reuse tracked plots or overwrite them during a regression.
         return dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
+    if name in _POLICY_PROJECTS:
+        # Use checked-in fixtures even when the developer also has live backends.
+        child = dict(env, REPRODUCE_OFFLINE='1')
+        for key in ('PLAYGROUND_ROOT', 'PLAYGROUND_REQUIRE_PHYSICS', 'PUSHT_REQUIRE_FULL',
+                    'ACT_REQUIRE_FULL', 'ACT_MUJOCO', 'ACT_VISION_SAMPLES', 'TDMPC_REQUIRE_FULL'):
+            child.pop(key, None)
+        return child
     if name in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow'):
         # Direct package tests may opt into local simulation and training.
         # Keep the unified run independent of those assets and shared libraries.
@@ -854,7 +891,8 @@ def main(argv=None):
     selection.add_argument('--only', help='comma-separated affected suites; default: full matrix')
     selection.add_argument('--profile', choices=PROFILES,
                            help='portable uses stock Julia 1.12.6, Python standard library and gzip on Linux. '
-                                'robotics runs five CPU suites and the lab audit without MuJoCo')
+                                'policies runs four Julia policy suites and their evidence audit. '
+                                'robotics also includes the G1 suites and the lab audit')
     selection.add_argument('--retry-from', metavar='REPORT',
                            help='retry unsuccessful or unverified suites from a run directory or summary.json')
     parser.add_argument('--shard', metavar='INDEX/COUNT',
