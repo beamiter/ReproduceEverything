@@ -49,22 +49,31 @@ function hinges(x)
     end
 end
 
-function settle(x)
+settle(x) = settle!(Vector{Float64}(undef,6),x)
+function settle!(a,x)
     h = hinges(x)
     ref = (0.28, -0.19, 0.16)
     kp, kd = (0.90, 0.65, 0.32), (0.029, 0.016, 0.006)
-    [clamp(kp[mod1(i,3)]*(ref[mod1(i,3)] - h[i]) - kd[mod1(i,3)]*x[18+i],
-           -1.0, 1.0) for i in 1:6]
+    for i in 1:6
+        j = mod1(i,3)
+        a[i] = clamp(kp[j]*(ref[j]-h[i])-kd[j]*x[18+i],-1.0,1.0)
+    end
+    a
 end
 
-tuck() = [0.5, -0.6, 0.4, 0.5, -0.6, 0.4]
+const TUCK = (0.5,-0.6,0.4,0.5,-0.6,0.4)
+tuck() = collect(TUCK)
 duration(d) = 2 * (d ÷ 3)
 
 # Two decisions per fitted hip/knee/ankle command, mirrored on both legs.
-function launch(v, x, j)
-    j >= duration(length(v)) && return settle(x)
+launch(v,x,j) = launch!(Vector{Float64}(undef,6),v,x,j)
+function launch!(a,v,x,j)
+    j >= duration(length(v)) && return settle!(a,x)
     i = 3 * (j ÷ 2)
-    repeat(clamp.(v[i+1:i+3], -1.0, 1.0), 2)
+    for k in 1:3
+        a[k] = a[k+3] = clamp(v[i+k],-1.0,1.0)
+    end
+    a
 end
 
 # Wait for the observed limbs to settle before the learned get-up. Slow
@@ -73,20 +82,32 @@ end
 const SETTLE = (2, 4, 0, 0)
 const PHASE = (1, 3, 5, 1)
 
-function action!(s::State,p::Policy,x,t,gait)
-    t==0 && (s.pose = 0)
+function gait_clock!(s::State,x,t)
+    if t==0
+        s.pose = s.start = 0
+    end
     if s.pose==0
-        t<28 && return tuck()
+        t<28 && return nothing
         k = whichpose(x)
         rest = (-1.571,2.248,-0.08,0.981)[k]
         ready = abs(pitch(x)-rest)<0.002 && maximum(abs,view(x,16:24))<0.004
-        !ready && t<(49,44,52,52)[k] && return tuck()
+        !ready && t<(49,44,52,52)[k] && return nothing
         s.pose,s.start = k,t
     end
     k = s.pose
     j = t-s.start
     clock = j-duration(SIZES[k])-SETTLE[k]
-    clock<0 ? launch(p.params[k],x,j) : gait(x,clock+PHASE[k])
+    clock<0 ? nothing : clock+PHASE[k]
+end
+
+function rise!(a,s::State,p::Policy,x,t)
+    s.pose==0 && return copyto!(a,TUCK)
+    launch!(a,p.params[s.pose],x,t-s.start)
+end
+
+function action!(s::State,p::Policy,x,t,gait)
+    clock = gait_clock!(s,x,t)
+    isnothing(clock) ? rise!(Vector{Float64}(undef,6),s,p,x,t) : gait(x,clock)
 end
 
 # Training favors a balanced handoff at modest forward speed. This metric

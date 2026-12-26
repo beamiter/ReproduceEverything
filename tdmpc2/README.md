@@ -8,7 +8,7 @@
 
 ## 从零训练与双足行走
 
-[双足从零训练与实测结果](SCRATCH.md) · [训练日志](results/scratch/history.jsonl) · [20 个配对初态](results/scratch/primary.csv) · [100 个新初态](results/scratch/fresh.csv)
+[双足从零训练与实测结果](SCRATCH.md) · [逐步推理与基准](SCRATCH.md#逐步推理) · [训练日志](results/scratch/history.jsonl) · [20 个配对初态](results/scratch/primary.csv) · [100 个新初态](results/scratch/fresh.csv)
 
 仅安装仿真资源即可从随机初态完成双足起身和行走。CMA-ES 学习起身动作，PPO 学习周期性 PD 参考上的力矩修正。还可以用自训策略采集的转移训练紧凑 TD-MPC2。两种控制器都不需要官方权重、外部示范或仿真前瞻。各自在 20 个原测试初态和 100 个新增初态上全部走稳。原 20 个初态的平均回报分别为 900.17 和 896.90。
 

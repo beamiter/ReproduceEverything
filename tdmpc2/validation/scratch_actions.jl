@@ -2,7 +2,8 @@
 # policy and recorded observations. No World or MuJoCo assets required.
 include(joinpath(@__DIR__,"..","scripts","scratch_td.jl"))
 
-function check_actions(act,dir,group;digest=nothing)
+function check_actions(act,controller,dir,group;digest=nothing)
+    out = zeros(6)
     files = filter(f->endswith(f,".json"),readdir(dir;join=true))
     isempty(files) && error("No traces for $group")
     for file in files
@@ -14,6 +15,7 @@ function check_actions(act,dir,group;digest=nothing)
         for i in 1:500
             o = collect(Float64,ep.observations[i])
             act(s,o,i-1)==ep.actions[i] || error("Action $i differs in $file")
+            SW.action!(out,controller,o,i-1)==ep.actions[i] || error("Buffered action $i differs in $file")
         end
     end
     println(group," matched ",500*length(files)," decisions")
@@ -24,7 +26,7 @@ function verify(models,dir)
         path = joinpath(models,"$group.walk")
         p = SW.load_policy(path)
         digest = bytes2hex(open(SHA.sha256,path))
-        check_actions(joinpath(dir,group),group;digest) do s,o,t
+        check_actions(SW.Controller(p),joinpath(dir,group),group;digest) do s,o,t
             SW.action!(s,p,o,t)
         end
     end
@@ -33,7 +35,7 @@ end
 function verify_td(models,dir)
     rise = getrise(models)
     m = load_policy(joinpath(models,"gait.tdm"))
-    check_actions(dir,"scratch_td") do s,o,t
+    check_actions(SW.Controller(rise,m),dir,"scratch_td") do s,o,t
         SW.Rise.action!(s,rise,o,t,(x,k)->td_action(m,x,k))
     end
 end

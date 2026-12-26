@@ -4,21 +4,7 @@ using TDMPC2, Random, LinearAlgebra, JSON3, SHA
 include("scratch_walk.jl")
 const WALK_TASK = ControlTask("walker-walk")
 
-# Replace the two foot cosines by the clock and scale velocities. A gait .tdm
-# predicts residuals, so its inference must also apply these transformations.
-function gait_input(o,t)
-    x = Float32.(o)
-    x[7],x[13] = sincospi(2t/SW.PERIOD)
-    for k in (1,3,5,9,11)
-        x[k] -= 0.9f0
-    end
-    x[15] = 3*(o[15]-1.2)
-    x[16] *= 0.5f0
-    x[17] = 0.5*(o[17]-1)
-    x[18] *= 0.25f0
-    x[19:24] .*= 0.12f0
-    x
-end
+gait_input(o,t) = SW.gait_input!(Vector{Float32}(undef,24),o,t)
 
 function collect_gait!(s,p)
     w = World(WALK_TASK;seed=1000)
@@ -93,9 +79,9 @@ function td_trial(rise,m,seed)
         observations,poses = [observe(w)],[pose(w)]
         actions = Vector{Float64}[]
         rewards = Float64[]
-        state = SW.State()
+        controller = SW.Controller(rise,m)
         for t in 0:499
-            a = SW.Rise.action!(state,rise,observations[end],t,(o,j)->td_action(m,o,j))
+            a = SW.action!(Vector{Float64}(undef,6),controller,observations[end],t)
             o,r = step!(w,a)
             push!(actions,a)
             push!(observations,o)

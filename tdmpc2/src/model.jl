@@ -82,7 +82,10 @@ end
 function simnorm!(x)
     size(x,1)%8==0 || throw(DimensionMismatch("SimNorm groups have eight elements"))
     @inbounds for base in 0:8:length(x)-1
-        m = maximum(@view x[base+1:base+8])
+        m = x[base+1]
+        for k in base+2:base+8
+            m = max(m,x[k])
+        end
         s = 0f0
         for k in base+1:base+8
             x[k] = exp(x[k]-m)
@@ -95,8 +98,10 @@ function simnorm!(x)
     x
 end
 
-function apply(l::Layer,x; simplex=false)
-    y = l.weight' * x
+apply(l::Layer,x; simplex=false) = _activate!(l,l.weight' * x,simplex)
+
+# Keep allocating batch inference and buffered single-step inference numerically identical.
+function _activate!(l::Layer,y,simplex)
     y .+= l.bias
     isempty(l.gain) && return y
     for col in eachcol(y)

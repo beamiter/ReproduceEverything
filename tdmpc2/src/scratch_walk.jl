@@ -71,10 +71,10 @@ end
 # The network learns residual torques over a periodic joint reference.
 # Only the training loss uses the target foot separation. These fixed PD
 # gains and sinusoidal joint targets are shared by both sides of the ablation.
-function control(o,z,t)
+control(o,z,t) = control!(Vector{Float64}(undef,6),o,z,t)
+function control!(a,o,z,t)
     sn,cs = sincospi(2t/PERIOD)
     pitch = atan(o[2],o[1])
-    a = Vector{Float64}(undef,6)
     for (k,sign) in ((0,1),(3,-1))
         i = 3+2k
         thigh = atan(o[i+1],o[i])
@@ -118,6 +118,8 @@ function action!(s::State,p::Policy,o::AbstractVector,t::Integer)
     0<=t<500 || throw(ArgumentError("Decision must be in 0:499"))
     Rise.action!(s,p.rise,o,t,(x,j)->action(p.gait,x,j))
 end
+
+include("scratch_controller.jl")
 
 # Fixed layout, no Julia serialization. Check the length before allocating.
 const HEADER = "WALKJL01"
@@ -174,9 +176,10 @@ function rollout(p::Policy;seed=1,model="trained")
         observations,poses = [observe(w)],[pose(w)]
         actions = Vector{Float64}[]
         rewards = Float64[]
-        state = State()
+        controller = Controller(p)
         for t in 0:499
-            a = action!(state,p,observations[end],t)
+            # Recorded samples must keep independent ownership of their controls.
+            a = action!(Vector{Float64}(undef,6),controller,observations[end],t)
             o,r = step!(w,a)
             push!(actions,a)
             push!(observations,o)

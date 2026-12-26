@@ -166,3 +166,61 @@ end
         @test_skip mj
     end
 end
+
+# Keep the measured loop inside a specialized method, excluding the construction
+# of the controller and the caller-owned action buffer.
+function replay_controller!(out,controller,observations)
+    for (i,o) in enumerate(observations)
+        ScratchWalk.action!(out,controller,o,i-1)
+    end
+end
+
+@testset "Buffered scratch inference on published policies" begin
+    sw = ScratchWalk
+    root = joinpath(@__DIR__,"..","results","scratch")
+    policy = sw.load_policy(joinpath(root,"trained.walk"))
+    rise = sw.Rise.Policy(JSON3.read(read(joinpath(root,"td","rise.json"))))
+    model = load_policy(joinpath(root,"td","gait.tdm"))
+    task = ControlTask("walker-walk")
+    @test_throws ArgumentError sw.Controller(rise,Learner(ControlTask("walker-stand")).model)
+    reference = function (o,t)
+        x = sw.gait_input!(zeros(Float32,24),o,t)
+        sw.control(o,prior(model,task,encode(model,task,x)),t)
+    end
+    rng = Xoshiro(713)
+    observations = [randn(rng,24) for _ in 1:500]
+    original = deepcopy(observations)
+    out = zeros(6)
+    for controller in (sw.Controller(policy),sw.Controller(rise,model))
+        o = first(observations)
+        @test_throws DimensionMismatch sw.action!(zeros(5),controller,o,0)
+        @test_throws ArgumentError sw.action!(view(o,1:6),controller,o,0)
+        @test_throws ArgumentError sw.action!(out,controller,o[1:23],0)
+        @test_throws ArgumentError sw.action!(out,controller,fill(Inf,24),0)
+        @test_throws ArgumentError sw.action!(out,controller,o,500)
+        # Reuse after an episode and force every posture, including the two
+        # options with a PD settling interval between launch and gait.
+        for angle in (-1.571,2.248,-0.08,0.981)
+            for i in 1:53
+                observations[i][1:2] .= (cos(angle),sin(angle))
+            end
+            state = sw.State()
+            matched = true
+            for (i,obs) in enumerate(observations)
+                expected = if controller.buffer isa sw.PPOBuffer
+                    sw.action!(state,policy,obs,i-1)
+                else
+                    sw.Rise.action!(state,rise,obs,i-1,reference)
+                end
+                matched &= sw.action!(out,controller,obs,i-1) === out && isequal(out,expected)
+            end
+            @test matched
+        end
+        observations = deepcopy(original)
+        replay_controller!(out,controller,observations)
+        # Julia 1.12 -O1 may allocate temporary scalar references in BLAS.
+        bytes = @allocated replay_controller!(out,controller,observations)
+        @test bytes <= 500*1024
+        @test observations == original
+    end
+end

@@ -57,12 +57,13 @@ julia -O1 --project=. scripts/scratch_walk.jl ablate runs/new runs/new-primary
 ```julia
 using TDMPC2
 p = ScratchWalk.load_policy("results/scratch/trained.walk")
-state = ScratchWalk.State()
+controller = ScratchWalk.Controller(p)
+a = zeros(6)
 w = World(ControlTask("walker-walk"); seed=1)
 try
     local obs = observe(w)
     for t in 0:499
-        a = ScratchWalk.action!(state,p,obs,t)
+        ScratchWalk.action!(a,controller,obs,t)
         obs, reward = step!(w,a)
     end
 finally
@@ -70,7 +71,36 @@ finally
 end
 ```
 
-每个回合创建独立状态。决策函数只读当前 24 维观测、零起点计数器及本回合已锁定的起身类别和起始时刻。它没有环境句柄，不读取初态种子。每个动作执行两个 25 毫秒的环境步，合计 500 次决策。不会中途重置、挑选分支、改写奖励或修改评测物理。文件保存 66 个 Float64 起身参数和 6467 个 Float32 步态网络参数，使用小端编码和 SHA-256 校验。
+每个并行环境各用一个控制器和一个动作向量。控制器可以共享只读权重。串行启动下一回合时，传入 `t=0` 会重置起身状态。函数返回传入的 `a`，保存动作历史时请用 `copy(a)`。原有的 `ScratchWalk.action!(state,p,obs,t)` 仍返回独立向量。
+
+决策函数只读当前 24 维观测、零起点计数器及本回合已锁定的起身类别和起始时刻。它没有环境句柄，不读取初态种子。每个动作执行两个 25 毫秒的环境步，合计 500 次决策。不会中途重置、挑选分支、改写奖励或修改评测物理。文件保存 66 个 Float64 起身参数和 6467 个 Float32 步态网络参数，使用小端编码和 SHA-256 校验。
+
+要使用迁移后的 TD-MPC2，在相同的循环前改用以下初始化。只需加载起身参数和残差模型。
+
+```julia
+using TDMPC2, JSON3
+rise = ScratchWalk.Rise.Policy(JSON3.read(read("results/scratch/td/rise.json")))
+td = load_policy("results/scratch/td/gait.tdm")
+controller = ScratchWalk.Controller(rise,td)
+a = zeros(6)
+```
+
+### 推理基准
+
+```sh
+julia -O1 --project=. scripts/benchmark_walk.jl 1 20
+```
+
+[基准脚本](scripts/benchmark_walk.jl)先用种子 1 为两个控制器各生成 500 步真实轨迹，逐项核对参考接口、缓冲接口与轨迹中的六路动作。随后在相同观测上预热，测量每步 Julia 堆分配的平均字节数，以及 9 组计时的每步耗时中位数。每组重复 20 次完整轨迹。计时包含起身判断、网络和关节反馈，排除模型加载、创建缓冲区、物理步进和保存轨迹。可用第一个参数改变初态种子，第二个参数改变每组重复次数。
+
+在 Julia 1.12.6、`-O1`、单线程 BLAS、`znver4` 处理器上运行上述命令，两种策略的动作各有 500/500 步完全一致。下表的耗时来自共享机器的一次运行，其他任务负载和编译优化级别都会影响测量结果。
+
+| 控制器 | 参考接口（字节/步） | 缓冲接口（字节/步） | 参考接口（微秒/步） | 缓冲接口（微秒/步） |
+|---|---:|---:|---:|---:|
+| 残差 PPO | 1,943.90 | 419.52 | 22.41 | 16.61 |
+| 迁移 TD-MPC2 | 2,531.23 | 699.20 | 36.95 | 17.44 |
+
+[动作复验脚本](validation/scratch_actions.jl)也会用两种接口分别重算每一步，与保存的动作逐项比较。此项复验仅读取轨迹和自训参数，无需仿真器。
 
 ## 如何学会站起和迈步
 
