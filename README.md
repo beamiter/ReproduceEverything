@@ -25,6 +25,12 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
 | 复核和查阅 | [离线回归](docs/OFFLINE_REGRESSION.md) · [Pluto 索引](docs/NOTEBOOKS.md) · [升级记录](UPGRADE_ROUNDS.md) |
 
+## 机器人策略复现
+
+[PlaygroundSim.jl](playground/README.md) 直接读取 Google DeepMind MuJoCo Playground 的六份官方 ONNX，支持四足、人形和灵巧手控制。可用 Julia 复跑 21 段闭环任务，生成离线交互报告，与上游 Python 控制器逐项核对。
+
+[![MuJoCo Playground 六套官方策略](playground/results/preview.png)](playground/README.md)
+
 ## G1 运控
 
 [MimicNow.jl](mimicnow/README.md) 直接运行官方十组 G1 控制器，支持 Julia 世界模型训练、困难动作筛选、带历史动作的状态恢复和 PyTorch CPU 微调。四段完整 Holosoma 平地回放共 14,744 步，均通过高度和倾斜判据。另一次攀爬动作迁移在第 152 步触发高度阈值。查看[逐步数值对照](mimicnow/results/full_parity.json)与[课程记录](mimicnow/results/curriculum.json)。

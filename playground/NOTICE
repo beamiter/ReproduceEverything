@@ -1,0 +1,17 @@
+PlaygroundSim.jl
+
+Independent Julia implementation of the RSS 2025 sim2sim controllers from
+Google DeepMind MuJoCo Playground. Copyright 2026 Google LLC, Apache-2.0.
+https://github.com/google-deepmind/mujoco_playground/tree/f295d3dd9d63c4f32fa79abc0a7e11e0da05c0a4/rss2025/mujoco_playground/experimental/sim2sim
+
+The six original ONNX policies are included unchanged. The Julia code
+implements the corresponding observations, inference, motor targets and
+control schedules. The optional download script normalizes relative asset
+paths in the Go1, Apollo and T1 XMLs without changing dynamics. The scripts
+under validation use the upstream controllers as a separate reference.
+
+The optional installation includes MuJoCo 3.3.7 (its license and third-party
+notices are in assets/mujoco) and meshes from MuJoCo Menagerie, commit
+1b86ece576591213e2b666ebf59508454200ca97. Model-specific license files
+are installed in assets/mujoco_menagerie/<robot>/LICENSE. The kinematic
+previews are generated from Julia trajectories using these models.
