@@ -290,13 +290,19 @@ function _score(c,x,cmd,raw,old)
     Float32(.05*(tracking_reward - .02mean(abs2,raw-old)) - _fell(x))
 end
 
-"""Collect one on-policy segment and update the actor and critics. Replay persists for FastSAC."""
-function train_round!(tr::Trainer,s::Simulator;steps=128,command=nothing)
+"""Collect a segment and update actor and critics. With start_frame, advance through
+the reference even after a fall and reset to standing at the end of the clip."""
+function train_round!(tr::Trainer,s::Simulator;steps=128,command=nothing,start_frame=nothing)
     steps >= 2 || throw(ArgumentError("collect at least two steps"))
     p = tr.policy
     p.name == s.policy.name || throw(ArgumentError("simulator and actor must use the same release"))
+    sweep = !isnothing(start_frame)
+    sweep && !tracking(p) && throw(ArgumentError("a sweep requires a motion"))
+    p.clip == s.policy.clip || throw(ArgumentError("simulator and actor use different motions"))
+    frames = size(p.clip,2)
+    start_frame = something(start_frame,0)
+    c,x = Controller(p;start_frame),reset!(s)
     cmd = isnothing(command) ? (tracking(p) ? ZERO_CMD : (.2+.5rand(tr.rng),.2rand(tr.rng)-.1,0.)) : command
-    c,x = Controller(p),reset!(s)
     rows = Transition[]
     for i in 1:steps
         obs = observe(c,x,cmd)
@@ -310,9 +316,12 @@ function train_round!(tr::Trainer,s::Simulator;steps=128,command=nothing)
         x = advance!(s,out.target)
         done = _fell(x)
         reward = _score(c,x,cmd,out.action,old)
-        push!(rows,Transition(obs,a,reward,observe(c,x,cmd),done,done || i == steps))
-        if done
-            reset!(c)
+        # A wrap is a time-limit boundary. Keep the physical terminal observation
+        # for bootstrap and never carry the previous action across resets.
+        wrap = sweep && c.start_frame+c.tick == frames
+        push!(rows,Transition(obs,a,reward,observe(c,x,cmd),done,done || wrap || i == steps))
+        if done || wrap
+            reset!(c;start_frame=sweep ? mod(start_frame+i,frames) : 0)
             x = reset!(s)
         end
     end
@@ -324,6 +333,7 @@ function train_round!(tr::Trainer,s::Simulator;steps=128,command=nothing)
         update = _ppo!(tr,rows)
     end
     tr.rounds += 1
-    (;round=tr.rounds,steps,command=cmd,falls=count(r->r.terminal,rows),
-     reward=mean(r->r.reward,rows),update...)
+    stats = (;round=tr.rounds,steps,command=cmd,falls=count(r->r.terminal,rows),
+             reward=mean(r->r.reward,rows),update...)
+    sweep ? (;stats...,start_frame,last_frame=mod(start_frame+steps-1,frames)) : stats
 end

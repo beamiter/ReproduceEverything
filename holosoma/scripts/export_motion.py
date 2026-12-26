@@ -10,7 +10,7 @@ from scipy.interpolate import interp1d
 from scipy.spatial.transform import Rotation, Slerp
 
 
-def convert(path, root, fps):
+def convert(path, root, fps, check=False):
     summary = json.loads((path/'retarget.json').read_text())
     poses = np.fromfile(path/'qpos.f64', dtype='<f8').reshape(-1,36)
     if len(poses) != summary['frames'] or fps <= 0 or not np.isfinite(poses).all():
@@ -56,16 +56,39 @@ def convert(path, root, fps):
             raise ValueError('invalid converted motion')
     if not np.allclose(np.linalg.norm(quat,axis=2),1):
         raise ValueError('non-unit reference quaternion')
-    with (path/'climb_g1.npz').open('xb') as f:
-        np.savez_compressed(f, fps=[50], joint_pos=q,joint_vel=v,body_pos_w=pos,
-                            body_quat_w=quat,body_lin_vel_w=velocity[:,:,3:],
-                            body_ang_vel_w=velocity[:,:,:3],joint_names=names,body_names=dofs)
-    print(json.dumps(dict(frames=len(q),bodies=model.nbody,seconds=grid[-1],fps=50)))
+    arrays = dict(fps=[50], joint_pos=q, joint_vel=v, body_pos_w=pos,
+                  body_quat_w=quat, body_lin_vel_w=velocity[:,:,3:],
+                  body_ang_vel_w=velocity[:,:,:3], joint_names=names, body_names=dofs)
+    result = dict(frames=len(q), bodies=model.nbody, seconds=grid[-1], fps=50)
+    target = path/'climb_g1.npz'
+    if check:
+        errors = {}
+        with np.load(target, allow_pickle=False) as actual:
+            if set(actual.files) != set(arrays):
+                raise ValueError('unexpected NPZ fields')
+            for key, expected in arrays.items():
+                x = actual[key]
+                if isinstance(expected, list):
+                    np.testing.assert_array_equal(x, expected)
+                    continue
+                if x.shape != expected.shape or x.dtype != expected.dtype:
+                    raise ValueError(f'unexpected layout for {key}')
+                if key == 'body_quat_w':
+                    # q and -q represent the same orientation.
+                    x = x * np.where((x*expected).sum(-1,keepdims=True) < 0, -1., 1.)
+                np.testing.assert_allclose(x, expected, rtol=0, atol=1e-9)
+                errors[key] = float(np.max(np.abs(x-expected)))
+        result['max_abs_error'] = errors
+    else:
+        with target.open('xb') as f:
+            np.savez_compressed(f, **arrays)
+    print(json.dumps(result, allow_nan=False))
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('path',type=Path)
     ap.add_argument('--fps',type=float,default=30,help='rate after taking every fourth frame')
+    ap.add_argument('--check', action='store_true', help='verify an existing Julia export instead of writing')
     args = ap.parse_args()
-    convert(args.path,Path(os.getenv('HOLOSOMA_ROOT','assets')),args.fps)
+    convert(args.path,Path(os.getenv('HOLOSOMA_ROOT','assets')),args.fps,args.check)

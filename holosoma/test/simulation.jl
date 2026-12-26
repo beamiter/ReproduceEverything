@@ -42,3 +42,41 @@
         @test isnothing(close(s))
     end
 end
+
+@testset "Retargeted motion round trip and replay boundaries" begin
+    mktempdir() do dir
+        path = joinpath(dir,"clip.npz")
+        s = Simulator(load_policy(:g1_ppo))
+        poses = try
+            @test_throws ArgumentError train_round!(Trainer(s.policy),s;start_frame=0)
+            retarget(s,load_climb()[:,:,1:13]).poses
+        finally
+            close(s)
+        end
+        info = export_motion(poses,path)
+        @test info == (frames=6,bodies=51,seconds=.1,fps=50)
+        @test_throws ArgumentError export_motion(poses,path)
+        p = load_policy(:dance_fastsac;motion=path)
+        @test p.clip[1:29,1] ≈ poses[8:end,1]
+        @test p.clip[1:29,end] ≈ poses[8:end,end]
+        @test H._ref_rot(p,1) ≈ H._torso(poses[:,1]) atol=1e-6
+        sim = Simulator(p)
+        try
+            run = rollout(sim;start_frame=4)
+            @test run.steps == run.requested == 2
+            @test run.motion_sha256 == motion_sha256(p)
+            @test_throws ArgumentError train_round!(Trainer(load_policy(p.name)),sim;steps=2)
+            tr = Trainer(p)
+            stats = train_round!(tr,sim;steps=9,start_frame=4)
+            @test (stats.start_frame,stats.last_frame,stats.falls) == (4,0,0)
+            @test findall(t->t.boundary,tr.replay) == [2,8,9]
+            @test all(!t.terminal for t in tr.replay)
+            @test tr.replay[2].next[91:148] == p.clip[1:58,6]
+            @test tr.replay[3].obs[91:148] == p.clip[1:58,1]
+            @test tr.replay[3].obs == tr.replay[9].obs
+            @test all(iszero,tr.replay[3].obs[1:29])
+        finally
+            close(sim)
+        end
+    end
+end

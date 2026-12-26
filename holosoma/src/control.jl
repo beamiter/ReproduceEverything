@@ -33,11 +33,16 @@ mutable struct Controller
     policy::Policy
     last::Vector{Float32}
     tick::Int
+    start_frame::Int
     phase::Int
     yaw_delta::Float64
 end
-Controller(p::Policy) = Controller(p,zeros(Float32,29),0,0,0.)
-function reset!(c::Controller)
+function Controller(p::Policy;start_frame=0)
+    reset!(Controller(p,zeros(Float32,29),0,0,0,0.);start_frame)
+end
+function reset!(c::Controller;start_frame::Integer=0)
+    0 <= start_frame < max(1,size(c.policy.clip,2)) || throw(ArgumentError("invalid start frame"))
+    c.start_frame = start_frame
     fill!(c.last,0)
     c.tick = c.phase = 0
     c.yaw_delta = 0.
@@ -51,8 +56,8 @@ function _phase(c,cmd)
     mod(c.phase+1,50)
 end
 # The motion outputs of ONNX call t become the *next* actor observation.
-_frame(c) = clamp(c.tick,1,size(c.policy.clip,2))
-_offset(c,s) = c.tick == 0 ? _yaw(_torso(s)) - _yaw(_ref_rot(c.policy,1)) : c.yaw_delta
+_frame(c) = min(c.start_frame + max(1,c.tick),size(c.policy.clip,2))
+_offset(c,s) = c.tick == 0 ? _yaw(_torso(s)) - _yaw(_ref_rot(c.policy,c.start_frame+1)) : c.yaw_delta
 
 """Build the next sorted actor input without modifying history. s = [qpos; qvel] in MJCF order."""
 function observe(c::Controller,s::AbstractVector,cmd=ZERO_CMD)

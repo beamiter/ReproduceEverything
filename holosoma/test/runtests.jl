@@ -91,6 +91,7 @@ BLAS.set_num_threads(1)
             @test c.tick == 0
         end
     end
+    include("motion.jl")
     include("learning.jl")
     if haskey(ENV,"HOLOSOMA_ROOT") && haskey(ENV,"MUJOCO_LIBRARY")
         include("simulation.jl")

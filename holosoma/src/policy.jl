@@ -98,7 +98,7 @@ end
 _actor_keys(sac) = sac ? ("net.0","net.3","net.6","fc_mu.0") : ntuple(i->"module.$(2i-2)",4)
 
 """Load a bundled PPO or FastSAC actor, validating the entire ONNX before decoding it."""
-function load_policy(name::Symbol; models=MODEL_DIR)
+function load_policy(name::Symbol; models=MODEL_DIR, motion=nothing)
     (;bytes,digest,robot,sac,wbt) = _release(name,models)
     meta = Dict(String(_field(m,1))=>String(_field(m,2)) for m in _fields(bytes,14))
     graph = _field(bytes,7)
@@ -116,8 +116,14 @@ function load_policy(name::Symbol; models=MODEL_DIR)
     scale = sac ? take("action_scale") : ones(Float32,29)
     bias = sac ? take("action_bias") : zeros(Float32,29)
     isempty(params) || error("unexpected tensors")
-    clip = wbt ? _motion(graph,sac ? 6774 : 6574) : zeros(Float32,65,0)
-    Policy(name,robot,sac,digest,JSON3.read(meta["dof_names"],Vector{String}),
+    joints = JSON3.read(meta["dof_names"],Vector{String})
+    !isnothing(motion) && !wbt && throw(ArgumentError("custom references require a WBT actor"))
+    clip = if !isnothing(motion)
+        _read_motion(motion,joints)
+    else
+        wbt ? _motion(graph,sac ? 6774 : 6574) : zeros(Float32,65,0)
+    end
+    Policy(name,robot,sac,digest,joints,
            JSON3.read(meta["kp"],Vector{Float64}),JSON3.read(meta["kd"],Vector{Float64}),
            center,divisor,layers,norms,scale,bias,clip)
 end
@@ -157,13 +163,12 @@ function reference(p::Policy,t::Integer)
      ref_pos_xyz=p.clip[59:61,k],ref_quat_xyzw=p.clip[62:65,k])
 end
 
-"""Write a fine-tuned actor into the original graph, preserving motion and PD metadata."""
+"""Write the actor and current motion into the release graph, preserving PD metadata."""
 function export_onnx(p::Policy,path::AbstractString)
     ispath(path) && throw(ArgumentError("output already exists"))
     (;bytes,digest) = _release(p.name,MODEL_DIR)
     digest == p.sha256 || error("wrong release")
-    # Work on same-size raw_data spans. No search for byte patterns or numeric
-    # re-serialization of the graph structure or embedded reference motions.
+    # Patch fixed-size learned tensors before resizing the WBT constants.
     graph = only(_ranges(bytes,7))
     values = Dict{String,Vector{Float32}}()
     for (key,d) in zip(_actor_keys(p.sac),p.layers)
@@ -191,6 +196,7 @@ function export_onnx(p::Policy,path::AbstractString)
         bytes[target] = reinterpret(UInt8,v)
     end
     isempty(values) || error("missing trainable tensors")
+    tracking(p) && (bytes = _motion_graph(bytes,p.clip))
     write(path,bytes)
     bytes2hex(sha256(bytes))
 end

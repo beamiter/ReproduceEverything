@@ -95,13 +95,43 @@ julia --project=. -O1 scripts/benchmark_train.jl runs/training
 ```sh
 mkdir -p runs
 julia --project=. scripts/retarget.jl runs/fit
-python3 scripts/check_retarget.py runs/fit
-python3 scripts/export_motion.py runs/fit
+julia --project=. scripts/export_motion.jl runs/fit
 ```
 
 [重定向](src/retarget.jl)从官方攀爬样例 `mocap_climb_seq_0` 读取 53 个标记点。按 1.32/1.78 缩放，髋部位置和方向给出根姿。选取左右髋、膝、踝、脚尖、肩、肘、腕共 14 个点，结合 MuJoCo 雅可比、肢段方向、关节限位和相邻帧正则做阻尼最小二乘拟合。[全 2,801 帧](results/retarget.json)中，保持同一根姿的默认关节姿态平均点误差为 0.2311 米，拟合后为 0.0898 米，零关节越限。用 MuJoCo Python 的刚体位姿独立复算。
 
-`qpos.f64` 是每帧 36 个小端 Float64，根四元数为 wxyz。导出时沿用上游攀爬预处理每 4 帧取 1 帧，再按默认 30 Hz 解释，可用 `--fps` 覆盖。关节线性插值，根旋转做球面插值，使用上游 51 刚体模型计算世界系位姿和速度。生成 50 Hz 的 `climb_g1.npz`。只拟合运动学目标，未解算物体交互、地形接触约束，也未训练攀爬策略。
+`qpos.f64` 是每帧 36 个小端 Float64，根四元数为 wxyz。[Julia 导出器](src/export_motion.jl)沿用上游攀爬预处理每 4 帧取 1 帧，再按默认 30 Hz 解释。可用第二个位置参数指定取样后的帧率。关节做线性插值，根旋转做球面插值，用上游 51 刚体模型计算世界系位姿和速度，生成 50 Hz 的 `climb_g1.npz`。从首帧到末帧共 23.32 秒。拟合只约束运动学，未解算物体交互和地形接触。
+
+## 用新动作训练 G1 全身跟踪
+
+沿用上面的仿真环境变量和 `runs/fit`。从动捕重定向到导出新 ONNX 的步骤均可在 Julia 中离线运行。
+
+```sh
+clip=runs/fit/climb_g1.npz
+julia --project=. scripts/infer.jl dance_ppo --motion "$clip"
+julia --project=. -O1 scripts/train.jl dance_ppo runs/custom 10 --motion "$clip"
+julia --project=. -O1 scripts/train.jl dance_ppo runs/more 2 runs/custom/trainer.jls --motion "$clip"
+julia --project=. -O1 scripts/benchmark_motion.jl "$clip" runs/transfer
+```
+
+- `load_policy(:dance_fastsac; motion=path)` 和 `load_policy(:dance_ppo; motion=path)` 支持 [G1 全身跟踪 NPZ](src/motion.jl)。须使用小端、C 顺序、50 Hz、至少 2 帧的数组，包含 `fps`、`joint_names`、`body_names`、`joint_pos[T,36]`、`joint_vel[T,35]`、`body_pos_w[T,B,3]` 和 `body_quat_w[T,B,4]`。浮点数据可用 Float32 或 Float64，名称用 NumPy Unicode。按名称重排 29 个关节，提取 `torso_link` 的世界系位姿，四元数从 wxyz 转为 xyzw。额外物体的位姿不参与控制。
+- `motion_sha256(p)` 对每帧 65 个 Float32 按时间顺序计算摘要。`p.sha256` 标识原始发布模型。`actor_sha256` 标识写入新权重和新动作后的 ONNX。续训要求动作与断点一致。仅加载自己生成的可信 Julia 断点。
+- `rollout(s; start_frame=128)` 从默认站姿跟踪第 128 帧至片尾，帧号从 0 开始，跌倒即结束。指定 `--motion` 训练时，每轮采 128 步，沿参考时间轴向后推进。跌倒后从站姿接着下一帧训练，片尾回到第 0 帧。换段时清空动作历史，片尾按采样截断处理。
+
+### 平地迁移实验
+
+[双策略实验](results/custom_motion.json)使用相同的 1,167 帧攀爬参考。每套策略分别微调 10 轮，共采集 1,280 步。下表的连续回合只从第 0 帧开始一次。分段测试另取 10 个互不重叠的窗口，每段从站姿独立开始，前 9 段各 128 帧，末段 15 帧。
+
+| 策略 | 首次跌倒，微调前 → 后 | 分段累计执行步数，前 → 后 | 完整通过的分段，前 → 后 |
+|---|---:|---:|---:|
+| PPO | 2.16 → 2.24 s | 675 → 697 | 2 → 2 |
+| FastSAC | 4.60 → 3.84 s | 630 → 653 | 2 → 2 |
+
+两套策略均未连续完成整段。平地场景没有动作所需的台阶和支撑物，参考脚底可能悬空或穿过地面。实验验证了动作迁移和训练流程，尚未得到可用的攀爬策略。画面左侧只显示拟合的参考姿态，右侧为 MuJoCo 实测回放，跌倒后定格。
+
+![攀爬参考和四次平地回放](results/transfer.png)
+
+两套策略各自先训练 5 轮再续训 5 轮，逐轮记录、最终评测及 ONNX 字节均与连续训练一致。[Python 独立复算](results/motion_export.json)对照所有关节及 51 个刚体的位姿和速度，最大绝对差小于 2×10⁻¹⁴。[ONNX Runtime](results/custom_motion_parity.json) 核对两份导出模型的每一帧、片尾截断及各 12 组动作探针，参考值全部相等，最大动作绝对误差 4.77×10⁻⁶。
 
 ## 可选的对照与视频
 
@@ -112,7 +142,13 @@ python3 -m pip install numpy scipy onnxruntime onnx mujoco==3.3.7 pillow
 python3 scripts/oracle.py > runs/fixed.json
 python3 scripts/oracle.py runs/closed > runs/parity.json
 python3 scripts/check_export.py runs/training > runs/export.json
+python3 scripts/check_retarget.py runs/fit
+python3 scripts/export_motion.py runs/fit --check
+python3 scripts/check_motion.py runs/fit/climb_g1.npz runs/transfer
 MUJOCO_GL=egl python3 scripts/render.py runs/closed runs/comparison.mp4
+MUJOCO_GL=egl python3 scripts/render_motion.py runs/fit/climb_g1.npz runs/transfer runs/transfer.mp4
 ```
+
+`export_motion.py` 不带 `--check` 时可单独生成 NPZ，已有文件不会覆盖。迁移视频将 50 Hz 仿真的每一步按 25 fps 播放，速度为原来的 0.5 倍。
 
 模块不包含 Isaac Sim、MJWarp GPU 训练、FastSAC 分布式训练、完整的交互网格重定向、真机 SDK 桥或实机验证。仅供离线研究和仿真。上游版权和模型来源见 [NOTICE](NOTICE) 和 [LICENSE](LICENSE)。

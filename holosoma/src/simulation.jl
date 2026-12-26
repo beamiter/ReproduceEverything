@@ -36,27 +36,35 @@ end
 function Simulator(p::Policy;root=get(ENV,"HOLOSOMA_ROOT",DEFAULT_ROOT),
                    library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
     xml = scene(root,p.robot)
+    mktempdir() do dir
+        path = joinpath(dir,"scene.xml")
+        write(path,xml)
+        _load_mjcf(p,path,library;actuated=true)
+    end
+end
+
+# The retargeting model has the same free base and 29 joints, but no PD controller.
+function _load_mjcf(p,path,library;actuated)
     s = Simulator(p,Libdl.dlopen(library),C_NULL,C_NULL)
     try
         version = ccall(_fn(s,:mj_version),Cint,())
         330 <= version < 340 || throw(ArgumentError("expected MuJoCo 3.3.x, got $version"))
-        mktempdir() do dir
-            path = joinpath(dir,"scene.xml")
-            write(path,xml)
-            err = zeros(UInt8,1024)
-            s.model = ccall(_fn(s,:mj_loadXML),MJ,(Cstring,MJ,Ptr{UInt8},Cint),
-                            path,C_NULL,err,length(err))
-            s.model == C_NULL && error(unsafe_string(pointer(err)))
-        end
+        err = zeros(UInt8,1024)
+        s.model = ccall(_fn(s,:mj_loadXML),MJ,(Cstring,MJ,Ptr{UInt8},Cint),
+                        path,C_NULL,err,length(err))
+        s.model == C_NULL && error(unsafe_string(pointer(err)))
         count(mask) = ccall(_fn(s,:mj_stateSize),Cint,(MJ,Cuint),s.model,mask)
-        (count(2),count(4),count(32)) == (36,35,29) || error("unexpected MJCF layout")
-        for (i,name) in enumerate(p.names), (kind,idx) in ((3,i),(19,i-1))
-            id = ccall(_fn(s,:mj_name2id),Cint,(MJ,Cint,Cstring),s.model,kind,name)
-            id == idx || error("wrong joint or actuator order: $name")
+        (count(2),count(4)) == (36,35) || error("unexpected MJCF layout")
+        if actuated
+            count(32) == 29 || error("unexpected actuator count")
+            for (i,name) in enumerate(p.names), (kind,idx) in ((3,i),(19,i-1))
+                id = ccall(_fn(s,:mj_name2id),Cint,(MJ,Cint,Cstring),s.model,kind,name)
+                id == idx || error("wrong joint or actuator order: $name")
+            end
         end
         s.data = ccall(_fn(s,:mj_makeData),MJ,(MJ,),s.model)
         s.data == C_NULL && error("mj_makeData failed")
-        reset!(s)
+        actuated && reset!(s)
         finalizer(close,s)
     catch
         close(s)
@@ -102,11 +110,11 @@ end
 _fell(x) = x[3] < .38 || _rotation(x[4:7])[3,3] < 0.3
 
 """Closed-loop evaluation. Commands and frame numbers start at zero. Terminal state is never reset."""
-function rollout(s::Simulator; steps=tracking(s.policy) ? size(s.policy.clip,2) : 500,
+function rollout(s::Simulator; start_frame=0, steps=tracking(s.policy) ? size(s.policy.clip,2)-start_frame : 500,
                  command=t->ZERO_CMD, initial=nothing, record=nothing)
     steps > 0 || throw(ArgumentError("positive rollout length required"))
     p = s.policy
-    c = Controller(p)
+    c = Controller(p;start_frame)
     x = reset!(s;initial)
     start = x[1:3]
     low = x[3]
@@ -135,6 +143,6 @@ function rollout(s::Simulator; steps=tracking(s.policy) ? size(s.policy.clip,2) 
     n = c.tick
     basic = (policy=p.name,sha256=p.sha256,steps=n,requested=steps,seconds=n/50,
              fell,minimum_height=low,displacement=x[1:3]-start)
-    tracking(p) ? (;basic...,joint_rmse=sqrt(joint2/n),torso_rmse=sqrt(angle2/n)) :
+    tracking(p) ? (;basic...,start_frame,motion_sha256=motion_sha256(p),joint_rmse=sqrt(joint2/n),torso_rmse=sqrt(angle2/n)) :
                   (;basic...,velocity_rmse=sqrt.(vel2./n))
 end

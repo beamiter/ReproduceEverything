@@ -1,0 +1,1 @@
+{"frames": 1167, "bodies": 51, "seconds": 23.32, "fps": 50, "max_abs_error": {"joint_pos": 2.220446049250313e-16, "joint_vel": 1.9539925233402755e-14, "body_pos_w": 1.1102230246251565e-15, "body_quat_w": 8.881784197001252e-16, "body_lin_vel_w": 8.215650382226158e-15, "body_ang_vel_w": 1.9095836023552692e-14}}
