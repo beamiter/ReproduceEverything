@@ -497,6 +497,40 @@ function sample_batch(buffer::ReplayBuffer, batch_size::Integer)
     return buffer.storage[indices]
 end
 
+function _check_replay_outputs(buffer, samples, indices)
+    n = _positive_integer("batch_size", length(samples))
+    length(indices) == n || throw(DimensionMismatch("replay outputs must have equal lengths"))
+    n <= length(buffer) || throw(ArgumentError("not enough replay samples"))
+    (Base.mightalias(samples, buffer.storage) || Base.mightalias(indices, buffer.storage)) &&
+        throw(ArgumentError("output aliases replay storage"))
+    Base.mightalias(samples, indices) && throw(ArgumentError("replay outputs must not alias"))
+end
+
+function _check_replay_outputs(buffer, samples, indices, weights)
+    length(weights) == length(samples) || throw(DimensionMismatch("replay outputs must have equal lengths"))
+    _check_replay_outputs(buffer, samples, indices)
+    Base.mightalias(weights, buffer.storage) && throw(ArgumentError("output aliases replay storage"))
+    (Base.mightalias(samples, weights) || Base.mightalias(indices, weights)) &&
+        throw(ArgumentError("replay outputs must not alias"))
+end
+
+"""
+    sample_batch!(samples::Vector{T}, indices::Vector{Int}, buffer::ReplayBuffer{T})
+
+Draw uniformly with replacement into two disjoint vectors of equal positive
+length. Return the vectors `(samples, indices)`, with the same items and random
+stream as `sample_batch(buffer, length(samples))` and their physical slots.
+Neither output may alias replay storage.
+"""
+function sample_batch!(samples::Vector{T}, indices::Vector{Int}, buffer::ReplayBuffer{T}) where {T}
+    _check_replay_outputs(buffer, samples, indices)
+    rand!(buffer.rng, indices, eachindex(buffer.storage))
+    for j in eachindex(indices)
+        samples[j] = buffer.storage[indices[j]]
+    end
+    return samples, indices
+end
+
 mutable struct PrioritizedReplayBuffer{T,R<:AbstractRNG}
     storage::Vector{T}
     priorities::Vector{Float32}
@@ -584,29 +618,70 @@ end
 sample_categorical(probabilities::AbstractVector{<:Real}) =
     sample_categorical(Random.default_rng(), probabilities)
 
-function sample_batch(buffer::PrioritizedReplayBuffer, batch_size::Integer; beta::Real = 0.4)
+# Compute masses lazily so cumsum! retains Base's pairwise summation order
+# without materializing log-priorities, scaled logs or unnormalized masses.
+struct _ReplayMasses <: AbstractVector{Float64}
+    priorities::Vector{Float32}
+    alpha::Float64
+    log_peak::Float64
+end
+
+Base.size(m::_ReplayMasses) = size(m.priorities)
+Base.IndexStyle(::Type{_ReplayMasses}) = IndexLinear()
+@inline _log_mass(m::_ReplayMasses, priority) = m.alpha * (log(Float64(priority)) - m.log_peak)
+@inline Base.getindex(m::_ReplayMasses, i::Int) = exp(_log_mass(m, m.priorities[i]))
+
+function sample_batch(buffer::PrioritizedReplayBuffer{T}, batch_size::Integer; beta::Real = 0.4) where {T}
     batch_size = _positive_integer("batch_size", batch_size)
     length(buffer) >= batch_size || throw(ArgumentError("not enough replay samples"))
+    return sample_batch!(Vector{T}(undef, batch_size), Vector{Int}(undef, batch_size),
+                         Vector{Float32}(undef, batch_size), buffer; beta)
+end
+
+"""
+    sample_batch!(samples, indices, weights, buffer::PrioritizedReplayBuffer; beta=0.4, cdf=...)
+
+Fill and return equally sized sample, slot and Float32 importance weight vectors.
+Pass a disjoint `Vector{Float64}` as `cdf` to reuse scratch space across calls.
+Only its first `length(buffer)` entries are used. By default a new CDF is
+allocated. Validation errors leave all arrays and the random stream unchanged.
+"""
+function sample_batch!(samples::Vector{T}, indices::Vector{Int}, weights::Vector{Float32},
+                       buffer::PrioritizedReplayBuffer{T}; beta::Real=0.4,
+                       cdf::Vector{Float64}=Vector{Float64}(undef, length(buffer))) where {T}
+    _check_replay_outputs(buffer, samples, indices, weights)
+    length(cdf) >= length(buffer) || throw(DimensionMismatch("CDF workspace too small for replay"))
+    length(buffer.priorities) == length(buffer) || throw(DimensionMismatch("missing replay priorities"))
+    (Base.mightalias(buffer.priorities, samples) || Base.mightalias(buffer.priorities, indices) ||
+     Base.mightalias(buffer.priorities, weights)) && throw(ArgumentError("output aliases priorities"))
+    (Base.mightalias(cdf, buffer.priorities) || Base.mightalias(cdf, buffer.storage) ||
+     Base.mightalias(cdf, samples) || Base.mightalias(cdf, indices) || Base.mightalias(cdf, weights)) &&
+        throw(ArgumentError("CDF workspace must not alias replay storage or outputs"))
     beta = _probability("beta", beta)
     isfinite(buffer.alpha) && buffer.alpha >= 0 || throw(ArgumentError("alpha must be finite and nonnegative"))
     all(value -> isfinite(value) && value > 0, buffer.priorities) ||
         throw(ArgumentError("stored priorities must be finite and positive"))
     # Subtract the largest log-priority before exponentiation: even positive
     # finite Float32 priorities can overflow when raised to alpha or summed.
-    log_priorities = log.(Float64.(buffer.priorities))
-    log_scaled = Float64(buffer.alpha) .* (log_priorities .- maximum(log_priorities))
-    scaled = exp.(log_scaled)
-    cumulative = cumsum(scaled)
+    masses = _ReplayMasses(buffer.priorities, Float64(buffer.alpha), log(Float64(maximum(buffer.priorities))))
+    cumulative = cumsum!(view(cdf, 1:length(buffer)), masses)
     total = last(cumulative)
-    # Build the CDF once, rather than resumming and validating it for every draw.
-    last_positive = findlast(>(0), scaled)
-    indices = [min(searchsortedlast(cumulative, rand(buffer.rng) * total) + 1,
-                   last_positive) for _ in 1:batch_size]
-    # Both N and the distribution normalizer cancel when weights are divided
-    # by their maximum; working in log space also avoids Inf/Inf here.
-    log_weights = -Float64(beta) .* log_scaled[indices]
-    weights = exp.(log_weights .- maximum(log_weights))
-    return buffer.storage[indices], indices, Float32.(weights)
+    last_positive = findlast(>(0), masses)
+    pmin = Inf32
+    for j in eachindex(indices)
+        slot = min(searchsortedlast(cumulative, rand(buffer.rng) * total) + 1, last_positive)
+        indices[j] = slot
+        samples[j] = buffer.storage[slot]
+        pmin = min(pmin, buffer.priorities[slot])
+    end
+    # The largest importance weight occurs at the smallest sampled priority.
+    # Recompute just the sampled logs to preserve log-space normalization.
+    max_log_weight = -Float64(beta) * _log_mass(masses, pmin)
+    for j in eachindex(weights)
+        log_weight = -Float64(beta) * _log_mass(masses, buffer.priorities[indices[j]])
+        weights[j] = Float32(exp(log_weight - max_log_weight))
+    end
+    return samples, indices, weights
 end
 
 function _priority_updates(slots, epsilon, indices, td_errors)

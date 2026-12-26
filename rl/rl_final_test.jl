@@ -820,6 +820,7 @@ end
     @test online.weight == before
 end
 include("test_indexed_replay.jl")
+include("test_replay_sampling.jl")
 include("test_policy_math.jl")
 include("test_tabular.jl")
 include(joinpath(@__DIR__, "..", "shared", "test_returns.jl"))

@@ -39,23 +39,42 @@ function benchmark(n, batch_size, repeats)
             " indexed=",measure!(indexed,errors))
 end
 
+function measure_sampling!(draw, reuse)
+    for _ in 1:10
+        @assert draw() == reuse()
+    end
+    return (; allocating=@allocated(draw()), reused=@allocated(reuse()))
+end
+
 function sampling_allocations(n, batch_size)
-    allocating = build(IndexedReplayBuffer,n)
-    reused = deepcopy(allocating)
     samples = Vector{Int}(undef,batch_size)
     slots = Vector{Int}(undef,batch_size)
     weights = Vector{Float32}(undef,batch_size)
-    # Warm both implementations and check the same random stream and output.
-    for _ in 1:10
-        expected = sample_batch(allocating,batch_size)
-        actual = sample_batch!(samples,slots,weights,reused)
-        @assert actual == expected
-    end
-    @assert rand(copy(allocating.rng)) == rand(copy(reused.rng))
-    allocating_bytes = @allocated sample_batch(allocating,batch_size)
-    reused_bytes = @allocated sample_batch!(samples,slots,weights,reused)
-    println("N=$n B=$batch_size sampling-only allocated bytes: allocating=",
-            allocating_bytes, " reused=", reused_bytes)
+    cdf = Vector{Float64}(undef,n)
+
+    uniform = prefill!(ReplayBuffer{Int}(n; rng=MersenneTwister(55)), 1:n)
+    uniform_copy = deepcopy(uniform)
+    uniform_bytes = measure_sampling!(
+        () -> sample_batch(uniform,batch_size),
+        () -> first(sample_batch!(samples,slots,uniform_copy)))
+    @assert rand(copy(uniform.rng)) == rand(copy(uniform_copy.rng))
+
+    flat = build(PrioritizedReplayBuffer,n)
+    flat_copy = deepcopy(flat)
+    cdf_bytes = measure_sampling!(
+        () -> sample_batch(flat,batch_size),
+        () -> sample_batch!(samples,slots,weights,flat_copy; cdf))
+    @assert rand(copy(flat.rng)) == rand(copy(flat_copy.rng))
+
+    indexed = build(IndexedReplayBuffer,n)
+    indexed_copy = deepcopy(indexed)
+    indexed_bytes = measure_sampling!(
+        () -> sample_batch(indexed,batch_size),
+        () -> sample_batch!(samples,slots,weights,indexed_copy))
+    @assert rand(copy(indexed.rng)) == rand(copy(indexed_copy.rng))
+
+    println("N=$n B=$batch_size sampling-only allocated bytes: uniform=", uniform_bytes,
+            " CDF=", cdf_bytes, " indexed=", indexed_bytes)
 end
 
 println("Julia ", VERSION, ", threads=", Threads.nthreads(), ", seeds 55 and 2026")

@@ -414,42 +414,60 @@ update_priorities!(b,slots,errors)
 直接计算累积分布和归一化权重，核对 320 轮写入、覆盖、回写和采样，
 另覆盖零质量分支、极端尺度和失败时状态不变。
 
+### 复用回放采样数组
+
+三种回放池都可以把样本和物理槽位写入已有数组。两个优先回放池还会
+写入批内归一化的重要性权重。返回的元组引用同一组输出，下一次复用时
+会覆盖这些值。原有 `sample_batch` 接口与返回类型保持不变。
+
+```julia
+include("rl/rl_final.jl")
+using .JuliaFunRL, Random
+uniform = prefill!(ReplayBuffer{Int}(1000; rng=MersenneTwister(55)), 1:100)
+flat = prefill!(PrioritizedReplayBuffer{Int}(1000; rng=MersenneTwister(55)), 1:100)
+indexed = prefill!(IndexedReplayBuffer{Int}(1000; rng=MersenneTwister(55)), 1:100)
+
+samples, slots = Vector{Int}(undef, 64), Vector{Int}(undef, 64)
+weights = Vector{Float32}(undef, 64)
+cdf = Vector{Float64}(undef, flat.capacity)
+
+sample_batch!(samples, slots, uniform)                    # 返回样本和槽位
+sample_batch!(samples, slots, weights, flat; cdf, beta=0.4)
+sample_batch!(samples, slots, weights, indexed; beta=0.4)
+```
+
+输出长度必须相同，至少为 1，且不能大于当前池中样本数。输出数组、
+CDF 工作区、回放存储和优先级数组之间不能共享内存。参数、尺寸或
+数组别名验证失败时，输出、工作区、存储和随机数状态保持不变。
+
+普通优先回放逐项计算相对质量，直接写入累积分布表，再由抽到的最小
+优先级计算权重归一化因子。每批只需要一个长度为 N 的 Float64 工作区。
+省略 `cdf` 时自动分配。传入预分配数组时，每次只重建前 `length(flat)`
+项，池增长、覆盖或优先级更新都能立即生效。此路径仍需 O(N) 扫描。
+频繁更新的大池可用索引树避开整池扫描。
+
+[回归测试](test_replay_sampling.jl) 用原有分配算法对照每批样本、槽位、
+权重、完整累积分布和随机流，覆盖跨越分段求和边界、极端优先级、
+更新、环形覆盖和验证失败。可从仓库根目录执行以下命令。
+
 ```sh
-julia --startup-file=no --project=rl -e 'include("rl/rl_final.jl"); include("rl/test_indexed_replay.jl")'
-julia --startup-file=no --project=rl rl/benchmark_indexed_replay.jl
+julia -O1 --startup-file=no --project=rl -e 'include("rl/rl_final.jl"); include("rl/test_indexed_replay.jl"); include("rl/test_replay_sampling.jl")'
+julia -O1 --startup-file=no --project=rl rl/benchmark_indexed_replay.jl
 ```
 
 [基准](benchmark_indexed_replay.jl) 在满池中每轮默认插入一项、抽取 64 项、
-回写 64 个误差。先核对固定种子的样本、索引与权重，再预热并计时。
-以下为 Julia 1.12.6 单线程共享 CPU 上 50 轮中位耗时和另一次单轮分配量。
-分配量不含建池或常驻存储。并行负载会影响用时。
+回写 64 个误差。先核对固定种子的样本、索引与权重，再预热并测量。
+下表记录 Julia 1.12.6 单线程下每轮分配的字节数，使用原有 `sample_batch`
+调用方式。基准还报告 50 轮耗时中位数，共享 CPU 负载会影响用时。
 
-| 池容量 | CDF 耗时 μs | 索引树耗时 μs | CDF 分配 B | 索引树分配 B |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 20.11 | 27.60 | 36,752 | 2,592 |
-| 10,000 | 398.19 | 33.90 | 324,752 | 2,592 |
-| 100,000 | 1,411.63 | 45.14 | 3,204,752 | 2,592 |
+| 池容量 | 优化前普通 CDF | 优化后普通 CDF | 索引树 |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 36,752 | 10,664 | 2,592 |
+| 10,000 | 324,752 | 82,664 | 2,592 |
+| 100,000 | 3,204,752 | 802,664 | 2,592 |
 
-本次小池中 CDF 用时更短。大池中索引树减少了整池扫描和临时数组。
-这些数据只衡量回放操作，模型训练还需单独评估。
-
-### 复用回放采样数组
-
-`sample_batch!(samples, slots, weights, buffer; beta=0.4)` 将
-`IndexedReplayBuffer` 的采样结果写入已有的 `Vector{T}`、
-`Vector{Int}` 和 `Vector{Float32}`。三者长度必须相同且为正，
-训练时可为固定批量预先分配一次。返回的元组引用同一组数组。
-
-两个采样接口共用填充算法，保持相同的随机数顺序、有放回抽样和批内
-归一化重要性权重。尺寸、beta 和数组别名检查在抽样前完成。
-输出数组之间以及输出数组与回放存储之间均不能共享内存。
-验证失败时，输出、存储和随机数状态不变。
-
-新增测试覆盖三种 alpha、三种 beta 和连续优先级更新，逐次核对
-分配与复用接口的输出和随机流。现有高精度 CDF 对照仍验证分布与权重。
-
-运行 `julia --startup-file=no --project=rl rl/benchmark_indexed_replay.jl`
-可复现纯采样分配量比较。基准先核对十批相同种子的输出并预热两个接口，
-然后单独测量一次采样。Julia 1.12.6 单线程下，容量 1,000、10,000、
-100,000 的池均得到相同结果，批量 64 的分配接口为 1,472 字节，
-复用接口为 0 字节。输出数组和存储在测量前建立，故不计入。
+单独测量纯采样时，先以相同种子核对十批结果并预热，再测量一次采样。
+容量 100,000、批量 64 时，均匀、普通 CDF、索引树的分配接口分别使用
+1,152、801,544、1,472 字节。三者复用输出及所需工作区后，在上述
+三种容量下测得的采样分配均为 0 字节。测量不含建池、预分配数组和
+模型训练。

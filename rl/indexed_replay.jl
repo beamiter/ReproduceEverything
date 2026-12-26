@@ -148,14 +148,8 @@ errors leave the outputs and random generator unchanged.
 """
 function sample_batch!(samples::Vector{T}, indices::Vector{Int}, weights::Vector{Float32},
                        buffer::IndexedReplayBuffer{T}; beta::Real=0.4) where {T}
-    n = _positive_integer("batch_size", length(samples))
-    length(indices) == length(weights) == n || throw(DimensionMismatch("replay outputs must have equal lengths"))
-    n <= length(buffer) || throw(ArgumentError("not enough replay samples"))
+    _check_replay_outputs(buffer, samples, indices, weights)
     beta = _probability("beta", beta)
-    (Base.mightalias(samples, buffer.storage) || Base.mightalias(indices, buffer.storage) ||
-     Base.mightalias(weights, buffer.storage)) && throw(ArgumentError("output aliases replay storage"))
-    (Base.mightalias(samples, indices) || Base.mightalias(samples, weights) ||
-     Base.mightalias(indices, weights)) && throw(ArgumentError("replay outputs must not alias"))
     return _fill_replay_batch!(samples, indices, weights, buffer, beta)
 end
 
