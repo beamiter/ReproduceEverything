@@ -29,9 +29,12 @@ function update!(e::Ensemble, chunk::AbstractMatrix)
     action
 end
 
-"""Run up to 300 control steps. With ensembling, query the policy on every step."""
+"""
+Run up to 300 control steps. With ensembling, query the policy on every step.
+Set `stop_on_success=false` to also check continuous left-only retention at the end.
+"""
 function rollout(env::World, policy::Policy, seed::Integer;
-                 horizon::Int=100, max_steps::Int=300, ensemble=nothing)
+                 horizon::Int=100, max_steps::Int=300, ensemble=nothing, stop_on_success=true)
     1 <= horizon <= 100 && 1 <= max_steps <= 300 || throw(ArgumentError("Invalid rollout length"))
     avg = isnothing(ensemble) ? nothing : Ensemble(ensemble)
     interval = isnothing(avg) ? horizon : 1
@@ -39,6 +42,7 @@ function rollout(env::World, policy::Policy, seed::Integer;
     poses = [pose(env)]
     actions = Vector{Float32}[]
     rewards = Int[]
+    held = 0
     for start in 1:interval:max_steps
         chunk = plan(policy, camera(env), state(env))
         for i in 1:min(interval,max_steps-start+1)
@@ -46,11 +50,18 @@ function rollout(env::World, policy::Policy, seed::Integer;
             push!(actions,a)
             push!(rewards,step!(env,a))
             push!(poses,pose(env))
-            rewards[end] == 4 && break
+            stop_on_success && rewards[end]==4 && break
+            if !stop_on_success
+                held = left_holds(env) ? held+1 : 0
+            end
         end
-        rewards[end] == 4 && break
+        stop_on_success && rewards[end]==4 && break
     end
     summary = (; seed, steps=length(rewards), peak=maximum(rewards),
-               total=sum(rewards), success=last(rewards)==4)
+               total=sum(rewards), success=maximum(rewards)==4)
+    if !stop_on_success
+        first_success = something(findfirst(==(4),rewards),0)
+        summary = (;summary...,first_success,left_hold=held>=10,hold_steps=held)
+    end
     (; summary, model=policy.name, interval, ensemble, actions, poses, rewards)
 end

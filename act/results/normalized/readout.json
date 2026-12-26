@@ -1,0 +1,38 @@
+{
+    "demos": 10,
+    "validation_demos": 3,
+    "before": 0.18948098,
+    "sweep": [
+        {
+            "ridge": 1,
+            "train": 0.13359569,
+            "validation": 0.14471368
+        },
+        {
+            "ridge": 0.01,
+            "train": 0.1126738,
+            "validation": 0.13911283
+        },
+        {
+            "ridge": 0.0001,
+            "train": 0.09111693,
+            "validation": 0.3120066
+        },
+        {
+            "ridge": 1.0e-6,
+            "train": 0.072212934,
+            "validation": 0.6616566
+        },
+        {
+            "ridge": 1.0e-8,
+            "train": 0.06753339,
+            "validation": 0.7620426
+        }
+    ],
+    "best": {
+        "ridge": 0.01,
+        "train": 0.1126738,
+        "validation": 0.13911283
+    },
+    "policy_sha": "375ce0b017a7cefdd9aebe48e9f3b2195c72f46e7150a0e05f0302210d3809af"
+}

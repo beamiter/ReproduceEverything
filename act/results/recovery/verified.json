@@ -1,0 +1,22 @@
+{
+  "pairs": 50,
+  "verified_steps": 30000,
+  "changed_actions": 50,
+  "policy_sha256": "2cd5674857efcf06db11f15f7457763ffc81247d5f7c75c3775c96f456007057",
+  "once": {
+    "success": 11,
+    "left_hold": 0
+  },
+  "reobserve": {
+    "success": 50,
+    "left_hold": 50
+  },
+  "success": {
+    "gained": 39,
+    "lost": 0
+  },
+  "left_hold": {
+    "gained": 50,
+    "lost": 0
+  }
+}

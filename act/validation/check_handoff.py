@@ -58,9 +58,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", nargs="?", type=Path,
                         default=Path(__file__).resolve().parents[1] / "results" / "handoff")
-    directory = parser.parse_args().directory
+    parser.add_argument("--model", choices=("scratch","full","query"), default="scratch")
+    args = parser.parse_args()
+    directory = args.directory
     records = json.loads((directory / "evaluation.json").read_text())
-    names = [f"scratch/{r['seed']}.f32" for r in records]
+    names = [f"{args.model}/{r['seed']}.f32" for r in records]
     if not records or len(set(names)) != len(records):
         raise ValueError("Empty or duplicate episode list")
     env = AlohaEnv(task="transfer_cube", obs_type="pixels_agent_pos")

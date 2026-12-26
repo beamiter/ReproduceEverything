@@ -4,8 +4,12 @@
 using Base64
 isdefined(@__MODULE__, :read_track) || include("traces.jl")
 
+function encode_frame_data(r, mat)
+    frames = base64encode(vec(reinterpret(UInt8,mat[1:23,:])))
+    (;r..., frames, rewards=Int.(mat[38,:]))
+end
+
 function handoff_report(dir=joinpath(RESULTS,"handoff"), out=dir)
-    scene = ZipArchives.ZipReader(read(joinpath(RESULTS,"scene.zip")))
     trained = ZipArchives.ZipReader(read(joinpath(dir,"trajectories.zip")))
     baseline = ZipArchives.ZipReader(read(joinpath(RESULTS,"trajectories.zip")))
     history = json(joinpath(dir,"training.json"))
@@ -18,10 +22,6 @@ function handoff_report(dir=joinpath(RESULTS,"handoff"), out=dir)
     isempty(rows) && error("Missing evaluation episodes")
     allunique(r.seed for r in rows) || error("Duplicate scratch seed")
     refs = Dict(r.seed=>r for r in json(joinpath(RESULTS,"lerobot.json")))
-    function encode_frame_data(r, mat)
-        frames = base64encode(vec(reinterpret(UInt8,mat[1:23,:])))
-        (;r..., frames, rewards=Int.(mat[38,:]))
-    end
     pairs = map(rows) do r
         haskey(refs,r.seed) || error("No archived LeRobot trajectory for seed $(r.seed)")
         ref = refs[r.seed]
@@ -38,7 +38,12 @@ function handoff_report(dir=joinpath(RESULTS,"handoff"), out=dir)
         end
         (scratch=encode_frame_data(r,a), lerobot=encode_frame_data(ref,b))
     end
-    data = (;pairs,training=history,
+    write_comparison(pairs,history,out)
+end
+
+function write_comparison(pairs,history,out; recovery=false)
+    scene = ZipArchives.ZipReader(read(joinpath(RESULTS,"scene.zip")))
+    data = (;pairs,training=history,recovery,
             scene=JSON3.read(String(ZipArchives.zip_readentry(scene,"scene.json"))))
     # Reuse the exact FK check, WebGL renderer and wireframe fallback of the
     # original viewer. Only the generated file needs to travel to the browser.
@@ -48,7 +53,7 @@ function handoff_report(dir=joinpath(RESULTS,"handoff"), out=dir)
     template = read(joinpath(@__DIR__,"handoff.html"),String)
     html = replace(template, "__RENDERER__" => common.match,
                    "__TRAJECTORIES__" => replace(JSON3.write(data),"<"=>"\\u003c"))
-    path = joinpath(mkpath(out),"Handoff.html")
+    path = joinpath(mkpath(out),recovery ? "Recovery.html" : "Handoff.html")
     write(path,html)
     path
 end

@@ -126,6 +126,62 @@ julia --project=. -O1 scripts/train_full.jl runs/full 2 1 --resume
 
 [本次短训练记录](results/handoff/full.json)包含一条示范（初态 6000）、两轮共六次更新，覆盖 153 个可训练张量、51,613,582 个参数。训练时 KL 系数为 0.01，学习率为 `3e-6`。用完全相同的观察、目标和潜变量噪声分别测量每次更新前后的损失，六次都下降。第一次由 1.59661 降到 1.25811，第六次由 0.57757 降到 0.53031。不同更新对应的片段和噪声可能不同。这个短实验验证了参数更新和恢复流程，不足以评估策略的交接能力。
 
+### 扩展至 30 个完整网络更新
+
+`--normalized` 模式用 10 条训练示范（初态 6000–6009）建立 30 个动作片段的缓存，打乱所有片段再用 AdamW 更新。动作和关节状态的逐通道均值、标准差只用训练示范计算，标准差下限为 0.02。网络结构与原版相同，视觉骨干、Transformer、CVAE 和动作头都从随机初始化开始。学习率为 `1e-5`，KL 系数为 0.001。
+
+```sh
+julia --project=. -O1 scripts/train_full.jl runs/normalized 1 10 --normalized
+julia --project=. -O1 scripts/calibrate_full.jl runs/normalized
+julia --project=. -O1 scripts/evaluate_full.jl runs/normalized 9000 12
+python validation/check_handoff.py runs/normalized --model full
+# 单独核对归一化、训练配置和演示摘要
+julia --project=. -O0 test/training_protocol.jl
+```
+
+每轮结束时，在另外三条示范（初态 7000–7002）的真实图像和专家关节状态上，用零潜变量测量动作预测误差。然后固定解码器，在训练示范的隐藏向量上用岭回归拟合原有的 512 → 14 线性动作头和偏置，100 个查询共享一套参数。按三条验证示范的平均绝对误差选择正则系数。该验证集参与了系数选择，独立闭环评测使用另外 12 个初态。
+
+| 阶段 | 验证集动作 MAE |
+| --- | ---: |
+| 随机初始化 | 0.27656 |
+| 30 次 AdamW 更新 | 0.189481 |
+| 重新拟合动作头 | 0.139113 |
+
+训练检查点 `full.jls` 保留 AdamW 状态。校准脚本单独导出约 198 MiB 的 `policy.zip` 并核对回读结果。导出文件只包含结构清单、权重和归一化统计，不含优化器或 Julia 序列化对象。可用以下方式单独运行。
+
+```julia
+using BimanualACT
+policy = load_full_policy("runs/normalized/policy.zip")
+World() do env
+    r = rollout(env,policy,9000;stop_on_success=false)
+    @show r.summary
+end
+```
+
+[训练记录](results/normalized/full.json) · [动作头拟合](results/normalized/readout.json) · [闭环结果](results/normalized/evaluation.json) · [独立核验](results/normalized/verified.json)
+
+实际执行时每 100 步重新拍摄 RGB 并读取当前关节状态，推理不使用解析定位器或专家动作。初态 9000–9011 的官方达标为 **0/12**，末段独持为 **0/12**。12 次都未触发指定夹指的接触奖励。 验证误差下降仍未带来成功交接。 此处的结果只对应一轮小样本实验。
+
+### 分开拟合每个动作位置
+
+作为对照，保留同一个视觉骨干和解码器，对 100 个动作位置分别拟合线性映射，每个映射使用 30 个训练片段在该位置的隐藏向量。这会把输出层参数量从 7,182 增加到 718,200。实验从同一份导出的 `policy.zip` 取特征，另行拟合，不改动主模型。
+
+验证集动作 MAE 降到 **0.038667**。在第 100 步，右臂六个关节的目标角度与示范相比，最大绝对偏差仍达 0.377 弧度。该数值取自 3 个验证初态。此实验在观察到共享输出层的失败后追加，沿用同一组 12 个评测初态做配对诊断。
+
+| 读出方式 | 至少得到 1 分 | 至少得到 2 分 | 官方交接达标 | 末段独持 |
+| --- | ---: | ---: | ---: | ---: |
+| 共享输出层 | 0/12 | 0/12 | 0/12 | 0/12 |
+| 分位置拟合 | 4/12 | 2/12 | 0/12 | 0/12 |
+
+2 分只表示某一步右手指定夹指接触方块、方块与桌面没有接触。进一步检查第 101–300 步的实测高度，方块中心高于 10 厘米的有 0/12 次。此结果与使用位置特征的紧凑模型分开统计。
+
+```sh
+julia --project=. -O1 scripts/query_ablation.jl runs/normalized
+python validation/check_handoff.py runs/normalized/query --model query
+```
+
+[分位置拟合记录](results/normalized/query/readout.json) · [逐回合结果](results/normalized/query/evaluation.json) · [独立核验](results/normalized/query/verified.json)
+
 ### 复核所有可训练张量
 
 完整对照测试另需下载两套公开权重。以下命令先运行所有 Julia 测试，最后一行可选，用安装了上文依赖的 Python 环境重新生成 `runs/full_gradient.json`。

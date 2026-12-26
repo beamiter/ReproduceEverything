@@ -60,6 +60,10 @@ footer{margin:12px 6px}details{padding-top:5px}summary{cursor:pointer}pre{font-s
  <div class="group"><label for="seed">初态</label><select id="seed"></select><button id="next">下一个</button><button id="diff">结果不同</button><button id="unheld">末尾未独持</button></div>
  <small id="hint">拖动画面旋转视角 · 两侧同步</small>
 </section>
+<section id="disturbance" class="card pad" hidden>
+ <div class="row"><div><b id="offset"></b><div class="quiet">第 30 步后方块移动。左侧再拍一张顶视图，平滑切换至新动作。右侧沿用最初的动作。</div></div>
+ <div class="group"><button id="bump">移动前</button><button id="changed">移动后</button><button id="grab">抓取</button></div></div>
+</section>
 <section class="grid" id="cards"></section>
 <section class="card pad">
  <div class="row">
@@ -72,7 +76,7 @@ footer{margin:12px 6px}details{padding-top:5px}summary{cursor:pointer}pre{font-s
 </section>
 <section class="card pad">
  <div class="row"><h2>按初态对照</h2><div class="group quiet"><i class="dot" style="background:#158570"></i>达标<i class="dot" style="background:#e39049"></i>未达标<i class="dot" style="background:#356ba9"></i>末尾独持<i class="dot" style="background:#cad6db"></i>未独持</div></div>
- <p class="quiet">每格前两列依次为从零训练和 LeRobot 的交接结果。第三列仅记录从零训练策略在末尾的独持结果。</p>
+ <p class="quiet" id="legend">每格前两列依次为从零训练和 LeRobot 的交接结果。第三列仅记录从零训练策略在末尾的独持结果。</p>
  <div id="seeds"></div>
  <p id="comparison"></p>
 </section>
@@ -97,12 +101,25 @@ footer{margin:12px 6px}details{padding-top:5px}summary{cursor:pointer}pre{font-s
 </main>
 <script>
 "use strict";
-const {scene,pairs,training}=__TRAJECTORIES__;
+const {scene,pairs,training,recovery}=__TRAJECTORIES__;
+const leftKey=recovery?'reobserve':'scratch', rightKey=recovery?'once':'lerobot';
+const leftName=recovery?'重新观察':'从零训练 ACT', rightName=recovery?'仅看首帧':'LeRobot 基线';
 const $=id=>document.getElementById(id);
 __RENDERER__
 const count=pairs.length;
-const hits=pairs.filter(p=>p.scratch.success).length, base=pairs.filter(p=>p.lerobot.success).length;
-const held=pairs.filter(p=>p.scratch.left_hold).length;
+if(recovery){
+ document.title=document.querySelector('h1').textContent='方块移动后，双臂还能接住吗？';
+ $('disturbance').hidden=false;
+ const labels=['重新观察 · 交接达标','仅看首帧 · 交接达标','达标率差值','重新观察 · 末尾左手独持'];
+ document.querySelectorAll('#metrics small').forEach((s,i)=>s.textContent=labels[i]);
+ $('legend').textContent='每格前两列依次为重新观察和仅看首帧的交接结果。第三列记录重新观察后左手能否持续独持。';
+ $('jump').textContent='首次交接';
+ $('bump').onclick=()=>seek(30);$('changed').onclick=()=>seek(31);$('grab').onclick=()=>seek(130);
+ document.querySelector('footer p').textContent='两次使用同一套从零训练的紧凑 ACT 权重。两侧执行到第 300 步，曾经得 4 分计为交接达标。紫色区间标记第 31 至 60 步，左侧在此期间切换动作。';
+ document.querySelector('details p').textContent='两侧均由 MuJoCo 3.3.7 的实测位姿重建。仿真在第 30 步后平移方块 3 厘米，不改变高度和速度。两侧模型都不知道位移方向或距离。方向由初态确定，移动后仍在训练区域内。场景网格来自 gym-aloha 0.1.5。';
+}
+const hits=pairs.filter(p=>p[leftKey].success).length, base=pairs.filter(p=>p[rightKey].success).length;
+const held=pairs.filter(p=>p[leftKey].left_hold).length;
 const fmt=x=>x.toFixed(1).replace(/\.0$/,'');
 const gain=100*(hits-base)/count;
 $('run').textContent='初态数 '+count+'　·　训练种子 '+training.seed;
@@ -118,6 +135,7 @@ function timeline(canvas,r,t){
  ctx.fillStyle='#eff4f6';ctx.fillRect(0,0,w,h);
  ctx.strokeStyle='#b7c8ce';ctx.lineWidth=1;
  for(const x of [100,200]){ctx.beginPath();ctx.moveTo(s*x,0);ctx.lineTo(s*x,h);ctx.stroke()}
+ if(recovery){ctx.fillStyle='#e7def6';ctx.fillRect(s*30,0,s*30,h)}
  if(r.hold_steps){
    ctx.fillStyle='#d2e3f5';ctx.fillRect((r.steps-r.hold_steps)*s,0,r.hold_steps*s,h)
  }
@@ -135,8 +153,8 @@ function timeline(canvas,r,t){
 }
 const views=[];
 let idx=0,step=0,anim=null,anchor=0,start=0;
-for(const [key,label] of [['scratch','从零训练 ACT'],['lerobot','LeRobot 基线']]){
- const learned=key==='scratch';
+for(const [key,label] of [[leftKey,leftName],[rightKey,rightName]]){
+ const measured=key===leftKey||recovery;
  const card=document.createElement('article');card.className='card';
  card.innerHTML=`<div class="pad row"><h2>${label}</h2><b class="result"></b></div>
  <div class="viewport"><canvas class="robot" aria-label="${label}三维回放"></canvas><span class="stamp"></span></div>
@@ -156,7 +174,7 @@ for(const [key,label] of [['scratch','从零训练 ACT'],['lerobot','LeRobot 基
  canvas.onlostpointercapture=()=>drag=null;
  chart.onclick=e=>seek(Math.round(300*e.offsetX/chart.clientWidth));
  views.push(()=>{
-  const r=pairs[idx][key],t=Math.min(step,r.steps),first=learned?r.first_success:r.success?r.steps:0;
+  const r=pairs[idx][key],t=Math.min(step,r.steps),first=measured?r.first_success:r.success?r.steps:0;
   if(!r.q)r.q=decode(r.frames,Float32Array);
   const q=r.q.subarray(t*23,(t+1)*23);
   canvasSize(canvas);canvasSize(chart);draw(fk(q));timeline(chart,r,t);
@@ -166,17 +184,18 @@ for(const [key,label] of [['scratch','从零训练 ACT'],['lerobot','LeRobot 基
   const badge=node('badge');
   let detail=first&&t>=first?'已经达标':'执行中';
   if(t===r.steps)detail=r.success?'达标 · 记录结束':'到时未达标';
-  if(learned&&t>r.steps-r.hold_steps)detail='左手独持 '+(t-r.steps+r.hold_steps)+' 步';
+  if(measured&&t>r.steps-r.hold_steps)detail='左手独持 '+(t-r.steps+r.hold_steps)+' 步';
   badge.textContent=detail;
   badge.className='badge'+(first&&t>=first?' yes':t===r.steps?' no':'');
   node('height').textContent='方块中心高度 '+(q[18]*100).toFixed(1)+' cm';
-  node('hold').textContent=learned?'末尾独持 '+r.hold_steps+' 步 · '+(r.left_hold?'达标':'未达标'):'首次达标或满 300 步即结束'
+  node('hold').textContent=measured?'末尾独持 '+r.hold_steps+' 步 · '+(r.left_hold?'达标':'未达标'):'首次达标或满 300 步即结束'
  })
 }
 const differs=[],unheld=[];
 let improved=0,regressed=0;
 const outcome=r=>r.success?'达标':'未达标';
-pairs.forEach(({scratch:x,lerobot:y},i)=>{
+pairs.forEach((pair,i)=>{
+ const x=pair[leftKey],y=pair[rightKey];
  if(x.success!==y.success)differs.push(i);
  if(x.success&&!y.success)improved++;
  if(y.success&&!x.success)regressed++;
@@ -187,11 +206,11 @@ pairs.forEach(({scratch:x,lerobot:y},i)=>{
  const strip=document.createElement('span');button.appendChild(strip);
  const colors=[x.success?'#158570':'#e39049',y.success?'#158570':'#e39049',x.left_hold?'#356ba9':'#cad6db'];
  for(const color of colors){const bar=document.createElement('i');bar.style.background=color;strip.appendChild(bar)}
- button.title='初态 '+x.seed+'，从零训练'+outcome(x)+'，LeRobot '+outcome(y)+'，末尾独持 '+x.hold_steps+' 步';
+ button.title='初态 '+x.seed+'，'+leftName+outcome(x)+'，'+rightName+outcome(y)+'，末尾独持 '+x.hold_steps+' 步';
  button.setAttribute('aria-label',button.title);
  button.onclick=()=>choose(i);$('seeds').appendChild(button)
 });
-$('comparison').textContent='仅从零训练策略达标 '+improved+' 次，只有 LeRobot 达标 '+regressed+' 次，两者都达标 '+(hits-improved)+' 次，两者都未达标 '+(count-base-improved)+' 次。';
+$('comparison').textContent='仅'+leftName+'达标 '+improved+' 次，只有'+rightName+'达标 '+regressed+' 次，两者都达标 '+(hits-improved)+' 次，两者都未达标 '+(count-base-improved)+' 次。';
 $('diff').disabled=!differs.length;
 $('unheld').disabled=!unheld.length;
 function refresh(){
@@ -205,7 +224,11 @@ function pause(){
 function seek(t){pause();step=Math.min(300,Math.max(0,t));refresh()}
 function choose(i){
  idx=i;$('seed').value=i;
- $('jump').disabled=!pairs[i].scratch.success;
+ if(recovery){
+  const [x,y]=pairs[i].offset,axis=x?'X':'Y';
+  $('offset').textContent='第 30 步　·　沿 '+axis+' 轴位移 '+((x||y)>0?'+':'−')+'30 mm';
+ }
+ $('jump').disabled=!pairs[i][leftKey].success;
  [...$('seeds').children].forEach((x,k)=>x.setAttribute('aria-pressed',String(i===k)));
  seek(step)
 }
@@ -222,7 +245,7 @@ $('play').onclick=()=>{
 $('rate').onchange=()=>{anchor=performance.now();start=step};
 $('restart').onclick=()=>seek(0);
 $('end').onclick=()=>seek(300);
-$('jump').onclick=()=>seek(pairs[idx].scratch.first_success);
+$('jump').onclick=()=>seek(pairs[idx][leftKey].first_success);
 $('scrub').oninput=e=>seek(+e.target.value);
 $('next').onclick=()=>choose((idx+1)%count);
 $('seed').onchange=e=>choose(+e.target.value);
@@ -301,9 +324,9 @@ $('curve').onclick=e=>{
  $('epoch').value=k;trainingPlot()
 };
 window.onresize=()=>{refresh();trainingPlot()};
-const first=pairs.findIndex(p=>p.scratch.left_hold&&p.lerobot.success);
-const selected=first>=0?first:Math.max(0,pairs.findIndex(p=>p.scratch.success));
-step=Math.max(0,(pairs[selected].scratch.first_success||210)-6);
+const first=pairs.findIndex(p=>p[leftKey].left_hold&&(recovery?!p[rightKey].success:p[rightKey].success));
+const selected=first>=0?first:Math.max(0,pairs.findIndex(p=>p[leftKey].success));
+step=recovery?290:Math.max(0,(pairs[selected][leftKey].first_success||210)-6);
 choose(selected);trainingPlot();
 </script>
 </html>

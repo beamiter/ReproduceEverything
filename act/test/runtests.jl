@@ -117,12 +117,15 @@ end
 include("localize.jl")
 include("expert.jl")
 include("learner.jl")
+include("readout.jl")
 include("handoff.jl")
+include("reacquire.jl")
 
 has_models = all(name->isfile(joinpath(ACT.ASSETS,"$name.safetensors")),("lerobot","original","stats"))
 if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || (isfile(ACT.library()) && has_models)
     ACT.library() == ACT.LIB || error("Fixtures require the default MuJoCo 3.3.7 backend")
     include("full_gradient.jl")
+    include("full_io.jl")
     for name in (:lerobot,:original)
         @testset "Upstream policy and physics / $name" begin
             check_policy(name)
