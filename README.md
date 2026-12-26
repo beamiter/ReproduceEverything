@@ -27,7 +27,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## 机器人策略复现
 
-[TDMPC2.jl](tdmpc2/README.md) 用 Julia 直接加载 14 份官方权重，在 12 个 DMControl 任务上比较单任务策略、多任务策略和潜空间规划。附有[逐回合回报](tdmpc2/results/returns.csv)、离线回放工具和官方 PyTorch 数值对照。
+[TDMPC2.jl](tdmpc2/README.md) 用 Julia 直接加载 14 份官方权重，支持[从零训练和双足行走前瞻控制](tdmpc2/TRAINING.md)。20 个配对初态下，原版行走策略起身后倒地 80 次，加入前瞻后为 0 次。另有 12 个 DMControl 任务的[逐回合回报](tdmpc2/results/returns.csv)和官方 PyTorch 数值对照。
 
 [![双足跑动、猎豹跑动、机械臂到达和双连杆摆起](tdmpc2/results/preview.png)](tdmpc2/README.md)
 

@@ -1,0 +1,1 @@
+{"task":"cartpole-balance","mode":"mppi","seed":1001,"hidden":64,"latent":32,"lr":0.0008,"capacity":100,"steps":500,"batch":32,"horizon":3,"warmup":2,"updates":250,"exploration":0.25,"config":{"samples":16,"elites":4,"horizon":3,"iterations":2,"policy":2,"min_std":0.05,"max_std":2.0,"temperature":0.5,"discount":0.99}}

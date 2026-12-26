@@ -119,3 +119,7 @@ end
         @test_skip !isempty(available)
     end
 end
+
+include("learning.jl")
+include("training.jl")
+include("walking.jl")

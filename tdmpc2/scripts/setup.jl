@@ -58,7 +58,10 @@ function prepare()
 end
 
 mkpath(ASSETS)
-models = [:mt30,:mt80]
+if "--sim-only" in ARGS && length(ARGS)!=1
+    error("--sim-only installs just the simulator and cannot be combined with other flags")
+end
+models = "--sim-only" in ARGS ? Symbol[] : [:mt30,:mt80]
 if "--single" in ARGS
     append!(models,Symbol.(TASKS))
 end

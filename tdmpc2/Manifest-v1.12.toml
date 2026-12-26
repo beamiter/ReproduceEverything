@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "de4cda76c56206780e05087e510b3c04a8417c50"
+project_hash = "7290fbe72aedb1f189c1a4569f6f113da241ac42"
 
 [[deps.ArgCheck]]
 git-tree-sha1 = "f9e9a66c9b7be1ad7372bbd9b062d9230c30c5ce"
@@ -143,6 +143,10 @@ version = "1.11.0"
 uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 version = "0.7.0"
 
+[[deps.Serialization]]
+uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+version = "1.11.0"
+
 [[deps.StructTypes]]
 deps = ["Dates", "UUIDs"]
 git-tree-sha1 = "fd6a55e88450cb4256e49103a5a243f065c7b781"
@@ -150,7 +154,7 @@ uuid = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
 version = "1.11.1"
 
 [[deps.TDMPC2]]
-deps = ["Downloads", "JSON3", "LinearAlgebra", "Random", "SHA", "ZipArchives"]
+deps = ["Downloads", "JSON3", "LinearAlgebra", "Random", "SHA", "Serialization", "ZipArchives"]
 path = "."
 uuid = "986119f2-eec8-49bb-bd9d-c18e424258b5"
 version = "0.1.0"

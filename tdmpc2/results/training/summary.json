@@ -1,0 +1,449 @@
+{
+  "td-walk": {
+    "best_updates": 3000,
+    "best_dev": 73.29133702799835,
+    "initial_dev": 22.757618779099143,
+    "final_dev": 42.80578954274868,
+    "final_updates": 5000,
+    "policy_sha256": "84266d7eaed1f0273eb6684b0d3072614199f6773af4aadc5c8d7379ca1f76f3",
+    "task": "walker-walk",
+    "training": "online",
+    "behavior": "prior",
+    "best_episode": 12,
+    "decisions": 10000,
+    "latest_sha256": "09053bb722a6feaeedfc7415133341f24c307c267d0ac27f13a61ba1ea52d8f3",
+    "initial": {
+      "mean_return": 27.900954106931998,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 32.97979143377855,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.00024832670436942465,
+          "walk_success": false
+        },
+        {
+          "seed": 2,
+          "return": 37.767202217770645,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 3.0574115713913585e-10,
+          "walk_success": false
+        },
+        {
+          "seed": 3,
+          "return": 24.012518698720907,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.00013654640561484982,
+          "walk_success": false
+        },
+        {
+          "seed": 4,
+          "return": 21.755267206408767,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": -0.0001105985039862892,
+          "walk_success": false
+        },
+        {
+          "seed": 5,
+          "return": 22.989990977981126,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.0,
+          "walk_success": false
+        }
+      ]
+    },
+    "selected": {
+      "mean_return": 54.43677936238495,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 39.43327311049628,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.001581001555902835,
+          "walk_success": false
+        },
+        {
+          "seed": 2,
+          "return": 35.84143039100942,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 4.214881639856939e-05,
+          "walk_success": false
+        },
+        {
+          "seed": 3,
+          "return": 130.18073474372267,
+          "falls": 1,
+          "stable_fraction": 0.0022727272727272726,
+          "speed_m_s": -0.03658940050795761,
+          "walk_success": false
+        },
+        {
+          "seed": 4,
+          "return": 31.947601293874506,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 4.3982746737599015e-13,
+          "walk_success": false
+        },
+        {
+          "seed": 5,
+          "return": 34.78085727282186,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": -6.88876827075292e-05,
+          "walk_success": false
+        }
+      ]
+    }
+  },
+  "td-balance": {
+    "best_updates": 2750,
+    "best_dev": 895.6083254015689,
+    "initial_dev": 352.2943484158384,
+    "final_dev": 379.00589630997564,
+    "final_updates": 3000,
+    "policy_sha256": "56ce2b8f960bfa384dddad99354115efc325833d8aaf24c13c4e198e1a667892",
+    "task": "cartpole-balance",
+    "training": "online",
+    "behavior": "prior",
+    "best_episode": 11,
+    "decisions": 6000,
+    "latest_sha256": "da54cfe9163295d2b2c4f5a11721dc13f557e9d217aa5ad9c790b443e205afcf",
+    "initial": {
+      "mean_return": 326.84571176242105,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 329.68853254224496,
+          "upright_steps": 35,
+          "final_cart_m": -1.7346712481999556
+        },
+        {
+          "seed": 2,
+          "return": 318.0971644755949,
+          "upright_steps": 40,
+          "final_cart_m": -1.768278529654815
+        },
+        {
+          "seed": 3,
+          "return": 364.7260730574854,
+          "upright_steps": 40,
+          "final_cart_m": -1.8003465881027356
+        },
+        {
+          "seed": 4,
+          "return": 317.45232350236546,
+          "upright_steps": 26,
+          "final_cart_m": -1.800545884480345
+        },
+        {
+          "seed": 5,
+          "return": 304.26446523441456,
+          "upright_steps": 26,
+          "final_cart_m": -1.800630034489833
+        }
+      ]
+    },
+    "selected": {
+      "mean_return": 891.190744513135,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 892.9400661555464,
+          "upright_steps": 500,
+          "final_cart_m": 0.9963547860379613
+        },
+        {
+          "seed": 2,
+          "return": 894.5030056225139,
+          "upright_steps": 500,
+          "final_cart_m": 1.0279070679116387
+        },
+        {
+          "seed": 3,
+          "return": 890.6615997713691,
+          "upright_steps": 500,
+          "final_cart_m": 1.009914896386793
+        },
+        {
+          "seed": 4,
+          "return": 882.9216272148219,
+          "upright_steps": 500,
+          "final_cart_m": 1.0567063774613816
+        },
+        {
+          "seed": 5,
+          "return": 894.9274238014233,
+          "upright_steps": 500,
+          "final_cart_m": 0.9761596557896458
+        }
+      ]
+    }
+  },
+  "td-balance-mppi": {
+    "best_updates": 0,
+    "best_dev": 352.2943484158384,
+    "initial_dev": 352.2943484158384,
+    "final_dev": 230.47240902641366,
+    "final_updates": 3000,
+    "policy_sha256": "ca0ed6e352fcb8557fb892b9dc3a4153b3f56cfde7f56d8116c7ae01ca1a8ef9",
+    "task": "cartpole-balance",
+    "training": "online",
+    "behavior": "mppi",
+    "best_episode": 0,
+    "decisions": 6000,
+    "latest_sha256": "d1cb9e39dd72fb578bce4200c5707b01b9c13f2ca12ab36ee4774bf655386a12",
+    "initial": {
+      "mean_return": 326.84571176242105,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 329.68853254224496,
+          "upright_steps": 35,
+          "final_cart_m": -1.7346712481999556
+        },
+        {
+          "seed": 2,
+          "return": 318.0971644755949,
+          "upright_steps": 40,
+          "final_cart_m": -1.768278529654815
+        },
+        {
+          "seed": 3,
+          "return": 364.7260730574854,
+          "upright_steps": 40,
+          "final_cart_m": -1.8003465881027356
+        },
+        {
+          "seed": 4,
+          "return": 317.45232350236546,
+          "upright_steps": 26,
+          "final_cart_m": -1.800545884480345
+        },
+        {
+          "seed": 5,
+          "return": 304.26446523441456,
+          "upright_steps": 26,
+          "final_cart_m": -1.800630034489833
+        }
+      ]
+    },
+    "selected": {
+      "mean_return": 326.84571176242105,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 329.68853254224496,
+          "upright_steps": 35,
+          "final_cart_m": -1.7346712481999556
+        },
+        {
+          "seed": 2,
+          "return": 318.0971644755949,
+          "upright_steps": 40,
+          "final_cart_m": -1.768278529654815
+        },
+        {
+          "seed": 3,
+          "return": 364.7260730574854,
+          "upright_steps": 40,
+          "final_cart_m": -1.8003465881027356
+        },
+        {
+          "seed": 4,
+          "return": 317.45232350236546,
+          "upright_steps": 26,
+          "final_cart_m": -1.800545884480345
+        },
+        {
+          "seed": 5,
+          "return": 304.26446523441456,
+          "upright_steps": 26,
+          "final_cart_m": -1.800630034489833
+        }
+      ]
+    }
+  },
+  "distill": {
+    "best_updates": 1500,
+    "best_dev": 77.58636426929756,
+    "initial_dev": 22.832801642564977,
+    "final_dev": 63.83061206160445,
+    "final_updates": 2000,
+    "policy_sha256": "b061743b10a74707921ba08acd3720436e3ac9cdaa38da99fb1d7004e9389bb7",
+    "task": "walker-walk",
+    "training": "demonstration-assisted",
+    "selected": {
+      "mean_return": 66.27973394807131,
+      "rows": [
+        {
+          "seed": 1,
+          "return": 67.73415900766035,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 1.2873560803231241e-11,
+          "walk_success": false
+        },
+        {
+          "seed": 2,
+          "return": 88.11604491864338,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.06052266268221775,
+          "walk_success": false
+        },
+        {
+          "seed": 3,
+          "return": 37.86455846744403,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 6.656167384943113e-10,
+          "walk_success": false
+        },
+        {
+          "seed": 4,
+          "return": 27.756779694244546,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": -5.046468293750712e-18,
+          "walk_success": false
+        },
+        {
+          "seed": 5,
+          "return": 108.18407178599357,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.1276895700798984,
+          "walk_success": false
+        },
+        {
+          "seed": 501,
+          "return": 46.22220184303494,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.0030374679085373637,
+          "walk_success": false
+        },
+        {
+          "seed": 502,
+          "return": 79.08044430934521,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.03549701569859143,
+          "walk_success": false
+        },
+        {
+          "seed": 503,
+          "return": 77.53690857216935,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.07063140745129147,
+          "walk_success": false
+        },
+        {
+          "seed": 504,
+          "return": 27.98362988281281,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.0,
+          "walk_success": false
+        },
+        {
+          "seed": 505,
+          "return": 23.170239236734165,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": -2.7755575615628914e-15,
+          "walk_success": false
+        },
+        {
+          "seed": 506,
+          "return": 28.123635684580243,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 1.4634758051877063e-15,
+          "walk_success": false
+        },
+        {
+          "seed": 507,
+          "return": 28.833484042868395,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 1.1069428202342186e-14,
+          "walk_success": false
+        },
+        {
+          "seed": 508,
+          "return": 75.6997947626954,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.061047045657377126,
+          "walk_success": false
+        },
+        {
+          "seed": 509,
+          "return": 29.74814755547088,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 7.569702440626067e-18,
+          "walk_success": false
+        },
+        {
+          "seed": 510,
+          "return": 107.83309631763612,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.1248576236777978,
+          "walk_success": false
+        },
+        {
+          "seed": 511,
+          "return": 45.485200738996475,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": -0.0020429622058946817,
+          "walk_success": false
+        },
+        {
+          "seed": 512,
+          "return": 105.05720731144616,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.12316999060747551,
+          "walk_success": false
+        },
+        {
+          "seed": 513,
+          "return": 102.18740744591938,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.1075167143830699,
+          "walk_success": false
+        },
+        {
+          "seed": 514,
+          "return": 134.66428353521775,
+          "falls": 1,
+          "stable_fraction": 0.03636363636363636,
+          "speed_m_s": -0.003784046643158436,
+          "walk_success": false
+        },
+        {
+          "seed": 515,
+          "return": 84.31338384851313,
+          "falls": 1,
+          "stable_fraction": 0.0,
+          "speed_m_s": 0.06017027763804769,
+          "walk_success": false
+        }
+      ]
+    }
+  }
+}
