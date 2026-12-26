@@ -1,0 +1,142 @@
+[
+    {
+        "seed": 1000,
+        "steps": 300,
+        "peak": 1,
+        "total": 69,
+        "success": false
+    },
+    {
+        "seed": 1001,
+        "steps": 260,
+        "peak": 4,
+        "total": 194,
+        "success": true
+    },
+    {
+        "seed": 1002,
+        "steps": 282,
+        "peak": 4,
+        "total": 252,
+        "success": true
+    },
+    {
+        "seed": 1003,
+        "steps": 300,
+        "peak": 1,
+        "total": 68,
+        "success": false
+    },
+    {
+        "seed": 1004,
+        "steps": 273,
+        "peak": 4,
+        "total": 234,
+        "success": true
+    },
+    {
+        "seed": 1005,
+        "steps": 300,
+        "peak": 2,
+        "total": 263,
+        "success": false
+    },
+    {
+        "seed": 1006,
+        "steps": 300,
+        "peak": 1,
+        "total": 19,
+        "success": false
+    },
+    {
+        "seed": 1007,
+        "steps": 300,
+        "peak": 2,
+        "total": 238,
+        "success": false
+    },
+    {
+        "seed": 1008,
+        "steps": 300,
+        "peak": 2,
+        "total": 105,
+        "success": false
+    },
+    {
+        "seed": 1009,
+        "steps": 300,
+        "peak": 1,
+        "total": 61,
+        "success": false
+    },
+    {
+        "seed": 1010,
+        "steps": 286,
+        "peak": 4,
+        "total": 252,
+        "success": true
+    },
+    {
+        "seed": 1011,
+        "steps": 300,
+        "peak": 1,
+        "total": 20,
+        "success": false
+    },
+    {
+        "seed": 1012,
+        "steps": 300,
+        "peak": 2,
+        "total": 266,
+        "success": false
+    },
+    {
+        "seed": 1013,
+        "steps": 266,
+        "peak": 4,
+        "total": 249,
+        "success": true
+    },
+    {
+        "seed": 1014,
+        "steps": 246,
+        "peak": 4,
+        "total": 186,
+        "success": true
+    },
+    {
+        "seed": 1015,
+        "steps": 230,
+        "peak": 4,
+        "total": 186,
+        "success": true
+    },
+    {
+        "seed": 1016,
+        "steps": 300,
+        "peak": 2,
+        "total": 36,
+        "success": false
+    },
+    {
+        "seed": 1017,
+        "steps": 300,
+        "peak": 2,
+        "total": 264,
+        "success": false
+    },
+    {
+        "seed": 1018,
+        "steps": 288,
+        "peak": 4,
+        "total": 252,
+        "success": true
+    },
+    {
+        "seed": 1019,
+        "steps": 263,
+        "peak": 4,
+        "total": 224,
+        "success": true
+    }
+]

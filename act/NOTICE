@@ -1,0 +1,31 @@
+BimanualACT.jl
+
+Julia implementation of Action Chunking with Transformers from
+"Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware"
+(Tony Z. Zhao, Vikash Kumar, Sergey Levine, Chelsea Finn, RSS 2023).
+https://tonyzhaozh.github.io/aloha/
+
+Network and reference conventions
+  LeRobot, Copyright 2024 Tony Z. Zhao and The HuggingFace Inc. team.
+  https://github.com/huggingface/lerobot/tree/3c0a209f9fac4d2a57617e686a7f2a2309144ba2
+  Apache-2.0. The Julia implementation uses reimplemented forward passes.
+  Validation loads the pinned upstream Python model definition separately.
+
+Weights and evaluation records
+  https://huggingface.co/lerobot/act_aloha_sim_transfer_cube_human
+  LeRobot revision 27aff44aa5fdde6442ecfbb38cfa41d6a8edbd4f
+  original_act_repo revision 57b06c959f625b9098b4a70f3d937ea47d594568
+  The latter was trained with the original ACT code and converted by LeRobot.
+  The repository contains numerical fixtures and measured trajectories.
+  The original weight files are downloaded separately by scripts/setup.jl.
+
+Simulator and geometry
+  gym-aloha 0.1.5, Copyright 2024 The Hugging Face team. Apache-2.0.
+  https://github.com/huggingface/gym-aloha
+  The viewer includes a transformed copy of the compiled mesh and joint data,
+  with a copy of the original license in results/scene.zip and the HTML viewer.
+  MuJoCo 3.3.7 and optional 2.3.7, Apache-2.0.
+  https://github.com/google-deepmind/mujoco
+  Native libraries, headers and the scene are extracted from the verified
+  distributions. Their notices go in assets/mj-license, assets/mj237-license
+  and assets/gym-license. No Python runtime is linked into Julia inference.

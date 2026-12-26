@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ACT · 双臂交接实验</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f5f5;color:#132d3d;font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{width:min(1220px,96%);margin:auto;padding:26px 0}h1,h2,p{margin:0}h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.7px}h2{font-size:18px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,.quiet{color:#516977;font-size:13px}.over{font-size:12px;letter-spacing:2.4px;color:#177868;font-weight:750}header{margin:0 0 18px}
+button,select{font:inherit;color:#193747;background:white;border:1px solid #c9d6d9;border-radius:7px;padding:7px 13px;cursor:pointer;min-height:38px}
+button:hover,select:hover{border-color:#177868}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ff9b53}#play{background:#105d52;color:white;border-color:#105d52;min-width:86px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{border:1px solid #dfe6e8;border-radius:14px;background:white;overflow:hidden}.padded{padding:15px 18px}
+.viewport{position:relative;background:linear-gradient(#dce6eb,#f3f6f6);overflow:hidden}
+canvas{width:100%;display:block}.robot{aspect-ratio:1.87;cursor:grab;touch-action:none}.robot:active{cursor:grabbing}.plot{height:70px;cursor:crosshair}
+.badge{font-size:13px;font-weight:600;background:#eff3f4;color:#375463;border-radius:6px;padding:4px 10px}.yes{color:#096550;background:#dcf4eb}.no{color:#994413;background:#ffeedf}
+.stamp{position:absolute;top:12px;left:14px;font-size:12px;color:#233f50;background:#ffffffdf;border-radius:4px;padding:2px 6px;pointer-events:none}
+.legend{display:inline-flex;align-items:center;gap:6px;margin-right:12px;font-size:13px}.dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+b{font-weight:650}.controls{margin-top:14px}.group{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input{accent-color:#14685f;cursor:pointer;width:100%;margin:13px 0 2px}input[type=range]{height:21px}
+.scale{display:flex;justify-content:space-between;font-size:12px;color:#53707a}
+#time{font-weight:650;min-width:95px}.muted{background:#f6f9f9}#seeds{display:grid;grid-template-columns:repeat(20,1fr);gap:5px;margin:13px 0}
+#seeds button{background:#fff;padding:0;min-width:0;border-radius:5px;min-height:36px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:2px;justify-content:center}
+#seeds button[aria-pressed=true]{outline:2px solid #14384b;outline-offset:1px}#seeds span{display:flex;gap:3px;width:80%}#seeds i{width:50%;height:5px;border-radius:1px}
+footer{padding:14px 5px}details{padding-top:6px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
+@media(max-width:820px){#seeds{grid-template-columns:repeat(10,1fr)}.padded{padding:11px}.row{gap:8px}.grid{gap:8px}select,button{padding:6px 9px}}
+@media(max-width:680px){.grid{grid-template-columns:1fr}.robot{aspect-ratio:2.15}.plot{height:48px}.padded{padding:9px 11px}main{padding-top:14px}header{margin-bottom:10px}h2{font-size:16px}.controls{margin-top:9px}.badge{padding:3px 6px;font-size:12px}.quiet,small{font-size:12px}#seeds{grid-template-columns:repeat(6,1fr)}}
+</style>
+<main>
+<header class="row">
+<div><div class="over">ACT　/　ALOHA　 ·　 JULIA</div><h1>两只机械臂，一次交接</h1><p id="intro" class="quiet"></p></div>
+<div class="group"><label for="seed">初态</label><select id="seed"></select><button id="next">下一个</button><button id="diff">结果不同</button></div>
+</header>
+<div id="cards" class="grid"></div>
+<section class="card padded controls">
+<div class="row">
+<div class="group"><button id="play">播放</button><button id="restart">回到起点</button><select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span id="time"></span></div>
+<div class="group"><button id="front">正面</button><button id="top">俯视</button><button id="close">近看夹爪</button><small id="hint">拖动画面旋转，两侧视角同步</small></div>
+</div>
+<input type="range" min="0" max="300" id="scrub" aria-label="控制步">
+<div class="scale"><span>0 步</span><span>100 步 · 重新规划</span><span>200 步 · 重新规划</span><span>300 步</span></div>
+</section>
+<section class="card padded controls">
+<div class="row"><h2>按初态对照</h2><div><span class="legend"><i class="dot" style="background:#158570"></i>达标</span><span class="legend"><i class="dot" style="background:#e39049"></i>未达标</span><small>每格左侧为 LeRobot，右侧为原版 ACT</small></div></div>
+<div id="seeds"></div>
+<p class="quiet" id="comparison"></p>
+</section>
+<footer class="quiet">
+<p>方块离开桌面并碰到左臂指定夹指时，环境给出 4 分并结束该回合。此时右臂仍可能接触方块。结束后画面停留在最后一个实测姿态。</p>
+<p>三维回放按 MuJoCo 记录的关节和方块位姿重建。控制器使用仿真器的顶视 RGB 图像和 14 维本体状态，每 2 秒生成一段动作。时间轴按每秒 50 步播放。</p>
+<details><summary>数据与模型来源</summary><p>LeRobot · act_aloha_sim_transfer_cube_human / original_act_repo · gym-aloha 0.1.5 · MuJoCo 3.3.7 · 机器人几何已转换为浏览器网格。</p><pre id="license"></pre></details>
+</footer>
+</main>
+<script>
+"use strict";
+const {scene,model}=__TRAJECTORIES__;
+const $=id=>document.getElementById(id), keys=['lerobot','original'], labels=['LeRobot','原版 ACT'];
+const colors=['#158570','#e39049'], count=model.lerobot.length;
+function decode(s,T){const a=atob(s);return new T(Uint8Array.from(a,c=>c.charCodeAt(0)).buffer)}
+const vec=(a,b)=>a.map((v,i)=>v+b[i]), sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function unit(a){const d=Math.hypot(...a)||1;return a.map(x=>x/d)}
+function rot([w,x,y,z]){return [1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y),
+2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x),2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]}
+function mv(m,[x,y,z]){return [m[0]*x+m[1]*y+m[2]*z,m[3]*x+m[4]*y+m[5]*z,m[6]*x+m[7]*y+m[8]*z]}
+const transpose=m=>[m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]];
+function mm(a,b){return transpose([0,1,2].flatMap(i=>mv(a,[b[i],b[i+3],b[i+6]])))}
+function compose(parent,m,t){return {m:mm(parent.m,m),t:vec(parent.t,mv(parent.m,t))}}
+function fk(q){
+ const bodies=[];
+ for(const b of scene.bodies){
+   const i=b.idx;let m=rot(b.quat),t=b.pos;
+   if(b.kind===0){t=Array.from(q.slice(i,i+3));m=rot(unit(Array.from(q.slice(i+3,i+7))))}
+   if(b.kind===3){const a=q[i]/2;m=mm(m,rot([Math.cos(a),...b.axis.map(x=>x*Math.sin(a))]))}
+   if(b.kind===2)t=vec(t,mv(m,b.axis.map(x=>x*q[i])));
+   bodies.push(bodies.length?compose(bodies[b.parent],m,t):{m,t});
+ }
+ return scene.geoms.map(g=>compose(bodies[g.body],rot(g.quat),g.pos))
+}
+const check=fk(scene.check.q);
+for(let i=0;i<check.length;i++){
+ const delta=[...sub(check[i].t,scene.check.pos[i]),...sub(check[i].m,scene.check.rot[i])];
+ if(Math.max(...delta.map(Math.abs))>1e-6)throw Error('Forward kinematics mismatch '+i)
+}
+const meshes=scene.meshes.map(m=>[decode(m.vertices,Float32Array),decode(m.triangles,Uint16Array)]);
+meshes.push([[-1,-1,-1, 1,-1,-1, 1,1,-1, -1,1,-1, -1,-1,1, 1,-1,1, 1,1,1, -1,1,1].map(x=>x*.02),
+ [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]]);
+let yaw=.05,pitch=.43,zoom=1;
+function view(w,h){
+ const c=Math.cos(yaw),s=Math.sin(yaw),a=Math.cos(pitch),b=Math.sin(pitch);
+ const sx=zoom*1.49,sy=sx*w/h;
+ return {matrix:[c*sx,s*sx,0,-s*b*sy,c*b*sy,a*sy,-s*a,c*a,-b],
+ center:[0,.515,zoom>1?.16:.185*a]}
+}
+function lines(canvas){
+ const ctx=canvas.getContext('2d');
+ $('hint').textContent='当前为关节线框视图，可拖动旋转';
+ return poses=>{
+  const {width:w,height:h}=canvas,{matrix,center}=view(w,h);
+  ctx.clearRect(0,0,w,h);
+  function project(t){const [x,y]=mv(matrix,sub(t,center));return [w*(x+1)/2,h*(1-y)/2]}
+  ctx.lineCap='round';
+  for(const start of [1,12]){
+   const path=[0,1,2,3,4,5,6,7,9,7,10].map(k=>project(poses[start+k].t));
+   ctx.strokeStyle=start===1?'#137c76':'#395f94';ctx.lineWidth=w*.018;ctx.beginPath();
+   path.forEach(([x,y])=>ctx.lineTo(x,y));ctx.stroke();
+   for(const [x,y] of path){ctx.beginPath();ctx.arc(x,y,w*.011,0,7);ctx.fillStyle='#243f55';ctx.fill()}
+  }
+  const [x,y]=project(poses.at(-1).t);ctx.fillStyle='#e84428';ctx.fillRect(x-w*.017,y-w*.017,w*.034,w*.034)
+ }
+}
+function renderer(canvas){
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,preserveDrawingBuffer:true});
+ if(!gl)return lines(canvas);
+ const program=gl.createProgram();
+ function shader(type,source){
+  const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+  gl.attachShader(program,s)
+ }
+ shader(gl.VERTEX_SHADER,`
+ attribute vec3 p,n;
+ uniform mat3 R,V;
+ uniform vec3 T,C;
+ uniform mediump float shadow;
+ varying vec3 norm,world;
+ void main(){
+   world=R*p+T;norm=R*n;
+   if(shadow>.5){world.xy+=world.z*vec2(.16,.28);world.z=.002;}
+   gl_Position=vec4(V*(world-C),1.);
+ }`);
+ shader(gl.FRAGMENT_SHADER,`
+ precision mediump float;
+ varying vec3 norm,world;
+ uniform vec3 albedo;
+ uniform float shadow,table;
+ void main(){
+   if(shadow>.5){gl_FragColor=vec4(.16,.25,.32,1.);return;}
+   vec3 n=normalize(norm);
+   float lit=.64+.38*max(0.,dot(n,normalize(vec3(-.35,-.5,.8))))+.10*n.z;
+   vec3 color=lit*albedo;
+   if(table>.5){
+     vec2 f=abs(fract((world.xy+.05)*10.)-.5);
+     if(min(f.x,f.y)<.007)color+=.035;
+   }
+   gl_FragColor=vec4(color,1.);
+ }`);
+ gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);
+ const loc=name=>gl.getUniformLocation(program,name);
+ const R=loc('R'),V=loc('V'),T=loc('T'),C=loc('C'),shade=loc('shadow'),table=loc('table'),color=loc('albedo');
+ const p=gl.getAttribLocation(program,'p'),n=gl.getAttribLocation(program,'n');
+ gl.enableVertexAttribArray(p);gl.enableVertexAttribArray(n);
+ const buffers=meshes.map(([v,f])=>{
+  const data=new Float32Array(f.length*6);
+  for(let i=0;i<f.length;i+=3){
+   const ps=[0,1,2].map(k=>Array.from(v.slice(3*f[i+k],3*f[i+k]+3)));
+   const normal=unit(cross(sub(ps[1],ps[0]),sub(ps[2],ps[0])));
+   for(let k=0;k<3;k++){data.set(ps[k],(i+k)*6);data.set(normal,(i+k)*6+3)}
+  }
+  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+  return {b,len:f.length}
+ });
+ gl.enable(gl.DEPTH_TEST);
+ return poses=>{
+  const {matrix,center}=view(canvas.width,canvas.height);
+  gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix3fv(V,false,transpose(matrix));gl.uniform3fv(C,center);
+  for(const shadow of [1,0]){
+   gl.uniform1f(shade,shadow);
+   for(const [i,g] of scene.geoms.entries()){
+    if(shadow&&!i)continue;
+    const buf=buffers.at(g.mesh),{m,t}=poses[i];
+    const trim=/base|gripper_bar|gripper_finger|4_upper_forearm|wrist/.test(g.name);
+    const paint=!i?[.24,.34,.395]:g.mesh<0?[1,.245,.115]:trim?(i<12?[.12,.67,.59]:[.27,.54,.88]):[.83,.88,.91];
+    gl.uniform3fv(T,t);gl.uniformMatrix3fv(R,false,transpose(m));
+    gl.uniform3fv(color,paint);gl.uniform1f(table,i?0:1);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf.b);
+    gl.vertexAttribPointer(p,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(n,3,gl.FLOAT,false,24,12);
+    gl.drawArrays(gl.TRIANGLES,0,buf.len)
+   }
+  }
+ }
+}
+function canvasSize(canvas){
+ const ratio=Math.min(window.devicePixelRatio||1,1.75);
+ const w=Math.round(canvas.clientWidth*ratio),h=Math.round(canvas.clientHeight*ratio);
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+}
+const statusNames=['未接触指定夹指','右臂接触','右臂抬起','左臂接触桌上方块','方块离桌并接触左臂'];
+function plot(canvas,rec,t){
+ const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,s=w/300;
+ ctx.clearRect(0,0,w,h);
+ ctx.fillStyle='#f0f4f6';ctx.fillRect(0,0,w,h);
+ ctx.strokeStyle='#b7c8ce';ctx.lineWidth=1;
+ for(const x of [100,200]){ctx.beginPath();ctx.moveTo(s*x,0);ctx.lineTo(s*x,h);ctx.stroke()}
+ ctx.strokeStyle='#d74d29';ctx.lineWidth=2;ctx.beginPath();
+ for(let i=0;i<=rec.steps;i++)ctx.lineTo(i*s,h*.76-h*.67*Math.min(.4,Math.max(0,rec.q[i*23+18]))/.4);
+ ctx.stroke();
+ for(let i=1;i<=rec.steps;i++){
+  ctx.fillStyle=['#d8e0e2','#a5cef1','#4489c9','#e39049','#158570'][rec.rewards[i]];
+  ctx.fillRect((i-1)*s,h*.81,s+1,h*.19)
+ }
+ ctx.fillStyle='#12374b';ctx.fillRect(Math.min(w-2,t*s),0,2,h);
+}
+const views=[];
+let idx=0,step=0,playing=false,anchor=0,start=0,last=-1;
+$('intro').textContent=count+' 个相同初态　·　两套策略独立运行　·　每段 100 步';
+$('license').textContent=scene.license;
+keys.forEach((key,k)=>{
+ const rows=model[key],success=rows.filter(x=>x.success).length;
+ const card=document.createElement('section');card.className='card';
+ card.innerHTML=`<div class="padded row"><h2>${labels[k]}</h2><b>达标 ${success} / ${count}</b></div>
+ <div class="viewport"><canvas class="robot" aria-label="${labels[k]} 三维回放"></canvas><span class="stamp"></span></div>
+ <div class="padded"><div class="row"><b class="stage"></b><span class="badge"></span></div>
+ <div class="row quiet" style="margin:7px 0"><span class="height"></span><span class="ref"></span></div>
+ <canvas class="plot" aria-label="方块高度曲线与接触奖励"></canvas></div>`;
+ $('cards').appendChild(card);
+ const node=cls=>card.querySelector('.'+cls);
+ const canvas=node('robot'),chart=node('plot'),draw=renderer(canvas);
+ let drag=null;
+ canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId)};
+ canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]-(e.clientX-drag[0])*.009;pitch=Math.min(1.57,Math.max(.09,drag[3]+(e.clientY-drag[1])*.009));refresh()};
+ canvas.onlostpointercapture=()=>drag=null;
+ chart.onclick=e=>seek(Math.round(300*e.offsetX/chart.clientWidth));
+ views.push(()=>{
+  const r=rows[idx],t=Math.min(step,r.steps);
+  if(!r.q)r.q=decode(r.frames,Float32Array);
+  const q=r.q.subarray(t*23,(t+1)*23);
+  canvasSize(canvas);canvasSize(chart);draw(fk(q));plot(chart,r,t);
+  node('stamp').textContent='第 '+t+' 步  /  '+r.steps+' 步';
+  node('stage').textContent=statusNames[r.rewards[t]];
+  const badge=node('badge');
+  badge.textContent=t===r.steps?(r.success?'交接达标':'到时未达标'):'第 '+(Math.floor(t/100)+1)+' 段动作';
+  badge.className='badge'+(t===r.steps?(r.success?' yes':' no'):'');
+  node('height').textContent='方块中心高度 '+(q[18]*100).toFixed(1)+' cm';
+  node('ref').textContent=r.python===null?'':'Python 对照'+(r.python?'达标':'未达标')
+ })
+});
+const pairs=model.lerobot.map((x,i)=>[x,model.original[i]]);
+const differs=pairs.map(([x,y],i)=>x.success!==y.success?i:-1).filter(i=>i>=0);
+const agree=pairs.flat().filter(x=>x.python===x.success).length;
+$('comparison').textContent='两套权重在 '+differs.length+' 个初态的结果不同。'+(pairs.flat().every(r=>r.python!==null)?'与 Python 独立闭环的达标判定一致 '+agree+' / '+count*2+' 次。':'')+'曲线表示方块中心高度，底部色带由灰到蓝依次表示无接触、右臂接触和抬起，绿色表示达标。';
+$('diff').disabled=!differs.length;
+pairs.forEach(([x,y],i)=>{
+ $('seed').add(new Option('#'+x.seed,i));
+ const button=document.createElement('button');
+ button.innerHTML=x.seed+'<span><i></i><i></i></span>';
+ button.querySelectorAll('i').forEach((bar,j)=>bar.style.background=colors[pairs[i][j].success?0:1]);
+ button.setAttribute('aria-label','初态 '+x.seed+'，'+[x,y].map((r,j)=>labels[j]+(r.success?'达标':'未达标')).join('，'));
+ button.onclick=()=>choose(i);$('seeds').appendChild(button)
+});
+const end=()=>Math.max(...pairs[idx].map(x=>x.steps));
+function refresh(){
+ $('time').textContent=(step/50).toFixed(2)+' s · '+step+' 步';
+ $('scrub').value=step;views.forEach(f=>f())
+}
+function pause(){playing=false;$('play').textContent='播放'}
+function seek(t){pause();step=Math.min(end(),Math.max(0,t));refresh()}
+function choose(i){
+ idx=i;$('seed').value=i;
+ [...$('seeds').children].forEach((x,k)=>x.setAttribute('aria-pressed',String(i===k)));
+ seek(Math.min(step,end()))
+}
+function tick(t){
+ if(!playing)return;
+ const n=Math.min(end(),start+Math.floor((t-anchor)*.05*Number($('rate').value)));
+ if(n!==last){step=Math.max(0,n);last=n;refresh()}
+ if(step===end())pause();else requestAnimationFrame(tick)
+}
+function toggle(){
+ if(playing){pause();return}
+ if(step>=end())step=0;
+ playing=true;$('play').textContent='暂停';start=step;anchor=performance.now();last=-1;requestAnimationFrame(tick)
+}
+$('play').onclick=toggle;
+$('rate').onchange=()=>{anchor=performance.now();start=step};
+$('restart').onclick=()=>seek(0);
+$('scrub').oninput=e=>seek(+e.target.value);
+$('next').onclick=()=>choose((idx+1)%count);
+$('seed').onchange=e=>choose(+e.target.value);
+$('diff').onclick=()=>choose(differs.find(i=>i>idx)??differs[0]);
+$('front').onclick=()=>{yaw=.05;pitch=.43;zoom=1;refresh()};
+$('top').onclick=()=>{yaw=0;pitch=Math.PI/2;zoom=1;refresh()};
+$('close').onclick=()=>{yaw=-.18;pitch=.36;zoom=1.88;refresh()};
+window.onresize=refresh;
+step=204;choose(Math.max(0,model.lerobot.findIndex(x=>x.seed===1001)));
+</script>
+</html>

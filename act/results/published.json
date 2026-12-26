@@ -1,0 +1,20 @@
+{
+  "lerobot": {
+    "url": "https://huggingface.co/lerobot/act_aloha_sim_transfer_cube_human/resolve/27aff44aa5fdde6442ecfbb38cfa41d6a8edbd4f/eval_info.json",
+    "sha256": "566d1661791f6e939efef28826a5cd7f674795d9c94575496d9ce252a11705ba",
+    "successes_500": 415,
+    "successes_100": 81,
+    "successes_20": 13,
+    "first_seed": 1000,
+    "last_seed": 1499
+  },
+  "original": {
+    "url": "https://huggingface.co/lerobot/act_aloha_sim_transfer_cube_human/resolve/57b06c959f625b9098b4a70f3d937ea47d594568/eval_info.json",
+    "sha256": "e696e5d6885ced03e080ade7533e8623a3799acf57a02f19bd21ac36d368d7b7",
+    "successes_500": 341,
+    "successes_100": 69,
+    "successes_20": 12,
+    "first_seed": 1000,
+    "last_seed": 1499
+  }
+}

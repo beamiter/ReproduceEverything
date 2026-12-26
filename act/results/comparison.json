@@ -1,0 +1,62 @@
+{
+    "lerobot": {
+        "count": 100,
+        "steps": 28935,
+        "julia": 55,
+        "python": 55,
+        "different_outcomes": [
+            1064,
+            1079
+        ],
+        "same_peak": 98,
+        "mean_step_difference": 0.87,
+        "peaks": [
+            4,
+            10,
+            31,
+            0,
+            55
+        ],
+        "legacy": {
+            "count": 20,
+            "steps": 5837,
+            "v237": 6,
+            "v337": 7,
+            "different_outcomes": [
+                1008
+            ]
+        }
+    },
+    "original": {
+        "count": 100,
+        "steps": 27290,
+        "julia": 52,
+        "python": 50,
+        "different_outcomes": [
+            1017,
+            1047,
+            1074,
+            1094
+        ],
+        "same_peak": 94,
+        "mean_step_difference": 2.07,
+        "peaks": [
+            2,
+            19,
+            27,
+            0,
+            52
+        ],
+        "legacy": {
+            "count": 20,
+            "steps": 5694,
+            "v237": 9,
+            "v337": 8,
+            "different_outcomes": [
+                1010,
+                1017,
+                1018
+            ]
+        }
+    }
+}

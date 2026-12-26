@@ -1,0 +1,46 @@
+{
+  "seed": 1064,
+  "model": "lerobot",
+  "chunks": [
+    {
+      "start": 0,
+      "steps": 100,
+      "changed_pixels": 0,
+      "max_state_diff": 0.0,
+      "max_closed_loop_diff": 5.960464477539062e-07,
+      "max_shared_input_diff": 5.960464477539062e-07
+    },
+    {
+      "start": 100,
+      "steps": 100,
+      "changed_pixels": 5,
+      "max_state_diff": 1.571898620988943e-07,
+      "max_closed_loop_diff": 0.0016975998878479004,
+      "max_shared_input_diff": 4.76837158203125e-07
+    },
+    {
+      "start": 200,
+      "steps": 85,
+      "changed_pixels": 1745,
+      "max_state_diff": 0.0007640004086363894,
+      "max_closed_loop_diff": 0.12320256233215332,
+      "max_shared_input_diff": 5.960464477539062e-07
+    }
+  ],
+  "julia": {
+    "seed": 1064,
+    "steps": 285,
+    "peak": 4,
+    "total": 257,
+    "success": true
+  },
+  "first_cube_mm": 170,
+  "first_reward_difference": 140,
+  "max_replay_error": 0.0,
+  "python": {
+    "steps": 300,
+    "peak": 2,
+    "success": false,
+    "total": 300
+  }
+}

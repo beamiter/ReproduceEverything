@@ -1,0 +1,10 @@
+# Python 3.12. CPU torch wheels are available from https://download.pytorch.org/whl/cpu
+torch==2.8.0
+torchvision==0.23.0
+numpy==2.2.6
+dm-control==1.0.34
+gym-aloha==0.1.5
+mujoco==3.3.7
+safetensors==0.8.0
+einops>=0.8,<0.9
+Pillow>=10
