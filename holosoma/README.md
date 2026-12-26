@@ -133,6 +133,49 @@ julia --project=. -O1 scripts/benchmark_motion.jl "$clip" runs/transfer
 
 两套策略各自先训练 5 轮再续训 5 轮，逐轮记录、最终评测及 ONNX 字节均与连续训练一致。[Python 独立复算](results/motion_export.json)对照所有关节及 51 个刚体的位姿和速度，最大绝对差小于 2×10⁻¹⁴。[ONNX Runtime](results/custom_motion_parity.json) 核对两份导出模型的每一帧、片尾截断及各 12 组动作探针，参考值全部相等，最大动作绝对误差 4.77×10⁻⁶。
 
+## 三箱地形与接触校正
+
+[攀爬样例](https://github.com/amazon-far/holosoma/tree/efd76761bf77f864c73b54a09486c882d87638d5/src/holosoma_retargeting/holosoma_retargeting/demo_data/climb/mocap_climb_seq_0)包含三个旋转箱体。用 `scripts/assets.jl` 准备资源并运行 `scripts/retarget.jl runs/fit` 后，在相同环境下执行以下命令。地形评测直接读取拟合的 `qpos.f64`，在 50 Hz 采样后再进行校正。
+
+```sh
+julia --project=. -O1 scripts/benchmark_terrain.jl runs/fit runs/terrain
+clip=runs/terrain/corrected.npz
+julia --project=. -O1 scripts/benchmark_motion.jl "$clip" runs/climb --terrain climb
+```
+
+- `runs/terrain` 同时输出 `raw.npz`、`corrected.npz`、各帧的姿态和间距 `reference.json`、八次连续回放的 JSONL 及汇总 `terrain.json`。两份 NPZ 可直接用于推理或训练。
+- [地形](src/terrain.jl)从固定版本的三个 OBJ 顶点集求中心、半边长和偏航角，以 1.32/1.78 等比缩放后作为 MuJoCo 静态箱体。箱顶高 70.45、34.85、13.35 厘米。碰撞模型沿用 G1 控制用 MJCF。三箱用 `Simulator(p;terrain=:climb)`，对照用 `Simulator(p;spawn=climb_start())`。两者均从动捕第一帧的水平位置和髋部朝向开始，基座高 0.757 米、关节为默认站姿、初速为零。坐标原点在中间箱体内。
+- [接触校正](src/clearance.jl)调用 `correct_contacts(s, qpos)`。针对 G1 的 29 个碰撞体和四个地形表面，用最近点法向与雅可比迭代修正关节和基座平移。保持根旋转和关节限位。对于距向上表面不足 2 厘米的脚，先尝试保持贴近，再优先消除穿透。三次平滑修正量并重新投影。用 MuJoCo 插值检查每对姿态间的三个 5 毫秒子步，遇到穿越棱边时将调整分摊到两端。
+- 静态检查只涵盖机器人与地形，未解算自碰撞、动力学平衡或防滑。箱体随机器人缩放，形状和姿态取自上游，校正算法为本模块的实现。原始参考与校正参考都没有额外的支撑力。
+
+![右小腿穿过箱体的第 407 帧与校正结果](results/terrain.png)
+
+### 校正和仿真测量
+
+[1,167 帧的几何检查](results/terrain.json)中，脚底穿透超过 1 毫米的帧数由 577 降为 0，其他碰撞体由 458 降为 0。原始最深穿透分别为 61.1 和 169.2 毫米。关节改动均方根为 0.0311 rad，基座位移最大为 12.25 厘米。双脚与地形最小间距都超过 2 厘米的帧数，原始为 194，仅做分离时为 282，加上脚底贴近约束后为 170。独立检查的 3,498 个帧间姿态也未发现穿透。未检查这些离散时刻之间的连续路径。局部关节修正速率最高达 12.28 rad/s，动作仍可能过快。
+
+下表使用两套冻结的官方舞蹈策略。每格记录一次回合的首次跌倒时间，单位为秒。另列出在三箱场景用校正动作各微调 10 轮后的结果。
+
+| 策略 | 平地原始 | 平地校正 | 三箱原始 | 三箱校正 | 三箱校正并微调 |
+|---|---:|---:|---:|---:|---:|
+| PPO | 2.16 | 2.40 | 2.24 | 2.40 | 2.36 |
+| FastSAC | 4.60 | 5.12 | 4.96 | 3.64 | 2.14 |
+
+[独立核验](results/terrain_audit.json)按同一状态用 ONNX Runtime 重建目标角，最大绝对差 6.61×10⁻⁶ rad。以记录的目标角重放 1,376 个控制步，各步状态与 Julia 一致。四次冻结策略的三箱回合中，FastSAC 的脚碰到箱体侧面，PPO 的脚未碰到箱体。四次均没有出现脚在箱顶承重。仅当接触法向朝上的分量至少为 0.99、脚从顶面受到的合计竖直力超过 1 N 才计为承重。另把 G1 直接放在每个箱顶站立作为对照，0.2 至 0.5 秒内平均载荷约 327.7 N，机身重量为 327.1 N。
+
+[三箱训练](results/terrain_training.json)使用相同简化奖励和分段站姿重置。两个优化器都通过连续 10 轮与 5+5 轮续训对照，[导出的 ONNX](results/terrain_onnx.json) 参考帧与校正 NPZ 全部匹配。两套策略微调后都更早跌倒，仍未实现稳定攀爬。单独训练或续训时，把 `--terrain climb` 放在命令末尾，断点必须来自同一场地与同一参考。
+
+```sh
+julia --project=. -O1 scripts/train.jl dance_ppo runs/box 5 --motion "$clip" --terrain climb
+julia --project=. -O1 scripts/train.jl dance_ppo runs/box2 5 runs/box/trainer.jls --motion "$clip" --terrain climb
+python3 scripts/check_terrain.py runs/terrain > runs/audit.json
+python3 scripts/check_motion.py "$clip" runs/climb
+python3 scripts/terrain_report.py runs/terrain runs/terrain.html --audit runs/audit.json
+MUJOCO_GL=egl python3 scripts/render_terrain.py runs/terrain runs/climb runs/terrain.mp4
+```
+
+交互报告可离线切换策略、场景和动作，联动显示基座轨迹和双脚间距。视频先按 2 倍速逐帧抽样显示运动学校正，再按原速播放两套策略在三箱场景微调前后的独立仿真。每次跌倒后停在终止姿态。
+
 ## 可选的对照与视频
 
 独立复算使用 Python 3.12、NumPy 2.3.5、SciPy 1.17.0、onnxruntime 1.32.0、onnx 1.24.0 和 mujoco 3.3.7。视频另需 Pillow、FFmpeg、EGL 和 Noto Sans CJK。视频由导出的 qpos 逐帧渲染，25 fps，只有相机路径经过平滑。

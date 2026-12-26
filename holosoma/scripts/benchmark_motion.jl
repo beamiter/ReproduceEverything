@@ -2,8 +2,8 @@
 # rollout in training.json always terminates at the first fall.
 include("train.jl")
 
-function segments(p,expected,path)
-    s = Simulator(p)
+function segments(p,expected,path,terrain)
+    s = Simulator(p;terrain)
     try
         n = size(p.clip,2)
         # Preserve the complete uninterrupted rollout, including the terminal pose.
@@ -20,7 +20,7 @@ function segments(p,expected,path)
     end
 end
 
-function benchmark_motion(motion,dir)
+function benchmark_motion(motion,dir;terrain=:flat)
     ispath(dir) && error("output already exists")
     mkpath(dir)
     results = NamedTuple[]
@@ -29,18 +29,18 @@ function benchmark_motion(motion,dir)
         n = size(p.clip,2)
         rounds = max(2,cld(n,128))
         dest = joinpath(dir,String(name))
-        continuous = train(name,dest,rounds,nothing;motion)
+        continuous = train(name,dest,rounds,nothing;motion,terrain)
         warm,retry = dest*"-warm",dest*"-resumed"
         split = rounds ÷ 2
-        a = train(name,warm,split,nothing;motion)
-        b = train(name,retry,rounds-split,joinpath(warm,"trainer.jls");motion)
+        a = train(name,warm,split,nothing;motion,terrain)
+        b = train(name,retry,rounds-split,joinpath(warm,"trainer.jls");motion,terrain)
         @assert [a.rows;b.rows] == continuous.rows
         @assert b.after == continuous.after && b.actor_sha256 == continuous.actor_sha256
         @assert read(joinpath(retry,"actor.onnx")) == read(joinpath(dest,"actor.onnx"))
-        tuned = deserialize(joinpath(dest,"trainer.jls")).policy
+        tuned = restore_trainer(joinpath(dest,"trainer.jls"),terrain).policy
         @assert tuned.clip == p.clip
-        start = segments(p,continuous.before,joinpath(dest,"before.json"))
-        after = segments(tuned,continuous.after,joinpath(dest,"after.json"))
+        start = segments(p,continuous.before,joinpath(dest,"before.json"),terrain)
+        after = segments(tuned,continuous.after,joinpath(dest,"after.json"),terrain)
         # Compare actions independently of the reference outputs in ONNX Runtime.
         probes = [(obs=x,action=predict(tuned,x)) for x in
                   [randn(Xoshiro(i),Float32,154) for i in 1:12]]
@@ -49,13 +49,15 @@ function benchmark_motion(motion,dir)
                     before=r.steps,after=q.steps,fell_before=r.fell,fell_after=q.fell)
                    for (r,q) in zip(start,after)]
         @assert sum(w.requested for w in windows)==n
-        push!(results,(;name,frames=n,rounds,actor_sha256=continuous.actor_sha256,
+        entry = (;name,frames=n,rounds,actor_sha256=continuous.actor_sha256,
                         motion_sha256=continuous.motion_sha256,resume_matches=true,
-                        before=continuous.before,after=continuous.after,windows))
+                        before=continuous.before,after=continuous.after,windows)
+        push!(results,terrain === :flat ? entry : (;entry...,terrain,spawn=continuous.spawn))
         println("Verified $name")
         flush(stdout)
     end
     write(joinpath(dir,"comparison.json"),JSON3.write(results)*"\n")
 end
-length(ARGS)==2 || error("benchmark_motion.jl MOTION.npz NEW_OUTPUT_DIR")
-benchmark_motion(ARGS...)
+args,terrain = terrain_args(ARGS)
+length(args)==2 || error("benchmark_motion.jl MOTION.npz NEW_OUTPUT_DIR [--terrain flat|climb]")
+benchmark_motion(args...;terrain)

@@ -27,7 +27,7 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
-[Holosoma.jl](holosoma/README.md) 在 Julia 中直接读取 Amazon FAR 的六套官方 ONNX。可离线运行 Unitree G1 和 Booster T1 的速度跟踪、G1 的全身舞蹈策略。支持把人体标记点重定向为 50 Hz G1 动作，送入 MuJoCo 做 PPO 或 FastSAC 小规模微调，再导出带新动作的 ONNX。查看[六套模型逐帧对照](holosoma/results/parity.json)和[攀爬动作在平地上的迁移实验](holosoma/README.md#平地迁移实验)。
+[Holosoma.jl](holosoma/README.md) 在 Julia 中直接读取 Amazon FAR 的六套官方 ONNX。可离线运行 Unitree G1 和 Booster T1 的速度跟踪、G1 的全身舞蹈策略。支持把人体标记点重定向为 50 Hz G1 动作，送入 MuJoCo 做 PPO 或 FastSAC 小规模微调，再导出带新动作的 ONNX。查看[六套模型逐帧对照](holosoma/results/parity.json)和[三箱地形与接触校正](holosoma/README.md#三箱地形与接触校正)。
 
 [![Holosoma 双策略舞蹈闭环对照](holosoma/results/dance.png)](holosoma/README.md)
 

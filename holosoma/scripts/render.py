@@ -37,11 +37,11 @@ def font(size, bold=False):
     return ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
 
 
-def robot_model(root, name):
+def robot_model(root, name, scene=SCENE):
     folder = root / 'src/holosoma/holosoma/data/robots' / name
     xml = (folder / (name+'_29dof.xml')).read_text()
     xml = re.sub(r'meshdir="[^"]*"',f'meshdir="{folder.resolve()}/meshes/"', xml)
-    return mj.MjModel.from_xml_string(xml.replace('<worldbody>', SCENE))
+    return mj.MjModel.from_xml_string(xml.replace('<worldbody>', scene))
 
 
 def sequence(path, start, n):

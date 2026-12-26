@@ -2,7 +2,7 @@ const DEFAULT_ROOT = normpath(@__DIR__,"..","assets")
 const MJ = Ptr{Cvoid}
 const ROBOT_HASH = (g1="30095c9b812e74e417a7195993b9e1823ff891151141f2dbf411f417b1dab42a",
                     t1="1ed4354ae9db9794d5e10c4a6d6a17f19bd1a77abf10d0602b2ebf5e2c3b5b83")
-function scene(root,robot)
+function scene(root,robot;terrain=:flat)
     dir = abspath(root,"src/holosoma/holosoma/data/robots",String(robot))
     bytes = read(joinpath(dir,"$(robot)_29dof.xml"))
     bytes2hex(sha256(bytes)) == ROBOT_HASH[robot] || error("unexpected $robot MJCF")
@@ -10,7 +10,7 @@ function scene(root,robot)
     # Keep the robot's explicit contact pairs and actuator limits.
     replace(String(bytes), r"meshdir=\"[^\"]*\"" => "meshdir=\"$mesh\"",
             "<worldbody>"=>"""<option timestep="0.005"/><worldbody>
-            <geom name="floor" size="0 0 0.01" type="plane" group="2"/>""")
+            <geom name="floor" size="0 0 0.01" type="plane" group="2"/>$(_obstacles(root,robot,terrain))""")
 end
 
 """Headless 200 Hz MuJoCo 3.3.x environment. Owns one model and data pair."""
@@ -19,6 +19,8 @@ mutable struct Simulator
     lib::MJ
     model::MJ
     data::MJ
+    terrain::Symbol
+    spawn::NTuple{3,Float64}
 end
 function _fn(s,name)
     s.lib != C_NULL || throw(ArgumentError("simulator closed"))
@@ -34,18 +36,23 @@ function Base.close(s::Simulator)
 end
 
 function Simulator(p::Policy;root=get(ENV,"HOLOSOMA_ROOT",DEFAULT_ROOT),
-                   library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
-    xml = scene(root,p.robot)
+                   library=get(ENV,"MUJOCO_LIBRARY","libmujoco"),terrain=:flat,spawn=nothing)
+    xml = scene(root,p.robot;terrain)
+    if isnothing(spawn)
+        spawn = terrain === :climb ? climb_start(root) : (0.,0.,0.)
+    end
+    _check(spawn,3)
+    spawn = Tuple(Float64.(spawn))
     mktempdir() do dir
         path = joinpath(dir,"scene.xml")
         write(path,xml)
-        _load_mjcf(p,path,library;actuated=true)
+        _load_mjcf(p,path,library;actuated=true,terrain,spawn)
     end
 end
 
 # The retargeting model has the same free base and 29 joints, but no PD controller.
-function _load_mjcf(p,path,library;actuated)
-    s = Simulator(p,Libdl.dlopen(library),C_NULL,C_NULL)
+function _load_mjcf(p,path,library;actuated,terrain=:flat,spawn=(0.,0.,0.))
+    s = Simulator(p,Libdl.dlopen(library),C_NULL,C_NULL,terrain,spawn)
     try
         version = ccall(_fn(s,:mj_version),Cint,())
         330 <= version < 340 || throw(ArgumentError("expected MuJoCo 3.3.x, got $version"))
@@ -90,6 +97,8 @@ function reset!(s::Simulator;initial=nothing)
         return _place!(s,Vector{Float64}(initial))
     end
     x = state(s)
+    x[1],x[2],heading = s.spawn
+    x[4:7] = [cos(heading/2),0.,0.,sin(heading/2)]
     x[3] = s.policy.robot == :g1 ? .757 : .676
     x[8:36] = home(s.policy)
     _place!(s,x)

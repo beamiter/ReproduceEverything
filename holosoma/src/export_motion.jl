@@ -97,9 +97,20 @@ end
 function export_motion(poses::AbstractMatrix,path::AbstractString;fps=30.,
                        root=get(ENV,"HOLOSOMA_ROOT",DEFAULT_ROOT),
                        library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
+    export_wbt(_resample_climb(poses,fps),path;root,library)
+end
+
+"""Write a 36×T, already sampled 50 Hz G1 qpos trajectory in policy joint order."""
+function export_wbt(poses::AbstractMatrix,path::AbstractString;
+                    root=get(ENV,"HOLOSOMA_ROOT",DEFAULT_ROOT),
+                    library=get(ENV,"MUJOCO_LIBRARY","libmujoco"))
     ispath(path) && throw(ArgumentError("output already exists"))
     Base.ENDIAN_BOM == 0x04030201 || error("little-endian host required")
-    q = _resample_climb(poses,fps)
+    size(poses,1)==36 && 2 <= size(poses,2) <= (256*1024^2-128)÷(51*4*8) ||
+        throw(DimensionMismatch("expected 36×T poses at 50 Hz"))
+    q = Float64.(poses)
+    all(isfinite,q) && all(r->abs(norm(r)-1)<1e-6,eachcol(@view q[4:7,:])) ||
+        throw(ArgumentError("invalid poses or non-unit root quaternion"))
     xml = joinpath(root,"src/holosoma_retargeting/holosoma_retargeting/models/g1/g1_29dof.xml")
     bytes2hex(sha256(read(xml))) == RETARGET_XML_SHA || error("unexpected retargeting MJCF")
     s = _load_mjcf(load_policy(:g1_ppo),xml,library;actuated=false)

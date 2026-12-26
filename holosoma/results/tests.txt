@@ -1,12 +1,14 @@
 Test Summary:                                                    | Pass  Total     Time
-Holosoma                                                         |  486    486  1m04.4s
-  Immutable ONNX actors and time-indexed references              |  187    187    10.5s
-  Sensors, two-leg phase, previous action, reset and dance clock |  112    112     3.7s
-  Custom G1 motion import, clocks and ONNX constants             |   35     35     6.7s
+Holosoma                                                         |  533    533  1m24.3s
+  Immutable ONNX actors and time-indexed references              |  187    187     9.9s
+  Sensors, two-leg phase, previous action, reset and dance clock |  112    112     3.9s
+  Custom G1 motion import, clocks and ONNX constants             |   35     35     7.0s
   Decimation, shortest rotation and NPZ arrays                   |   10     10     2.6s
+  Terrain and WBT input validation                               |    8      8     2.3s
+  Oriented boxes, common reset and terrain correction            |   39     39    15.8s
   Advantage boundaries and probability projection                |    5      5     0.8s
-  Network adjoints match directional finite differences          |   24     24     3.0s
-  Both optimizers change actor weights and survive resume        |   10     10    10.6s
-  Random starts discard all learned parameters                   |   18     18     0.2s
-  Closed-loop on the official robots                             |   69     69    18.9s
-  Retargeted motion round trip and replay boundaries             |   16     16     7.0s
+  Network adjoints match directional finite differences          |   24     24     3.4s
+  Both optimizers change actor weights and survive resume        |   10     10    11.5s
+  Random starts discard all learned parameters                   |   18     18     0.3s
+  Closed-loop on the official robots                             |   69     69    19.9s
+  Retargeted motion round trip and replay boundaries             |   16     16     6.3s
