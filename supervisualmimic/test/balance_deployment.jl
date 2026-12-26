@@ -39,6 +39,31 @@
             finally
                 close(tracked)
             end
+            # A paired regression from the original 11-seed suite. Keep the
+            # original schedule, including the two seconds allowed to stop.
+            params = JSON3.read(read(joinpath(@__DIR__,"..","results","balance",
+                                             "recovery","parameters.json"));numbertype=Float64)
+            model = RecoveryGait(lqr,params.weights)
+            improved = Player(;policy=model)
+            try
+                paths = filter(x->startswith(basename(x),"low_step__") && endswith(x,".npz"),
+                               readdir(joinpath(dir,"test");join=true))
+                case4 = load_clip(paths[4],player.sim.meta;variant=8)
+                start4 = BalanceCLI.balance_start(case4,4,2)
+                plan4 = TimingCLI.timing_plan(4,2)
+                @test plan4.walks == (229,486)
+                row = TimingCLI.stress_trial!(improved,start4,:timing,2;plan=plan4)
+                @test row.passed && length(row.segments)==2
+                @test row.segments[2].left>0 && row.segments[2].right>0
+                @test model.braked
+                long = StressCLI.stress_trial!(improved,start4,:long,2)
+                @test long.passed && long.max_lateral<=0.5
+                reset!(improved,start4)
+                @test !model.braked && model.gait.index==model.heading.walking_steps==0
+                @test model.heading.yaw==0 && iszero(model.gait.prior)
+            finally
+                close(improved)
+            end
             settled = Player(;policy=SettledGait(lqr,65))
             try
                 plan = TimingCLI.timing_plan(1,1)

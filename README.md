@@ -54,7 +54,7 @@ python3 examples/robotics_lab.py robotics.html
 
 要运行五个 Julia 包的 CPU 测试和报告校验，按[运控回归说明](docs/OFFLINE_REGRESSION.md#g1-运控回归)安装各包依赖后使用 `python3 scripts/check_all.py --profile robotics --jobs 2 --timeout 1800 --output ../robotics-tests`。这些检查可离线运行，重跑闭环仿真需要按各包说明另备场景和动态库。
 
-[SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。新增[平地站立、行走与重启实验](supervisualmimic/results/balance/README.md)，包括从零训练的本体反馈步态和周期 LQR。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
+[SuperVisualMimic.jl](supervisualmimic/README.md) 用原生 Julia 运行 G1 的官方视觉跑酷权重，复现深度相机、MuJoCo 闭环和基于世界模型的双编码器训练。支持纯视觉消融、断点续训和双模式越障评分。新增[平地站立、行走与重启实验](supervisualmimic/results/balance/README.md)，包括从零训练的本体反馈步态和周期 LQR。另见[随机重启和长距离横漂的配对实测](supervisualmimic/results/balance/recovery/README.md)。查看[障碍路线实测与数值对照](supervisualmimic/results/README.md)。
 
 [UnitreeRLGym.jl](unitree/README.md) 用 Julia 直接加载宇树 G1、H1 和 H1-2 的官方 LSTM 权重。离线回放 480 帧，或在 MuJoCo 比较[原始直行与循线反馈](unitree/results/paths.svg)的 60 秒轨迹。
 

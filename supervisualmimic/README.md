@@ -87,6 +87,31 @@ julia --project=. scripts/film_balance.jl runs/php5/vision.jls runs/balance/gait
 
 训练脚本还会保留 `standing.jls`、`nominal.jls` 和每五代的 `robust-*.jls`。三个评测脚本都接受 `gait.json` 或可信的 `.jls`。部署时给每个机器人单独创建 `Player(;policy=load_gait(path))`，或通过 `Serialization.deserialize` 加载 LQR。每次重置会清空步态相位和观测器状态。控制周期为 20 ms，按当前指令调用 `step!(player,command)`。直接处理传感器时，可调用 `gait_action!(policy,obs,command)`，输入与 `proprioception` 一致的 93 维读数，返回 29 维原始动作，开始新回合前调用 `reset!(policy)`。
 
+### 随机停步后重新起步与长走航向校正
+
+`RecoveryGait` 沿用周期 LQR。它在制动完成后的下一次前进中，对前 36 步的腿部关节目标增加拟合的偏移。重启不额外等待。连续直行时，控制器用投影重力和陀螺估算相对航向，每个完整步态周期更新一次髋关节校正。控制器只接收本体读数和当前指令。详见[与原 LQR 的逐局对照](results/balance/recovery/README.md)。
+
+使用上文生成的 `runs/balance/gait-lqr.jls`。以下两种方式任选一种。第一种加载已训练的 36 个参数，并核对基础权重的 SHA-256。第二种从 PHP5 训练起点实际采集制动后状态并重新训练，适用于重新拟合的基础权重。请给每次运行使用不同的空目录。
+
+```bash
+julia --project=. scripts/fit_recovery.jl runs/balance/gait-lqr.jls runs/recovery results/balance/recovery/parameters.json
+julia -t 3 --project=. scripts/fit_recovery.jl runs/balance/gait-lqr.jls runs/retrained
+```
+
+从训练目录或运行包加载 `gait.jls`，用 `Player(;policy=deserialize(path))` 创建机器人。每个机器人拥有独立的反馈状态。每次新回合调用 `reset!(player,start)`，同一回合的走停切换只需调用 `step!(player,0)` 和 `step!(player,1)`。手动重置会清除之前的航向估计和重启标记。
+
+```bash
+julia --project=. scripts/demo_balance.jl runs/recovery/gait.jls
+julia -t 3 --project=. scripts/balance_timing.jl runs/recovery/gait.jls runs/recovery/timing.json 21
+julia -t 3 --project=. scripts/balance_stress.jl runs/recovery/gait.jls runs/recovery/stress.json 11
+julia -t 3 --project=. scripts/balance_eval.jl runs/recovery/gait.jls runs/recovery/balance.json 11
+julia -t 2 --project=. scripts/balance_endurance.jl runs/recovery/gait.jls runs/recovery/endurance.json 11
+julia -t 2 --project=. scripts/balance_endurance.jl runs/balance/gait-lqr.jls runs/recovery/previous-endurance.json 11
+julia --project=. scripts/film_endurance.jl runs/balance/gait-lqr.jls runs/recovery/gait.jls runs/recovery/comparison.mp4 4 2
+```
+
+可用 `julia --project=. scripts/compare_recovery.jl` 离线校验并汇总仓库内的评测记录。它检查两组的片段、种子、指令日程与阈值，排除重复的名义起点，分别列出通过、跌倒、恢复成功和原本通过但改动后失败的回合数。视频用两倍速显示仿真，左右两侧共享初态和指令，发生跌倒时冻结该侧并标注。
+
 ### 比较制动后的重启时机
 
 随机时长走停时，周期 LQR 会先完成当前步态周期再制动。同样的停步指令可能留下不同长度的原地站立时间。可用 `SettledGait(lqr,65)` 包装已加载的 `GaitLQRPolicy`。它在每次制动结束后至少站立 65 个控制步，再根据当时的指令决定是否前进。原地站立时间计入这 65 步，期间的短前进指令不会排队。包装器独立复制并重置策略，不改变首次起步和连续直行。原控制器保持不变。
