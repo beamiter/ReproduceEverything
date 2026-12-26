@@ -1,0 +1,302 @@
+[
+  {
+    "seed": 100000,
+    "steps": 300,
+    "score": 0.9463665680364836,
+    "success": false
+  },
+  {
+    "seed": 100001,
+    "steps": 300,
+    "score": 0.987547927824307,
+    "success": false
+  },
+  {
+    "seed": 100002,
+    "steps": 300,
+    "score": 0.9712074183189274,
+    "success": false
+  },
+  {
+    "seed": 100003,
+    "steps": 50,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100004,
+    "steps": 300,
+    "score": 0.6911550031987309,
+    "success": false
+  },
+  {
+    "seed": 100005,
+    "steps": 300,
+    "score": 0.9791818780569841,
+    "success": false
+  },
+  {
+    "seed": 100006,
+    "steps": 300,
+    "score": 0.9669581776287026,
+    "success": false
+  },
+  {
+    "seed": 100007,
+    "steps": 300,
+    "score": 0.9755347039684403,
+    "success": false
+  },
+  {
+    "seed": 100008,
+    "steps": 300,
+    "score": 0.9708551438329979,
+    "success": false
+  },
+  {
+    "seed": 100009,
+    "steps": 300,
+    "score": 0.9842030073221449,
+    "success": false
+  },
+  {
+    "seed": 100010,
+    "steps": 106,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100011,
+    "steps": 206,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100012,
+    "steps": 300,
+    "score": 0.27512859072685497,
+    "success": false
+  },
+  {
+    "seed": 100013,
+    "steps": 300,
+    "score": 0.9887634995445885,
+    "success": false
+  },
+  {
+    "seed": 100014,
+    "steps": 300,
+    "score": 0.96956483180804,
+    "success": false
+  },
+  {
+    "seed": 100015,
+    "steps": 254,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100016,
+    "steps": 300,
+    "score": 0.9907317888425913,
+    "success": false
+  },
+  {
+    "seed": 100017,
+    "steps": 300,
+    "score": 0.8966869852831756,
+    "success": false
+  },
+  {
+    "seed": 100018,
+    "steps": 300,
+    "score": 0.9605778804251409,
+    "success": false
+  },
+  {
+    "seed": 100019,
+    "steps": 300,
+    "score": 0.9374776614898195,
+    "success": false
+  },
+  {
+    "seed": 100020,
+    "steps": 300,
+    "score": 0.9326792571407485,
+    "success": false
+  },
+  {
+    "seed": 100021,
+    "steps": 300,
+    "score": 0.9214766455310857,
+    "success": false
+  },
+  {
+    "seed": 100022,
+    "steps": 270,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100023,
+    "steps": 297,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100024,
+    "steps": 116,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100025,
+    "steps": 238,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100026,
+    "steps": 300,
+    "score": 0.97364906200346,
+    "success": false
+  },
+  {
+    "seed": 100027,
+    "steps": 300,
+    "score": 0.9968028936615427,
+    "success": false
+  },
+  {
+    "seed": 100028,
+    "steps": 300,
+    "score": 0.03647319156957218,
+    "success": false
+  },
+  {
+    "seed": 100029,
+    "steps": 300,
+    "score": 0.9946884880018855,
+    "success": false
+  },
+  {
+    "seed": 100030,
+    "steps": 300,
+    "score": 0.9968285095586832,
+    "success": false
+  },
+  {
+    "seed": 100031,
+    "steps": 260,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100032,
+    "steps": 137,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100033,
+    "steps": 300,
+    "score": 0.9597711464565418,
+    "success": false
+  },
+  {
+    "seed": 100034,
+    "steps": 300,
+    "score": 0.9611221216764458,
+    "success": false
+  },
+  {
+    "seed": 100035,
+    "steps": 300,
+    "score": 0.8753694315192124,
+    "success": false
+  },
+  {
+    "seed": 100036,
+    "steps": 300,
+    "score": 0.9780601781585807,
+    "success": false
+  },
+  {
+    "seed": 100037,
+    "steps": 300,
+    "score": 0.963294675662675,
+    "success": false
+  },
+  {
+    "seed": 100038,
+    "steps": 300,
+    "score": 0.9733016502959211,
+    "success": false
+  },
+  {
+    "seed": 100039,
+    "steps": 300,
+    "score": 0.9999704336196568,
+    "success": false
+  },
+  {
+    "seed": 100040,
+    "steps": 300,
+    "score": 0.9328307380363098,
+    "success": false
+  },
+  {
+    "seed": 100041,
+    "steps": 300,
+    "score": 0.9666784713009228,
+    "success": false
+  },
+  {
+    "seed": 100042,
+    "steps": 300,
+    "score": 0.9841097361775092,
+    "success": false
+  },
+  {
+    "seed": 100043,
+    "steps": 300,
+    "score": 0.0,
+    "success": false
+  },
+  {
+    "seed": 100044,
+    "steps": 211,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100045,
+    "steps": 155,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100046,
+    "steps": 300,
+    "score": 0.928753379494492,
+    "success": false
+  },
+  {
+    "seed": 100047,
+    "steps": 170,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100048,
+    "steps": 150,
+    "score": 1.0,
+    "success": true
+  },
+  {
+    "seed": 100049,
+    "steps": 300,
+    "score": 0.8578718484215453,
+    "success": false
+  }
+]

@@ -1,0 +1,12 @@
+{
+    "verified_steps": 13420,
+    "n": 50,
+    "julia_mean": 0.9136144507466206,
+    "julia_success": 14,
+    "python_mean": 0.9145134584918944,
+    "python_success": 14,
+    "mean_absolute_difference": 0.0009422245476587911,
+    "max_absolute_difference": 0.026254160781079894,
+    "different_outcomes": [
+    ]
+}

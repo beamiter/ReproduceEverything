@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Push‑T · 扩散策略实验室</title>
+<style>
+:root{--ink:#182939;--muted:#516679;--line:#d8e2e5;--blue:#2454cf;--sea:#087e67;--light:#ecf2f2}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f5;font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+main{max-width:1150px;margin:auto;padding:20px 26px}
+header,.row,nav,.tools,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{margin:4px 0 20px}h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:17px}
+.kicker,small,.mono,output{font:13px/1.5 ui-monospace,"DejaVu Sans Mono",monospace;color:var(--muted)}
+.kicker{font-weight:700;letter-spacing:1.5px;color:var(--sea);font-size:11px}
+button,select{cursor:pointer;background:white;color:var(--ink);border:1px solid var(--line);font:inherit;padding:8px 14px;border-radius:8px}
+button:hover,select:hover{border-color:#5986ad}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #9ab9ff;outline-offset:2px}
+nav{background:#e8ecee;gap:4px;padding:4px;border-radius:11px}nav button{border:0;background:transparent;color:var(--muted);font-weight:600}
+nav button[aria-pressed=true]{background:var(--ink);color:#fff}
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px}
+article{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden}
+aside{display:flex;flex-direction:column;gap:14px;min-width:0}
+aside article{padding:18px 20px}
+.scene{padding:14px 16px 15px;align-self:start}
+.scene>.row{margin:1px 0 10px}
+canvas{display:block;width:100%;height:auto}
+#board{border-radius:10px;background:#eef4f7;touch-action:manipulation;cursor:pointer}
+#play{background:var(--blue);color:white;min-width:72px;border-color:transparent}
+.tools{gap:6px;flex-wrap:nowrap}.tools button,.tools select{padding:6px 10px;font-size:14px}
+input[type=range]{width:100%;display:block;margin:13px 0;accent-color:var(--blue);cursor:pointer}
+input[type=checkbox]{accent-color:var(--blue);vertical-align:middle}
+label{cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0 0;gap:6px}
+.metrics strong{display:block;font-size:clamp(20px,2.1vw,28px);line-height:1.25}
+.metrics span,b,footer{font-size:13px;color:var(--muted)}
+.legend{display:flex;justify-content:space-between;gap:5px;padding-top:11px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.legend span:before{content:"";display:inline-block;background:var(--c);width:10px;height:10px;border-radius:3px;margin-right:5px}
+.good{color:var(--sea)}.miss{color:#af581c}#curve{margin:10px 0 5px;cursor:crosshair}
+#tiles{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;margin:14px 0}
+#tiles button{padding:5px 0;border:1px solid transparent;border-radius:5px;font:13px/1.6 ui-monospace,monospace}
+#tiles button[aria-pressed=true]{box-shadow:0 0 0 2px var(--blue);border-color:white}
+#tiles button:hover{border-color:var(--blue)}#sort{padding:4px 8px;font-size:13px}
+p{font-size:14px;color:var(--muted);line-height:1.75}.fine{font-size:12px}
+#info{padding:10px 12px;background:#f1f5f6;border-radius:8px;margin:10px 0 0}
+#noiseInfo p{margin-top:12px}footer{margin-top:12px;line-height:1.6}footer a{color:var(--sea)}
+[hidden]{display:none!important}
+@media(max-width:830px){main{max-width:580px;padding:14px 10px}.grid{grid-template-columns:1fr;gap:12px}h1{font-size:25px}.scene{padding:10px}.tools{flex-wrap:wrap}.tools output{width:100%;text-align:center}.tools button{flex:1}aside article{padding:15px 13px}#tiles{gap:4px}header{margin-bottom:12px}.metrics span{font-size:12px}}
+</style></head>
+<body><main>
+<header><div><div class="kicker">PUSH‑T　 /　DIFFUSION POLICY　 ·　JULIA</div><h1>把 T 形物体推入目标区</h1></div>
+<nav><button id="episode" aria-pressed="true">闭环回放</button><button id="denoise" aria-pressed="false">拆解去噪过程</button></nav></header>
+<div class="grid">
+<article class="scene">
+<div class="row"><h2 id="seed"></h2><div><label><input type="checkbox" id="route" checked>规划路径</label>　<label><input type="checkbox" id="points">关键点</label></div></div>
+<canvas width="1024" height="1024" id="board" aria-label="推杆和 T 形物体的实际仿真轨迹"></canvas>
+<div class="legend"><span style="--c:#28405d">T 形物体</span><span style="--c:#66c9a1">目标区域</span><span style="--c:#ed7045">推杆</span><span style="--c:#2454cf">动作目标</span></div>
+<input type="range" id="scrub" min="0" aria-label="时间轴">
+<div class="tools"><button id="prev">上一步</button><button id="play">播放</button><button id="next">下一步</button>
+<select id="rate" aria-label="播放速度"><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select><output id="time"></output></div>
+</article>
+<aside>
+<article id="detail">
+<div class="row"><h2>当前回合</h2><b id="status"></b></div>
+<div class="metrics"><div><span>当前覆盖率</span><strong id="overlap"></strong></div><div><span>最高覆盖率</span><strong id="peak"></strong></div><div><span>回合得分</span><strong id="score"></strong></div></div>
+<canvas id="curve" width="890" height="224" aria-label="逐步覆盖率曲线，点击定位"></canvas>
+<p class="fine">虚线为 95% 成功阈值。点击曲线跳转到对应帧。</p>
+<p id="info"></p>
+</article>
+<article id="noiseInfo" hidden>
+<div class="row"><h2>第一次规划</h2><small>100 DDPM STEPS</small></div>
+<div class="metrics"><div><span>去噪进度</span><strong id="progress"></strong></div><div><span>预测位置</span><strong>10</strong></div><div><span>执行动作</span><strong>8</strong></div></div>
+<p>这里固定测试初态 100000。蓝线是十个目标点，展示同一次规划中每一步去噪后的结果。超出桌面的点会被裁掉，物体在规划期间静止。</p>
+<p>模型读取最近两帧的九个物体关键点和推杆位置。第一帧没有历史，因此重复初始观测。八层 Transformer 根据观测和扩散时间预测噪声。</p>
+<p>第 100 步结束后，推杆依次追踪第 2 至第 9 个目标点。策略再用最新两帧重新规划。</p>
+</article>
+<article>
+<div class="row"><h2 id="allTitle">测试初态</h2><select id="sort" aria-label="排序"><option value="seed">按编号</option><option value="score">得分从低到高</option><option value="steps">用时从短到长</option></select></div>
+<div class="metrics"><div><span>Julia 平均分</span><strong id="mean"></strong></div><div><span>成功回合</span><strong id="solved"></strong></div><div><span>Python 平均分</span><strong id="pymean"></strong></div></div>
+<div id="tiles"></div>
+<p class="fine">点击初态编号末两位切换回合。绿色为成功，橙色为未达标。每段最多 300 步，得分取最高覆盖率除以 0.95，最高为 1。平均分和成功率是两个独立指标。</p>
+</article>
+</aside></div>
+<footer><span>原始 EMA 权重　·　100 Hz 物理仿真　·　10 Hz 控制　·　八步重规划</span><a href="https://diffusion-policy.cs.columbia.edu/" rel="noreferrer">论文与项目页 ↗</a></footer>
+</main>
+<script>
+'use strict';
+const data=__DATA__;
+const by=id=>document.getElementById(id);
+const {summary,paths,samples,baseline,keypoints}=data;
+const $board=by('board'),ctx=$board.getContext('2d'),seek=by('scrub'),curve=by('curve');
+const percent=x=>(x*100).toFixed(2)+'%';
+let run=paths.find(r=>r.success)||paths[0],noise=false,index=0,playing=false,stamp=0;
+const maxIndex=()=>noise?100:run.steps;
+const spacing=()=>noise?70:100;
+function changeMode(value){
+  pause();noise=value;index=0;
+  by('episode').setAttribute('aria-pressed',!noise);
+  by('denoise').setAttribute('aria-pressed',noise);
+  by('noiseInfo').hidden=!noise;by('detail').hidden=noise;
+  seek.max=maxIndex();tiles();paint();
+}
+function select(r){run=r;changeMode(false)}
+function tiles(){
+  const field=by('sort').value;
+  const buttons=paths.slice().sort((a,b)=>a[field]-b[field]||a.seed-b.seed).map(r=>{
+    const el=document.createElement('button');
+    el.textContent=String(r.seed%100).padStart(2,'0');
+    el.style.background=r.success?'#ccefe2':'#ffecdb';
+    el.style.color=r.success?'#12614d':'#914415';
+    el.title=r.seed+' · 覆盖率 '+percent(r.best)+' · '+r.steps+' 步';
+    el.setAttribute('aria-label',el.title);
+    el.setAttribute('aria-pressed',!noise && r===run);el.onclick=()=>select(r);return el;
+  });
+  by('tiles').replaceChildren(...buttons)
+}
+function tee(x,y,a,goal){
+  ctx.save();ctx.translate(x,y);ctx.rotate(a);
+  ctx.beginPath();ctx.moveTo(-60,0);
+  for(const [u,v] of [[60,0],[60,30],[15,30],[15,120],[-15,120],[-15,30],[-60,30]])ctx.lineTo(u,v);
+  ctx.closePath();
+  if(goal){
+    ctx.fillStyle='#a9e3ca';ctx.fill();ctx.strokeStyle='#168264';ctx.setLineDash([5,3]);ctx.lineWidth=1.5;ctx.stroke();
+    ctx.clip();ctx.strokeStyle='#87d5b3';ctx.lineWidth=1;ctx.setLineDash([]);
+    for(let j=-200;j<85;j+=9){ctx.beginPath();ctx.moveTo(j,0);ctx.lineTo(j+120,120);ctx.stroke()}
+  }else{
+    const gradient=ctx.createLinearGradient(-45,0,20,118);
+    gradient.addColorStop(0,'#334f71');gradient.addColorStop(1,'#172c48');
+    ctx.fillStyle=gradient;ctx.shadowColor='#0a214c38';ctx.shadowBlur=9;ctx.shadowOffsetY=4;ctx.fill();ctx.shadowColor='transparent';
+    ctx.lineWidth=1.3;ctx.strokeStyle='#12233b';ctx.stroke();
+    if(by('points').checked)for(const [u,v] of keypoints)dot(u,v,3,'#fcf9d8','#13233d')
+  }
+  ctx.restore()
+}
+function dot(x,y,r,fill,stroke){
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.2;ctx.stroke()}
+}
+function path(points,color,width,dashed){
+  if(!points.length)return;
+  ctx.beginPath();ctx.moveTo(...points[0]);
+  for(const pt of points.slice(1))ctx.lineTo(...pt);
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineJoin='round';ctx.lineCap='round';
+  ctx.setLineDash(dashed?[5,4]:[]);ctx.stroke();ctx.setLineDash([])
+}
+function board(){
+  ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#eef4f7';ctx.fillRect(0,0,512,512);
+  ctx.fillStyle='#cadae4';
+  for(let x=16;x<512;x+=16)for(let y=16;y<512;y+=16)ctx.fillRect(x-.8,y-.8,1.6,1.6);
+  ctx.strokeStyle='#becdd6';ctx.lineWidth=4;ctx.strokeRect(5,5,501,501);
+  const [px,py,x,y,r]=noise?samples.pose:run.poses[index];
+  tee(256,256,Math.PI/4,true);
+  if(!noise){
+    const history=run.poses.slice(0,index+1).map(q=>q.slice(0,2));
+    path(history,'#de62364d',1.7,false);path(history.slice(-18),'#df784f',2,false);
+  }
+  tee(x,y,r,false);
+  const base=8*Math.floor(Math.min(index,run.steps-1)/8);
+  const targets=noise?samples.paths[index]:run.targets.slice(base,base+8);
+  if(by('route').checked){
+    path(targets,'#3468dd',2,true);
+    targets.forEach(([u,v],j)=>dot(u,v,3.3,(noise?(j===0||j===9):base+j<index)?'#e8f0ff':'#2454cf','#fff'));
+  }
+  dot(px,py,15,'#ed7045','#b44a25');dot(px,py,6,'#fff6ed');
+}
+function plot(){
+  const c=curve.getContext('2d');c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,445,112);
+  const X=i=>38+391*i/run.steps,Y=v=>88-78*v;
+  c.fillStyle='#657583';c.font='11px system-ui';c.textAlign='right';
+  for(const v of [0,.5,.95]){
+    c.fillText(Math.round(v*100)+'%',33,Y(v)+3);c.strokeStyle=v===.95?'#b96132':'#d5e0e6';c.lineWidth=1;
+    c.setLineDash(v===.95?[4,4]:[]);c.beginPath();c.moveTo(38,Y(v));c.lineTo(429,Y(v));c.stroke()
+  }
+  c.setLineDash([]);c.textAlign='center';
+  for(let j=0;j<=4;j++)c.fillText((run.steps*j/40).toFixed(1)+' s',X(run.steps*j/4),105);
+  c.beginPath();run.overlaps.forEach((v,i)=>c.lineTo(X(i+1),Y(v)));c.strokeStyle='#09755e';c.lineWidth=2;c.stroke();
+  c.lineTo(X(run.steps),88);c.lineTo(X(1),88);c.closePath();c.fillStyle='#087e6717';c.fill();
+  c.strokeStyle='#2454cf';c.lineWidth=1;c.beginPath();c.moveTo(X(index),7);c.lineTo(X(index),90);c.stroke();
+  if(index){c.beginPath();c.arc(X(index),Y(run.overlaps[index-1]),3.5,0,Math.PI*2);c.fillStyle='#2454cf';c.fill()}
+}
+function paint(){
+  seek.value=index;by('seed').textContent='初态 '+(noise?samples.seed:run.seed);
+  by('time').textContent=noise?'去噪 '+index+' / 100':(index/10).toFixed(1)+' / '+(run.steps/10).toFixed(1)+' s';
+  board();
+  if(noise){by('progress').textContent=index+'%';return}
+  by('overlap').textContent=index?percent(run.overlaps[index-1]):'—';
+  by('peak').textContent=percent(run.best);by('score').textContent=run.score.toFixed(4);
+  by('status').className=run.success?'good':'miss';
+  by('status').textContent=run.success?'成功 · '+run.steps+' 步':'未达标 · '+run.steps+' 步';
+  const ref=baseline.find(b=>b.seed===run.seed);
+  by('info').textContent='第 '+(1+Math.floor(Math.min(index,run.steps-1)/8))+' 次规划，已执行 '+index+' 步。'+(ref?'同一初态下，Python 回合得分为 '+ref.score.toFixed(4)+'，'+(ref.success?'达到阈值。':'未达到阈值。'):'');
+  plot()
+}
+function pause(){playing=false;by('play').textContent='播放'}
+function jump(i){pause();index=Math.max(0,Math.min(maxIndex(),i));paint()}
+function frame(now){
+  if(!playing)return;
+  const dt=spacing()/Number(by('rate').value);
+  if(now-stamp>=dt){
+    const skip=Math.floor((now-stamp)/dt);stamp+=dt*skip;
+    index=Math.min(maxIndex(),index+skip);paint();
+    if(index===maxIndex()){pause();return}
+  }
+  requestAnimationFrame(frame)
+}
+function toggle(){if(playing){pause();return}if(index===maxIndex()){index=0;paint()}
+  playing=true;stamp=performance.now();by('play').textContent='暂停';requestAnimationFrame(frame)}
+by('episode').onclick=()=>changeMode(false);by('denoise').onclick=()=>changeMode(true);
+by('points').onchange=by('route').onchange=paint;by('sort').onchange=tiles;
+seek.oninput=()=>jump(Number(seek.value));by('prev').onclick=()=>jump(index-1);by('next').onclick=()=>jump(index+1);
+by('play').onclick=$board.onclick=toggle;
+curve.onclick=e=>{const r=curve.getBoundingClientRect();jump(Math.round(((e.clientX-r.left)/r.width*445-38)*run.steps/391))};
+by('allTitle').textContent=summary.count+' 个测试初态';
+by('mean').textContent=summary.mean_score.toFixed(4);
+by('solved').textContent=summary.success+' / '+summary.count;
+const refs=baseline.filter(b=>paths.some(p=>p.seed===b.seed));
+by('pymean').textContent=refs.length===paths.length?(refs.reduce((a,b)=>a+b.score,0)/refs.length).toFixed(4):'—';
+changeMode(false);
+</script></body></html>

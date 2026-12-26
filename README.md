@@ -27,6 +27,10 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## 机器人策略复现
 
+[PushT.jl](pusht/README.md) 在 Julia 中直接加载 Diffusion Policy 的官方 Transformer 权重，用两帧关键点预测推杆动作。可离线查看 100 步去噪、50 个测试初态的闭环回放和 206 段演示的物理复核结果。
+
+[![Push-T 扩散策略闭环回放](pusht/results/preview.png)](pusht/README.md)
+
 [PlaygroundSim.jl](playground/README.md) 直接读取 Google DeepMind MuJoCo Playground 的六份官方 ONNX，支持四足、人形和灵巧手控制。可用 Julia 复跑 21 段闭环任务，生成离线交互报告，与上游 Python 控制器逐项核对。
 
 [![MuJoCo Playground 六套官方策略](playground/results/preview.png)](playground/README.md)

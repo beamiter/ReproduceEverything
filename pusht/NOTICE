@@ -1,0 +1,19 @@
+PushT.jl
+
+Independent Julia reproduction of the low-dimensional Push-T Transformer in
+"Diffusion Policy: Visuomotor Policy Learning via Action Diffusion" (Chi et al.).
+The architecture, scheduler configuration, task, observation layout and
+evaluation protocol are based on the following MIT-licensed implementation.
+Copyright (c) 2023 Columbia Artificial Intelligence and Robotics Lab.
+https://github.com/real-stanford/diffusion_policy/tree/5ba07ac6661db573af695b419a7947ecb704690f
+
+The published checkpoint, v7 demonstrations, configuration and training log
+are available from https://diffusion-policy.cs.columbia.edu/data/ . The
+checkpoint is the train_0 EMA at epoch 850. The repository contains numerical
+reference fixtures, one historical score table and independent rollout
+results. The checkpoint and demonstration archive are downloaded separately
+by scripts/setup.jl and are not required for the saved replay viewer.
+
+The native physics build uses Chipmunk2D 7.0.3 from the Pymunk 6.2.1 source
+distribution. The build copies the upstream license texts to
+assets/Chipmunk-LICENSE.txt and assets/Pymunk-LICENSE.txt.
