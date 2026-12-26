@@ -84,7 +84,7 @@ python3 scripts/check_report.py --current --require-profile portable --require-s
 Julia depot 和 Python 环境。核心包直接由项目目录加载，不必初始化仓库根环境。
 
 ```sh
-for project in astar traj embedding diffusion rl motion unitree rpl supervisualmimic holosoma dl exp e2e bicycle waterlily
+for project in astar traj embedding diffusion rl motion unitree rpl supervisualmimic holosoma mimicnow dl exp e2e bicycle waterlily
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)' || break
 done
@@ -99,10 +99,10 @@ A* 使用 DataStructures 0.18.22，轨迹模块的传递依赖使用 0.19.7。
 
 ## G1 运控回归
 
-`robotics` 包含五个 Julia 项目和一套 Python 标准库检查。使用 Julia 1.12.6 首次联网初始化后，回归不需要 GPU、MuJoCo、外部权重或数据集。在仓库根目录运行，输出目录必须尚不存在。
+`robotics` 包含六个 Julia 项目和一套 Python 标准库检查。使用 Julia 1.12.6 首次联网初始化后，回归不需要 GPU、MuJoCo、外部权重或数据集。在仓库根目录运行，输出目录必须尚不存在。
 
 ```sh
-for project in motion unitree rpl supervisualmimic holosoma
+for project in motion unitree rpl supervisualmimic holosoma mimicnow
 do
     julia --startup-file=no --project="$project" -e 'using Pkg; Pkg.instantiate()' || exit 1
 done
@@ -121,9 +121,10 @@ python3 scripts/check_report.py --current --require-profile robotics ../robotics
 | [rpl](../rpl/README.md) | 观测、地形、训练更新、跨地块支撑条件和配对报告核验 |
 | [supervisualmimic](../supervisualmimic/README.md) | 合成深度和训练、步态与制动、随机走停实测记录配对、检查点 |
 | [holosoma](../holosoma/README.md) | G1、T1 六套 ONNX 前向、参考动作、控制时序、优化器和导出 |
+| [mimicnow](../mimicnow/README.md) | G1 镜像策略、运动学、评分、自碰撞梯度、世界模型训练与课程重置 |
 | [robotics_lab](../examples/robotics_lab.py) | 仅读取十份仓库内 JSON，核对双环几何、走停回合、踏石跨区统计和离线页面导出。也包含在 `portable` 中 |
 
-直接运行各机器人包的 Julia 测试入口时，本地的环境变量和资源可能开启仿真。统一回归对 `unitree`、`rpl`、`supervisualmimic`、`holosoma` 隔离 `HOLOSOMA_ROOT`、`UNITREE_ROOT`、`RPL_ROOT`、`MUJOCO_LIBRARY`、`SVM_ROOT` 和 `SVM_TRAIN_TEST`。要重跑仿真，请按各模块说明使用独立入口。RPL 和 SuperVisualMimic 沿用模块文档中的 `-O0`。
+直接运行各机器人包的 Julia 测试入口时，本地的环境变量和资源可能开启仿真。统一回归对 `unitree`、`rpl`、`supervisualmimic`、`holosoma`、`mimicnow` 隔离 `MIMICNOW_ROOT`、`MIMICNOW_ACTOR`、`MIMICNOW_ORACLE`、`MIMICNOW_CLEARANCE`、`MIMICNOW_WORLD`、`HOLOSOMA_ROOT`、`UNITREE_ROOT`、`RPL_ROOT`、`MUJOCO_LIBRARY`、`SVM_ROOT` 和 `SVM_TRAIN_TEST`。要重跑仿真，请按各模块说明使用独立入口。RPL 和 SuperVisualMimic 沿用模块文档中的 `-O0`。
 
 MotionControl 的 [Mimic 和 XSoma 测试](../motion/test/mimic/runtests.jl)还覆盖混合优化器、失败采样、并行更新、动作梯度、地形终止和 XLA 启动参数。使用 G1 模型及 MuJoCo 的[仿真实测](../motion/notes/mimic.md)和 [Lux/XLA 全规模训练及上游评测](../motion/xla/README.md)单独运行。
 
@@ -217,9 +218,9 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
 - 踝关节验证配置、`docs/NOTEBOOKS.md`、CARLA 基线配置、
   场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、[G1 训练与评测版本](../motion/xla/releases.json)、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
-- 运控实验室 HTML 模板及十份 JSON 输入，Unitree 三份策略、参考回放及指令样例，SuperVisualMimic 的步态参数和原始走停记录，Holosoma 的六套 ONNX 和参考输入输出。
+- 运控实验室 HTML 模板及十份 JSON 输入，Unitree 三份策略、参考回放及指令样例，SuperVisualMimic 的步态参数和原始走停记录，Holosoma 的六套 ONNX 和参考输入输出，MimicNow 的四段参考动作、关节树和资源校验清单。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
-  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/`、`supervisualmimic/` 和 `holosoma/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
+  artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/`、`supervisualmimic/`、`holosoma/` 和 `mimicnow/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。
 
 每套退出后记录其日志摘要，整个矩阵结束时重新核对。若成功套件的日志
 在本轮结束前已经变化，运行器会报告 `log_error`。移动报告时请把日志

@@ -1,0 +1,79 @@
+{
+  "torch": "2.16.0+cpu",
+  "checkpoint_sha256": "1afd6a425b64dde70aefd10e97fbd6a4d56d82ae0b8a2361b70eb964608b4069",
+  "tracked_bodies": 14,
+  "tolerances": {
+    "action": 2e-05,
+    "reward": 2e-06,
+    "body_rmse_m": 2e-06,
+    "margin": 2e-06
+  },
+  "checks": [
+    {
+      "replay": "episode1.npz",
+      "steps": 500,
+      "failed": false,
+      "max_abs_error": {
+        "action": 1.8924474716186523e-06,
+        "reward": 6.09532841283622e-08,
+        "body_rmse_m": 1.0841859982707591e-07,
+        "margin": 2.2793255771702547e-07
+      }
+    },
+    {
+      "replay": "episode2.npz",
+      "steps": 65,
+      "failed": false,
+      "max_abs_error": {
+        "action": 3.5762786865234375e-06,
+        "reward": 4.128750275000925e-08,
+        "body_rmse_m": 7.167323489223887e-08,
+        "margin": 1.9728684552688946e-07
+      }
+    },
+    {
+      "replay": "episode3.npz",
+      "steps": 500,
+      "failed": false,
+      "max_abs_error": {
+        "action": 1.8924474716186523e-06,
+        "reward": 6.09532841283622e-08,
+        "body_rmse_m": 1.0841859982707591e-07,
+        "margin": 2.2793255771702547e-07
+      }
+    },
+    {
+      "replay": "episode4.npz",
+      "steps": 100,
+      "failed": false,
+      "max_abs_error": {
+        "action": 3.0994415283203125e-06,
+        "reward": 4.402698752792311e-08,
+        "body_rmse_m": 8.811364083510798e-08,
+        "margin": 2.3042837682396566e-07
+      }
+    },
+    {
+      "replay": "episode5.npz",
+      "steps": 200,
+      "failed": false,
+      "max_abs_error": {
+        "action": 1.6689300537109375e-06,
+        "reward": 5.4832468315835214e-08,
+        "body_rmse_m": 1.0841859982707591e-07,
+        "margin": 2.1678979944539378e-07
+      }
+    },
+    {
+      "replay": "episode6.npz",
+      "steps": 500,
+      "failed": false,
+      "max_abs_error": {
+        "action": 4.76837158203125e-06,
+        "reward": 6.317979786563122e-08,
+        "body_rmse_m": 1.5543224154285218e-07,
+        "margin": 2.2874416716334167e-07
+      }
+    }
+  ]
+}

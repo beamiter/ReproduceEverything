@@ -31,7 +31,7 @@ PROFILES = {
         'gridworld_stability', 'gridworld_scale', 'gridworld_refresh', 'checkpoint_selection',
         'gridworld_transfer', 'gridworld_picker', 'gridworld_budget', 'robotics_lab',
     ),
-    'robotics': ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma', 'robotics_lab'),
+    'robotics': ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow', 'robotics_lab'),
 }
 
 
@@ -52,6 +52,7 @@ def commands(julia, *, fast_e2e=False):
         ('rpl', 'rpl', 'rpl/test/runtests.jl'),
         ('supervisualmimic', 'supervisualmimic', 'supervisualmimic/test/runtests.jl'),
         ('holosoma', 'holosoma', 'holosoma/test/runtests.jl'),
+        ('mimicnow', 'mimicnow', 'mimicnow/test/runtests.jl'),
         ('dl', 'dl', 'dl/transformer_final_test.jl'),
         ('exp', 'exp', 'exp/exp_final_test.jl'),
         ('bicycle', 'bicycle', 'bicycle/bicycle_final_test.jl'),
@@ -208,13 +209,14 @@ def input_id(files):
 
 def _source_file(relative, name):
     return (name.endswith(('.jl', '.py', '.xml'))
+            or (relative.startswith('mimicnow/data/') and name.endswith(('.npy', '.txt', '.sha256')))
             or relative == 'holosoma/test/golden.json'
             or (relative.startswith('holosoma/models/') and name.endswith('.onnx'))
             or relative in _INPUT_FIXTURES
             or name in ('Project.toml', 'JuliaProject.toml')
             or re.fullmatch(r'(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml', name)
             or (relative.startswith('e2e/carla/scenarios/') and name.endswith('.json'))
-            or (relative.startswith(('e2e/carla/', 'motion/')) and name.startswith('requirements')
+            or (relative.startswith(('e2e/carla/', 'motion/', 'mimicnow/scripts/')) and name.startswith('requirements')
                 and name.endswith('.txt')))
 
 
@@ -230,7 +232,7 @@ def source_snapshot(root):
             package = pathlib.Path(directory).relative_to(root).as_posix()
             if package == 'motion' and 'runs' in children:
                 children.remove('runs')
-            elif package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma'):
+            elif package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow'):
                 children[:] = [d for d in children if d not in ('assets', 'runs', 'lib')]
             for name in names:
                 path = pathlib.Path(directory) / name
@@ -582,11 +584,12 @@ def suite_environment(name, out, env):
     if name in ('astar', 'traj'):
         # Never reuse tracked plots or overwrite them during a regression.
         return dict(env, JULIAFUN_PLOT_DIR=str(out / 'plots' / name))
-    if name in ('unitree', 'rpl', 'supervisualmimic', 'holosoma'):
+    if name in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow'):
         # Direct package tests may opt into local simulation and training.
         # Keep the unified run independent of those assets and shared libraries.
         child = env.copy()
-        for key in ('HOLOSOMA_ROOT', 'UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_TRAIN_TEST'):
+        for key in ('MIMICNOW_ROOT', 'MIMICNOW_ACTOR', 'MIMICNOW_CLEARANCE', 'MIMICNOW_ORACLE',
+                    'MIMICNOW_WORLD', 'HOLOSOMA_ROOT', 'UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_TRAIN_TEST'):
             child.pop(key, None)
         # Unsetting SVM_ROOT would auto-detect supervisualmimic/assets/model.mjb.
         child['SVM_ROOT'] = str(out / 'no-simulator')

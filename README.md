@@ -27,6 +27,10 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## G1 运控
 
+[MimicNow.jl](mimicnow/README.md) 直接运行官方十组 G1 控制器，支持 Julia 世界模型训练、困难动作筛选、带历史动作的状态恢复和 PyTorch CPU 微调。四段完整 Holosoma 平地回放共 14,744 步，均通过高度和倾斜判据。另一次攀爬动作迁移在第 152 步触发高度阈值。查看[逐步数值对照](mimicnow/results/full_parity.json)与[课程记录](mimicnow/results/curriculum.json)。
+
+[![MimicNow G1 动作跟踪与误差](mimicnow/results/preview.png)](mimicnow/README.md)
+
 [Holosoma.jl](holosoma/README.md) 在 Julia 中直接读取 Amazon FAR 的六套官方 ONNX。可离线运行 Unitree G1 和 Booster T1 的速度跟踪、G1 的全身舞蹈策略。支持把人体标记点重定向为 50 Hz G1 动作，送入 MuJoCo 做 PPO 或 FastSAC 小规模微调，再导出带新动作的 ONNX。查看[六套模型逐帧对照](holosoma/results/parity.json)和[三箱地形与接触校正](holosoma/README.md#三箱地形与接触校正)。
 
 [![Holosoma 双策略舞蹈闭环对照](holosoma/results/dance.png)](holosoma/README.md)
@@ -84,7 +88,7 @@ julia --startup-file=no --project=core scripts/notebook_inventory.jl --check
 
 当前可复现 CARLA 默认入口是已验证的12/12基线，运行 `python3 e2e/carla/baseline.py --output ../my-baseline-demo`。它先校验本地权重hash和环境，再实时执行图像→Julia策略→CARLA反馈；失败候选不会自动成为默认模型。依赖、适用范围、全量回归与原条件复核见[稳定交付说明](docs/CARLA_BASELINE_DELIVERY.md)和[完整实测总报告](docs/CARLA_DELIVERY_RESULTS.md)。权重/数据仅本地，clone代码不能自动得到模型。
 
-CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、unitree、rpl、supervisualmimic、holosoma、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
+CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运行。Julia 1.10/1.12 运行 core 回归、车辆轨迹实验、全仓库语法与 Pluto 元数据检查、并联踝测试和 notebook。Julia 1.12 额外运行 embedding、diffusion、astar、traj、rl、motion、unitree、rpl、supervisualmimic、holosoma、mimicnow、dl、exp 和 E2E CPU 测试。WaterLily 与 DesktopVisual 的独立工作流按改动路径触发。可在 [GitHub Actions](https://github.com/beamiter/ReproduceEverything/actions) 查看各提交结果。
 
 ### 统一离线回归
 

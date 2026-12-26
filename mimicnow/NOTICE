@@ -1,0 +1,20 @@
+MimicNow.jl is a CPU reproduction of portions of MimicNow by Yen-Jen Wang,
+Shuying Deng, Haozhe Jiang, S. Shankar Sastry, Haozhi Qi and Pieter Abbeel.
+Upstream: https://github.com/wangyenjen/MimicNow
+Revision: 5b88138e0ceebb16f29b692da0d216090c216c86
+Paper: https://arxiv.org/abs/2612.39768
+
+The Julia ports, CPU learning scripts and evaluation tools have been modified
+for single-process use on a CPU. See LICENSE (Apache License 2.0). The asset
+installer fetches the unmodified published policy and fitted gap networks
+from that revision. No BONES-SEED motion data is distributed here.
+
+data/links.txt is extracted from the G1 g1_29dof_rev_1_0 MJCF. The G1 model
+and meshes in the optional asset bundle are from Unitree Robotics via the
+same upstream revision. See LICENSE-Unitree (BSD 3-Clause).
+
+The four 50 Hz NPY examples were recorded from this repository's Holosoma.jl
+CPU simulator with Amazon FAR's published G1 policies. See ../holosoma/NOTICE.
+Holosoma upstream: https://github.com/amazon-far/holosoma
+Revision: efd76761bf77f864c73b54a09486c882d87638d5
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

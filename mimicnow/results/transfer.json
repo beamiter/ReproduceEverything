@@ -1,0 +1,106 @@
+{
+    "seed": 0,
+    "model_sha256": "1afd6a425b64dde70aefd10e97fbd6a4d56d82ae0b8a2361b70eb964608b4069",
+    "boxes": [
+        {
+            "name": "box1",
+            "center": [
+                -0.2118603930337079,
+                -0.473590282247191,
+                0.35224719101123597
+            ],
+            "half": [
+                0.5932584269321333,
+                0.1779775274511591,
+                0.35224719101123597
+            ],
+            "yaw": 0.07763416710469236
+        },
+        {
+            "name": "box2",
+            "center": [
+                0,
+                0.09260519696629213,
+                0.17426966292134832
+            ],
+            "half": [
+                0.37078651373781985,
+                0.3707865174358937,
+                0.17426966292134832
+            ],
+            "yaw": 0.07268926543515183
+        },
+        {
+            "name": "box3",
+            "center": [
+                0,
+                -1.014839033258427,
+                0.06674157303370787
+            ],
+            "half": [
+                0.3707865168539326,
+                0.3707865168539327,
+                0.06674157303370787
+            ],
+            "yaw": 0
+        }
+    ],
+    "input_sha256": [
+        "15b2b355d80af475e31172e641fa32cd69ca851873559230767d2db896c57514",
+        "6badfd47e2d9512f9dc2d68c1fdffeb0f1c43072623586a397087222b2e110e7"
+    ],
+    "trials": [
+        {
+            "terrain": "flat",
+            "reference": "raw",
+            "first": 1,
+            "steps": 152,
+            "requested": 1166,
+            "failed": true,
+            "peak_margin": 1,
+            "norm_return": 0.10602516232243062,
+            "body_rmse": 0.1001376186817779,
+            "end_height_error": 0.25611049661741914,
+            "end_tilt_error": 0.003985879335825837
+        },
+        {
+            "terrain": "flat",
+            "reference": "corrected",
+            "first": 1,
+            "steps": 153,
+            "requested": 1166,
+            "failed": true,
+            "peak_margin": 1,
+            "norm_return": 0.1066515010187853,
+            "body_rmse": 0.10183361149095072,
+            "end_height_error": 0.2554066280910072,
+            "end_tilt_error": 0.0058235692900552305
+        },
+        {
+            "terrain": "climb",
+            "reference": "raw",
+            "first": 1,
+            "steps": 152,
+            "requested": 1166,
+            "failed": true,
+            "peak_margin": 1,
+            "norm_return": 0.07910056251875738,
+            "body_rmse": 0.18419490433508504,
+            "end_height_error": 0.2618291964170423,
+            "end_tilt_error": 0.0019813375345398843
+        },
+        {
+            "terrain": "climb",
+            "reference": "corrected",
+            "first": 1,
+            "steps": 134,
+            "requested": 1166,
+            "failed": true,
+            "peak_margin": 1,
+            "norm_return": 0.06571895579882012,
+            "body_rmse": 0.2099993885848031,
+            "end_height_error": 0.2541771537762,
+            "end_tilt_error": 0.5141715730516858
+        }
+    ]
+}

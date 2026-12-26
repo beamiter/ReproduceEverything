@@ -1,0 +1,148 @@
+{
+    "names": [
+        "g1_ppo",
+        "dance_ppo"
+    ],
+    "initial": [
+        {
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.08845570383035417,
+            "norm_return": 0.9694997289735277,
+            "body_rmse": 0.020361554335378947
+        },
+        {
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.24841204463464672,
+            "norm_return": 0.735810125909031,
+            "body_rmse": 0.047849382020516584
+        }
+    ],
+    "training": {
+        "transitions": 1000,
+        "hidden": [
+            128,
+            128
+        ],
+        "steps": 200,
+        "batch": 128,
+        "before": 0.97676945,
+        "after": 0.27479795
+    },
+    "screen": {
+        "score": [
+            3.106956723024157,
+            2.758542447858601
+        ],
+        "risk": [
+            1,
+            1
+        ],
+        "body_peak": [
+            0.5267391807560392,
+            0.43963561196465034
+        ],
+        "peak_frame": [
+            60,
+            53
+        ],
+        "flagged": [
+            true,
+            true
+        ]
+    },
+    "episodes": [
+        {
+            "name": "g1_ppo",
+            "mode": "review",
+            "carried": false,
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.08845570383035417,
+            "norm_return": 0.9694997289735277,
+            "body_rmse": 0.020361554335378947
+        },
+        {
+            "name": "dance_ppo",
+            "mode": "review",
+            "carried": false,
+            "first": 36,
+            "steps": 65,
+            "requested": 65,
+            "failed": false,
+            "peak_margin": 0.08451762336008928,
+            "norm_return": 0.8215801873234084,
+            "body_rmse": 0.03131702795881182
+        },
+        {
+            "name": "g1_ppo",
+            "mode": "review",
+            "carried": false,
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.08845570383035417,
+            "norm_return": 0.9694997289735277,
+            "body_rmse": 0.020361554335378947
+        },
+        {
+            "name": "dance_ppo",
+            "mode": "review",
+            "carried": true,
+            "first": 51,
+            "steps": 100,
+            "requested": 100,
+            "failed": false,
+            "peak_margin": 0.20468213935845503,
+            "norm_return": 0.711499634291558,
+            "body_rmse": 0.04678801676792944
+        },
+        {
+            "name": "g1_ppo",
+            "mode": "reverse",
+            "carried": false,
+            "first": 1,
+            "steps": 200,
+            "requested": 200,
+            "failed": false,
+            "peak_margin": 0.08845570383035417,
+            "norm_return": 0.9772753425362094,
+            "body_rmse": 0.019516522904798616
+        },
+        {
+            "name": "dance_ppo",
+            "mode": "review",
+            "carried": false,
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.24841204463464672,
+            "norm_return": 0.735810125909031,
+            "body_rmse": 0.047849382020516584
+        }
+    ],
+    "refit": {
+        "transitions": 2865,
+        "hidden": [
+            128,
+            128
+        ],
+        "steps": 200,
+        "batch": 128,
+        "before": 0.9763237,
+        "after": 0.31816807
+    },
+    "updated_score": [
+        2.6927973847873075,
+        2.7837698876064296
+    ]
+}

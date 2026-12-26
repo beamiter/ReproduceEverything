@@ -1,0 +1,57 @@
+{
+  "torch": "2.16.0+cpu",
+  "checkpoint_sha256": "1afd6a425b64dde70aefd10e97fbd6a4d56d82ae0b8a2361b70eb964608b4069",
+  "tracked_bodies": 14,
+  "tolerances": {
+    "action": 2e-05,
+    "reward": 2e-06,
+    "body_rmse_m": 2e-06,
+    "margin": 2e-06
+  },
+  "checks": [
+    {
+      "replay": "climb_corrected.npz",
+      "steps": 134,
+      "failed": true,
+      "max_abs_error": {
+        "action": 4.172325134277344e-06,
+        "reward": 4.1856926827343877e-08,
+        "body_rmse_m": 6.633557833590764e-08,
+        "margin": 2.087740096357038e-07
+      }
+    },
+    {
+      "replay": "climb_raw.npz",
+      "steps": 152,
+      "failed": true,
+      "max_abs_error": {
+        "action": 4.172325134277344e-06,
+        "reward": 3.860381510290001e-08,
+        "body_rmse_m": 7.705991067474827e-08,
+        "margin": 2.2093596729888532e-07
+      }
+    },
+    {
+      "replay": "flat_corrected.npz",
+      "steps": 153,
+      "failed": true,
+      "max_abs_error": {
+        "action": 2.86102294921875e-06,
+        "reward": 4.1856926827343877e-08,
+        "body_rmse_m": 7.481763242278561e-08,
+        "margin": 2.071297537931116e-07
+      }
+    },
+    {
+      "replay": "flat_raw.npz",
+      "steps": 152,
+      "failed": true,
+      "max_abs_error": {
+        "action": 3.5762786865234375e-06,
+        "reward": 3.998690042972264e-08,
+        "body_rmse_m": 8.567870318776372e-08,
+        "margin": 2.2093596729888532e-07
+      }
+    }
+  ]
+}

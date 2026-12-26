@@ -91,6 +91,7 @@ jobs:
           - module: rpl
           - module: supervisualmimic
           - module: holosoma
+          - module: mimicnow
           - module: dl
             test: transformer_final_test.jl
           - module: exp

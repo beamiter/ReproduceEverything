@@ -1,0 +1,5 @@
+# Optional Python helpers for verification, fine-tuning and rendering.
+numpy>=2.0,<3
+mujoco==3.3.7
+pillow>=10
+# Install the CPU build of PyTorch separately. See README.

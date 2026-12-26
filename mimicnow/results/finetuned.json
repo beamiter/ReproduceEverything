@@ -1,0 +1,52 @@
+{
+    "seed": 0,
+    "model_sha256": "5ce9cb759619e9565381d0e9a4285b114e25f89499912f6b1db5bd32fec7fa51",
+    "backend": "MuJoCo CPU",
+    "physics_hz": 200,
+    "control_hz": 50,
+    "failed": 0,
+    "norm_return": 0.8612712958085946,
+    "body_rmse": 0.03358130968541086,
+    "clips": [
+        {
+            "name": "g1_ppo",
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.0872027825204138,
+            "norm_return": 0.9724994929349995,
+            "body_rmse": 0.020107093703196004
+        },
+        {
+            "name": "dance_ppo",
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.23459128030345955,
+            "norm_return": 0.7544590324450451,
+            "body_rmse": 0.0464122865409804
+        },
+        {
+            "name": "g1_fastsac",
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.08915871253635821,
+            "norm_return": 0.9730263359512001,
+            "body_rmse": 0.02051754091210632
+        },
+        {
+            "name": "dance_fastsac",
+            "first": 1,
+            "steps": 500,
+            "requested": 500,
+            "failed": false,
+            "peak_margin": 0.24227083193745713,
+            "norm_return": 0.7451003219031339,
+            "body_rmse": 0.0472883175853607
+        }
+    ]
+}

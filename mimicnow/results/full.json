@@ -1,0 +1,62 @@
+{
+    "seed": 0,
+    "model_sha256": "1afd6a425b64dde70aefd10e97fbd6a4d56d82ae0b8a2361b70eb964608b4069",
+    "backend": "MuJoCo CPU",
+    "physics_hz": 200,
+    "control_hz": 50,
+    "failed": 1,
+    "norm_return": 0.7382160965805198,
+    "body_rmse": 0.04170117652194852,
+    "clips": [
+        {
+            "name": "dance_ppo",
+            "first": 1,
+            "steps": 6573,
+            "requested": 6573,
+            "failed": false,
+            "peak_margin": 0.2756908536001328,
+            "norm_return": 0.8319469444774561,
+            "body_rmse": 0.033573808463230534
+        },
+        {
+            "name": "g1_ppo",
+            "first": 1,
+            "steps": 699,
+            "requested": 699,
+            "failed": false,
+            "peak_margin": 0.08845570383035417,
+            "norm_return": 0.9676979723442541,
+            "body_rmse": 0.019573938426736104
+        },
+        {
+            "name": "g1_fastsac",
+            "first": 1,
+            "steps": 699,
+            "requested": 699,
+            "failed": false,
+            "peak_margin": 0.08993830074398224,
+            "norm_return": 0.9644124368772956,
+            "body_rmse": 0.020086060548097296
+        },
+        {
+            "name": "dance_fastsac",
+            "first": 1,
+            "steps": 6773,
+            "requested": 6773,
+            "failed": false,
+            "peak_margin": 0.2667684952818732,
+            "norm_return": 0.8209979668811628,
+            "body_rmse": 0.035134456489900774
+        },
+        {
+            "name": "Holosoma-motion",
+            "first": 1,
+            "steps": 152,
+            "requested": 1166,
+            "failed": true,
+            "peak_margin": 1.0,
+            "norm_return": 0.10602516232243062,
+            "body_rmse": 0.1001376186817779
+        }
+    ]
+}

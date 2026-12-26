@@ -1,0 +1,68 @@
+{
+  "torch": "2.16.0+cpu",
+  "checkpoint_sha256": "1afd6a425b64dde70aefd10e97fbd6a4d56d82ae0b8a2361b70eb964608b4069",
+  "tracked_bodies": 14,
+  "tolerances": {
+    "action": 2e-05,
+    "reward": 2e-06,
+    "body_rmse_m": 2e-06,
+    "margin": 2e-06
+  },
+  "checks": [
+    {
+      "replay": "Holosoma-motion.npz",
+      "steps": 152,
+      "failed": true,
+      "max_abs_error": {
+        "action": 3.5762786865234375e-06,
+        "reward": 3.998690042972264e-08,
+        "body_rmse_m": 8.567870318776372e-08,
+        "margin": 2.2093596729888532e-07
+      }
+    },
+    {
+      "replay": "dance_fastsac.npz",
+      "steps": 6773,
+      "failed": false,
+      "max_abs_error": {
+        "action": 7.62939453125e-06,
+        "reward": 7.377822935916711e-08,
+        "body_rmse_m": 1.7223463553289742e-07,
+        "margin": 2.361985975696257e-07
+      }
+    },
+    {
+      "replay": "dance_ppo.npz",
+      "steps": 6573,
+      "failed": false,
+      "max_abs_error": {
+        "action": 4.76837158203125e-06,
+        "reward": 8.146149016452497e-08,
+        "body_rmse_m": 1.969817485132641e-07,
+        "margin": 2.3375471691622351e-07
+      }
+    },
+    {
+      "replay": "g1_fastsac.npz",
+      "steps": 699,
+      "failed": false,
+      "max_abs_error": {
+        "action": 3.1813979148864746e-06,
+        "reward": 5.683901364850197e-08,
+        "body_rmse_m": 1.4409699391516873e-07,
+        "margin": 2.326298291777107e-07
+      }
+    },
+    {
+      "replay": "g1_ppo.npz",
+      "steps": 699,
+      "failed": false,
+      "max_abs_error": {
+        "action": 2.1010637283325195e-06,
+        "reward": 6.682332102936339e-08,
+        "body_rmse_m": 1.7950580669459648e-07,
+        "margin": 2.2793255771702547e-07
+      }
+    }
+  ]
+}

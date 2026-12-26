@@ -1,0 +1,42 @@
+{
+  "seed": 0,
+  "base_seed": 0,
+  "transitions": 500,
+  "batch": 16,
+  "lookahead": 0,
+  "horizon": 8,
+  "window": 8,
+  "wm_steps": 40,
+  "actor_steps": 4,
+  "actor_lr": 1e-05,
+  "parameter_delta_l2": 0.021092474460601807,
+  "wm_loss_before": 16.77587890625,
+  "wm_loss_after": 6.044782638549805,
+  "imagined_return_before": 0.7437410950660706,
+  "imagined_return_after": 0.7436843514442444,
+  "clearance_before": 0.0,
+  "clearance_after": 0.0,
+  "updates": [
+    {
+      "actor_loss": -0.7358613014221191,
+      "critic_loss": 0.3599981665611267,
+      "actor_grad_norm": 0.7804926037788391
+    },
+    {
+      "actor_loss": -0.5645170211791992,
+      "critic_loss": 0.48312249779701233,
+      "actor_grad_norm": 1.620332956314087
+    },
+    {
+      "actor_loss": -0.7042426466941833,
+      "critic_loss": 0.25598275661468506,
+      "actor_grad_norm": 2.411803722381592
+    },
+    {
+      "actor_loss": -0.9088380336761475,
+      "critic_loss": 0.212931290268898,
+      "actor_grad_norm": 1.6299896240234375
+    }
+  ],
+  "ema_averaged_updates": 3
+}
