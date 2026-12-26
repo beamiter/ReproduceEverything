@@ -6,7 +6,7 @@ include(joinpath(@__DIR__, "..", "..", "scripts", "repository_walk.jl"))
     @test prune_generated_dirs!(copy(entries), root, joinpath(root, "motion")) == ["src", "test"]
     @test prune_generated_dirs!(copy(entries), root, joinpath(root, "other")) == ["src", "runs", "test"]
     @test prune_generated_dirs!(copy(entries), root, root) == ["src", "runs", "test"]
-    for package in ("unitree", "rpl", "supervisualmimic")
+    for package in ("unitree", "rpl", "supervisualmimic", "holosoma")
         directory = joinpath(root, package)
         entries = ["assets", "runs", "src", "test", "models", "lib", "results"]
         @test prune_generated_dirs!(copy(entries), root, directory) == ["src", "test", "models", "results"]

@@ -1,0 +1,9 @@
+Test Summary:                                                    | Pass  Total     Time
+Holosoma                                                         |  425    425  1m27.7s
+  Immutable ONNX actors and time-indexed references              |  187    187    14.7s
+  Sensors, two-leg phase, previous action, reset and dance clock |  112    112     5.8s
+  Advantage boundaries and probability projection                |    5      5     1.1s
+  Network adjoints match directional finite differences          |   24     24     3.7s
+  Both optimizers change actor weights and survive resume        |   10     10    25.1s
+  Random starts discard all learned parameters                   |   18     18     0.5s
+  Closed-loop on the official robots                             |   69     69    36.0s

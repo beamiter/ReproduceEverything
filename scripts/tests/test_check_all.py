@@ -81,7 +81,7 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue(runner._source_file('motion/' + name, name))
 
     def test_robotics_profile_uses_independent_projects_and_counted_entrypoints(self):
-        names = ('motion', 'unitree', 'rpl', 'supervisualmimic')
+        names = ('motion', 'unitree', 'rpl', 'supervisualmimic', 'holosoma')
         self.assertEqual(runner.PROFILES['robotics'], names + ('robotics_lab',))
         self.assertIn('robotics_lab', runner.PROFILES['portable'])
         self.assertIn('robotics_lab', runner._PYTHON_SUITES)
@@ -96,11 +96,11 @@ class RunnerTests(unittest.TestCase):
                                              str(runner.ROOT / name / 'test/runtests.jl')])
 
     def test_robotics_runs_ignore_local_simulators_without_changing_other_children(self):
-        keys = ['UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_ROOT', 'SVM_TRAIN_TEST']
+        keys = ['HOLOSOMA_ROOT', 'UNITREE_ROOT', 'RPL_ROOT', 'MUJOCO_LIBRARY', 'SVM_ROOT', 'SVM_TRAIN_TEST']
         parent = dict.fromkeys(keys, '1')
         env = dict(os.environ, **parent)
         program = f'import os,json; print(json.dumps({{k:os.environ[k] for k in {keys!r} if k in os.environ}}))'
-        names = ['unitree', 'rpl', 'supervisualmimic', 'other']
+        names = ['unitree', 'rpl', 'supervisualmimic', 'holosoma', 'other']
         rows = [(name, [sys.executable, '-c', program]) for name in names]
         for jobs in (1, 2):
             with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):

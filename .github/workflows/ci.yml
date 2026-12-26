@@ -90,6 +90,7 @@ jobs:
           - module: unitree
           - module: rpl
           - module: supervisualmimic
+          - module: holosoma
           - module: dl
             test: transformer_final_test.jl
           - module: exp

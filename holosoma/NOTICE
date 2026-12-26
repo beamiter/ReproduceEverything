@@ -1,0 +1,8 @@
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Holosoma.jl is an independent Julia implementation of selected functionality from
+https://github.com/amazon-far/holosoma at efd76761bf77f864c73b54a09486c882d87638d5.
+The six unmodified ONNX files in models/ are from that revision's
+src/holosoma_inference/holosoma_inference/models/ directory. The inference
+and simulation code, training experiments and results here are independent of
+Amazon. The optional robot asset export retains the upstream notices.
