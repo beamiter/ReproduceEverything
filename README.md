@@ -27,9 +27,9 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## 机器人策略复现
 
-[BimanualACT.jl](act/README.md) 在 Julia 中读取两套 ACT 权重，用顶视 RGB 图像和关节状态预测 100 步双臂动作。可逐步对照 100 个初态上的方块交接过程，旋转三维视角，复核抓取、抬起和交接奖励。
+[BimanualACT.jl](act/README.md) 用 Julia [从零训练双臂交接策略](act/TRAINING.md)。在同一组 100 个 MuJoCo 初态中，紧凑模型用一张顶视图规划 300 步，全部完成交接并由左手独立稳握。两套公开权重分别有 55 次和 52 次达到交接奖励。原尺寸 ACT 另已验证全网络反向传播和断点续训。
 
-[![ACT 双臂交接实测](act/results/preview.png)](act/README.md)
+[![同一初态下的双臂交接与方块高度](act/results/handoff/preview.png)](act/TRAINING.md)
 
 [PushT.jl](pusht/README.md) 在 Julia 中直接加载 Diffusion Policy 的官方 Transformer 权重，用两帧关键点预测推杆动作。可离线查看 100 步去噪、50 个测试初态的闭环回放和 206 段演示的物理复核结果。
 

@@ -1,4 +1,4 @@
-# Run from act/ with julia --project=. scripts/setup.jl [--reference] [--legacy]
+# Run from act/ with julia --project=. scripts/setup.jl [--reference | --physics-only] [--legacy]
 import Downloads, SHA, ZipArchives
 include(joinpath(@__DIR__, "..", "src", "assets.jl"))
 
@@ -70,16 +70,20 @@ function build(legacy=false)
     end
 end
 
+"--physics-only" in ARGS && "--reference" in ARGS &&
+    error("--physics-only cannot be combined with --reference")
 mkpath(ASSETS)
 build()
 "--legacy" in ARGS && build(true)
-for (key, rev) in REVISION
-    fetch_asset(HF * rev * "/model.safetensors", "$key.safetensors", MODEL_SHA[key])
-end
-fetch_asset(HF * REVISION[:lerobot] * "/policy_preprocessor_step_3_normalizer_processor.safetensors",
-            "stats.safetensors", STATS_SHA)
-if "--reference" in ARGS
-    fetch_asset("https://raw.githubusercontent.com/huggingface/lerobot/" *
-        "3c0a209f9fac4d2a57617e686a7f2a2309144ba2/lerobot/common/policies/act/modeling_act.py",
-        "modeling_act.py", "10b35c63d56e51f917ae9c7c31b3f52e5f60b6e9bb97df3e80f683f12727932c")
+if !("--physics-only" in ARGS)
+    for (key, rev) in REVISION
+        fetch_asset(HF * rev * "/model.safetensors", "$key.safetensors", MODEL_SHA[key])
+    end
+    fetch_asset(HF * REVISION[:lerobot] * "/policy_preprocessor_step_3_normalizer_processor.safetensors",
+                "stats.safetensors", STATS_SHA)
+    if "--reference" in ARGS
+        fetch_asset("https://raw.githubusercontent.com/huggingface/lerobot/" *
+            "3c0a209f9fac4d2a57617e686a7f2a2309144ba2/lerobot/common/policies/act/modeling_act.py",
+            "modeling_act.py", "10b35c63d56e51f917ae9c7c31b3f52e5f60b6e9bb97df3e80f683f12727932c")
+    end
 end

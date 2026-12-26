@@ -1,0 +1,13 @@
+{
+    "seed_start": 10000,
+    "seed_end": 10499,
+    "policy_sha256": "2cd5674857efcf06db11f15f7457763ffc81247d5f7c75c3775c96f456007057",
+    "episodes": 500,
+    "verified_steps": 150000,
+    "successes": 500,
+    "left_holds": 500,
+    "success_failures": [],
+    "left_hold_failures": [],
+    "evaluation_sha256": "375b5a2534f6f97fb0d66a24bf900c680a8ba0c0eaa541196df49b29162f18ea",
+    "trajectories_sha256": "b5d01ded7c6d07fd7e5264fbb0b52f543b92de8840cab8d46267da86d816bf2e"
+}

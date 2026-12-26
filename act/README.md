@@ -6,7 +6,28 @@
 
 Julia 直接读取两套公开 Safetensors，执行视觉网络、Transformer、动作分段、时间集成、双臂控制和奖励判定。MuJoCo 原生库负责动力学与相机渲染，小型 C 接口处理结构体和 EGL 上下文。运行策略不需要 Python、PyTorch、ONNX 或模型格式转换。Python 脚本用于独立验证、导出浏览器网格和制作视频。
 
-## 离线查看 200 条轨迹
+## 从零训练与交接结果
+
+[训练指南](TRAINING.md)介绍两条可单独运行的 Julia 训练流程。紧凑模型使用解析示范和起始图像定位。原尺寸 ACT 直接处理图像和关节状态，已完成全网络梯度对照与小规模训练验证。以下是 MuJoCo 3.3.7 上初态 1000–1099 的结果。
+
+| 策略 | 输入与动作分段 | 首次达到 4 分 | 最后 10 步左手独持 |
+| --- | --- | ---: | ---: |
+| 从零训练的紧凑 ACT | 首帧 RGB 定位，一次规划 300 步 | 100/100 | 100/100 |
+| LeRobot 公开权重 | RGB 与关节状态，每 100 步重规划 | 55/100 | 未测 |
+| 原 ACT 公开权重 | RGB 与关节状态，每 100 步重规划 | 52/100 | 未测 |
+
+紧凑模型和公开模型的训练数据、网络和观测方式不同。公开模型在达标时终止。紧凑模型执行到第 300 步，并额外检查右手完全松开后左手能否独立夹住方块。这个实验仅覆盖固定相机、已知颜色与大小的方块和标准重置分布。
+
+[![从零训练与 LeRobot 策略在同一初态下的实测回放](results/handoff/preview.png)](TRAINING.md)
+
+从 `act/` 目录生成交互报告。打开 `runs/Handoff.html` 即可对照 100 组轨迹、查看接触奖励和训练曲线。只生成报告无需仿真或公开权重。
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. scripts/handoff_report.jl
+```
+
+## 离线查看两套公开权重的 200 条轨迹
 
 在 `act/` 目录使用 Julia 1.12.6 执行以下命令。仅生成回放不需要模型权重、MuJoCo 或显示器。
 
@@ -21,9 +42,9 @@ julia --project=. scripts/report.jl
 - 初态 1004 的 LeRobot 策略抬起方块后未达标，原 ACT 在第 275 步达标。
 - 初态 1064 可用来定位 Julia 与 Python 的闭环差异，见下文。
 
-## 加载权重并复跑
+## 加载公开权重并复跑
 
-在 Linux x86_64 上验证。准备 C 编译器和支持无窗口 OpenGL 的 Mesa EGL，Debian 可安装 `build-essential libegl1 libegl-mesa0 libgl1-mesa-dri`。初始化依赖后，下载器会校验每个文件的 SHA-256，使用 MuJoCo 3.3.7 和 gym-aloha 0.1.5。模型权重合计约 394 MiB。带资源的 Linux 包已经包含权重、场景和编译产物，可以跳过下载。
+在 Linux x86_64 上验证。准备 C 编译器和支持无窗口 OpenGL 的 Mesa EGL，Debian 可安装 `build-essential libegl1 libegl-mesa0 libgl1-mesa-dri`。初始化依赖后，下载器会校验每个文件的 SHA-256，使用 MuJoCo 3.3.7 和 gym-aloha 0.1.5。模型权重合计约 394 MiB。仅使用从零训练的策略时可用 `scripts/setup.jl --physics-only` 跳过公开权重。
 
 ```sh
 julia --project=. scripts/setup.jl
@@ -34,7 +55,7 @@ julia --project=. scripts/verify.jl runs/single
 julia --project=. scripts/report.jl runs/single
 ```
 
-测试在没有下载资源时覆盖随机采样、奖励、卷积、位置编码和时间集成。`ACT_REQUIRE_FULL=1` 可防止漏测模型和仿真。完整测试需要默认物理版本。硬件和渲染器差异可能改变像素，模型精度测试使用预先保存的固定相机字节。
+测试在没有下载资源时覆盖随机采样、奖励、卷积、位置编码、时间集成、紧凑模型训练及其推理权重读写。`ACT_REQUIRE_FULL=1` 可防止漏测模型和仿真。完整测试需要默认物理版本。硬件和渲染器差异可能改变像素，模型精度测试使用预先保存的固定相机字节。
 
 ### Julia 接口
 
@@ -114,7 +135,7 @@ ACT_MUJOCO=2.3.7 julia --project=. scripts/verify.jl runs/legacy
 
 - 上游回归测试使用初态 1001 的两套权重、六个观测、8,400 个动作坐标。两次完整测试各通过 1,307 项。直接运行 `test/runtests.jl` 时，固定输入的动作最大绝对误差为 `8.64e-7` 左右。在干净目录重新下载资源并执行 `Pkg.test()` 时为 `1.07e-6` 左右。在本机用上游目标重放的 483 个控制步位姿与奖励一致，六张 RGB 图像逐像素一致。
 - [初态 1064](results/divergence.json) 中，LeRobot 的 Julia 闭环在第 285 步达标，Python 到第 300 步最高奖励为 2。第二次规划前两边的相机图像相差 5 个像素，第 140 步首次出现奖励分歧，第 170 步方块中心距离首次超过 1 mm。第三次规划前已有 1,745 个像素不同，实际执行的动作坐标最大相差 0.1232。把 Julia 轨迹上的观测交给 PyTorch，三段动作最大绝对差降到 `5.97e-7` 以内。
-- 训练路径包括 32 维变分后验、重参数化、填充掩码、L1 重建损失、KL 散度和动作输出层梯度。`objective(policy, rgb, q, actions; valid_steps=83, noise=ε)` 接收 14 × 100 的绝对目标和 32 维标准正态噪声样本。在关闭 dropout 的两组固定样本上，两次测试中损失与 PyTorch 的最大绝对差均小于 `1.2e-6`，输出权重梯度差均小于 `6e-8`。本项目未实现全网络反向传播、从零训练或实机控制。
+- 训练路径包括 32 维变分后验、重参数化、填充掩码、L1 重建损失、KL 散度和动作输出层梯度。`objective(policy, rgb, q, actions; valid_steps=83, noise=ε)` 接收 14 × 100 的绝对目标和 32 维标准正态噪声样本。在关闭 dropout 的两组固定样本上，两次测试中损失与 PyTorch 的最大绝对差均小于 `1.2e-6`，输出权重梯度差均小于 `6e-8`。[完整训练流程](TRAINING.md)还支持全网络反向传播和 AdamW 更新。项目仅在仿真中验证。
 
 ## 来源与可选 Python 对照
 

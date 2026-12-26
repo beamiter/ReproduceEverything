@@ -1,0 +1,767 @@
+{
+  "vae_encoder.layers.0.self_attn.in_proj_weight": {
+    "index": 541675,
+    "value": -0.0027876824606209993,
+    "norm": 0.1352633535861969
+  },
+  "vae_encoder.layers.0.self_attn.in_proj_bias": {
+    "index": 1058,
+    "value": -0.0008580518770031631,
+    "norm": 0.006023185793310404
+  },
+  "vae_encoder.layers.0.self_attn.out_proj.weight": {
+    "index": 56138,
+    "value": -4.987277134205215e-05,
+    "norm": 0.002521440153941512
+  },
+  "vae_encoder.layers.0.self_attn.out_proj.bias": {
+    "index": 110,
+    "value": 0.003135738195851445,
+    "norm": 0.01797524280846119
+  },
+  "vae_encoder.layers.0.linear1.weight": {
+    "index": 700395,
+    "value": -0.0007129674195311964,
+    "norm": 0.010953475721180439
+  },
+  "vae_encoder.layers.0.linear1.bias": {
+    "index": 1368,
+    "value": -0.00019190995953977108,
+    "norm": 0.0004812181869056076
+  },
+  "vae_encoder.layers.0.linear2.weight": {
+    "index": 349217,
+    "value": 0.00020725285867229104,
+    "norm": 0.008241141214966774
+  },
+  "vae_encoder.layers.0.linear2.bias": {
+    "index": 110,
+    "value": 0.003118165535852313,
+    "norm": 0.01790047064423561
+  },
+  "vae_encoder.layers.0.norm1.weight": {
+    "index": 110,
+    "value": 0.003644231939688325,
+    "norm": 0.018456853926181793
+  },
+  "vae_encoder.layers.0.norm1.bias": {
+    "index": 110,
+    "value": 0.003118691733106971,
+    "norm": 0.017884936183691025
+  },
+  "vae_encoder.layers.0.norm2.weight": {
+    "index": 110,
+    "value": 0.0036474831867963076,
+    "norm": 0.01849927380681038
+  },
+  "vae_encoder.layers.0.norm2.bias": {
+    "index": 110,
+    "value": 0.0031205599661916494,
+    "norm": 0.01798469014465809
+  },
+  "vae_encoder.layers.1.self_attn.in_proj_weight": {
+    "index": 564203,
+    "value": 0.005936817731708288,
+    "norm": 0.18510651588439941
+  },
+  "vae_encoder.layers.1.self_attn.in_proj_bias": {
+    "index": 1102,
+    "value": 0.00141342228744179,
+    "norm": 0.008055273443460464
+  },
+  "vae_encoder.layers.1.self_attn.out_proj.weight": {
+    "index": 200266,
+    "value": -0.0003597969771362841,
+    "norm": 0.019177470356225967
+  },
+  "vae_encoder.layers.1.self_attn.out_proj.bias": {
+    "index": 110,
+    "value": 0.0028878606390208006,
+    "norm": 0.01787446439266205
+  },
+  "vae_encoder.layers.1.linear1.weight": {
+    "index": 248811,
+    "value": 0.0014703202759847045,
+    "norm": 0.026411596685647964
+  },
+  "vae_encoder.layers.1.linear1.bias": {
+    "index": 486,
+    "value": 0.0002939381811302155,
+    "norm": 0.0011158522684127092
+  },
+  "vae_encoder.layers.1.linear2.weight": {
+    "index": 1551093,
+    "value": 0.0002282065834151581,
+    "norm": 0.013068689964711666
+  },
+  "vae_encoder.layers.1.linear2.bias": {
+    "index": 110,
+    "value": 0.0028267973102629185,
+    "norm": 0.018055548891425133
+  },
+  "vae_encoder.layers.1.norm1.weight": {
+    "index": 293,
+    "value": 0.0037966931704431772,
+    "norm": 0.018128156661987305
+  },
+  "vae_encoder.layers.1.norm1.bias": {
+    "index": 110,
+    "value": 0.00287813413888216,
+    "norm": 0.018002521246671677
+  },
+  "vae_encoder.layers.1.norm2.weight": {
+    "index": 293,
+    "value": 0.003870646469295025,
+    "norm": 0.018285324797034264
+  },
+  "vae_encoder.layers.1.norm2.bias": {
+    "index": 110,
+    "value": 0.0028313014190644026,
+    "norm": 0.018410170450806618
+  },
+  "vae_encoder.layers.2.self_attn.in_proj_weight": {
+    "index": 739592,
+    "value": -0.009420753456652164,
+    "norm": 0.1592908650636673
+  },
+  "vae_encoder.layers.2.self_attn.in_proj_bias": {
+    "index": 1445,
+    "value": -0.001103866845369339,
+    "norm": 0.006935701705515385
+  },
+  "vae_encoder.layers.2.self_attn.out_proj.weight": {
+    "index": 56138,
+    "value": -0.00015531071403529495,
+    "norm": 0.0070665753446519375
+  },
+  "vae_encoder.layers.2.self_attn.out_proj.bias": {
+    "index": 110,
+    "value": 0.0028843062464147806,
+    "norm": 0.018551276996731758
+  },
+  "vae_encoder.layers.2.linear1.weight": {
+    "index": 774123,
+    "value": 0.004029701463878155,
+    "norm": 0.09971021115779877
+  },
+  "vae_encoder.layers.2.linear1.bias": {
+    "index": 1512,
+    "value": 0.000638277386315167,
+    "norm": 0.004295878577977419
+  },
+  "vae_encoder.layers.2.linear2.weight": {
+    "index": 1165358,
+    "value": 0.00022678516688756645,
+    "norm": 0.011246785521507263
+  },
+  "vae_encoder.layers.2.linear2.bias": {
+    "index": 110,
+    "value": 0.003197195241227746,
+    "norm": 0.020878132432699203
+  },
+  "vae_encoder.layers.2.norm1.weight": {
+    "index": 293,
+    "value": 0.003976284991949797,
+    "norm": 0.018287979066371918
+  },
+  "vae_encoder.layers.2.norm1.bias": {
+    "index": 110,
+    "value": 0.0029511572793126106,
+    "norm": 0.0190146304666996
+  },
+  "vae_encoder.layers.2.norm2.weight": {
+    "index": 293,
+    "value": 0.004512154962867498,
+    "norm": 0.02016952633857727
+  },
+  "vae_encoder.layers.2.norm2.bias": {
+    "index": 110,
+    "value": 0.0032482342794537544,
+    "norm": 0.02156246267259121
+  },
+  "vae_encoder.layers.3.self_attn.in_proj_weight": {
+    "index": 560392,
+    "value": 0.011823340319097042,
+    "norm": 0.17829902470111847
+  },
+  "vae_encoder.layers.3.self_attn.in_proj_bias": {
+    "index": 1095,
+    "value": 0.001258775475434959,
+    "norm": 0.00763494148850441
+  },
+  "vae_encoder.layers.3.self_attn.out_proj.weight": {
+    "index": 55895,
+    "value": 0.0002630287781357765,
+    "norm": 0.01045198179781437
+  },
+  "vae_encoder.layers.3.self_attn.out_proj.bias": {
+    "index": 110,
+    "value": 0.0033982282038778067,
+    "norm": 0.02158448100090027
+  },
+  "vae_encoder.layers.3.linear1.weight": {
+    "index": 1045995,
+    "value": 0.013559235259890556,
+    "norm": 0.4290200471878052
+  },
+  "vae_encoder.layers.3.linear1.bias": {
+    "index": 2043,
+    "value": 0.0017735045403242111,
+    "norm": 0.018390530720353127
+  },
+  "vae_encoder.layers.3.linear2.weight": {
+    "index": 613319,
+    "value": -0.0001453058357583359,
+    "norm": 0.012177255004644394
+  },
+  "vae_encoder.layers.3.linear2.bias": {
+    "index": 192,
+    "value": -0.005243364255875349,
+    "norm": 0.037908393889665604
+  },
+  "vae_encoder.layers.3.norm1.weight": {
+    "index": 293,
+    "value": 0.004555230028927326,
+    "norm": 0.02038402482867241
+  },
+  "vae_encoder.layers.3.norm1.bias": {
+    "index": 110,
+    "value": 0.0035353691782802343,
+    "norm": 0.022343238815665245
+  },
+  "vae_encoder.layers.3.norm2.weight": {
+    "index": 461,
+    "value": 0.02135351300239563,
+    "norm": 0.044063787907361984
+  },
+  "vae_encoder.layers.3.norm2.bias": {
+    "index": 192,
+    "value": -0.005472253542393446,
+    "norm": 0.03965115174651146
+  },
+  "vae_encoder_cls_embed.weight": {
+    "index": 110,
+    "value": 0.003281952114775777,
+    "norm": 0.018554039299488068
+  },
+  "vae_encoder_robot_state_input_proj.weight": {
+    "index": 14,
+    "value": -1.5222927913782769e-06,
+    "norm": 2.2119229470263235e-05
+  },
+  "vae_encoder_robot_state_input_proj.bias": {
+    "index": 1,
+    "value": 6.643722372245975e-07,
+    "norm": 4.960816568200244e-06
+  },
+  "vae_encoder_action_input_proj.weight": {
+    "index": 2948,
+    "value": 3.2277490390697494e-05,
+    "norm": 0.0005233271513134241
+  },
+  "vae_encoder_action_input_proj.bias": {
+    "index": 211,
+    "value": 2.9770824767183512e-05,
+    "norm": 0.00021800989634357393
+  },
+  "vae_encoder_latent_output_proj.weight": {
+    "index": 8683,
+    "value": 0.19829154014587402,
+    "norm": 1.6758862733840942
+  },
+  "vae_encoder_latent_output_proj.bias": {
+    "index": 17,
+    "value": 0.027128007262945175,
+    "norm": 0.07481566071510315
+  },
+  "backbone.conv1.weight": {
+    "index": 6023,
+    "value": -0.01213333010673523,
+    "norm": 0.2313593178987503
+  },
+  "backbone.layer1.0.conv1.weight": {
+    "index": 22429,
+    "value": -0.01931426301598549,
+    "norm": 0.33634352684020996
+  },
+  "backbone.layer1.0.conv2.weight": {
+    "index": 36125,
+    "value": 0.01787157915532589,
+    "norm": 0.2703360319137573
+  },
+  "backbone.layer1.1.conv1.weight": {
+    "index": 15434,
+    "value": 0.010175942443311214,
+    "norm": 0.31167882680892944
+  },
+  "backbone.layer1.1.conv2.weight": {
+    "index": 11640,
+    "value": 0.008053159341216087,
+    "norm": 0.22742019593715668
+  },
+  "backbone.layer2.0.conv1.weight": {
+    "index": 389,
+    "value": 0.009713948704302311,
+    "norm": 0.3971383273601532
+  },
+  "backbone.layer2.0.conv2.weight": {
+    "index": 73775,
+    "value": -0.010155958123505116,
+    "norm": 0.36726176738739014
+  },
+  "backbone.layer2.0.downsample.0.weight": {
+    "index": 3655,
+    "value": -0.01389323826879263,
+    "norm": 0.21756599843502045
+  },
+  "backbone.layer2.1.conv1.weight": {
+    "index": 134261,
+    "value": 0.013680821284651756,
+    "norm": 0.39422330260276794
+  },
+  "backbone.layer2.1.conv2.weight": {
+    "index": 6161,
+    "value": 0.0098465820774436,
+    "norm": 0.3173765540122986
+  },
+  "backbone.layer3.0.conv1.weight": {
+    "index": 16698,
+    "value": -0.007997163571417332,
+    "norm": 0.3935296833515167
+  },
+  "backbone.layer3.0.conv2.weight": {
+    "index": 200358,
+    "value": 0.015825312584638596,
+    "norm": 0.42227688431739807
+  },
+  "backbone.layer3.0.downsample.0.weight": {
+    "index": 20794,
+    "value": -0.014033523388206959,
+    "norm": 0.15561749041080475
+  },
+  "backbone.layer3.1.conv1.weight": {
+    "index": 343282,
+    "value": -0.02198691852390766,
+    "norm": 0.430755615234375
+  },
+  "backbone.layer3.1.conv2.weight": {
+    "index": 200441,
+    "value": 0.03209282457828522,
+    "norm": 0.42043039202690125
+  },
+  "backbone.layer4.0.conv1.weight": {
+    "index": 893170,
+    "value": -0.014384756796061993,
+    "norm": 0.5237070322036743
+  },
+  "backbone.layer4.0.conv2.weight": {
+    "index": 778921,
+    "value": 0.015389783307909966,
+    "norm": 0.6682657599449158
+  },
+  "backbone.layer4.0.downsample.0.weight": {
+    "index": 43506,
+    "value": 0.011790619231760502,
+    "norm": 0.26201558113098145
+  },
+  "backbone.layer4.1.conv1.weight": {
+    "index": 1259842,
+    "value": 0.016229458153247833,
+    "norm": 0.7491645812988281
+  },
+  "backbone.layer4.1.conv2.weight": {
+    "index": 1569973,
+    "value": 0.02268972247838974,
+    "norm": 0.8969982862472534
+  },
+  "encoder.layers.0.self_attn.in_proj_weight": {
+    "index": 554024,
+    "value": 0.02229301445186138,
+    "norm": 0.6288421750068665
+  },
+  "encoder.layers.0.self_attn.in_proj_bias": {
+    "index": 1455,
+    "value": -0.004724556114524603,
+    "norm": 0.03026137873530388
+  },
+  "encoder.layers.0.self_attn.out_proj.weight": {
+    "index": 220181,
+    "value": -0.014371891506016254,
+    "norm": 0.3715815246105194
+  },
+  "encoder.layers.0.self_attn.out_proj.bias": {
+    "index": 262,
+    "value": 0.003790167858824134,
+    "norm": 0.028628841042518616
+  },
+  "encoder.layers.0.linear1.weight": {
+    "index": 598623,
+    "value": 0.0042005241848528385,
+    "norm": 0.3112698197364807
+  },
+  "encoder.layers.0.linear1.bias": {
+    "index": 1815,
+    "value": 0.0012826600577682257,
+    "norm": 0.015530320815742016
+  },
+  "encoder.layers.0.linear2.weight": {
+    "index": 1376710,
+    "value": 0.003409042488783598,
+    "norm": 0.28725287318229675
+  },
+  "encoder.layers.0.linear2.bias": {
+    "index": 324,
+    "value": -0.0025287815369665623,
+    "norm": 0.02084960974752903
+  },
+  "encoder.layers.0.norm1.weight": {
+    "index": 289,
+    "value": -0.004342613276094198,
+    "norm": 0.021302424371242523
+  },
+  "encoder.layers.0.norm1.bias": {
+    "index": 262,
+    "value": 0.003259207122027874,
+    "norm": 0.025027189403772354
+  },
+  "encoder.layers.0.norm2.weight": {
+    "index": 246,
+    "value": -0.004237480461597443,
+    "norm": 0.019184203818440437
+  },
+  "encoder.layers.0.norm2.bias": {
+    "index": 324,
+    "value": -0.002824776340276003,
+    "norm": 0.02318689599633217
+  },
+  "encoder.layers.1.self_attn.in_proj_weight": {
+    "index": 640607,
+    "value": -0.00691789947450161,
+    "norm": 0.3496219515800476
+  },
+  "encoder.layers.1.self_attn.in_proj_bias": {
+    "index": 1191,
+    "value": 0.0035381498746573925,
+    "norm": 0.021004972979426384
+  },
+  "encoder.layers.1.self_attn.out_proj.weight": {
+    "index": 74925,
+    "value": -0.0048636761493980885,
+    "norm": 0.21612906455993652
+  },
+  "encoder.layers.1.self_attn.out_proj.bias": {
+    "index": 393,
+    "value": -0.0022716308012604713,
+    "norm": 0.017840411514043808
+  },
+  "encoder.layers.1.linear1.weight": {
+    "index": 1630303,
+    "value": -0.003907378762960434,
+    "norm": 0.2862281799316406
+  },
+  "encoder.layers.1.linear1.bias": {
+    "index": 3185,
+    "value": 0.0014177639968693256,
+    "norm": 0.014001554809510708
+  },
+  "encoder.layers.1.linear2.weight": {
+    "index": 1174344,
+    "value": -0.0031570512801408768,
+    "norm": 0.3124023675918579
+  },
+  "encoder.layers.1.linear2.bias": {
+    "index": 327,
+    "value": -0.0024742449168115854,
+    "norm": 0.01813766360282898
+  },
+  "encoder.layers.1.norm1.weight": {
+    "index": 95,
+    "value": 0.00578753836452961,
+    "norm": 0.01853741519153118
+  },
+  "encoder.layers.1.norm1.bias": {
+    "index": 393,
+    "value": -0.0027300305664539337,
+    "norm": 0.02118908241391182
+  },
+  "encoder.layers.1.norm2.weight": {
+    "index": 95,
+    "value": 0.005798577331006527,
+    "norm": 0.01954236812889576
+  },
+  "encoder.layers.1.norm2.bias": {
+    "index": 327,
+    "value": -0.0029346246737986803,
+    "norm": 0.021411677822470665
+  },
+  "encoder.layers.2.self_attn.in_proj_weight": {
+    "index": 636511,
+    "value": 0.007067938335239887,
+    "norm": 0.3296807110309601
+  },
+  "encoder.layers.2.self_attn.in_proj_bias": {
+    "index": 1469,
+    "value": 0.0029064856935292482,
+    "norm": 0.01831785775721073
+  },
+  "encoder.layers.2.self_attn.out_proj.weight": {
+    "index": 208043,
+    "value": -0.00457468256354332,
+    "norm": 0.2172359824180603
+  },
+  "encoder.layers.2.self_attn.out_proj.bias": {
+    "index": 393,
+    "value": -0.0022824241314083338,
+    "norm": 0.017260275781154633
+  },
+  "encoder.layers.2.linear1.weight": {
+    "index": 23647,
+    "value": -0.003985036164522171,
+    "norm": 0.31304892897605896
+  },
+  "encoder.layers.2.linear1.bias": {
+    "index": 1384,
+    "value": -0.001623266376554966,
+    "norm": 0.01504480093717575
+  },
+  "encoder.layers.2.linear2.weight": {
+    "index": 470386,
+    "value": 0.0035026618279516697,
+    "norm": 0.36352235078811646
+  },
+  "encoder.layers.2.linear2.bias": {
+    "index": 367,
+    "value": -0.0027074841782450676,
+    "norm": 0.018737448379397392
+  },
+  "encoder.layers.2.norm1.weight": {
+    "index": 95,
+    "value": 0.004747745115309954,
+    "norm": 0.01985534280538559
+  },
+  "encoder.layers.2.norm1.bias": {
+    "index": 393,
+    "value": -0.0029005028773099184,
+    "norm": 0.02175203524529934
+  },
+  "encoder.layers.2.norm2.weight": {
+    "index": 95,
+    "value": 0.005302088800817728,
+    "norm": 0.02137942798435688
+  },
+  "encoder.layers.2.norm2.bias": {
+    "index": 367,
+    "value": -0.003395084524527192,
+    "norm": 0.023682819679379463
+  },
+  "encoder.layers.3.self_attn.in_proj_weight": {
+    "index": 598097,
+    "value": -0.007565107196569443,
+    "norm": 0.3518974781036377
+  },
+  "encoder.layers.3.self_attn.in_proj_bias": {
+    "index": 1169,
+    "value": 0.002808615565299988,
+    "norm": 0.020046304911375046
+  },
+  "encoder.layers.3.self_attn.out_proj.weight": {
+    "index": 23678,
+    "value": -0.004602560307830572,
+    "norm": 0.24148018658161163
+  },
+  "encoder.layers.3.self_attn.out_proj.bias": {
+    "index": 47,
+    "value": -0.0027884808368980885,
+    "norm": 0.020519789308309555
+  },
+  "encoder.layers.3.linear1.weight": {
+    "index": 356711,
+    "value": -0.003979468252509832,
+    "norm": 0.38901448249816895
+  },
+  "encoder.layers.3.linear1.bias": {
+    "index": 602,
+    "value": -0.0017157059628516436,
+    "norm": 0.018476983532309532
+  },
+  "encoder.layers.3.linear2.weight": {
+    "index": 301131,
+    "value": -0.004323666915297508,
+    "norm": 0.42687854170799255
+  },
+  "encoder.layers.3.linear2.bias": {
+    "index": 388,
+    "value": -0.002851869212463498,
+    "norm": 0.02089478261768818
+  },
+  "encoder.layers.3.norm1.weight": {
+    "index": 359,
+    "value": 0.005356037989258766,
+    "norm": 0.022303694859147072
+  },
+  "encoder.layers.3.norm1.bias": {
+    "index": 47,
+    "value": -0.0033810152672231197,
+    "norm": 0.024919692426919937
+  },
+  "encoder.layers.3.norm2.weight": {
+    "index": 359,
+    "value": 0.007827911525964737,
+    "norm": 0.0260148998349905
+  },
+  "encoder.layers.3.norm2.bias": {
+    "index": 135,
+    "value": -0.003675749758258462,
+    "norm": 0.02776309847831726
+  },
+  "decoder.layers.0.self_attn.in_proj_weight": {
+    "index": 356357,
+    "value": -1.5118371235901124e-13,
+    "norm": 8.417024889573188e-12
+  },
+  "decoder.layers.0.self_attn.in_proj_bias": {
+    "index": 1357,
+    "value": 0.8046885132789612,
+    "norm": 4.295149803161621
+  },
+  "decoder.layers.0.self_attn.out_proj.weight": {
+    "index": 10512,
+    "value": -0.00025735495728440583,
+    "norm": 0.007214301731437445
+  },
+  "decoder.layers.0.self_attn.out_proj.bias": {
+    "index": 21,
+    "value": 0.9468852877616882,
+    "norm": 7.104862689971924
+  },
+  "decoder.layers.0.multihead_attn.in_proj_weight": {
+    "index": 767335,
+    "value": 0.014570694416761398,
+    "norm": 0.7362416386604309
+  },
+  "decoder.layers.0.multihead_attn.in_proj_bias": {
+    "index": 1106,
+    "value": -0.0049407947808504105,
+    "norm": 0.03744069114327431
+  },
+  "decoder.layers.0.multihead_attn.out_proj.weight": {
+    "index": 177252,
+    "value": -0.006927688606083393,
+    "norm": 0.385042279958725
+  },
+  "decoder.layers.0.multihead_attn.out_proj.bias": {
+    "index": 347,
+    "value": -0.00329421809874475,
+    "norm": 0.024904612451791763
+  },
+  "decoder.layers.0.linear1.weight": {
+    "index": 1105726,
+    "value": -0.041484348475933075,
+    "norm": 1.001075029373169
+  },
+  "decoder.layers.0.linear1.bias": {
+    "index": 2160,
+    "value": -0.005604694597423077,
+    "norm": 0.044107601046562195
+  },
+  "decoder.layers.0.linear2.weight": {
+    "index": 882478,
+    "value": -0.005119320470839739,
+    "norm": 0.2619425654411316
+  },
+  "decoder.layers.0.linear2.bias": {
+    "index": 276,
+    "value": -0.011359930969774723,
+    "norm": 0.059455301612615585
+  },
+  "decoder.layers.0.norm1.weight": {
+    "index": 276,
+    "value": -0.006015902850776911,
+    "norm": 0.011539283208549023
+  },
+  "decoder.layers.0.norm1.bias": {
+    "index": 21,
+    "value": 0.003600725904107094,
+    "norm": 0.026945078745484352
+  },
+  "decoder.layers.0.norm2.weight": {
+    "index": 276,
+    "value": -0.009342154487967491,
+    "norm": 0.025736836716532707
+  },
+  "decoder.layers.0.norm2.bias": {
+    "index": 347,
+    "value": -0.004363864194601774,
+    "norm": 0.03350042924284935
+  },
+  "decoder.layers.0.norm3.weight": {
+    "index": 276,
+    "value": -0.07139173895120621,
+    "norm": 0.10672833770513535
+  },
+  "decoder.layers.0.norm3.bias": {
+    "index": 276,
+    "value": -0.011619830504059792,
+    "norm": 0.06522465497255325
+  },
+  "decoder.norm.weight": {
+    "index": 276,
+    "value": -0.03515315800905228,
+    "norm": 0.07460810989141464
+  },
+  "decoder.norm.bias": {
+    "index": 228,
+    "value": -0.009024200960993767,
+    "norm": 0.0715167224407196
+  },
+  "encoder_robot_state_input_proj.weight": {
+    "index": 3430,
+    "value": -0.005815420765429735,
+    "norm": 0.08173292875289917
+  },
+  "encoder_robot_state_input_proj.bias": {
+    "index": 245,
+    "value": 0.0025380165316164494,
+    "norm": 0.018330750986933708
+  },
+  "encoder_latent_input_proj.weight": {
+    "index": 1476,
+    "value": -5.621618402074091e-05,
+    "norm": 0.001093624741770327
+  },
+  "encoder_latent_input_proj.bias": {
+    "index": 47,
+    "value": 2.6708532459451817e-05,
+    "norm": 0.00017772206047084183
+  },
+  "encoder_img_feat_input_proj.weight": {
+    "index": 155607,
+    "value": -0.027785589918494225,
+    "norm": 0.9332683682441711
+  },
+  "encoder_img_feat_input_proj.bias": {
+    "index": 324,
+    "value": -0.004060679581016302,
+    "norm": 0.028756652027368546
+  },
+  "encoder_1d_feature_pos_embed.weight": {
+    "index": 631,
+    "value": -0.00019656830409076065,
+    "norm": 0.0014704931527376175
+  },
+  "decoder_pos_embed.weight": {
+    "index": 14767,
+    "value": -0.00020162848522886634,
+    "norm": 0.005433269310742617
+  },
+  "action_head.weight": {
+    "index": 830,
+    "value": -0.4223422110080719,
+    "norm": 3.6317481994628906
+  },
+  "action_head.bias": {
+    "index": 2,
+    "value": -0.05928570777177811,
+    "norm": 0.1693655401468277
+  }
+}

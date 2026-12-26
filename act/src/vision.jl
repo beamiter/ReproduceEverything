@@ -9,26 +9,13 @@ function conv(x::Array{Float32,3}, weight::Matrix{Float32}, stride::Int)
         return reshape(weight' * reshape(x,c,:), d,w,h)
     end
     ow,oh = cld(w,stride),cld(h,stride)
-    pad = k ÷ 2
     out = Matrix{Float32}(undef,d,ow*oh)
     band = max(1,min(oh, 1500000 ÷ (k*k*c*ow)))
     col = Matrix{Float32}(undef,k*k*c,ow*band)
     @inbounds for y0 in 1:band:oh
         y1 = min(oh, y0+band-1)
         n = (y1-y0+1)*ow
-        for j in y0:y1, i in 1:ow
-            top, left = (j-1)*stride+1-pad, (i-1)*stride+1-pad
-            offset = ((j-y0)*ow+i-1)*k*k*c
-            if top < 1 || top+k-1 > h || left < 1 || left+k-1 > w
-                fill!(view(col,:, (j-y0)*ow+i),0f0)
-            end
-            a, b = max(1,left), min(w,left+k-1)
-            for y in max(1,top):min(h,top+k-1)
-                src = ((y-1)*w+a-1)*c
-                dst = offset + ((y-top)*k+a-left)*c
-                copyto!(col,dst+1,x,src+1,(b-a+1)*c)
-            end
-        end
+        im2col!(col,x,k,stride,y0,y1)
         mul!(view(out,:,(y0-1)*ow+1:y1*ow),weight',view(col,:,1:n))
     end
     reshape(out,d,ow,oh)
@@ -73,4 +60,25 @@ function vision(p::Policy, rgb::AbstractArray{UInt8,3})
         x = a
     end
     dense(p, "encoder_img_feat_input_proj", reshape(x,512,:))
+end
+
+
+function im2col!(col,x,k,stride,y0,y1)
+    c,w,h = size(x)
+    ow = cld(w,stride)
+    pad = k ÷ 2
+    @inbounds for j in y0:y1, i in 1:ow
+        top, left = (j-1)*stride+1-pad, (i-1)*stride+1-pad
+        offset = ((j-y0)*ow+i-1)*k*k*c
+        if top < 1 || top+k-1 > h || left < 1 || left+k-1 > w
+            fill!(view(col,:, (j-y0)*ow+i),0f0)
+        end
+        a, b = max(1,left), min(w,left+k-1)
+        for y in max(1,top):min(h,top+k-1)
+            src = ((y-1)*w+a-1)*c
+            dst = offset + ((y-top)*k+a-left)*c
+            copyto!(col,dst+1,x,src+1,(b-a+1)*c)
+        end
+    end
+    col
 end

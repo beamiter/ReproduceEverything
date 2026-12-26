@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从零训练 ACT · 双臂交接</title>
+<style>
+:root{--ink:#143140;--quiet:#536975;--sea:#08705f;--blue:#356ba9;--rule:#d4e0e1;--paper:#fff;--mist:#eff4f4;--warm:#b55229}
+*{box-sizing:border-box}
+body{margin:0;background:var(--mist);font:15px/1.56 system-ui,"Noto Sans CJK SC",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+main{width:min(1220px,96%);margin:24px auto}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,4vw,33px);letter-spacing:-.8px}h2{font-size:18px}
+small,.quiet{font-size:13px;color:var(--quiet)}
+.eyebrow{font-size:12px;letter-spacing:2px;color:var(--sea);font-weight:750}
+.row,.group{display:flex;align-items:center;flex-wrap:wrap;gap:9px}.row{justify-content:space-between}
+button,select{font:inherit;color:var(--ink);background:#fff;border:1px solid #bdced1;border-radius:7px;min-height:37px;padding:6px 12px;cursor:pointer}
+button:hover,select:hover{border-color:var(--sea)}button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:3px solid #e0804a;outline-offset:1px}
+#play{background:var(--sea);border-color:var(--sea);color:#fff;min-width:82px}
+.card{border:1px solid var(--rule);border-radius:13px;background:var(--paper);overflow:hidden}.pad{padding:14px 16px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+section{margin-top:12px}
+#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px 0;background:#133645;color:#fff}
+#metrics div{padding:0 20px;border-right:1px solid #426475}#metrics div:last-child{border:0}
+#metrics small{display:block;color:#d6e7ec}#metrics strong{font-size:clamp(21px,2.6vw,27px);font-weight:620}
+#metrics div:first-child strong{color:#7ce6c4}
+canvas{display:block;width:100%}.viewport{position:relative;background:linear-gradient(#dce6eb,#f3f6f6)}
+.robot{aspect-ratio:1.95;cursor:grab;touch-action:none}.robot:active{cursor:grabbing}
+.stamp{position:absolute;left:12px;top:10px;pointer-events:none;font-size:12px;padding:3px 8px;border-radius:5px;background:#ffffffdd}
+.badge{font-size:13px;font-weight:600;padding:4px 8px;border-radius:5px;background:var(--mist)}
+.yes{background:#d9f4e9;color:#096452}.no{background:#feebdb;color:#954619}
+.plot{height:55px;cursor:crosshair}
+#time{font-weight:650}input{width:100%;accent-color:var(--sea);cursor:pointer;height:20px;margin:12px 0 0}
+#seeds{display:grid;grid-template-columns:repeat(20,1fr);gap:6px;margin:14px 0}
+#seeds button{padding:3px;min-width:0;border-radius:5px;font-size:12px}
+#seeds button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink);background:#eff5f6}
+#seeds span{display:flex;gap:3px;width:90%;margin:3px auto}#seeds i{width:33%;height:6px;border-radius:1px}
+.dot{display:inline-block;width:11px;height:11px;border-radius:3px}
+#curve{height:194px;margin-top:12px;cursor:crosshair}
+#epochLabel{min-width:80px}
+#chartData{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+footer{margin:12px 6px}details{padding-top:5px}summary{cursor:pointer}pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:960px){#seeds{grid-template-columns:repeat(10,1fr)}.pad{padding:11px}.grid{gap:8px}.group{gap:6px}button,select{padding:6px 9px}}
+@media(max-width:730px){
+ main{margin:12px auto}section{margin-top:8px}.grid{grid-template-columns:1fr}.robot{aspect-ratio:2.13}.plot{height:42px}#metrics{grid-template-columns:1fr 1fr;row-gap:6px;padding:9px 0}#metrics div{padding:0 11px}#metrics div:nth-child(even){border:0}
+ .pad{padding:8px 10px}h2{font-size:16px}button,select{font-size:14px;padding:5px 8px}.row{gap:6px}small,.quiet,.badge{font-size:12px}#seeds{grid-template-columns:repeat(6,1fr)}#chartData{gap:8px}#curve{height:150px}
+}
+</style>
+<main>
+<header class="row">
+ <div><div class="eyebrow">BIMANUAL ACT　/　JULIA</div><h1>从零训练双臂交接</h1></div>
+ <div><div id="run" class="quiet"></div><div id="protocol" class="quiet">同一初态 · 50 Hz 控制 · 每回合最多 6 秒</div></div>
+</header>
+<section id="metrics" class="card">
+ <div><small>从零训练 · 交接达标</small><strong id="hits"></strong></div>
+ <div><small>LeRobot · 交接达标</small><strong id="base"></strong></div>
+ <div><small>达标率差值</small><strong id="gain"></strong></div>
+ <div><small>从零训练 · 末尾左手独持</small><strong id="holds"></strong></div>
+</section>
+<section class="row">
+ <div class="group"><label for="seed">初态</label><select id="seed"></select><button id="next">下一个</button><button id="diff">结果不同</button><button id="unheld">末尾未独持</button></div>
+ <small id="hint">拖动画面旋转视角 · 两侧同步</small>
+</section>
+<section class="grid" id="cards"></section>
+<section class="card pad">
+ <div class="row">
+  <div class="group"><button id="play">播放</button><button id="restart">回到起点</button><select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><span id="time"></span></div>
+  <div class="group"><button id="jump">跳到从零训练首次达标</button><button id="end">末步</button><button id="front">正面</button><button id="top">俯视</button><button id="close">夹爪近景</button></div>
+ </div>
+ <input type="range" min="0" max="300" value="0" id="scrub" aria-label="控制步">
+ <div class="row quiet"><span>0 秒</span><span>2 秒</span><span>4 秒</span><span>6 秒</span></div>
+ <p class="quiet">橙线表示方块中心高度。色带由浅到深记录夹指接触、右臂抬起和左臂接手。点击任一曲线可跳转到相应帧。</p>
+</section>
+<section class="card pad">
+ <div class="row"><h2>按初态对照</h2><div class="group quiet"><i class="dot" style="background:#158570"></i>达标<i class="dot" style="background:#e39049"></i>未达标<i class="dot" style="background:#356ba9"></i>末尾独持<i class="dot" style="background:#cad6db"></i>未独持</div></div>
+ <p class="quiet">每格前两列依次为从零训练和 LeRobot 的交接结果。第三列仅记录从零训练策略在末尾的独持结果。</p>
+ <div id="seeds"></div>
+ <p id="comparison"></p>
+</section>
+<section class="card pad">
+ <div class="row"><h2>训练与验证误差</h2><small id="dataSize"></small></div>
+ <div id="chartData">
+  <b id="epochLabel"></b>
+  <span style="color:#08705f">训练集 <b id="trainValue"></b></span>
+  <span style="color:#8445b3">验证集 <b id="validValue"></b></span>
+  <small id="axis"></small>
+ </div>
+ <canvas id="curve" aria-label="各轮平均绝对误差"></canvas>
+ <input id="epoch" type="range" aria-label="选择已记录的训练轮次" min="0" value="0">
+ <p id="calibration" class="quiet"></p>
+ <p class="quiet">拖动滑块查看记录。每个样本的 14 维动作按时间和通道取平均绝对误差，关节角使用弧度，夹爪开度使用归一化值。验证误差和仿真达标率分别统计。</p>
+</section>
+<footer class="quiet">
+ <p>交接达标要求方块离开桌面并接触左臂指定夹指。此时右臂仍可能碰到方块。LeRobot 的原始轨迹在首次达标时终止，回放停在最后一个实测姿态，无法据此评估末尾独持。</p>
+ <p>从零训练的策略继续执行至第 300 步。末尾独持要求最后连续 10 步或更长时间内，左侧两根夹指都接触方块、右侧夹指与桌面均不接触方块，且方块中心高于 10 厘米。</p>
+ <details><summary>模型和数据来源</summary><p>两侧视图使用记录的关节与方块位姿，通过正向运动学重建。从零训练的策略在起点从顶视图定位方块，用两个坐标及三个二次项预测整段动作。LeRobot 基线策略每 100 步使用顶视图和关节状态重新规划。场景网格来自 gym-aloha 0.1.5，仿真使用 MuJoCo 3.3.7。</p><pre id="license"></pre></details>
+</footer>
+</main>
+<script>
+"use strict";
+const {scene,pairs,training}=__TRAJECTORIES__;
+const $=id=>document.getElementById(id);
+__RENDERER__
+const count=pairs.length;
+const hits=pairs.filter(p=>p.scratch.success).length, base=pairs.filter(p=>p.lerobot.success).length;
+const held=pairs.filter(p=>p.scratch.left_hold).length;
+const fmt=x=>x.toFixed(1).replace(/\.0$/,'');
+const gain=100*(hits-base)/count;
+$('run').textContent='初态数 '+count+'　·　训练种子 '+training.seed;
+$('hits').textContent=hits+' / '+count;
+$('base').textContent=base+' / '+count;
+$('holds').textContent=held+' / '+count;
+$('gain').textContent=(gain>0?'+':'')+fmt(gain)+' 个百分点';
+$('license').textContent=scene.license;
+const statusNames=['未接触指定夹指','右臂接触','右臂抬起','左臂接触桌上方块','方块离桌并接触左臂'];
+function timeline(canvas,r,t){
+ const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,s=w/300;
+ ctx.clearRect(0,0,w,h);
+ ctx.fillStyle='#eff4f6';ctx.fillRect(0,0,w,h);
+ ctx.strokeStyle='#b7c8ce';ctx.lineWidth=1;
+ for(const x of [100,200]){ctx.beginPath();ctx.moveTo(s*x,0);ctx.lineTo(s*x,h);ctx.stroke()}
+ if(r.hold_steps){
+   ctx.fillStyle='#d2e3f5';ctx.fillRect((r.steps-r.hold_steps)*s,0,r.hold_steps*s,h)
+ }
+ ctx.strokeStyle='#d74d29';ctx.lineWidth=2;ctx.beginPath();
+ for(let i=0;i<=r.steps;i++){
+  const z=r.q[i*23+18];
+  ctx.lineTo(i*s,h*.76-h*.67*Math.min(.4,Math.max(0,z))/.4)
+ }
+ ctx.stroke();
+ for(let i=1;i<=r.steps;i++){
+  ctx.fillStyle=['#d8e0e2','#a5cef1','#4489c9','#e39049','#158570'][r.rewards[i]];
+  ctx.fillRect((i-1)*s,h*.81,s+1,h*.19)
+ }
+ ctx.fillStyle='#12374b';ctx.fillRect(Math.min(w-2,t*s),0,2,h);
+}
+const views=[];
+let idx=0,step=0,anim=null,anchor=0,start=0;
+for(const [key,label] of [['scratch','从零训练 ACT'],['lerobot','LeRobot 基线']]){
+ const learned=key==='scratch';
+ const card=document.createElement('article');card.className='card';
+ card.innerHTML=`<div class="pad row"><h2>${label}</h2><b class="result"></b></div>
+ <div class="viewport"><canvas class="robot" aria-label="${label}三维回放"></canvas><span class="stamp"></span></div>
+ <div class="pad"><div class="row"><b class="stage"></b><span class="badge"></span></div>
+ <div class="row quiet" style="margin:6px 0"><span class="height"></span><span class="hold"></span></div>
+ <canvas class="plot" aria-label="${label}方块高度与接触奖励"></canvas></div>`;
+ $('cards').appendChild(card);
+ const node=cls=>card.querySelector('.'+cls);
+ const canvas=node('robot'),chart=node('plot'),draw=renderer(canvas);
+ let drag=null;
+ canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId)};
+ canvas.onpointermove=e=>{
+  if(!drag)return;
+  yaw=drag[2]-(e.clientX-drag[0])*.009;
+  pitch=Math.min(1.57,Math.max(.09,drag[3]+(e.clientY-drag[1])*.009));refresh()
+ };
+ canvas.onlostpointercapture=()=>drag=null;
+ chart.onclick=e=>seek(Math.round(300*e.offsetX/chart.clientWidth));
+ views.push(()=>{
+  const r=pairs[idx][key],t=Math.min(step,r.steps),first=learned?r.first_success:r.success?r.steps:0;
+  if(!r.q)r.q=decode(r.frames,Float32Array);
+  const q=r.q.subarray(t*23,(t+1)*23);
+  canvasSize(canvas);canvasSize(chart);draw(fk(q));timeline(chart,r,t);
+  node('result').textContent=first?'第 '+first+' 步首次达标':'全程未达标';
+  node('stamp').textContent='第 '+t+' 步  /  '+r.steps+' 步';
+  node('stage').textContent=statusNames[r.rewards[t]];
+  const badge=node('badge');
+  let detail=first&&t>=first?'已经达标':'执行中';
+  if(t===r.steps)detail=r.success?'达标 · 记录结束':'到时未达标';
+  if(learned&&t>r.steps-r.hold_steps)detail='左手独持 '+(t-r.steps+r.hold_steps)+' 步';
+  badge.textContent=detail;
+  badge.className='badge'+(first&&t>=first?' yes':t===r.steps?' no':'');
+  node('height').textContent='方块中心高度 '+(q[18]*100).toFixed(1)+' cm';
+  node('hold').textContent=learned?'末尾独持 '+r.hold_steps+' 步 · '+(r.left_hold?'达标':'未达标'):'首次达标或满 300 步即结束'
+ })
+}
+const differs=[],unheld=[];
+let improved=0,regressed=0;
+const outcome=r=>r.success?'达标':'未达标';
+pairs.forEach(({scratch:x,lerobot:y},i)=>{
+ if(x.success!==y.success)differs.push(i);
+ if(x.success&&!y.success)improved++;
+ if(y.success&&!x.success)regressed++;
+ if(!x.left_hold)unheld.push(i);
+ $('seed').add(new Option('#'+x.seed,i));
+ const button=document.createElement('button');
+ button.textContent=x.seed;
+ const strip=document.createElement('span');button.appendChild(strip);
+ const colors=[x.success?'#158570':'#e39049',y.success?'#158570':'#e39049',x.left_hold?'#356ba9':'#cad6db'];
+ for(const color of colors){const bar=document.createElement('i');bar.style.background=color;strip.appendChild(bar)}
+ button.title='初态 '+x.seed+'，从零训练'+outcome(x)+'，LeRobot '+outcome(y)+'，末尾独持 '+x.hold_steps+' 步';
+ button.setAttribute('aria-label',button.title);
+ button.onclick=()=>choose(i);$('seeds').appendChild(button)
+});
+$('comparison').textContent='仅从零训练策略达标 '+improved+' 次，只有 LeRobot 达标 '+regressed+' 次，两者都达标 '+(hits-improved)+' 次，两者都未达标 '+(count-base-improved)+' 次。';
+$('diff').disabled=!differs.length;
+$('unheld').disabled=!unheld.length;
+function refresh(){
+ $('time').textContent=(step/50).toFixed(2)+' s · '+step+' 步';
+ $('scrub').value=step;views.forEach(f=>f())
+}
+function pause(){
+ if(anim!==null)cancelAnimationFrame(anim);
+ anim=null;$('play').textContent='播放'
+}
+function seek(t){pause();step=Math.min(300,Math.max(0,t));refresh()}
+function choose(i){
+ idx=i;$('seed').value=i;
+ $('jump').disabled=!pairs[i].scratch.success;
+ [...$('seeds').children].forEach((x,k)=>x.setAttribute('aria-pressed',String(i===k)));
+ seek(step)
+}
+function tick(t){
+ const n=Math.min(300,start+Math.floor(Math.max(0,t-anchor)*.05*Number($('rate').value)));
+ if(n!==step){step=n;refresh()}
+ if(step===300)pause();else anim=requestAnimationFrame(tick)
+}
+$('play').onclick=()=>{
+ if(anim!==null){pause();return}
+ if(step>=300)seek(0);
+ $('play').textContent='暂停';start=step;anchor=performance.now();anim=requestAnimationFrame(tick)
+};
+$('rate').onchange=()=>{anchor=performance.now();start=step};
+$('restart').onclick=()=>seek(0);
+$('end').onclick=()=>seek(300);
+$('jump').onclick=()=>seek(pairs[idx].scratch.first_success);
+$('scrub').oninput=e=>seek(+e.target.value);
+$('next').onclick=()=>choose((idx+1)%count);
+$('seed').onchange=e=>choose(+e.target.value);
+$('diff').onclick=()=>choose(differs.find(i=>i>idx)??differs[0]);
+$('unheld').onclick=()=>{choose(unheld.find(i=>i>idx)??unheld[0]);seek(300)};
+$('front').onclick=()=>{yaw=.05;pitch=.43;zoom=1;refresh()};
+$('top').onclick=()=>{yaw=0;pitch=Math.PI/2;zoom=1;refresh()};
+$('close').onclick=()=>{yaw=-.18;pitch=.36;zoom=1.88;refresh()};
+
+const historyRows=training.history;
+const metrics=[['train_mae','#08705f'],['valid_mae','#8445b3']];
+const values=historyRows.flatMap(r=>[r.train_mae,r.valid_mae]);
+const minVal=Math.min(...values),maxVal=Math.max(...values);
+const logScale=minVal>0&&maxVal/minVal>15;
+const valueText=x=>x>0&&x<0.0001?x.toExponential(2):String(+x.toPrecision(4));
+const initial=historyRows[0].epoch;
+const calibrated=historyRows.length>1&&historyRows.at(-1).epoch===training.calibration?.epoch;
+const epochs=calibrated?historyRows.slice(0,-1):historyRows;
+const final=epochs.at(-1).epoch;
+if(calibrated){
+ const before=epochs.at(-1).valid_mae,after=historyRows.at(-1).valid_mae;
+ $('calibration').textContent='第 '+final+' 轮训练结束后，用训练集单独拟合输出层。右侧虚线连接校准前后的记录，验证误差由 '+valueText(before)+' 变为 '+valueText(after)+'。';
+}
+$('dataSize').textContent=training.examples+' 个训练样本 · '+training.validation+' 个验证样本';
+$('axis').textContent=logScale?'纵轴为对数刻度':'纵轴为线性刻度';
+$('epoch').max=historyRows.length-1;
+$('epoch').value=historyRows.length-1;
+function trainingPlot(){
+ const k=+$('epoch').value,r=historyRows[k];
+ $('epochLabel').textContent=r.epoch===training.calibration?.epoch?'输出层拟合':'第 '+r.epoch+' 轮';
+ $('trainValue').textContent=valueText(r.train_mae);
+ $('validValue').textContent=valueText(r.valid_mae);
+ const chart=$('curve');canvasSize(chart);
+ const ctx=chart.getContext('2d'),w=chart.clientWidth,h=chart.clientHeight;
+ ctx.setTransform(chart.width/w,0,0,chart.height/h,0,0);
+ ctx.clearRect(0,0,w,h);
+ const left=66,right=w-18,bottom=h-23,top=9;
+ const trainEnd=calibrated?right-54:right;
+ const x=r=>r.epoch>final?right:left+(trainEnd-left)*(r.epoch-initial)/(final-initial||1);
+ const hi=logScale?Math.log(maxVal):maxVal||1,lo=logScale?Math.log(minVal):0;
+ const y=v=>bottom-(bottom-top)*((logScale?Math.log(v):v)-lo)/(hi-lo);
+ ctx.lineWidth=1;ctx.font='12px system-ui';ctx.fillStyle='#536975';ctx.strokeStyle='#d8e3e6';
+ ctx.textAlign='right';
+ for(let i=0;i<=4;i++){
+  const value=lo+i*(hi-lo)/4,yy=bottom-i*(bottom-top)/4;
+  ctx.fillText(valueText(logScale?Math.exp(value):value),left-8,yy+4);
+  ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke()
+ }
+ ctx.textAlign='center';
+ const ticks=Math.min(w<460?3:6,epochs.length-1);
+ for(let i=0;i<=ticks;i++){
+  const epoch=Math.round(initial+(final-initial)*i/(ticks||1));
+  ctx.fillText(epoch,x({epoch}),h-4)
+ }
+ if(calibrated)ctx.fillText('拟合',right,h-4);
+ ctx.strokeStyle='#476776';ctx.beginPath();ctx.moveTo(x(r),top);ctx.lineTo(x(r),bottom);ctx.stroke();
+ for(const [key,color] of metrics){
+  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.fillStyle=color;ctx.beginPath();
+  for(const p of epochs)ctx.lineTo(x(p),y(p[key]));
+  ctx.stroke();
+  if(calibrated){
+   ctx.setLineDash([4,3]);ctx.beginPath();
+   ctx.moveTo(trainEnd,y(epochs.at(-1)[key]));ctx.lineTo(right,y(historyRows.at(-1)[key]));
+   ctx.stroke();ctx.setLineDash([]);
+  }
+  ctx.beginPath();ctx.arc(x(r),y(r[key]),4,0,Math.PI*2);ctx.fill()
+ }
+}
+$('epoch').oninput=trainingPlot;
+$('curve').onclick=e=>{
+ const width=e.target.clientWidth-84-(calibrated?54:0);
+ const target=calibrated&&e.offsetX>66+width+27 ? final+1 :
+              Math.min(final,initial+(final-initial)*(e.offsetX-66)/width);
+ let k=0;
+ historyRows.forEach((r,i)=>{if(Math.abs(r.epoch-target)<Math.abs(historyRows[k].epoch-target))k=i});
+ $('epoch').value=k;trainingPlot()
+};
+window.onresize=()=>{refresh();trainingPlot()};
+const first=pairs.findIndex(p=>p.scratch.left_hold&&p.lerobot.success);
+const selected=first>=0?first:Math.max(0,pairs.findIndex(p=>p.scratch.success));
+step=Math.max(0,(pairs[selected].scratch.first_success||210)-6);
+choose(selected);trainingPlot();
+</script>
+</html>

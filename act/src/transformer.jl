@@ -18,7 +18,7 @@ function layernorm!(p, key, x)
 end
 
 # The first attention axis is the key position. Padding hides keys, not queries.
-function attention(p, key, qin, kin, vin, mask=nothing)
+function attention(p, key, qin, kin, vin, mask=nothing; cache=nothing)
     w = p.w[key*".in_proj_weight"]::Matrix{Float32}
     b = p.w[key*".in_proj_bias"]::Vector{Float32}
     function project(x,r)
@@ -44,8 +44,10 @@ function attention(p, key, qin, kin, vin, mask=nothing)
             s .= exp.(s .- m)
             s .*= inv(sum(s))
         end
+        isnothing(cache) || push!(cache,copy(scores))
         mul!(view(out,rows,:),view(v,rows,:),scores)
     end
+    isnothing(cache) || append!(cache,(q,k,v,out))
     dense(p,key*".out_proj",out)
 end
 

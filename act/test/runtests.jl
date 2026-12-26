@@ -114,13 +114,20 @@ function check_policy(name)
     end
 end
 
-if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || isfile(ACT.library())
+include("localize.jl")
+include("expert.jl")
+include("learner.jl")
+include("handoff.jl")
+
+has_models = all(name->isfile(joinpath(ACT.ASSETS,"$name.safetensors")),("lerobot","original","stats"))
+if get(ENV,"ACT_REQUIRE_FULL","0") == "1" || (isfile(ACT.library()) && has_models)
     ACT.library() == ACT.LIB || error("Fixtures require the default MuJoCo 3.3.7 backend")
+    include("full_gradient.jl")
     for name in (:lerobot,:original)
         @testset "Upstream policy and physics / $name" begin
             check_policy(name)
         end
     end
 else
-    @info "Run scripts/setup.jl to enable policy, CVAE and MuJoCo tests"
+    @info "Run scripts/setup.jl to enable upstream policy and full gradient tests"
 end

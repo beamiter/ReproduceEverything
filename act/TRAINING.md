@@ -1,0 +1,139 @@
+# 用 Julia 从零训练双臂交接
+
+这项实验有两个目标。其一是在 CPU 上从随机初始化开始，训练一个能完成 TransferCube 的小模型。其二是打通原尺寸 ACT 从图像到动作的全网络反向传播，核对梯度并验证断点续训。**下文的交接成功率来自第一个模型。**
+
+## 先运行一次
+
+在 Linux x86_64、Julia 1.12.6、MuJoCo 3.3.7 和 Mesa EGL 下验证。命令均在 `act/` 执行。编译相机接口需要 C 编译器和 EGL，Debian 可安装 `build-essential libegl1 libegl-mesa0 libgl1-mesa-dri`。
+
+```sh
+export LP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. scripts/setup.jl --physics-only
+julia --project=. -O1 -e 'using BimanualACT; World() do env
+    @show rollout(env,load_handoff(),1001).summary
+end'
+```
+
+`--physics-only` 只准备仿真资源和场景。仓库里的 [policy.zip](results/handoff/policy.zip) 是本次训练导出的推理权重，包含网络结构、Float32 参数与归一化统计。推理无需 Python、公开 ACT 权重或任何演示。若已使用配套的 Linux 仿真包，可跳过 `setup.jl`。
+
+```julia
+using BimanualACT
+p = load_handoff()
+World() do env
+    reset!(env, 1001)
+    rgb = camera(env)                 # 3 × 640 × 480
+    targets = plan(p, rgb)            # 14 × 300
+    for action in eachcol(targets)
+        step!(env, action)
+    end
+    @show left_holds(env)
+end
+```
+
+## 从空目录开始训练
+
+训练脚本不依赖 `assets/`、`results/` 或 Python。重新训练并评测时，用新目录保存输出，避免覆盖自己已有的检查点。后四条命令需要前面安装的仿真资源，生成网页时还需要仓库保存的基线轨迹和场景网格。
+
+```sh
+julia --project=. -O1 scripts/train.jl runs/handoff
+julia --project=. -O1 scripts/evaluate_handoff.jl runs/handoff 1000 100
+julia --project=. -O1 scripts/verify_handoff.jl runs/handoff
+julia --project=. -O1 scripts/ablate.jl runs/handoff
+julia --project=. -O1 scripts/handoff_report.jl runs/handoff
+```
+
+评测的后两个参数依次是起始种子和回合数。评测先检查权重摘要，每个初态执行全部 300 步，再写入 `evaluation.json` 和 `trajectories.zip`。打开 `runs/handoff/Handoff.html` 可查看训练曲线、逐步接触奖励与方块高度，旋转两台相机并筛选交接结果。与 LeRobot 对照的网页仅支持有基线记录的种子 1000–1099。直接从仓库数据生成网页可用 `julia --project=. scripts/handoff_report.jl`，输出为 `runs/Handoff.html`。
+
+若需分段训练，先指定总轮数和暂停轮数，再以相同总轮数恢复。检查点包含网络、Adam 一二阶矩、随机数状态、训练设置和演示摘要。恢复后训练使用原学习率日程。请只加载可信来源的 Julia `.jls` 检查点。
+
+```sh
+julia --project=. -O1 scripts/train.jl runs/continued 120 40
+julia --project=. -O1 scripts/train.jl runs/continued 120 --resume
+```
+
+本次在空目录复制 `Project.toml`、`Manifest-v1.12.toml`、`src/` 和 `scripts/train.jl`，完成第 40 轮后重新加载检查点，在相同 Julia 版本、CPU 和单线程 BLAS 上运行至第 120 轮。权重包与训练记录都和连续运行逐字节相同。其他硬件、编译选项和 BLAS 配置可能引入浮点差异。
+
+### 动作如何学出来
+
+1. [解析示范](src/expert.jl)在标准出生区域内取 14 × 14 个位置。逆运动学生成右臂靠近、下探、抓取、抬升和递交的目标。右手侧向夹持，左手上下夹持。左手在交接中心偏左 25 毫米处接收，先闭合，右手再于第 276–280 步松开。平滑插值得到每条 6 秒、50 Hz 的关节目标序列。训练集为 196 条合成示范，另用 64 个随机位置验证。
+2. [紧凑 ACT](src/learner.jl)从随机参数开始。输入为归一化桌面坐标、乘积与两项二阶特征。训练时坐标来自示范，部署时由[确定性视觉定位器](src/localize.jl)根据重置时刻的单张顶视 RGB、已知标定和红色方块边缘测得。推理函数不接收种子、仿真状态或后续图像，也不调用逆运动学。定位器在种子 3000–3199 的平均平面误差为 0.238 毫米，最大 0.404 毫米。
+3. 每个时间步、每条控制通道的均值和标准差仅由训练集计算。网络宽度 32，使用两个注意力头、四维潜变量和十个解码位置，每个位置预测连续 30 步。训练使用 MSE + 0.001 × KL，支持填充掩码，潜变量输入幅度逐步退火至零。训练种子为 7，批量为 32，120 轮共 840 次 Adam 更新。
+4. 以固定零潜变量重新计算训练集的解码器隐藏特征，用岭回归拟合动作残差，正则系数为 `1e-5`。读出层使用拼接后的十个隐藏向量及截距，未启用从输入到动作的线性跳接。含读出层共 1,406,792 个参数。校准点在 [training.json](results/handoff/training.json) 中标为 121，用于放在曲线末端，实际优化仍为 120 轮。
+
+验证集上，按原始关节角和夹爪开度混合计算的平均绝对误差从 `0.035473` 降至 `0.002149`，拟合读出层后为 `0.00001505`。这里给模型输入准确的示范坐标。下面的实际交接成绩包含相机定位误差。
+
+## 如何判断交接成功
+
+- **官方达标**沿用 gym-aloha 的奖励。左手指定夹指接触方块且方块不在桌面，即可得 4 分。右手此时仍可能接触方块。
+- **末段独持**要求执行至第 300 步，最后连续至少 10 步内左手两个夹指都接触方块，右手两个夹指及桌面均未接触，且方块中心高于 10 厘米。这个附加指标不参与奖励或训练。
+
+在[同一批 100 个初态](results/handoff/evaluation.json)中，紧凑模型全部在第 271 步达到 4 分，最后 23 步均满足独持条件。末帧方块中心高约 23.4 厘米。相同初态下，LeRobot 和原 ACT 公开模型分别有 55 和 52 次达标，两者在首次达标时停止。三个模型的训练数据、观测处理与规划频率不同，差值不能单独归因于某种网络结构。
+
+### 训练的贡献
+
+在另外 32 个初态上逐一比较四种策略。每个初态重置四次，程序检查初始关节和方块位姿完全相同。各策略共用相同的动作归一化统计，均执行 300 步。[逐回合消融记录](results/handoff/ablation.json)使用种子 4000–4031。
+
+| 策略 | 官方达标 | 末段独持 |
+| --- | ---: | ---: |
+| 只执行训练集的平均动作 | 4/32 | 1/32 |
+| 随机初始化 | 0/32 | 0/32 |
+| Adam 训练 120 轮 | 32/32 | 27/32 |
+| 再拟合解码器读出层 | 32/32 | 32/32 |
+
+仅看是否达到过 4 分，会漏掉 5 次末段失稳。校准前种子 4000、4004、4013 的末帧未满足独持条件，4025 和 4029 分别仅在最后 6 步和 8 步连续独持。校准后这 5 次均通过持续 10 步的检查。
+
+### 扩大评测范围
+
+用同一份权重追加种子 10000–10499，在相同的重置分布下独立运行 500 个回合，再用 Python 核对 150,000 步。官方达标 **500/500**，末段独持 **500/500**。[核验汇总](results/handoff/generalization.json)包含种子范围、未通过的初态以及结果文件摘要。下面的命令可以重建这组轨迹，避免改写前面 100 个回合的文件。
+
+```sh
+mkdir -p runs/generalization
+cp results/handoff/policy.zip results/handoff/training.json runs/generalization/
+julia --project=. -O1 scripts/evaluate_handoff.jl runs/generalization 10000 500
+python validation/check_handoff.py runs/generalization
+```
+
+
+模型依赖固定相机标定、已知方块尺寸、颜色和重置姿态。它不会根据接触反馈重新抓取。上述结果只衡量默认场景内的位置变化，不能说明对外部扰动、相机偏移、其他物体或实机同样有效。
+
+### 逐步复核
+
+[Julia 核验脚本](scripts/verify_handoff.jl)和 [Python 独立核验脚本](validation/check_handoff.py)都验证了 100 回合共 30,000 步。Python 直接调用 gym-aloha，按轨迹中的 14 维控制重放并比对每步奖励、Float32 位姿、首次成功时间和最终独持时长。它不参与模型训练或预测。[核验汇总](results/handoff/verified.json)与[轨迹](results/handoff/trajectories.zip)均已保存。
+
+```sh
+julia --project=. scripts/verify_handoff.jl
+ACT_VISION_SAMPLES=200 julia --project=. test/localize.jl
+# 可选，在独立的 Python 3.12 环境核验并生成对比视频
+python -m pip install -r validation/requirements.txt
+export MUJOCO_GL=egl EGL_PLATFORM=surfaceless PYOPENGL_PLATFORM=egl
+python validation/check_handoff.py
+python validation/movie.py --handoff
+```
+
+视频保存在 `runs/Handoff.mp4`，另需 FFmpeg 和 Noto Sans CJK 字体。两个示例使用初态 1001 和 1004，画面由各自实测位姿渲染。
+
+## 原尺寸 ACT 的从零训练
+
+[训练脚本](scripts/train_full.jl)从 `random_policy(17)` 创建随机网络。它使用原尺寸 ResNet-18、CVAE、Transformer 和动作头。冻结批归一化，关闭 dropout，未读取预训练权重或公开模型的归一化统计。每条示范在仿真中采集三张 640 × 480 顶视 RGB 和对应关节状态，配对三个 100 步目标。以下命令先训练一轮，再从断点恢复至第二轮。第二个数字为每轮示范数。
+
+```sh
+julia --project=. -O1 scripts/train_full.jl runs/full 1 1
+julia --project=. -O1 scripts/train_full.jl runs/full 2 1 --resume
+```
+
+`full_gradient` 对单个片段求带掩码的 L1 重建损失和加权 KL 的梯度，`apply_gradient!` 执行梯度裁剪和 AdamW。可独立设置骨干学习率。每个整轮后写入 `full.jls`，恢复时检查物理版本、示范摘要、配置及轮次。两个训练流程的检查点不能互换。
+
+[本次短训练记录](results/handoff/full.json)包含一条示范（初态 6000）、两轮共六次更新，覆盖 153 个可训练张量、51,613,582 个参数。训练时 KL 系数为 0.01，学习率为 `3e-6`。用完全相同的观察、目标和潜变量噪声分别测量每次更新前后的损失，六次都下降。第一次由 1.59661 降到 1.25811，第六次由 0.57757 降到 0.53031。不同更新对应的片段和噪声可能不同。这个短实验验证了参数更新和恢复流程，不足以评估策略的交接能力。
+
+### 复核所有可训练张量
+
+完整对照测试另需下载两套公开权重。以下命令先运行所有 Julia 测试，最后一行可选，用安装了上文依赖的 Python 环境重新生成 `runs/full_gradient.json`。
+
+```sh
+julia --project=. scripts/setup.jl --reference
+ACT_REQUIRE_FULL=1 julia --project=. -e 'using Pkg; Pkg.test()'
+python validation/full_gradient.py
+```
+
+[PyTorch 对照数据](test/full_gradient.json)使用 LeRobot 权重、初态 1001 的固定图像、固定噪声、前 83 步有效的目标和 KL 系数 10。Julia 和 PyTorch 分别计算 153 个可训练张量的梯度范数，以及 PyTorch 梯度中绝对值最大位置的有符号分量。这次测得范数的最大相对差约 0.0088%。此对照只用于验证反向传播，未向两条从零训练流程提供参数。
