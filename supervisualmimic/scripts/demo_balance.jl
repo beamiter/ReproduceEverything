@@ -4,7 +4,7 @@ include("balance_eval.jl")
 
 function demo_balance(file)
     model = endswith(lowercase(file),".json") ? load_gait(file) : deserialize(file)
-    model isa Union{GaitPolicy,GaitLQRPolicy,RecoveryGait} || error("expected a flat-ground gait")
+    model isa Union{GaitPolicy,GaitLQRPolicy,RecoveryGait,LimitedGait} || error("expected a flat-ground gait")
     course = only(filter(c->c.name=="low_step__forward_walk0.8s_step0s",load_tables().courses))
     start = (;course.qpos,course.qvel,boxes=())
     p = Player(;policy=model)

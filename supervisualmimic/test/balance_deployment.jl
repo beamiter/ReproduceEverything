@@ -44,10 +44,10 @@
             params = JSON3.read(read(joinpath(@__DIR__,"..","results","balance",
                                              "recovery","parameters.json"));numbertype=Float64)
             model = RecoveryGait(lqr,params.weights)
+            paths = filter(x->startswith(basename(x),"low_step__") && endswith(x,".npz"),
+                           readdir(joinpath(dir,"test");join=true))
             improved = Player(;policy=model)
             try
-                paths = filter(x->startswith(basename(x),"low_step__") && endswith(x,".npz"),
-                               readdir(joinpath(dir,"test");join=true))
                 case4 = load_clip(paths[4],player.sim.meta;variant=8)
                 start4 = BalanceCLI.balance_start(case4,4,2)
                 plan4 = TimingCLI.timing_plan(4,2)
@@ -63,6 +63,25 @@
                 @test model.heading.yaw==0 && iszero(model.gait.prior)
             finally
                 close(improved)
+            end
+            # The previously failing launches, restarts and brakes include a
+            # fall exactly at the old deadline. Preserve that judgement and
+            # continue standing for three more seconds without resetting.
+            limited = Player(;policy=LimitedGait(model))
+            try
+                for (i,seed) in ((6,6),(1,13),(2,15),(1,16),(1,18),(5,19))
+                    held = load_clip(paths[i],player.sim.meta;variant=8)
+                    initial = BalanceCLI.balance_start(held,i,seed)
+                    result = StopsCLI.stop_trial!(limited,initial,:timing,seed,i)
+                    @test result.passed && result.extended_passed
+                    @test isnothing(result.fall_phase)
+                    @test isempty(only(limited.images))
+                end
+                reset!(limited,start)
+                @test !limited.policy.recovery.braked
+                @test limited.policy.recovery.heading.yaw == 0
+            finally
+                close(limited)
             end
             settled = Player(;policy=SettledGait(lqr,65))
             try

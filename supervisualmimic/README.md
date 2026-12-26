@@ -112,6 +112,32 @@ julia --project=. scripts/film_endurance.jl runs/balance/gait-lqr.jls runs/recov
 
 可用 `julia --project=. scripts/compare_recovery.jl` 离线校验并汇总仓库内的评测记录。它检查两组的片段、种子、指令日程与阈值，排除重复的名义起点，分别列出通过、跌倒、恢复成功和原本通过但改动后失败的回合数。视频用两倍速显示仿真，左右两侧共享初态和指令，发生跌倒时冻结该侧并标注。
 
+### 起步限幅与最后停步验证
+
+`LimitedGait` 复制并重置上面训练出的 `RecoveryGait`，保留其重启前馈和航向反馈。首次起步和重复步态采用两种不同的修正方式。制动段、停步指令和每段的时间预算保持原样。[配对结果和剩余风险](results/balance/stops/README.md)列出了旧版跌倒的六个起点和另外 60 个扰动起点。
+
+只需运行下面的命令即可从可信的本地权重生成新版，不需要重新训练。直接调用时可用 `Player(;policy=LimitedGait(deserialize(path)))`，其中 `path` 指向原来的 `RecoveryGait` 权重。每个机器人单独创建一个控制器，在新回合开始时调用 `reset!(player,start)`。
+
+```bash
+julia --project=. -e 'using SuperVisualMimic, Serialization; mkpath("runs/stops"); serialize("runs/stops/gait.jls", LimitedGait(deserialize("runs/recovery/gait.jls")))'
+julia --project=. scripts/demo_balance.jl runs/stops/gait.jls
+julia --project=. scripts/demo_stops.jl runs/stops/gait.jls
+julia --project=. scripts/compare_stops.jl
+```
+
+`compare_stops.jl` 直接校验并汇总仓库中的记录。`demo_stops.jl` 只重跑旧版六次跌倒，默认从 PHP5 测试集读取片段，也可把片段目录作为第二个参数。重跑全部仿真需准备 PHP5 测试片段。两个种子区间分别对应原 120 组和新增 60 组。最后停步第 100 步按原规则计分，再原地站立 150 步，检查累计位移、横漂和末速。两次评分都通过才算延长测试通过。
+
+```bash
+julia -t 3 --project=. scripts/balance_stops.jl runs/recovery/gait.jls runs/stops/previous-known.json 2 21
+julia -t 3 --project=. scripts/balance_stops.jl runs/stops/gait.jls runs/stops/known.json 2 21
+julia -t 3 --project=. scripts/balance_stops.jl runs/recovery/gait.jls runs/stops/previous-held.json 22 31
+julia -t 3 --project=. scripts/balance_stops.jl runs/stops/gait.jls runs/stops/held.json 22 31
+julia --project=. scripts/compare_stops.jl runs/stops
+julia -t 3 --project=. scripts/balance_eval.jl runs/stops/gait.jls runs/stops/balance.json 11
+julia -t 3 --project=. scripts/balance_stress.jl runs/stops/gait.jls runs/stops/stress.json 11
+julia -t 3 --project=. scripts/balance_endurance.jl runs/stops/gait.jls runs/stops/endurance.json 11
+```
+
 ### 比较制动后的重启时机
 
 随机时长走停时，周期 LQR 会先完成当前步态周期再制动。同样的停步指令可能留下不同长度的原地站立时间。可用 `SettledGait(lqr,65)` 包装已加载的 `GaitLQRPolicy`。它在每次制动结束后至少站立 65 个控制步，再根据当时的指令决定是否前进。原地站立时间计入这 65 步，期间的短前进指令不会排队。包装器独立复制并重置策略，不改变首次起步和连续直行。原控制器保持不变。
