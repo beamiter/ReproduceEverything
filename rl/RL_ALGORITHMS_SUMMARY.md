@@ -12,6 +12,17 @@
 - [离线评估与策略改进](../examples/RL_BATCH.md)用五个 CPU 示例核对重要性采样与双重稳健估计、表格批量学习、连续动作 BCQ、SQIL、GAIL 与 MBPO。
 - [策略搜索、任务适应与序列决策](../examples/RL_ADAPTATION.md)用六个 CPU 示例检验上下文老虎机、表格策略搜索、表格元学习、RL²、循环 Double DQN 和离散 Decision Transformer。
 
+## 风险、探索和线性价值学习
+
+[五步延迟奖励实验](../examples/RL_DELAYED_CHOICE.md)将在线采集的记录同时交给离线策略迭代和风险敏感控制。各组独立测试均从 `rl_final_test.jl` 运行。
+
+| 算法 | 接口 | 核对方式 |
+| --- | --- | --- |
+| [True Online TD(λ)、SARSA(λ)](TRUE_ONLINE.md) | `TrueOnlineTrace`、`true_online_td!`、`true_online_sarsa!` | 每个轨迹前缀重算在线 λ 回报 |
+| [Expectile TD、SARSA、Q-learning](EXPECTILE_CONTROL.md) | `expectile_td_update!`、`expectile_sarsa_update!`、`expectile_q_update!` | 两点分布解析解与多步嵌套风险 |
+| [R-MAX、MBIE-EB](OPTIMISTIC_MODEL.md) | `OptimisticModel`、`optimistic_update!`、`optimistic_plan!`、`train_optimistic!` | 阈值冻结、探索奖励、含终止概率的值迭代 |
+| [LSTDQ、LSPI](LEAST_SQUARES.md) | `lstdq`、`lspi` | 逐条构造线性系统并检查离线策略改进 |
+
 ## 已实现的算法
 
 ### 一、基于价值的方法 (Value-Based Methods)

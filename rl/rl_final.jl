@@ -1886,5 +1886,9 @@ include("meta_policy.jl")
 include("rl2.jl")
 include("recurrent_dqn.jl")
 include("decision_transformer.jl")
+include("true_online.jl")
+include("expectile_control.jl")
+include("optimistic_model.jl")
+include("least_squares.jl")
 
 end # module

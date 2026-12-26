@@ -1978,3 +1978,18 @@ targeted suites passed 914 checks with verified inputs and logs. The
      [policies profile](docs/OFFLINE_REGRESSION.md#机器人策略回归) adds four
      independent Julia suites to the Python checks. Reports track the inputs
      that produced these results, including archived trajectories and policies.
+
+## Batch BK — delayed rewards and policy learning
+
+365. [True Online TD(λ) and SARSA(λ)](rl/TRUE_ONLINE.md) carry a Dutch trace
+     across observations. Tests compare every prefix of a trajectory with an
+     independently recomputed online forward view.
+366. [Expectile TD, SARSA and Q-learning](rl/EXPECTILE_CONTROL.md) put different
+     weights on positive and negative prediction errors. Tests check the fixed
+     point on a two-outcome distribution and its propagation to earlier states.
+367. [R-MAX and MBIE-EB](rl/OPTIMISTIC_MODEL.md) share transition counts.
+     R-MAX freezes a state-action estimate at its visit threshold. MBIE-EB
+     keeps updating it and reduces the exploration bonus as visits accumulate.
+368. [LSTDQ and LSPI](rl/LEAST_SQUARES.md) evaluate and improve policies from
+     a fixed batch. The [five-step experiment](examples/RL_DELAYED_CHOICE.md)
+     compares LSPI with three expectile policies on the same R-MAX records.

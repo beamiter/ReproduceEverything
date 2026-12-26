@@ -158,6 +158,17 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
 
+### 延迟奖励、探索和离线策略迭代
+
+[五步决策实验](examples/RL_DELAYED_CHOICE.md)先让 R-MAX 从零收集 4,720 次交互，再把同一批记录交给 LSPI 和三个风险水平的 Expectile Q-learning。确定的 0.225 分与延迟抽奖之间，LSPI 选择继续，τ = 0.2 的策略选择立即领取。实验附解析解与逐项对照。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl examples/rl_delayed_choice.jl
+```
+
+还可分别试用 [True Online TD(λ) 与 SARSA(λ)](rl/TRUE_ONLINE.md)、[Expectile TD、SARSA 与 Q-learning](rl/EXPECTILE_CONTROL.md)、[R-MAX 与 MBIE-EB](rl/OPTIMISTIC_MODEL.md)和 [LSTDQ 与 LSPI](rl/LEAST_SQUARES.md)。
+
 ### Batch BB 序列决策与任务适应
 
 两根拉杆中只有一根能得分，换回合后最优臂保持不变。RL² 在第一回合试一次，第二回合就有 99.998% 的概率选对。清空记忆和上次反馈，成功率回到 50%。这两个结果来自对同一组训练任务的全部 16 条路径求和。
