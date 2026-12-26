@@ -123,3 +123,4 @@ end
 include("learning.jl")
 include("training.jl")
 include("walking.jl")
+include("scratch_walk.jl")

@@ -157,7 +157,34 @@ def replay_environment(seed):
     return env
 
 
-def replay(ep):
+def _contact_mask(pairs, floor, right, left):
+    """Each foot counts once even if both ends of its capsule contact the floor."""
+    mask = 0
+    for a, b in pairs:
+        if a == floor or b == floor:
+            body = b if a == floor else a
+            mask |= 1 if body == right else 2 if body == left else 4
+    return mask
+
+
+def _contact_metrics(masks):
+    """Sampled contacts, not support forces. Never change the walk criterion."""
+    previous = exchanges = 0
+    for mask in masks:
+        if mask & 4:  # A non-foot hit interrupts the single-foot sequence.
+            previous = 0
+        elif mask in (1, 2):
+            exchanges += previous not in (0, mask)
+            previous = mask
+    return dict(flight_fraction=fmean(m == 0 for m in masks),
+                right_only_fraction=fmean(m == 1 for m in masks),
+                left_only_fraction=fmean(m == 2 for m in masks),
+                double_contact_fraction=fmean(m == 3 for m in masks),
+                nonfoot_contact_fraction=fmean(bool(m & 4) for m in masks),
+                single_foot_exchanges=exchanges)
+
+
+def replay(ep, *, contacts=False):
     """Replay executed controls and check every observation, capsule and reward."""
     import numpy as np
 
@@ -168,12 +195,18 @@ def replay(ep):
             raise ValueError("Unexpected control timestep")
         step = env.reset()
         model, data = env.physics.model, env.physics.data
+        if contacts:
+            ids = [model.name2id(name, "geom") for name in ("floor", "right_foot", "left_foot")]
+            masks = []
         for i in range(STEPS+1):
             if i:
                 a = np.asarray(ep["actions"][i-1], dtype=np.float64)
-                reward = env.step(a).reward
-                step = env.step(a)
-                reward += step.reward
+                reward = 0.
+                for _ in range(2):
+                    step = env.step(a)
+                    reward += step.reward
+                    if contacts and i > WARMUP:
+                        masks.append(_contact_mask(data.contact.geom, *ids))
                 if not np.array_equal(data.ctrl, a):
                     raise ValueError(f"MuJoCo control changed at decision {i}")
                 total += reward
@@ -190,6 +223,8 @@ def replay(ep):
         env.close()
     result = dict(observation_error=obs_error, pose_error=pose_error,
                   reward_error=float(reward_error), return_error=float(abs(total-ep["score"])))
+    if contacts:
+        result.update(_contact_metrics(masks))
     if max(obs_error, pose_error) > 1e-9 or reward_error > 1e-10 or result["return_error"] > 1e-8:
         raise ValueError(f"Control Suite replay discrepancy {result}")
     return result
@@ -208,6 +243,10 @@ def summarize(rows):
     for key in ("observation_error", "pose_error", "reward_error", "return_error"):
         if key in rows[0]:
             result["max_"+key] = max(r[key] for r in rows)
+    for key in ("flight_fraction", "right_only_fraction", "left_only_fraction",
+                "double_contact_fraction", "nonfoot_contact_fraction", "single_foot_exchanges"):
+        if key in rows[0]:
+            result["mean_"+key] = fmean(r[key] for r in rows)
     return result
 
 
@@ -246,12 +285,16 @@ def iter_episodes(inputs):
 
 
 def evaluate(inputs, do_replay=False):
+    return evaluate_episodes(iter_episodes(inputs), do_replay)
+
+
+def evaluate_episodes(episodes, do_replay=False, *, contacts=False):
     rows = []
-    for name, path, ep in iter_episodes(inputs):
+    for name, path, ep in episodes:
         try:
             row = dict(group=name, **measure(ep))
             if do_replay:
-                row.update(replay(ep))
+                row.update(replay(ep, contacts=contacts))
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"{path}: {error}") from error
         rows.append(row)
@@ -286,13 +329,7 @@ def parse_inputs(parser):
     return args, inputs
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--replay", action="store_true", help="Require agreement with dm_control")
-    parser.add_argument("--json", type=Path, help="Summary and episode metrics")
-    parser.add_argument("--csv", type=Path, help="One row per episode")
-    args, inputs = parse_inputs(parser)
-    report = evaluate(inputs, args.replay)
+def write_report(report, args):
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(report, indent=2, allow_nan=False)+"\n")
@@ -303,6 +340,15 @@ def main():
             writer.writeheader()
             writer.writerows(report["episodes"])
     print(json.dumps(report["groups"], indent=2, allow_nan=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--replay", action="store_true", help="Require agreement with dm_control")
+    parser.add_argument("--json", type=Path, help="Summary and episode metrics")
+    parser.add_argument("--csv", type=Path, help="One row per episode")
+    args, inputs = parse_inputs(parser)
+    write_report(evaluate(inputs, args.replay), args)
 
 
 if __name__ == "__main__":

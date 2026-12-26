@@ -1,6 +1,7 @@
 """Render a matched pair of recorded Julia rollouts with the MuJoCo side camera.
 
     MUJOCO_GL=egl LP_NUM_THREADS=1 python validation/walk_movie.py --seed 1
+    MUJOCO_GL=egl LP_NUM_THREADS=1 python validation/walk_movie.py --scratch --directory runs/scratch
 
 Each public frame follows four 50 ms decisions. Playback at 10 fps is 2x.
 The poster uses decision 400 (20 s) for every seed. Speed is the torso's
@@ -46,8 +47,14 @@ def observe(step):
 class Playback:
     def __init__(self, directory, seed, mode, stack):
         episode = json.loads((directory/mode/f"{seed}.json").read_text())
-        if episode["seed"] != seed or episode["mode"] != ("prior" if mode == "prior" else "walk_mpc"):
+        expected = {"prior": "prior", "preview": "walk_mpc", "initial": "scratch", "trained": "scratch"}
+        if (episode["seed"] != seed or episode["mode"] != expected[mode] or
+                (expected[mode] == "scratch" and episode["model"] != mode)):
             raise ValueError(f"Unexpected seed or controller for {mode}")
+        self.label = {"prior": text("原始策略", "Policy prior"),
+                      "preview": text("短时仿真前瞻", "Simulator lookahead"),
+                      "initial": text("随机初始化", "Random initialization"),
+                      "trained": text("从零训练", "Trained from scratch")}[mode]
         self.metrics = walk.measure(episode)
         self.stable, self.falls = walk.posture(episode)
         self.heights = [o[14] for o in episode["observations"]]
@@ -87,8 +94,7 @@ def panel(frame, draw, fonts, side, trial, i):
     small, label, number = fonts
     x, y = GAP+(W+GAP)*side, 108
     color = COLORS[side]
-    name = (text("原始策略", "Policy prior"), text("短时仿真前瞻", "Simulator lookahead"))[side]
-    draw.text((x+5, 79), f"{'AB'[side]}    {name}", font=label, fill=color, anchor="lm")
+    draw.text((x+5, 79), f"{'AB'[side]}    {trial.label}", font=label, fill=color, anchor="lm")
     draw.text((x+W-5, 79), f"{text('累计回报', 'Return')}   {trial.score:.1f} / 1000",
               font=label, fill=INK, anchor="rm")
     rgb = trial.env.physics.render(height=H, width=W, camera_id=0)
@@ -132,9 +138,10 @@ def panel(frame, draw, fonts, side, trial, i):
     draw.ellipse((px-3, py-3, px+3, py+3), fill=color)
 
 
-def render(seed, directory):
+def render(seed, directory, scratch=False):
     with ExitStack() as stack:
-        trials = [Playback(directory, seed, mode, stack) for mode in ("prior", "preview")]
+        modes = ("initial", "trained") if scratch else ("prior", "preview")
+        trials = [Playback(directory, seed, mode, stack) for mode in modes]
         fonts = font(16), font(21), ImageFont.truetype("DejaVuSansMono.ttf", 18)
         temp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=directory)))
         command = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-s",
@@ -177,6 +184,7 @@ def render(seed, directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--directory", type=Path, default=ROOT)
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--scratch", action="store_true", help="Compare initial and trained policies")
     args = parser.parse_args()
-    render(args.seed, args.directory)
+    render(args.seed, args.directory or (ROOT.parent/"scratch" if args.scratch else ROOT), args.scratch)

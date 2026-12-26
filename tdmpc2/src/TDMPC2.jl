@@ -12,6 +12,9 @@ include("episodes.jl")
 include("learning.jl")
 include("training.jl")
 include("walking.jl")
+include("scratch_walk.jl")
+
+export ScratchWalk
 
 export WalkController, walk_action!, walk_rollout, WalkPlanner, walk_mpc_rollout
 

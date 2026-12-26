@@ -8,11 +8,22 @@
 
 ## 从零训练与双足行走
 
-[训练步骤、行走对照和已知局限](TRAINING.md) · [逐回合指标](results/walking/episodes.csv) · [训练结果](results/training/summary.json)
+[双足从零训练与实测结果](SCRATCH.md) · [训练日志](results/scratch/history.jsonl) · [20 个配对初态](results/scratch/primary.csv) · [100 个新初态](results/scratch/fresh.csv)
 
-双足行走使用原版 5M 行走策略，在独立 MuJoCo 副本里短时预测候选动作，在真实仿真回合里只执行选中的第一步。相同 20 个初态、每回合 500 次决策，起身后倒地次数从 80 次降至 0 次，回报从 381.0 升至 962.4。19 个回合同时符合步速和换脚要求。单独的随机初始化训练实验不加载官方策略。
+仅安装仿真资源即可从随机初态完成双足起身和行走。CMA-ES 学习起身动作，PPO 学习周期性 PD 参考上的力矩修正。还可以用自训策略采集的转移训练紧凑 TD-MPC2。两种控制器都不需要官方权重、外部示范或仿真前瞻。各自在 20 个原测试初态和 100 个新增初态上全部走稳。原 20 个初态的平均回报分别为 900.17 和 896.90。
 
-![同一初态下直接策略与前瞻控制的实测对照](results/walking/preview.png)
+在 `tdmpc2/` 中运行以下命令可以分别测试两种策略。TD-MPC2 迁移版执行时只需 [gait.tdm](results/scratch/td/gait.tdm) 和 [rise.json](results/scratch/td/rise.json)。
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. scripts/setup.jl --sim-only
+julia -O1 --project=. scripts/scratch_walk.jl eval
+julia -O1 --project=. scripts/scratch_td.jl eval results/scratch/td runs/scratch-td
+```
+
+![同一初态下的随机初始化与从零训练对照](results/scratch/preview.png)
+
+原有[紧凑 TD-MPC2 训练、官方权重与前瞻对照](TRAINING.md)保留在独立路径中。不同方法的训练数据、先验和每步计算预算不同，不能把分阶段控制器的结果归给原版 TD-MPC2。
 
 ## 从一个回合开始
 
