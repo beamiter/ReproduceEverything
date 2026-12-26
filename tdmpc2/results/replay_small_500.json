@@ -1,0 +1,134 @@
+[
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "acrobot-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 24.696501228938455,
+    "observation": 0.0,
+    "reward": 2.220446049250313e-16,
+    "total": 2.4868995751603507e-14
+  },
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "cartpole-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 289.89868343830483,
+    "observation": 0.0,
+    "reward": 4.440892098500626e-16,
+    "total": 0.0
+  },
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "cheetah-run",
+    "seed": 1,
+    "steps": 500,
+    "score": 29.00705970349468,
+    "observation": 0.0,
+    "reward": 1.942890293094024e-16,
+    "total": 1.0658141036401503e-14
+  },
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "pendulum-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 0.0,
+    "observation": 0.0,
+    "reward": 0.0,
+    "total": 0.0
+  },
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "reacher-hard",
+    "seed": 1,
+    "steps": 500,
+    "score": 580.0,
+    "observation": 0.0,
+    "reward": 0.0,
+    "total": 0.0
+  },
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "walker-walk",
+    "seed": 1,
+    "steps": 500,
+    "score": 173.17350870472646,
+    "observation": 0.0,
+    "reward": 4.440892098500626e-16,
+    "total": 2.842170943040401e-14
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "acrobot-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 30.886567745335704,
+    "observation": 0.0,
+    "reward": 4.440892098500626e-16,
+    "total": 0.0
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "cartpole-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 501.80403786090335,
+    "observation": 0.0,
+    "reward": 2.220446049250313e-16,
+    "total": 0.0
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "cheetah-run",
+    "seed": 1,
+    "steps": 500,
+    "score": 13.681079714876029,
+    "observation": 0.0,
+    "reward": 2.220446049250313e-16,
+    "total": 7.105427357601002e-15
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "pendulum-swingup",
+    "seed": 1,
+    "steps": 500,
+    "score": 934.0,
+    "observation": 0.0,
+    "reward": 0.0,
+    "total": 0.0
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "reacher-hard",
+    "seed": 1,
+    "steps": 500,
+    "score": 0.0,
+    "observation": 0.0,
+    "reward": 0.0,
+    "total": 0.0
+  },
+  {
+    "model": "mt80",
+    "mode": "mppi",
+    "task": "walker-walk",
+    "seed": 1,
+    "steps": 500,
+    "score": 229.86285897958777,
+    "observation": 0.0,
+    "reward": 4.440892098500626e-16,
+    "total": 2.842170943040401e-14
+  }
+]

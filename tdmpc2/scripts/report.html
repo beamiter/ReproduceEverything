@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TD-MPC2.jl · 连续控制实验</title>
+<style>
+:root{--bg:#f4f5f1;--ink:#152c32;--a:#006a71;--b:#be552b;--line:#d9e0db;--muted:#53666a}
+*{box-sizing:border-box}
+body{background:var(--bg);margin:0;color:var(--ink);font:15px/1.5 system-ui,"Noto Sans CJK SC",sans-serif}
+main{width:min(1160px,94%);margin:0 auto;padding:26px 0 46px}
+header,.bar,.controls,.title,.score,.flex{display:flex;align-items:center;gap:12px}
+header,.title,.score{justify-content:space-between}
+header{padding-bottom:17px;border-bottom:1px solid #bfcac4}
+h1,h2,p{margin:0}
+h1{font-size:clamp(21px,3.6vw,36px);letter-spacing:-1px;line-height:1.3}
+h1 span{font-size:.62em;font-weight:500;color:var(--muted);padding-left:10px;letter-spacing:0}
+h2{font-size:20px;letter-spacing:.04em}
+.eyebrow,.mono,output,td,.val{font-family:ui-monospace,"DejaVu Sans Mono",monospace;font-variant-numeric:tabular-nums}
+.eyebrow{font-weight:700;color:var(--a);font-size:12px;letter-spacing:2px;margin-bottom:4px}
+small,.hint{color:var(--muted);font-size:13px}
+.bar{justify-content:space-between;margin:20px 0 14px;flex-wrap:wrap}
+.bar .flex{flex-wrap:wrap}
+select,button{font:inherit;cursor:pointer;color:inherit;border:1px solid #c6d3ce;border-radius:8px;padding:7px 10px;background:white;min-height:38px}
+select{max-width:100%}
+button:hover,select:hover{border-color:var(--a)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #87c9c3}
+#task{font-size:17px;font-weight:600}
+.panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+article,.plot,section{background:white;border-radius:14px;border:1px solid var(--line);overflow:hidden}
+article{--tone:var(--a)}
+article+article{--tone:var(--b)}
+.title,.score{padding:12px 16px;flex-wrap:wrap;gap:6px}
+.title select{border-color:transparent;background:#f4f6f4;font-size:14px;font-weight:600;padding:6px;min-height:32px}
+.tag{font-weight:bold;display:inline-grid;place-items:center;border-radius:6px;background:var(--tone);color:white;width:26px;height:26px}
+.title .flex{gap:7px;max-width:100%}
+.val{font-weight:700;color:var(--tone);font-size:22px}
+.scene{display:block;width:100%;aspect-ratio:2/1;background:#edf2f1}
+.controls{margin:14px 0}
+#play{min-width:82px;color:white;background:var(--ink);border-color:var(--ink)}
+input[type=range]{min-width:28px;flex:1;accent-color:var(--a);cursor:pointer}
+output{font-size:13px;white-space:nowrap}
+.score{font-size:13px;padding-top:8px;padding-bottom:9px}
+.command{display:flex;align-items:center;gap:4px}
+.command b{position:relative;width:27px;height:8px;border-radius:2px;background:linear-gradient(90deg,#e6ebe9 49%,#8a999b 49%,#8a999b 51%,#e6ebe9 51%)}
+.command i{position:absolute;height:100%;background:var(--tone);border-radius:2px}
+.plot{padding:13px 16px 9px}
+#graph{display:block;width:100%;height:125px;cursor:crosshair;margin-top:4px}
+section{margin:19px 0 12px;padding:17px 18px}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid #e7ebe7}
+th{color:var(--muted);font-weight:500}
+th:first-child,td:first-child{text-align:left}
+tr.active{background:#e1f1ed}
+td button{background:none;text-align:left;padding:0;min-height:24px;border:0;color:var(--a)}
+td button:hover{text-decoration:underline}
+td.max{font-weight:bold;color:#125a56}
+.scroll{overflow-x:auto}
+.note{line-height:1.8;color:var(--muted);font-size:13px}
+@media(max-width:760px){
+ main{width:94%;padding-top:15px}.panels{grid-template-columns:1fr;gap:10px}
+ .scene{aspect-ratio:2.5/1}.title,.score{padding:7px 10px}
+ .controls,.bar,.flex{gap:7px}header{align-items:flex-start;flex-direction:column;gap:6px}
+ .title small,.plot .hint{display:none}#play{min-width:60px}#task{font-size:15px}
+ #graph{height:104px}select,button{padding:5px;font-size:13px}.val{font-size:18px}
+ section{padding:12px}.bar{margin:12px 0}
+}
+</style>
+<main>
+<header>
+<div><div class="eyebrow">REPRODUCE EVERYTHING &nbsp; / &nbsp; JULIA</div><h1>TD-MPC2.jl <span>连续控制实验</span></h1></div>
+<div class="mono" id="total"></div>
+</header>
+<div class="bar">
+<div class="flex"><select id="task" aria-label="控制任务"></select><select id="seed" aria-label="环境种子"></select></div>
+<div class="hint" id="detail"></div>
+</div>
+<div class="panels"></div>
+<div class="controls">
+<button id="play">播放</button><button id="rewind" title="回到初始状态" aria-label="回到初始状态">↺</button>
+<input aria-label="回放进度" type="range" id="time" min="0" max="500" value="0">
+<output id="step"></output>
+<select id="speed" aria-label="播放倍速"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</div>
+<div class="plot">
+<div class="title" style="padding:0"><strong>累计回报</strong><span class="hint">点击曲线定位到对应时刻</span><small id="gap"></small></div>
+<canvas id="graph" role="img" aria-label="两种策略随时间累积的回报"></canvas>
+</div>
+<section>
+<h2>各任务回报</h2>
+<p class="hint" id="tableInfo"></p>
+<div class="scroll"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
+</section>
+<p class="note">每回合 500 次决策，每次执行两步 DMControl，回报上限为 1000。画面按 MuJoCo 刚体几何位置投影，行走与跑动使用跟随镜头。横条显示最近一次控制输入，范围为 −1 到 1。两侧共享初态和时间轴。</p>
+<p class="note">直接策略使用网络输出的均值。MPPI 在学习到的动力学模型里预测 3 步，依据预测奖励和末端价值选择动作。32 × 2 和 512 × 6 分别表示每轮采样数和迭代轮数。规划样本为单个初态，不能代表多次试验的均值。</p>
+</main>
+<script id="data" type="application/json">__EPISODES__</script>
+<script>
+const episodes=JSON.parse(document.getElementById("data").textContent)
+const $=id=>document.getElementById(id)
+const tasks={
+ 'walker-walk':'双足行走','walker-stand':'双足站立','walker-run':'双足跑动','cheetah-run':'猎豹跑动',
+ 'reacher-easy':'机械臂到达 · 简单','reacher-hard':'机械臂到达 · 困难','acrobot-swingup':'双连杆摆起',
+ 'pendulum-swingup':'单摆摆起','cartpole-balance':'倒立摆平衡','cartpole-balance-sparse':'倒立摆平衡 · 稀疏',
+ 'cartpole-swingup':'倒立摆摆起','cartpole-swingup-sparse':'倒立摆摆起 · 稀疏'}
+const names={single:'单任务 5M',mt30:'MT30 1M',mt80:'MT80 1M',mt30_small:'MT30 · MPPI 32 × 2',mt80_small:'MT80 · MPPI 32 × 2',mt30_full:'MT30 · MPPI 512 × 6',mt80_full:'MT80 · MPPI 512 × 6',single_small:'单任务 · MPPI 32 × 2',single_full:'单任务 · MPPI 512 × 6'}
+const tones=['#006a71','#be552b'],keys=Object.keys(episodes),distinct=a=>[...new Set(a)]
+const available=Object.keys(tasks).filter(t=>keys.some(k=>k.startsWith(t+'/')))
+const ids=Object.keys(names).filter(id=>keys.some(k=>k.endsWith('/'+id)))
+const allSeeds=distinct(keys.map(k=>k.split('/')[1])).sort((a,b)=>a-b)
+$('total').textContent=available.length+' 个任务  /  '+keys.length+' 个回合'
+function options(node,list,labels,initial){
+ node.replaceChildren(...list.map(x=>new Option(labels(x),x)))
+ if(list.includes(initial))node.value=initial
+}
+options($('task'),available,t=>tasks[t]+'  /  '+t)
+document.querySelector('.panels').innerHTML=['A','B'].map((s,i)=>`
+<article><div class="title"><div class="flex"><span class="tag">${s}</span>
+<select id="pick${i}" aria-label="控制器 ${s}"></select></div><small id="end${i}"></small></div>
+<canvas class="scene" id="view${i}" role="img" aria-label="物理轨迹 ${s}"></canvas>
+<div class="score"><div>累计回报　<span class="val" id="now${i}"></span></div>
+<div class="flex">动作<span class="command" id="cmd${i}"></span></div></div></article>`).join('')
+let pair=[],tick=0,playing=false,last=0,domain,dt
+function board(el){
+ const w=el.clientWidth,h=el.clientHeight,d=Math.min(devicePixelRatio||1,2)
+ if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=w*d;el.height=h*d}
+ const c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h)
+ return [c,w,h]
+}
+function line(c,x,y,u,v,color,size=1){
+ c.strokeStyle=color;c.lineWidth=size;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke()
+}
+function dot(c,x,y,r,color){
+ c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()
+}
+function scene(i,n){
+ const ep=pair[i],color=tones[i],p=ep.p[n],reach=domain==='reacher',cart=domain==='cartpole'
+ const [c,w,h]=board($('view'+i))
+ let [mid,z,span,grid]=({walker:[(p[0]+p[2])/2+.38,.91,2.24,.5],cheetah:[(p[0]+p[2])/2+.32,.63,1.65,.5],
+    pendulum:[0,.6,1.36,.25],acrobot:[0,2,4.9,1],cartpole:[(p[0]+p[2])/2,1,2.65,.5],reacher:[0,0,.62,.1]})[domain]
+ const s=h/span,X=x=>w/2+(x-mid)*s,Y=y=>h/2-(y-z)*s
+ const bg=c.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#f3f7f6');bg.addColorStop(1,'#e5eeeb')
+ c.fillStyle=bg;c.fillRect(0,0,w,h)
+ for(let x=Math.floor((mid-w/s/2)/grid)*grid;X(x)<w;x+=grid)line(c,X(x),0,X(x),h,'#dbe6e2')
+ for(let y=Math.floor((z-span/2)/grid)*grid;Y(y)>0;y+=grid)line(c,0,Y(y),w,Y(y),'#dbe6e2')
+ if(!reach){
+   c.fillStyle='#cfdbd6';c.fillRect(0,Y(0),w,h);line(c,0,Y(0),w,Y(0),'#849b94',1.4)
+   for(let x=Math.floor((mid-w/s/2)/grid)*grid;X(x)<w;x+=grid)line(c,X(x),Y(0),X(x)-9,Y(0)+9,'#a5b9b2',1)
+ }
+ if(cart)line(c,0,Y(1),w,Y(1),'#8b9f9e',4)
+ if(domain==='acrobot'){dot(c,X(0),Y(4),s*.2,'#edb54a');dot(c,X(0),Y(4),s*.12,'#ffdf88')}
+ if(domain==='pendulum')line(c,X(0),Y(.6),X(0),Y(1.1),'#e1af51',4)
+ if(reach){c.strokeStyle='#93afa3';c.lineWidth=1.5;c.strokeRect(X(-.3),Y(.3),.6*s,.6*s)}
+ c.lineCap='round'
+ for(let k=0;k<p.length;k+=5){
+   let [x,y,u,v,r]=p.slice(k,k+5),j=k/5
+   const a=X(x),b=Y(y),f=X(u),g=Y(v),radius=r*s
+   if(cart&&j===0){c.fillStyle='#243e47';c.fillRect(a,b-radius,f-a,2*radius);continue}
+   let ink=(reach&&j===1)?'#e9aa32':(domain==='walker'&&j>=4)||(domain==='cheetah'&&j>=5)?'#365460':color
+   if(Math.hypot(a-f,b-g)<.1){dot(c,a,b,radius,ink);if(reach&&j===1)dot(c,a,b,radius*.63,'#ffe097');continue}
+   line(c,a,b,f,g,'#223d45',2*radius+1.3)
+   line(c,a,b,f,g,ink,2*radius)
+   for(const [cx,cy] of [[a,b],[f,g]]){dot(c,cx,cy,radius*.48,'#18373e');dot(c,cx,cy,radius*.26,'#e0e9e4')}
+ }
+ c.fillStyle='#425c60';c.font='12px monospace';c.fillText((dt*n).toFixed(2)+' s',13,20)
+ if(domain==='walker'||domain==='cheetah'||cart)c.fillText('x  '+((p[0]+p[2])/2).toFixed(2)+' m',13,37)
+ $('now'+i).textContent=ep.r[n].toFixed(1)
+ const act=ep.a[Math.max(0,n-1)]
+ $('cmd'+i).innerHTML=act.map(v=>{v=n?v:0;return '<b title="'+v+'"><i style="left:'+50*(1+Math.min(0,v))+'%;width:'+50*Math.abs(v)+'%"></i></b>'}).join('')
+}
+function chart(n){
+ const [c,w,h]=board($('graph')),x=j=>42+(w-57)*j/500,y=r=>h-20-(h-32)*r/1000
+ c.font='11px monospace';c.fillStyle='#53686d';c.textAlign='right';c.lineCap='butt'
+ for(const r of [0,500,1000]){line(c,x(0),y(r),x(500),y(r),'#d9e2df');c.fillText(r,34,y(r)+4)}
+ c.textAlign='center'
+ for(let j=0;j<=500;j+=100)c.fillText(j,x(j),h-4)
+ line(c,x(n),6,x(n),h-17,'#879f9f')
+ pair.forEach((e,i)=>{
+   c.lineWidth=2.2;c.strokeStyle=tones[i];c.beginPath()
+   e.r.forEach((r,j)=>c.lineTo(x(j),y(r)));c.stroke()
+   dot(c,x(n),y(e.r[n]),4,tones[i])
+ })
+ $('gap').textContent='当前差值 A − B　'+(pair[0].r[n]-pair[1].r[n]).toFixed(1)
+}
+function draw(){
+ const n=Math.min(500,Math.floor(tick));$('time').value=n;$('step').textContent=n+' / 500'
+ scene(0,n);scene(1,n);chart(n)
+}
+function show(){
+ const base=$('task').value+'/'+$('seed').value+'/'
+ pair=[0,1].map(i=>episodes[base+$('pick'+i).value])
+ pair.forEach((e,i)=>$('end'+i).textContent='最终 '+e.r[500].toFixed(1))
+ draw()
+}
+function choose(changeTask=true){
+ let t=$('task').value
+ if(changeTask){
+   const seeds=distinct(keys.filter(k=>k.startsWith(t+'/')).map(k=>k.split('/')[1])).sort((a,b)=>a-b)
+   options($('seed'),seeds,s=>'种子 '+s,$('seed').value)
+ }
+ const modes=ids.filter(id=>episodes[t+'/'+$('seed').value+'/'+id])
+ domain=t.split('-')[0];dt=domain==='walker'?.05:['reacher','pendulum'].includes(domain)?.04:.02
+ $('detail').textContent='每次决策 '+Math.round(dt*1000)+' ms　·　仿真时长 '+(500*dt)+' s'
+ for(let i=0;i<2;i++){
+   const sel=$('pick'+i),best=modes.includes('mt30_full')?'mt30_full':modes[0]
+   let init=i===0?best:modes.find(x=>x!==$('pick0').value)
+   if(!changeTask&&modes.includes(sel.value))init=sel.value
+   options(sel,modes,id=>names[id],init)
+ }
+ if(modes.length>1&&$('pick0').value===$('pick1').value)$('pick1').value=modes.find(id=>id!==$('pick0').value)
+ document.querySelectorAll('tbody tr').forEach(el=>el.classList.toggle('active',el.dataset.task===t))
+ tick=0;show()
+}
+$('columns').innerHTML='<tr><th>任务</th>'+ids.map(id=>'<th>'+names[id]+'</th>').join('')+'</tr>'
+$('tableInfo').textContent='每格显示可用初态的平均回报，括号内为回合数。点击任务名称切换回放。'
+for(const t of available){
+ let tr=document.createElement('tr');tr.dataset.task=t
+ const stats=ids.map(id=>{
+   let list=allSeeds.map(seed=>episodes[t+'/'+seed+'/'+id]).filter(Boolean)
+   return list.length?[list.reduce((v,e)=>v+e.r[500],0)/list.length,list.length]:[-1,0]
+ })
+ const best=Math.max(...stats.map(x=>x[0]))
+ tr.innerHTML='<td><button>'+tasks[t]+'</button></td>'+stats.map(([v,n])=>'<td class="'+(v===best?'max':'')+'">'+(n?v.toFixed(1)+' ('+n+')':'—')+'</td>').join('')
+ tr.querySelector('button').onclick=()=>{$('task').value=t;$('seed').value='1';choose();window.scrollTo(0,0)}
+ $('rows').append(tr)
+}
+function play(on){
+ playing=on;$('play').textContent=on?'暂停':'播放';last=performance.now()
+ if(on&&tick>=500)tick=0
+}
+function animate(now){
+ if(playing){
+   const prev=Math.floor(tick)
+   tick=Math.min(500,tick+Math.min(120,Math.max(0,now-last))*Number($('speed').value)/(dt*1000))
+   last=now;if(Math.floor(tick)!==prev)draw()
+   if(tick>=500)play(false)
+ }
+ requestAnimationFrame(animate)
+}
+$('task').onchange=()=>choose();$('seed').onchange=()=>choose(false)
+$('pick0').onchange=$('pick1').onchange=show
+$('play').onclick=()=>play(!playing)
+$('rewind').onclick=()=>{tick=0;draw()}
+$('time').oninput=()=>{play(false);tick=Number($('time').value);draw()}
+$('graph').onclick=e=>{play(false);tick=Math.round(500*Math.min(1,Math.max(0,(e.offsetX-42)/($('graph').clientWidth-57))));draw()}
+window.addEventListener('resize',draw)
+choose();play(!matchMedia('(prefers-reduced-motion: reduce)').matches);requestAnimationFrame(animate)
+</script>
+</html>

@@ -1,0 +1,13 @@
+[
+  {
+    "model": "mt30",
+    "mode": "mppi",
+    "task": "walker-walk",
+    "seed": 1,
+    "steps": 500,
+    "score": 259.2210964683791,
+    "observation": 0.0,
+    "reward": 2.220446049250313e-16,
+    "total": 1.1368683772161603e-13
+  }
+]

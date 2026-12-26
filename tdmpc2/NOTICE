@@ -1,0 +1,31 @@
+TDMPC2.jl
+
+Julia inference and planning reproduction of "TD-MPC2: Scalable, Robust
+World Models for Continuous Control" by Nicklas Hansen, Hao Su and
+Xiaolong Wang, ICLR 2024. https://arxiv.org/abs/2310.16828
+
+Architecture, controller and evaluation conventions
+  https://github.com/nicklashansen/tdmpc2
+  Revision 332f19e4aba4bffe2dc736f45ea7f7bdc585903a
+  Copyright (c) Nicklas Hansen (2023). MIT license in LICENSE.
+  The optional Python checks import the original implementation separately.
+
+Official checkpoints
+  https://huggingface.co/nicklashansen/tdmpc2
+  Revision 8fb2a82efb3bae96941da440128fe1332e4394fd
+  MIT. See checkpoints.sha256 for the exact models. Weights are downloaded
+  on request and included in the separate Linux offline bundle only.
+
+Simulation and task definitions
+  MuJoCo 3.3.7, https://github.com/google-deepmind/mujoco
+  dm_control 1.0.34, https://github.com/google-deepmind/dm_control
+  Copyright Google DeepMind and contributors. Apache License 2.0.
+  Julia task code follows the Control Suite reset, integration, observation
+  and reward definitions for the six domains. The setup script extracts
+  the original XMLs, native library and license files from the two wheels.
+  See assets/dm-license/ and assets/mj-license/ after setup.
+  The optional video uses these models and the original renderer.
+
+The compatible RandomState generator is adapted from the Julia implementation
+in pusht/src/random.jl in this repository. Package sources in the separate
+offline bundle retain their respective notices in depot/packages/.

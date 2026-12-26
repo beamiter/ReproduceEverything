@@ -27,6 +27,10 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 ## 机器人策略复现
 
+[TDMPC2.jl](tdmpc2/README.md) 用 Julia 直接加载 14 份官方权重，在 12 个 DMControl 任务上比较单任务策略、多任务策略和潜空间规划。附有[逐回合回报](tdmpc2/results/returns.csv)、离线回放工具和官方 PyTorch 数值对照。
+
+[![双足跑动、猎豹跑动、机械臂到达和双连杆摆起](tdmpc2/results/preview.png)](tdmpc2/README.md)
+
 [BimanualACT.jl](act/README.md) 用 Julia [从零训练双臂交接策略](act/TRAINING.md)。紧凑 ACT 在 100 个标准初态下全部完成交接并由左手稳握。[抓取前方块移动 3 厘米](act/RECOVERY.md)时，同一套权重只看首帧有 11/50 次达标，重新观察后有 50/50 次达标。项目还提供原尺寸 ACT 的训练、独立权重导出和闭环评测。
 
 [![方块移动后两种控制方式的实测回放](act/results/recovery/preview.png)](act/RECOVERY.md)
