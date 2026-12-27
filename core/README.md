@@ -77,13 +77,32 @@ gx = bicycle_rollout_pullback!(g.controls, start, commands, (1, 0, 0); L=2)
 
 算法先在输出向量里保存每段起点，再倒序用单步解析导数计算 `B' * λ` 和 `A' * λ`。前者覆盖该段的起点，后者传给上一段。计算量随段数线性增长。`!` 版本复用 `Vector{NTuple{3,T}}`，其中 `T` 为推演的浮点类型。缓冲区长度须等于指令数，不能与任何输入共用存储。需要保留上一轮梯度时先复制它。
 
-运行 `julia --startup-file=no --project=core benchmarks/bicycle_pullback.jl` 可[复核三种写法](../benchmarks/bicycle_pullback.jl)。在 Julia 1.12.6 单线程的一次测试中，10,000 段 Float64 指令的最大梯度绝对差为 7.11 × 10⁻¹⁵。下表是预热后 31 次耗时的中位数和单次新增堆分配量，耗时会随机器和负载变化。
+### 同时考虑沿途误差
 
-| 计算方式 | 耗时 | 堆分配 |
-| --- | ---: | ---: |
-| 逐段保存 `bicycle_step_jacobian` 矩阵再反传 | 4.89 ms | 6,640,224 B |
-| `bicycle_rollout_pullback` | 2.31 ms | 240,072 B |
-| `bicycle_rollout_pullback!` 复用输出 | 1.48 ms | 0 B |
+给 `stage_gradients` 传入每个位姿的局部代价对 `(x, y, θ)` 的梯度，就能一次反传整条轨迹。例如，仍然直行两段，希望两段结束时后轴中心都比当前路线向左偏移 1 m，即 `y = 1`。把各节点横向误差平方和的一半作为代价。
+
+```julia
+using JuliaFun
+
+start = (0., 0., 0.)
+commands = [(0., 2., 1.), (0., 2., 1.)]
+path = bicycle_rollout(start, commands; L=2)
+target_y = [0., 1., 1.]
+stage_gradients = [(0., p[2] - goal, 0.) for (p, goal) in zip(path, target_y)]
+g = bicycle_rollout_pullback(start, commands, (0, 0, 0); L=2, stage_gradients)
+@assert g.initial == (0, -2, -6)
+@assert first.(g.controls) == [-4, -1]
+```
+
+两种接口都要求 `stage_gradients` 与 `path` 等长。第 1 项只影响初始位姿梯度，第 i+1 项对应第 i 段结束时的位姿。零时长指令也保留节点。最后一项与单独传入的 `terminal` 相加，上例已计入末端代价，所以 `terminal` 传零。如果代价还直接依赖转角、速度或时长，需另加这部分偏导数。
+
+运行 `julia --startup-file=no --project=core benchmarks/bicycle_pullback.jl` 可[复核两类代价](../benchmarks/bicycle_pullback.jl)。在 Julia 1.12.6 单线程的一次测试中，10,000 段 Float64 指令只计末端代价时，三种写法的最大梯度绝对差为 7.11 × 10⁻¹⁵。再加上 10,001 个节点的横向坐标均方值的一半，最大绝对差为 9.09 × 10⁻¹³。下表给出预热后 31 次耗时的中位数和单次新增堆分配量，不含节点梯度的准备时间。耗时会随机器和负载变化。
+
+| 计算方式 | 仅末端 | 末端与沿途 | 每次堆分配（两类相同） |
+| --- | ---: | ---: | ---: |
+| 逐段保存 `bicycle_step_jacobian` 矩阵再反传 | 3.95 ms | 4.91 ms | 6,640,224 B |
+| `bicycle_rollout_pullback` | 1.55 ms | 1.56 ms | 240,072 B |
+| `bicycle_rollout_pullback!` 复用输出 | 1.45 ms | 1.57 ms | 0 B |
 
 ### 数值边界
 

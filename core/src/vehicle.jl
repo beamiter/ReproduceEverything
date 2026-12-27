@@ -252,49 +252,81 @@ function bicycle_rollout(initial, controls; ref=:rear, L=2.7, lr=1.5)
 end
 
 """
-    bicycle_rollout_pullback(initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+    bicycle_rollout_pullback(initial, controls, terminal;
+                             stage_gradients=nothing, ref=:rear, L=2.7, lr=1.5)
 
-Differentiate a scalar function of the last pose of [`bicycle_rollout`](@ref).
-Pass its gradient with respect to the last `(x, y, θ)` as the three finite
-reals in `terminal`. For example, `(0, 1, 0)` selects the final y coordinate.
-The seed is converted to the rollout's floating-point type.
+Differentiate a scalar cost on the poses of [`bicycle_rollout`](@ref).
+Pass the gradient of the terminal cost with respect to the last `(x, y, θ)`
+as `terminal`. For example, `(0, 1, 0)` selects the final y coordinate.
+
+Optionally supply a vector or tuple of `length(controls) + 1` local pose
+gradients in `stage_gradients`. Entry 1 acts on the initial pose and entry
+`i + 1` acts on the pose after control `i`. The last entry is added to
+`terminal`. Use `terminal = (0, 0, 0)` if all costs are in `stage_gradients`.
+Each gradient must be a triple of finite reals and is converted to the
+rollout's floating-point type. Add any direct control costs separately.
 
 Return `(; final, initial, controls)` with the final pose, the gradient with
 respect to the initial pose and one `(∂δ, ∂v, ∂dt)` gradient per command.
 The duration derivative at zero is one-sided. Vehicle dimensions are fixed.
 The reverse sweep takes linear time and uses only the output for storage.
 """
-function bicycle_rollout_pullback(initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+function bicycle_rollout_pullback(initial, controls, terminal;
+                                  stage_gradients=nothing, ref=:rear, L=2.7, lr=1.5)
     pose, L, lr = _rollout_inputs(initial, controls, ref, L, lr)
     out = Vector{typeof(pose)}(undef, length(controls))
-    return _rollout_pullback!(out, pose, controls, terminal, ref, L, lr)
+    return _rollout_pullback!(out, pose, controls, terminal, stage_gradients, ref, L, lr)
 end
 
 """
-    bicycle_rollout_pullback!(out, initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+    bicycle_rollout_pullback!(out, initial, controls, terminal;
+                              stage_gradients=nothing, ref=:rear, L=2.7, lr=1.5)
 
 Like [`bicycle_rollout_pullback`](@ref), reusing a vector of gradient tuples
 as the returned `controls` field. Supply a `Vector{NTuple{3,T}}` of the same
 length as `controls`, where `T` is the rollout's floating-point type. The
 buffer must not overlap the inputs. Its contents are undefined on error.
 """
-function bicycle_rollout_pullback!(out, initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+function bicycle_rollout_pullback!(out, initial, controls, terminal;
+                                   stage_gradients=nothing, ref=:rear, L=2.7, lr=1.5)
     _check_overlap(out, initial)
     _check_overlap(out, controls)
     _check_overlap(out, terminal)
     pose, L, lr = _rollout_inputs(initial, controls, ref, L, lr, out)
     out isa Vector{typeof(pose)} || throw(ArgumentError("expected a vector of $(typeof(pose))"))
     length(out) == length(controls) || throw(DimensionMismatch("expected one gradient per control"))
-    return _rollout_pullback!(out, pose, controls, terminal, ref, L, lr)
+    return _rollout_pullback!(out, pose, controls, terminal, stage_gradients, ref, L, lr)
 end
 
 _dot3(a, b) = a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
 
-function _rollout_pullback!(out, pose::NTuple{3,T}, controls, terminal, ref, L, lr) where T
-    seed = _triple(terminal)
-    all(_valid_scalar, seed) || throw(ArgumentError("expected a finite terminal gradient"))
-    λ = T.(seed)
-    all(isfinite, λ) || throw(ArgumentError("terminal gradient overflows"))
+function _pose_gradient(::Type{T}, values) where T
+    seed = _triple(values)
+    all(_valid_scalar, seed) || throw(ArgumentError("expected a finite pose gradient"))
+    converted = T.(seed)
+    all(isfinite, converted) || throw(ArgumentError("pose gradient overflows"))
+    return converted
+end
+
+function _add_stage(λ::NTuple{3,T}, stages, i) where T
+    stages === nothing && return λ
+    total = λ .+ _pose_gradient(T, stages[firstindex(stages) + i - 1])
+    all(isfinite, total) || throw(ArgumentError("accumulated pose gradient overflows"))
+    return total
+end
+
+function _rollout_pullback!(out, pose::NTuple{3,T}, controls, terminal, stages, ref, L, lr) where T
+    if stages !== nothing
+        stages isa Union{Tuple,AbstractVector} ||
+            throw(ArgumentError("stage_gradients must be a vector or tuple of triples"))
+        length(stages) == length(controls) + 1 ||
+            throw(DimensionMismatch("expected one gradient per rollout pose including the initial pose"))
+        _check_overlap(out, stages)
+        for stage in stages
+            _check_overlap(out, stage)
+        end
+    end
+    λ = _add_stage(_pose_gradient(T, terminal), stages, length(controls) + 1)
 
     # Recompute each arc from its saved start, then replace that pose with
     # B'λ. Use the local displacement even if absolute positions rounded it away.
@@ -303,7 +335,8 @@ function _rollout_pullback!(out, pose::NTuple{3,T}, controls, terminal, ref, L, 
         δ, v, dt = T.(_triple(controls[firstindex(controls) + i - 1]))
         (; heading, steering, speed, duration) = _step_columns(out[i], δ, v, dt, ref, L, lr)
         grad = (_dot3(steering, λ), _dot3(speed, λ), _dot3(duration, λ))
-        λ = (λ[1], λ[2], _dot3(heading, λ))
+        # Node i precedes command i. Its own cost affects earlier commands only.
+        λ = _add_stage((λ[1], λ[2], _dot3(heading, λ)), stages, i)
         all(isfinite, grad) && isfinite(λ[3]) ||
             throw(ArgumentError("bicycle rollout gradient overflows"))
         out[i] = grad
