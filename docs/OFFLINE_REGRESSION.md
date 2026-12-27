@@ -28,6 +28,29 @@ python3 scripts/check_report.py --current --require-profile portable /tmp/juliaf
 若只关心部分套件，可用 `--only core,drive_lab`。三种选择方式
 `--profile`、`--only` 和 `--retry-from` 互斥。
 
+## 按 Git 改动选择回归
+
+开发时可先看当前工作区相对某次提交涉及哪些套件。以下命令只选择其中的便携检查。
+先运行前两行，若列出了套件，再执行后两行。运行和核对时使用同一个基准提交。
+
+```sh
+base=$(git rev-parse HEAD)
+python3 scripts/check_all.py --changed-since "$base" --profile portable --list
+python3 scripts/check_all.py --changed-since "$base" --profile portable --jobs 2 --output ../changed
+python3 scripts/check_report.py --require-changed-since "$base" --changed-profile portable ../changed
+```
+
+比较已提交的分支时，可先用 `base=$(git merge-base origin/master HEAD)` 确定分叉点。
+需要本地 Git 和可解析的基准提交。浅克隆缺少该提交时命令会报错。
+去掉两处 profile 选项即可在全部套件里选择。
+
+- 比较基准提交和当前工作区，包含已暂存、未暂存和未被 Git 忽略的未跟踪文件。重命名按删除旧路径和添加新路径处理。只考虑[回归输入](#记录内容)，普通说明文档、输出日志与导出的 HTML 不会触发检查。Git 忽略的本地清单不会触发选择，运行后的 `--current` 仍会核对它们。
+- [选择规则](../scripts/check_changes.py)读取每个命令的 Julia 项目，并补充跨目录依赖。例如修改 `shared/flow_steps.jl` 会选择扩散和实验模块、跨模块对照、车辆实验和运动回放。修改 `scripts/apex_supervisor.py` 会选择 `runner`。Julia 源码还会触发语法和笔记本检查。未识别的输入、统一运行器或 Julia 测试包装脚本的改动会选中整个矩阵。指定 `--profile` 后，结果再与该子集取交集。
+- 可以继续用 `--shard` 和 `--balance-from` 分配所选套件。不可与 `--only` 或 `--retry-from` 同用。若没有待测套件，`--list` 输出为空，执行命令成功退出且不创建目录。
+- 原始 `summary.json` 的 `changes` 记录基准提交、子集、改动文件和分片前的套件。核对时 `--require-changed-since` 从本地检出重新计算范围，隐含 `--current`，允许报告包含额外套件。JSON 的 `coverage.changes.missing` 列出缺项。若还指定 `--require-profile portable`，则必须覆盖整个便携子集。
+
+这些规则用于选择优先复测的套件，不跟踪运行时动态加载的所有依赖。新增跨模块引用时请同步更新选择规则。发布前仍建议用 `--require-all` 核对完整矩阵。
+
 ## 浏览和对照两次结果
 
 用 [离线查看器](regression_viewer.html) 打开汇总后的 JSON。第一次运行可沿用上面的轻量结果目录。
@@ -40,6 +63,14 @@ python3 scripts/check_report.py --current --json /tmp/juliafun-portable > report
 2. 检查执行结果、已选入的套件范围和核验状态。即使测试进程正常退出，日志缺失、统计不可用或分片重复也会单独提示。点击色块定位套件，展开行可查看来源编号、退出码和日志摘要。
 3. 选择「打开对照报告」载入另一次汇总，点击「只看有变化的套件」。页面按名称匹配，比较套件是否选入、执行结果、断言统计和日志核验状态。两份报告覆盖的套件与可计数的集合相同时才显示通过断言总数的差值。新增断言也会产生差值。
 4. 点击「保存离线副本」可将当前报告、可选的对照报告和查看器保存到单个 HTML 文件。报告可能包含本地路径，分享前请检查。
+
+想核对分支改动，可在生成汇总时带上和运行时一致的基准与子集。
+
+```sh
+python3 scripts/check_report.py --require-changed-since "$base" --changed-profile portable --json ../changed > changed.json
+```
+
+打开 `changed.json` 后，展开「Git 改动」查看基准提交、改动的输入路径和受影响套件的覆盖数。点击「只看受影响的套件」可同时看到已选入和遗漏的套件。命令会对遗漏项返回非零退出码，页面也会列出名称。这里的「受改动影响」由源码路径决定，「有变化」则比较两份汇总里的测试结果。
 
 页面不联网，显示的是汇总时已有的核验结果。要检查文件是否在导出后发生变化，请保留原始日志并重新执行汇总命令。涉及自动化时以命令退出码为准。当前汇总格式不包含各套件耗时，跨版本比较也不会校验两次运行的机器或计时条件。
 
@@ -212,6 +243,7 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-r
 | 确认当前检出的代码能对应结果 | `--current` | 包含 `--verify`，并要求输入与当前仓库匹配 |
 | 检查完整覆盖 | `--require-all` | 所选套件集合与当前 `check_all.py --list` 完全相同 |
 | 检查指定子集 | `--require-profile robotics` | 覆盖指定子集的所有套件，允许额外套件。也可指定 `portable` 或 `policies` |
+| 检查改动覆盖 | `--require-changed-since REV` | 通过 `--current` 并覆盖本地重新计算的受影响套件。可加 `--changed-profile portable` 限定范围 |
 | 检查分片覆盖 | `--require-shards` | 同一分片计划下的所有编号恰好各一份，没有混入其它报告 |
 | 供其它程序读取 | `--json` | 输出结构化结果，退出条件不变 |
 
@@ -233,7 +265,7 @@ python3 scripts/check_report.py --current --require-all --json /tmp/juliafun-ful
 
 如果两批之间确实修改了代码，可先在普通模式下查看各套件最后的诊断。
 若要得到当前版本的严格全量结果，请在同一输入下重跑完整矩阵。
-比较的是整份输入清单，工具不会自行推断某项改动是否只影响部分套件。
+核对时始终比较整份输入清单，按改动选出的新结果不能让旧版本的报告通过 `--current`。
 
 ## 记录内容
 
@@ -250,6 +282,7 @@ Git 分支名不参与计算。运行前后增加、删除或改写的输入列�
   场景 JSON、CARLA 和 G1 运控的 Python 依赖清单、[G1 训练与评测版本](../motion/xla/releases.json)、车辆与轨迹两个离线示例的 HTML 模板。
   生成的 HTML 报告不参与比对。
 - 运控实验室 HTML 模板及十份 JSON 输入，Unitree 三份策略、参考回放及指令样例，SuperVisualMimic 的步态参数和原始走停记录，Holosoma 的六套 ONNX 和参考输入输出，MimicNow 的四段参考动作、关节树和资源校验清单。
+- R2D2 流式日志、Ape-X 训练记录、RPL 手柄输入与参考回放、SuperVisualMimic 的 ONNX 参考输出、应力测试、恢复参数和停步记录。
 - 四个策略项目的测试 JSON、ZIP、原生接口源码、Playground 的资源索引和 ONNX、TD-MPC2 的权重清单，以及归档核验使用的轨迹、策略文件和结果报告。
 - 排除 Git、Julia depot、缓存、虚拟环境、`.upgrade_loop` 和生成的
   artifacts 目录。G1 实验输出 `motion/runs/` 含下载的模拟器、环境和缓存，也在排除范围内。`unitree/`、`rpl/`、`supervisualmimic/`、`holosoma/`、`mimicnow/`、`pusht/`、`act/` 和 `tdmpc2/` 下的一级 `assets/`、`runs/`、`lib/` 同样跳过。Playground 跳过 `traces/` 和 `assets/` 中除 `onnx/` 外的目录。具体匹配规则可查看 [check_all.py](../scripts/check_all.py)。

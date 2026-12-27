@@ -7,7 +7,7 @@
 <style>
 :root{--ink:#172b32;--soft:#536972;--paper:#f4f6f5;--line:#d8e0df;--green:#006954;--accent:#bce7cc;--red:#a73326}
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 header{color:white;background:#102e34;padding:24px 0 30px}
 main,.top{width:min(1100px,92%);margin:auto}
@@ -42,6 +42,8 @@ strong{font-size:clamp(26px,3vw,36px);display:block;line-height:1.45;letter-spac
 #difference{background:#e8f2ef;padding:12px 15px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
 #difference p{margin:3px 0}
 #difference button,#compare{font-size:13px;padding:4px 9px}
+#impactFiles{max-height:14em;overflow:auto;margin:10px 0 0}
+#showAffected{color:var(--green);font-size:13px;padding:4px 9px;margin-top:10px}
 .delta{font-size:13px;color:#115b72;margin-left:7px}
 details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;overflow-wrap:anywhere}
 details p{font-size:14px;margin-top:8px}summary{font-weight:600}
@@ -100,6 +102,12 @@ footer{padding:4px 0 14px}
       </div>
       <div id="strip" aria-label="每格代表一个套件"></div>
       <p class="muted">绿色代表通过且日志已核验，斜纹代表待检查，灰色代表未选入。选择色块可定位套件。</p>
+      <details id="impact" hidden>
+        <summary id="impactTitle"></summary>
+        <p id="impactNote"></p>
+        <pre id="impactFiles" tabindex="0" aria-label="改动的回归输入"></pre>
+        <button id="showAffected">只看受影响的套件</button>
+      </details>
       <div id="difference" hidden>
         <div class="tools"><b id="deltaTitle"></b><button id="clear">移除对照</button></div>
         <p id="deltaText"></p>
@@ -118,6 +126,7 @@ footer{padding:4px 0 14px}
             <option value="all">全部套件</option><option value="issues">待检查</option>
             <option value="counted">有断言统计</option><option value="other">示例与审计</option>
             <option value="absent">未选入</option>
+            <option value="affected" id="affectedOption" hidden>受改动影响</option>
             <option value="changes" id="changedOption" hidden>有变化</option>
           </select>
           <button id="reset">重置</button>
@@ -194,12 +203,26 @@ function compare(d, name) {
   }));
   reset();
 }
-$('changes').onclick = () => {
+function filterBy(value) {
   $('query').value = '';
-  $('filter').value = 'changes';
+  $('filter').value = value;
   draw();
-};
+}
+$('changes').onclick = () => filterBy('changes');
+$('showAffected').onclick = () => filterBy('affected');
 $('clear').onclick = () => compare(null);
+function validImpact(plan, results, unselected) {
+  if (!plan || typeof plan.base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(plan.base) ||
+      !(plan.profile === null || typeof plan.profile === 'string')) return false;
+  for (const group of [plan.files, plan.suites, plan.missing]) {
+    if (!Array.isArray(group) || !group.every(s => typeof s === 'string' && s.length) ||
+        new Set(group).size !== group.length) return false;
+  }
+  const selected = new Set(results.map(r => r.suite));
+  const missing = plan.suites.filter(s => !selected.has(s));
+  return plan.complete === (missing.length === 0) && missing.length === plan.missing.length &&
+    missing.every(s => plan.missing.includes(s) && unselected.includes(s));
+}
 function validate(d) {
   const t = d?.test_counts, c = d?.coverage, v = d?.verification;
   const validCounts = obj => ['passed','broken','expected_failures','skipped'].every(
@@ -218,7 +241,8 @@ function validate(d) {
       (d.shards && !Array.isArray(d.shards.indices)) ||
       !d.results.every(r => typeof r?.suite === 'string' && typeof r.status === 'string' &&
         typeof r.log_status === 'string' && (!r.test_counts || validCounts(r.test_counts)) && Number.isInteger(r.source) && r.source > 0 &&
-        r.source <= d.sources.length) || !c.missing.every(name => typeof name === 'string'))
+        r.source <= d.sources.length) || !c.missing.every(name => typeof name === 'string') ||
+      (c.changes !== undefined && !validImpact(c.changes,d.results,c.missing)))
     throw Error('请选择 check_report.py --json 生成的汇总文件。原始 summary.json 需要先汇总。');
 }
 const hasIssue = r => r.status !== 'passed' || r.log_status !== 'verified' ||
@@ -235,6 +259,19 @@ function render(d, name) {
   if (c.unexpected.length) alerts.push('矩阵外的套件有 ' + c.unexpected.join('、'));
   if (c.profile && !c.profile.complete)
     alerts.push(c.profile.name + ' 子集缺少 ' + c.profile.missing.join('、'));
+  const plan = c.changes;
+  $('impact').hidden = $('affectedOption').hidden = !plan;
+  $('impact').open = false;
+  if (plan) {
+    const covered = plan.suites.length - plan.missing.length;
+    $('impactTitle').textContent = 'Git 改动 · ' + plan.files.length + ' 份输入 · 已选入 ' +
+      covered + ' / ' + plan.suites.length + ' 个受影响套件';
+    $('impactNote').textContent = '基准提交 ' + plan.base.slice(0,12) + ' · ' +
+      (plan.profile ? plan.profile + ' 子集' : '全部套件') + '。覆盖数只统计是否选入，执行结果见下方列表。';
+    $('impactFiles').textContent = plan.files.map(path => JSON.stringify(path).slice(1,-1)).join('\n') ||
+      '没有改动的回归输入。';
+    if (!plan.complete) alerts.push('未选入的受影响套件有 ' + plan.missing.join('、'));
+  }
   // The CLI requires a separate invocation for a pure shard plan. A merged
   // report can also contain unrelated jobs or individual suite retries.
   const mixed = d.shards && d.shards.indices.length < d.sources.length;
@@ -286,6 +323,7 @@ function draw(first) {
   const visible = rows.filter(r => {
     if (!r.suite.toLowerCase().includes(search)) return false;
     if (filter === 'changes') return changed(r);
+    if (filter === 'affected') return report.coverage.changes?.suites.includes(r.suite);
     if (filter === 'absent') return r.status === 'absent';
     if (filter === 'all') return true;
     if (filter === 'issues') return r.status !== 'absent' && hasIssue(r);

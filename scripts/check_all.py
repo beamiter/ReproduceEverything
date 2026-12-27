@@ -204,7 +204,12 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
                              'evidence/gridworld-refresh/guard-counts.csv',
                              'evidence/gridworld-refresh/selection.csv.gz',
                              'evidence/gridworld-refresh/selection-counts.csv',
-                             'evidence/rl-r2d2/stream.txt',
+                             'evidence/rl-r2d2/stream.txt', 'evidence/rl-apex/training.txt',
+                             'rpl/examples/gamepad.json', 'rpl/test/data/reference.json',
+                             'rpl/test/data/sim2sim.zip', 'supervisualmimic/test/onnx_oracle.json',
+                             'supervisualmimic/results/balance/stress.json',
+                             'supervisualmimic/results/balance/recovery/parameters.json',
+                             'supervisualmimic/results/balance/stops/previous-held.json',
                              'evidence/gridworld-replay/dsw-native.csv',
                              'evidence/gridworld-replay/dsw-controlled.csv')) | frozenset(
     f'evidence/gridworld-stability/{mode}/{name}.csv'
@@ -245,6 +250,44 @@ def _source_file(relative, name):
                 and name.endswith('.txt')))
 
 
+def _input_directory(parent, name):
+    # Match repository_walk.jl. Restrict run and asset exclusions to their package.
+    if name in _INPUT_EXCLUDES:
+        return False
+    if parent == 'motion':
+        return name != 'runs'
+    if parent == 'playground':
+        return name != 'traces'
+    if parent == 'playground/assets':
+        return name == 'onnx'
+    if parent in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow',
+                  'pusht', 'act', 'tdmpc2'):
+        return name not in ('assets', 'runs', 'lib')
+    return True
+
+
+def _input_path(relative):
+    # This also works for deleted files, which cannot be looked up on disk.
+    parts = relative.split('/')
+    return (relative.rpartition('/')[0] != 'playground/assets'
+            and _source_file(relative, parts[-1])
+            and all(_input_directory('/'.join(parts[:i]), part)
+                    for i, part in enumerate(parts[:-1])))
+
+
+def change_plan(revision, profile=None):
+    if __package__:
+        from . import check_changes
+    else:
+        import check_changes
+    base, paths = check_changes.changed_paths(ROOT, revision)
+    files = [path for path in paths if _input_path(path)]
+    suites = check_changes.affected_suites(files, commands('julia'), _POLICY_PROJECTS)
+    if profile:
+        suites = [suite for suite in suites if suite in PROFILES[profile]]
+    return dict(base=base, profile=profile, files=files, suites=suites)
+
+
 def source_snapshot(root):
     def fail(error):
         raise error
@@ -252,19 +295,10 @@ def source_snapshot(root):
     files = {}
     try:
         for directory, children, names in os.walk(root, onerror=fail):
-            children[:] = [d for d in children if d not in _INPUT_EXCLUDES]
-            # Prune only package-local checkouts and runs, as in repository_walk.jl.
             package = pathlib.Path(directory).relative_to(root).as_posix()
-            if package == 'motion' and 'runs' in children:
-                children.remove('runs')
-            elif package == 'playground' and 'traces' in children:
-                children.remove('traces')
-            elif package == 'playground/assets':
-                children[:] = [d for d in children if d == 'onnx']
+            children[:] = [d for d in children if _input_directory(package, d)]
+            if package == 'playground/assets':
                 continue
-            elif package in ('unitree', 'rpl', 'supervisualmimic', 'holosoma', 'mimicnow',
-                             'pusht', 'act', 'tdmpc2'):
-                children[:] = [d for d in children if d not in ('assets', 'runs', 'lib')]
             for name in names:
                 path = pathlib.Path(directory) / name
                 relative = path.relative_to(root).as_posix()
@@ -808,7 +842,7 @@ def run_parallel(rows, out, env, limits, report, summary, jobs):
     return 130 if cancelled else int(report['status'] != 'passed')
 
 
-def run_matrix(rows, out, env, timeout, *, full_run, jobs=1, shard=None):
+def run_matrix(rows, out, env, timeout, *, full_run, jobs=1, shard=None, changes=None):
     if not isinstance(jobs, int) or jobs < 1:
         raise ValueError("jobs must be a positive integer")
     # Never overwrite earlier evidence, including an empty output directory.
@@ -830,6 +864,8 @@ def run_matrix(rows, out, env, timeout, *, full_run, jobs=1, shard=None):
                   python_version='.'.join(map(str, sys.version_info[:3])))
     if shard is not None:
         report['shard'] = shard
+    if changes is not None:
+        report['changes'] = changes
     if 'full_e2e' in names:
         report['e2e_settings'] = dict(
             optimization='-O0' if '-O0' in dict(rows)['full_e2e'] else 'default',
@@ -896,6 +932,8 @@ def main(argv=None):
                                 'robotics also includes the G1 suites and the lab audit')
     selection.add_argument('--retry-from', metavar='REPORT',
                            help='retry unsuccessful or unverified suites from a run directory or summary.json')
+    parser.add_argument('--changed-since', metavar='REV',
+                        help='select suites affected by local Git changes since REV, optionally within --profile')
     parser.add_argument('--shard', metavar='INDEX/COUNT',
                         help='run one share of the selection, numbered from 1 (default: round robin)')
     parser.add_argument('--balance-from', metavar='REPORT',
@@ -909,12 +947,17 @@ def main(argv=None):
     parser.add_argument('--list', action='store_true', help='list suite names without running tests')
     args = parser.parse_args(argv)
     rows = commands(args.julia, fast_e2e=args.fast_e2e)
-    shard = None
+    shard = changes = None
+    if args.changed_since is not None and (args.only is not None or args.retry_from is not None):
+        parser.error('--changed-since cannot be used with --only or --retry-from')
     if args.balance_from is not None and args.shard is None:
         parser.error('--balance-from requires --shard')
     try:
         if args.retry_from is not None:
             selected = retry_commands(rows, args.retry_from)
+        elif args.changed_since is not None:
+            changes = change_plan(args.changed_since, args.profile)
+            selected = [row for row in rows if row[0] in changes['suites']]
         else:
             only = ','.join(PROFILES[args.profile]) if args.profile else args.only
             selected = select_commands(rows, only)
@@ -932,13 +975,14 @@ def main(argv=None):
     if out.exists():
         parser.error('new output required; preserve previous failures')
     if not selected:
-        print('No suites need retry. No output directory created.')
+        reason = 'No suites need retry.' if changes is None else 'No affected suites in selection.'
+        print(reason, 'No output directory created.')
         return 0
     env = dict(os.environ, JULIA=args.julia,
                JULIA_PKG_OFFLINE='true', JULIA_NUM_THREADS='1',
                OPENBLAS_NUM_THREADS='1', GKSwstype='100')
     return run_matrix(selected, out, env, args.timeout, full_run=len(selected) == len(rows),
-                      jobs=args.jobs, shard=shard)
+                      jobs=args.jobs, shard=shard, changes=changes)
 
 
 if __name__ == '__main__':

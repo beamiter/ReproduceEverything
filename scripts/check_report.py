@@ -160,10 +160,21 @@ def main(argv=None):
                         help='require the exact current suite list, including across merged reports')
     parser.add_argument('--require-profile', choices=runner.PROFILES,
                         help='require coverage of every suite in this profile, allowing extra suites')
+    parser.add_argument('--require-changed-since', metavar='REV',
+                        help='require current verified results for suites affected since Git REV (implies --current)')
+    parser.add_argument('--changed-profile', choices=runner.PROFILES,
+                        help='limit --require-changed-since to suites within this profile')
     parser.add_argument('--require-shards', action='store_true',
                         help='require exactly one report for each shard of one selection plan')
     args = parser.parse_args(argv)
+    if args.changed_profile and args.require_changed_since is None:
+        parser.error('--changed-profile requires --require-changed-since')
+    changes = None
     try:
+        if args.require_changed_since is not None:
+            # Compute this from the checkout, never from an archived path list or revision.
+            args.current = True
+            changes = runner.change_plan(args.require_changed_since, args.changed_profile)
         report = summarize(args.reports, current=args.current)
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -173,10 +184,19 @@ def main(argv=None):
         missing_profile = sorted(set(runner.PROFILES[args.require_profile]) - set(report['selected']))
         report['coverage']['profile'] = dict(name=args.require_profile, missing=missing_profile,
                                              complete=not missing_profile)
+    missing_changes = []
+    if changes is not None:
+        missing_changes = [name for name in changes['suites'] if name not in report['selected']]
+        report['coverage']['changes'] = dict(changes, missing=missing_changes, complete=not missing_changes)
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         print_table(report)
+        if changes is not None:
+            print(f'Since {changes["base"][:12]} ({changes["profile"] or "all"}), '
+                  f'{len(changes["files"])} changed inputs, {len(changes["suites"])} affected suites')
+            if missing_changes:
+                print('Missing affected suites: ' + ', '.join(missing_changes))
         if missing_shards:
             print('Expected one report per shard of the same plan.')
         if missing_profile:
@@ -192,7 +212,8 @@ def main(argv=None):
                verification['inputs'] == 'invalid')
     return int(report['status'] != 'passed' or bool(report['test_counts']['unavailable'])
                or bool(damaged) or ((args.verify or args.current) and not verification['verified'])
-               or missing_shards or bool(missing_profile) or (args.require_all and not report['coverage']['complete']))
+               or missing_shards or bool(missing_profile) or bool(missing_changes)
+               or (args.require_all and not report['coverage']['complete']))
 
 
 if __name__ == '__main__':
