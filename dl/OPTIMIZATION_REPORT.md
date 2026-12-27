@@ -17,6 +17,89 @@ training.
 | 94 | `greedy_decode(; presence_penalty)` once-per-seen-token subtract |
 | 99 | `token_f1` — micro precision / recall / F1 (pad-aware) |
 
+### Sampling with a large vocabulary
+
+Use `top_k` with a positive temperature to bound the work after scoring.
+Both `greedy_decode` and `greedy_decode_batch` use the same [sampler](sampling.jl).
+For example, these two inputs use independent random streams.
+
+```julia
+include("dl/transformer_final.jl")
+using .JuliaFunTransformers, Random
+Random.seed!(24)
+cfg = TransformerConfig(d_model=32, n_heads=4, n_layers=1, d_ff=64, max_len=8)
+model = Seq2SeqTransformer(src_vocab_size=100, tgt_vocab_size=16_384, config=cfg)
+source = [4 8; 6 9; 1 5]
+sequences = greedy_decode_batch(model, source; max_new_tokens=8,
+    temperature=0.83, top_k=32, top_p=0.92, min_p=0.03,
+    rng=MersenneTwister.([51, 52]))
+```
+
+For common host floating-point vectors and `1 ≤ top_k ≤ min(256, vocab ÷ 4)`,
+a min-heap keeps the strongest scaled logits. The lowest token ID wins an
+exact tie. Sorting the survivors by ID restores vocabulary order for the
+nucleus filter and the cumulative draw. The sampler normalizes just these
+candidates and applies top-p before min-p. Each draw still consumes one
+Float32 random number, even with a single candidate. The projection and
+the scan for the maximum still cover the full vocabulary.
+
+The compact path needs O(k) auxiliary memory and O(V log(k + 1)) worst-case
+time for vocabulary size V and cutoff k. A larger cutoff or `top_k=0` uses
+the full distribution. Temperature zero keeps greedy argmax. Floating-point
+summation order and exponential evaluation can affect decisions at probability
+boundaries. In a comparison with `4e98efd`, 9,072 draws from ordinary,
+tied and masked logits matched. This sample does not imply bitwise agreement.
+
+For a boundary example, use 1,024 logits with the first equal to 0 and
+the rest equal to -1. Hold the categorical draw at `prevfloat(1f0)`.
+With `top_k=10`, `temperature=1/log(9.0)` and `top_p=0.5f0`, the leading
+probability lies at the nucleus cutoff. A second case uses `top_k=2`,
+`temperature=-1/log(Float64(0.1f0))` and `min_p=0.1f0`. Leave the other
+filter disabled in each case. On Julia 1.12.6 with Flux 0.16.10 the
+previous implementation drew token 1 and the compact path drew token 2
+in both cases. Pin the sampler version for exact sequence replay.
+
+The [standalone checks](test_sampling.jl) use only Julia standard libraries.
+Run them from the repository root with
+`julia --startup-file=no dl/test_sampling.jl`. They cover stable ties, sparse
+support, extreme temperatures, nonfinite logits, the dense fallback and
+random stream alignment against a full-vocabulary reference. A second
+comparison with the original NNlib implementation matched all 9,072
+seeded draws (5,184 compact and 3,888 dense) and the following RNG value.
+
+### Measurements for 32 token draws
+
+Each row compares the sampler from commit `4e98efd` with the compact path.
+Tests used Julia 1.12.6, Flux 0.16.10, one Julia thread and one BLAS thread.
+The timings are medians of 11 alternating measurements after two warmups
+per method on a shared CPU. Bytes refer to cumulative allocation per group
+of 32 draws. Timings depend on system load.
+
+| Vocabulary | k | Filters after k | Original ms | Compact ms | Original bytes | Compact bytes |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 16,384 | 32 | top-p, min-p | 233.84 | 13.52 | 59,287,104 | 161,088 |
+| 65,536 | 32 | top-p, min-p | 1,162.02 | 58.36 | 237,020,736 | 161,088 |
+| 65,536 | 64 | top-p, min-p | 1,038.79 | 60.49 | 237,020,224 | 293,696 |
+| 65,536 | 256 | top-p, min-p | 747.79 | 53.21 | 237,019,552 | 1,080,736 |
+| 65,536 | 32 | none | 73.20 | 18.64 | 102,776,384 | 70,976 |
+
+Each arm sampled 32 columns of standard normal Float32 logits from
+`MersenneTwister(24)`, with tokens 1–3 masked, temperature 0.83 and a separate
+`MersenneTwister(51)` for draws. The filters used `top_p=0.92f0` and
+`min_p=0.03f0`. All sampled IDs and subsequent RNG checks matched.
+These measurements exclude the model and output projection.
+
+A separate cached decoding run included the encoder, cache creation and
+output projection. A one-layer model (width 32, four heads, feed-forward
+width 64, target vocabulary 16,384) processed four eight-token sources.
+EOS was masked to force eight draws per source. The two fixed-length loops
+differed only in the sampler. With k = 32 and both filters, median time
+fell from 52.97 ms to 8.53 ms and allocated bytes from 63,878,008 to
+4,751,992. The resulting sequences agreed with public single-source,
+batched and full-prefix generation checks. Compare timings within each
+experiment only. The sampler and model runs took place under different
+system loads.
+
 ## Verify
 
 ```bash
