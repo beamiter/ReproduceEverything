@@ -2,7 +2,7 @@
 module DriveLab
 
 using JuliaFun: bicycle_step, bicycle_step_jacobian, bicycle_rollout, bicycle_rollout_pullback,
-                bicycle_velocity
+                bicycle_rollout_pullback!, bicycle_velocity
 include(joinpath(@__DIR__, "..", "traj", "traj_final.jl"))
 using .JuliaFunTraj: PVA, JerkBasis, jerk_plan, motion_metrics, MotionMetricIndex, step_pva
 include(joinpath(@__DIR__, "..", "diffusion", "diffusion_final.jl"))
@@ -12,6 +12,7 @@ include("lab_export.jl")
 const HZ = 40
 const PERIODS = [1., 0.5, 0.25, 0.1, 0.05]
 const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
+const DELAYS = [1, 2, 3, 4] # full seconds before the bias becomes known
 const MAX_TRIM = deg2rad(6.)
 const L = 2.7
 const START = (0., 0., 0.)
@@ -48,7 +49,7 @@ end
 
 # Evaluate at display times with a constant steering offset. These are
 # fresh circular arcs, independent of the linearized prediction.
-function offset_path(tr, angles, offset)
+function sampled_controls(tr, angles, offset)
     commands = Tuple{Float64,Float64,Float64}[]
     previous = first(tr.knots).p
     for (i, δ) in enumerate(angles), j in 1:HZ
@@ -56,8 +57,11 @@ function offset_path(tr, angles, offset)
         push!(commands, (δ+offset, (p-previous)*HZ, 1/HZ))
         previous = p
     end
-    return collect.(bicycle_rollout(START, commands; L))
+    return commands
 end
+
+offset_path(tr, angles, offset) =
+    collect.(bicycle_rollout(START, sampled_controls(tr, angles, offset); L))
 
 # Given a known constant bias, change the steering in just one phase. Two
 # reverse passes give the columns of the endpoint position Jacobian for all
@@ -85,6 +89,68 @@ function corrections(tr, controls, offset, goal)
         end
         (;trim, error, arc)
     end
+end
+
+# One turn command is shared by 40 samples. The cost is half the mean
+# squared position error over the 320 post-step samples, in square metres.
+function track(commands, trims, reference)
+    controls = [(δ+trims[cld(k,HZ)], v, dt) for (k,(δ,v,dt)) in enumerate(commands)]
+    path = bicycle_rollout(START, controls; L)
+    loss = sum(2:length(path)) do k
+        (path[k][1]-reference[k][1])^2 + (path[k][2]-reference[k][2])^2
+    end / (2 * length(commands))
+    return (;controls, path, loss)
+end
+
+function tracking_gradient(trial, reference, stages, buffer)
+    n = length(trial.controls)
+    for k in eachindex(reference)
+        x,y,_ = trial.path[k]
+        stages[k] = ((x-reference[k][1])/n, (y-reference[k][2])/n, 0.)
+    end
+    result = bicycle_rollout_pullback!(buffer, START, trial.controls, (0.,0.,0.); L,
+                                       stage_gradients=stages)
+    gradient = zeros(PHASES)
+    for (k, g) in enumerate(result.controls)
+        gradient[cld(k,HZ)] += g[1]
+    end
+    return gradient
+end
+
+# Simply cancelling the bias after detection leaves an accumulated pose
+# error. Starting there, adjust only future commands. Spectral step sizes
+# accelerate the projected gradient method. Backtrack on actual arc costs.
+function recover(commands, offset, delay, reference)
+    trims = [i <= delay ? 0. : -offset for i in 1:PHASES]
+    current = track(commands, trims, reference)
+    baseline = current.loss
+    stages, buffer = similar(current.path), similar(commands)
+    gradient = tracking_gradient(current, reference, stages, buffer)
+    step = 1.
+    active = delay+1:PHASES
+    for _ in 1:80
+        candidate = copy(trims)
+        for i in active
+            candidate[i] = clamp(trims[i]-step*gradient[i], -MAX_TRIM, MAX_TRIM)
+        end
+        delta = candidate - trims
+        slope = sum(delta .* gradient)
+        slope >= -1e-15 && break
+        trial = track(commands, candidate, reference)
+        if trial.loss > current.loss + 1e-4*slope
+            step *= 0.5
+            continue
+        end
+        next = tracking_gradient(trial, reference, stages, buffer)
+        curvature = sum(delta .* (next - gradient))
+        if curvature > 0
+            step = clamp(sum(abs2, delta)/curvature, 1e-8, 1.)
+        end
+        current, gradient, trims = trial, next, candidate
+    end
+    # The unobserved prefix is shared with the constant-bias experiment.
+    tail = collect.(current.path[delay*HZ+2:end])
+    return (;trims, tail, cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss))
 end
 
 function scene(name, tr, angles)
@@ -127,8 +193,13 @@ function scene(name, tr, angles)
     estimates = [euler(tr, angles, dt) for dt in PERIODS]
     offsets = [offset_path(tr, angles, deg2rad(b)) for b in BIASES]
     trims = [corrections(tr, controls, deg2rad(b), last(knots)) for b in BIASES]
+    recovery = map(BIASES) do b
+        offset = deg2rad(b)
+        commands = sampled_controls(tr, angles, offset)
+        [recover(commands, offset, delay, path) for delay in DELAYS]
+    end
     return (;name, angles, path, estimates, max_position, max_heading, calls,
-            sensitivity, offsets, trims)
+            sensitivity, offsets, trims, recovery)
 end
 
 function examples()
@@ -152,7 +223,8 @@ function examples()
         scene("绕行变道", tr, deg2rad.([0,22,16,-23,-23,16,22,0])),
         scene("发卡弯", tr, [0.,0.,0.,turn,turn,0.,0.,0.]),
     ]
-    return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, profile, metrics, rolling, scenes)
+    return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, delays=DELAYS,
+            profile, metrics, rolling, scenes)
 end
 
 export_lab(path,data=examples()) = export_html(path, joinpath(@__DIR__,"drive_lab.html"),

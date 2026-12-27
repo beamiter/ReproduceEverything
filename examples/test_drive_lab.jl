@@ -51,6 +51,42 @@ include("drive_lab.jl")
         end
         residuals = Float64[]
         @test length(scene.trims) == length(data.biases)
+        @test length(scene.recovery) == length(data.biases)
+        @test data.delays == [1,2,3,4]
+        for (degrees, runs) in zip(data.biases, scene.recovery)
+            offset = deg2rad(degrees)
+            commands = DriveLab.sampled_controls(tr, scene.angles, offset)
+            @test length(runs) == length(data.delays)
+            for (delay, run) in zip(data.delays, runs)
+                @test length(run.trims) == length(scene.angles)
+                @test all(iszero, run.trims[1:delay])
+                @test maximum(abs, run.trims) <= deg2rad(6.)
+                cancel = [i <= delay ? 0. : -offset for i in eachindex(scene.angles)]
+                simple = DriveLab.offset_path(tr, scene.angles + cancel, offset)
+                actual = DriveLab.offset_path(tr, scene.angles + run.trims, offset)
+                @test actual[1:delay*data.hz+1] == simple[1:delay*data.hz+1]
+                @test length(run.tail) == length(actual)-delay*data.hz-1
+                @test all(isapprox(p,actual[k+delay*data.hz+1]; atol=1e-11)
+                          for (k,p) in enumerate(run.tail))
+                rms(path) = sqrt(sum(hypot((path[k]-scene.path[k])[1:2]...)^2
+                                     for k in 2:length(path)) / (length(path)-1))
+                @test run.cancel_rms ≈ rms(simple) atol=1e-11
+                @test run.rms ≈ rms(actual) atol=1e-11
+                @test 0 < run.rms < run.cancel_rms
+            end
+            # Verify the reduction from 320 frame-level derivatives to
+            # eight shared steering commands by independent perturbations.
+            u = runs[2].trims
+            trial = DriveLab.track(commands, u, scene.path)
+            g = DriveLab.tracking_gradient(trial, scene.path, similar(trial.path), similar(commands))
+            for i in eachindex(u)
+                delta = zeros(length(u))
+                delta[i] = h
+                hi = DriveLab.track(commands, u + delta, scene.path).loss
+                lo = DriveLab.track(commands, u - delta, scene.path).loss
+                @test g[i] ≈ (hi-lo)/(2h) atol=2e-7 rtol=1e-7
+            end
+        end
         for (degrees, biased, trials) in zip(data.biases, scene.offsets, scene.trims)
             @test length(biased) == length(scene.path)
             @test first(biased) == zeros(3)

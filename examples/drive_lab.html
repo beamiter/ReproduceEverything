@@ -47,11 +47,20 @@ small{font-size:12px}
 #mode button{border:0;background:none;box-shadow:none;padding:9px 14px;color:var(--muted);font-size:14px}
 #mode button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #1c343924;color:var(--green)}
 #biases button{font-size:12px;font-variant-numeric:tabular-nums}
-#corrections{padding:12px 22px 18px;border-top:1px solid var(--line)}
-#phases{grid-auto-flow:row;grid-template-columns:repeat(8,minmax(0,1fr))}
+#corrections,#recoveryPanel{padding:12px 22px 18px;border-top:1px solid var(--line)}
+#phases,#schedule{grid-auto-flow:row;grid-template-columns:repeat(8,minmax(0,1fr))}
+#recoveryPanel .row{flex-wrap:wrap;margin-bottom:10px}
+#recoveryPanel h3{margin:0}
+#delays button{padding:4px 12px}
+#schedule button{font-weight:500;flex-direction:column;gap:3px;padding:5px 2px}
+#schedule button[aria-current=true]{border-color:#7952b2;background:#f7f2ff}
+#schedule span{width:85%;height:6px;background:linear-gradient(to right,#eef2f4 49%,#70808c 49% 51%,#eef2f4 51%);border-radius:4px}
+#schedule i{display:block;height:100%;border-radius:4px;background:#7952b2}
+#schedule button.early{color:var(--muted);background:#f6f8f9}
+#gain{font-size:13px;margin-top:8px}
 @media(max-width:1050px){
-  #phases{grid-template-columns:repeat(4,minmax(0,1fr))}
-  #corrections{padding:12px}
+  #phases,#schedule{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #corrections,#recoveryPanel{padding:12px}
 }
 #phases button{flex-direction:column;gap:2px;padding:6px 0;font-weight:400}
 #phases b{font-size:15px}
@@ -73,7 +82,7 @@ small{font-size:12px}
 @media(max-width:800px){
   .intro.row{display:block}
   #mode{margin-top:14px}
-  #mode button{padding:6px}
+  #mode button{padding:6px 2px;font-size:13px}
   #display .plot>.row{flex-wrap:wrap}
   .legend{flex-wrap:wrap}
 }
@@ -154,7 +163,7 @@ aside{gap:16px}
   <div class="intro row">
     <div><h1>车辆轨迹实验室</h1><p id="question">同一组速度和转向指令，积分步长会让车辆偏离多远？</p></div>
     <div id="mode" class="choices" role="group" aria-label="实验模式">
-      <button data-mode="euler">积分步长</button><button data-mode="bias">转向偏差</button><button data-mode="trim">单段纠偏</button>
+      <button data-mode="euler">积分步长</button><button data-mode="bias">转向偏差</button><button data-mode="trim">单段纠偏</button><button data-mode="recovery">延迟纠偏</button>
     </div>
   </div>
   <div class="layout">
@@ -212,6 +221,14 @@ aside{gap:16px}
         <div id="phases" class="choices" role="group" aria-label="选择纠偏时段"></div>
         <p id="outcome" aria-live="polite"></p>
       </div>
+      <div id="recoveryPanel" hidden>
+        <div class="row">
+          <h3>发现偏差的时刻</h3>
+          <div id="delays" class="choices" role="group" aria-label="发现偏差的时刻"></div>
+        </div>
+        <div id="schedule" class="choices" role="group" aria-label="各段转角修正量，点击跳转"></div>
+        <p id="gain" aria-live="polite"></p>
+      </div>
     </section>
     <aside class="card">
       <h2>实验设置</h2>
@@ -222,9 +239,9 @@ aside{gap:16px}
         <div id="biases" class="choices" hidden></div>
       </div>
       <div id="endpoints" hidden>
-        <h3>终点位置误差</h3>
-        <div class="row">纠偏前<span><i id="beforeBar"></i></span><b id="before"></b></div>
-        <div class="row">纠偏后<span><i id="afterBar"></i></span><b id="after"></b></div>
+        <h3 id="metric">终点位置误差</h3>
+        <div class="row"><label id="beforeLabel">纠偏前</label><span><i id="beforeBar"></i></span><b id="before"></b></div>
+        <div class="row"><label id="afterLabel">纠偏后</label><span><i id="afterBar"></i></span><b id="after"></b></div>
       </div>
       <div class="chart">
         <div class="row">
@@ -248,6 +265,7 @@ aside{gap:16px}
     <p id="window"></p>
     <p>「转向偏差」给每段前轮转角加上相同的零点偏差。绿色为原始路线，琥珀色为加入偏差后的解析路线，紫色为原始路线加上雅可比矩阵给出的一阶修正。图表中的误差比较前两条路线。预测残差单独比较紫色和琥珀色。</p>
     <p>「单段纠偏」假设出发前已知持续偏差。Julia 反向计算终点坐标对各段转角的导数，分别求使线性预测的终点距离最小的修正量，限制在 ±6° 内，再用圆弧模型复算八个候选。紫色粗线标出唯一修正的时段。图表比较纠偏路线与原始路线，不约束途中偏离或终点航向。</p>
+    <p>「延迟纠偏」在发现偏差前无法修改指令。琥珀色路线从发现时刻起抵消偏差，保留当时的位置和航向。紫色路线从同一位姿出发，逐秒调整余下的转角，目标是降低全程 320 个步末的位置均方根误差。修正量均相对带偏差的转角，限制在 ±6° 内。实验未约束转向速率，也没有检测碰撞。</p>
     <p>每段转角固定，解析法用实际行驶距离计算圆弧。显式欧拉法在每步起点读取速度、转角和航向，步内沿切线推进。车辆图标仅示意朝向，绿色圆点标出后轴中心。位置误差按 40 Hz 采样，步内使用欧拉直线插值。</p>
     <p id="verification"></p>
   </details>
@@ -256,10 +274,10 @@ aside{gap:16px}
 const data = __JULIAFUN_DRIVE_DATA__;
 const $ = id => document.getElementById(id);
 const last = data.profile.length-1;
-let scenario = 0, step = 1, bias = 4, mode = 'euler', phase = 0, frame = last/2;
-let errors, overlay, residuals, project, chartY, raf, started;
+let scenario = 0, step = 1, bias = 4, mode = 'euler', phase = 0, delay = 1, frame = last/2;
+let errors, comparison, overlay, residuals, project, chartY, raf, started;
 const scene = () => data.scenes[scenario];
-const estimate = () => mode === 'euler' ? scene().estimates[step] : scene().offsets[bias];
+const recovery = () => scene().recovery[bias][delay];
 const candidates = () => scene().trims[bias];
 const prediction = degrees => scene().path.map((p,i) =>
   p.map((value,k) => value + (degrees*Math.PI/180)*scene().sensitivity[i][k]));
@@ -272,27 +290,57 @@ function bestPhase() {
   const costs = candidates().map(t => t.error);
   return costs.indexOf(Math.min(...costs));
 }
-function correctedPath(candidate, index) {
-  // The post-correction commands have not changed. Re-anchor the remaining
-  // biased poses to the new end of this arc, preserving relative motion.
-  const path = estimate(), start = index*data.hz, end = start+data.hz;
-  const [x0,y0,h0] = path[end], [x1,y1,h1] = candidate.arc.at(-1);
+// Re-anchor the remaining poses after any prefix change that leaves
+// the subsequent commands unchanged, preserving relative motion.
+function continuePath(prefix, path) {
+  const end = prefix.length-1;
+  const [x0,y0,h0] = path[end], [x1,y1,h1] = prefix[end];
   const turn = h1-h0, c = Math.cos(turn), s = Math.sin(turn);
   const tail = path.slice(end+1).map(([x,y,h]) =>
     [x1+c*(x-x0)-s*(y-y0), y1+s*(x-x0)+c*(y-y0), h+turn]);
-  return path.slice(0,start+1).concat(candidate.arc,tail);
+  return prefix.concat(tail);
+}
+function correctedPath(candidate, index) {
+  const prefix = comparison.slice(0,index*data.hz+1).concat(candidate.arc);
+  return continuePath(prefix,comparison);
+}
+function showMetric(label, before, error, first, second) {
+  $('metric').textContent = label;
+  $('beforeLabel').textContent = first;
+  $('afterLabel').textContent = second;
+  for (const [key,value] of [['before',before],['after',error]]) {
+    $(key).textContent = value.toFixed(3)+' m';
+    $(key+'Bar').style.width = (100*value/Math.max(before,error,1e-12))+'%';
+  }
+}
+function showRecovery() {
+  const run = recovery();
+  const prefix = scene().offsets[bias].slice(0,data.delays[delay]*data.hz+1);
+  comparison = continuePath(prefix,scene().path);
+  overlay = prefix.concat(run.tail);
+  showMetric('全程位置均方根误差',run.cancel_rms,run.rms,'只校准','沿途优化');
+  Array.from($('schedule').children).forEach((button,i) => {
+    const degrees = run.trims[i]*180/Math.PI;
+    const early = i<data.delays[delay];
+    button.classList.toggle('early',early);
+    const value = early ? '未发现' : (degrees>0 ? '+' : '')+degrees.toFixed(2)+'°';
+    button.firstElementChild.textContent = value;
+    button.setAttribute('aria-label',i+' 至 '+(i+1)+' 秒，'+(early ? '尚未发现偏差' : '修正 '+value));
+    const bar = button.querySelector('i');
+    bar.style.width = Math.abs(degrees)/12*100+'%';
+    bar.style.marginLeft = 50+Math.min(0,degrees)/12*100+'%';
+  });
+  $('gain').textContent = '点击时段查看转角修正量。全程均方根误差较只校准降低 '+
+    (100*(1-run.rms/run.cancel_rms)).toFixed(1)+'%。';
 }
 function showCorrection() {
   const {trim,error} = candidates()[phase];
-  const before = positionError(estimate()[last],scene().path[last]);
+  const before = positionError(comparison[last],scene().path[last]);
   const degrees = (trim>0 ? '+' : '')+(trim*180/Math.PI).toFixed(2);
   const change = (1-error/before)*100;
   $('outcome').innerHTML = phase+'–'+(phase+1)+' s 额外转向 <b>'+degrees+
     '°</b>，终点误差'+(change>=0?'减少':'增加')+' <b>'+Math.abs(change).toFixed(1)+'%</b>。';
-  for (const [key,value] of [['before',before],['after',error]]) {
-    $(key).textContent = value.toFixed(3)+' m';
-    $(key+'Bar').style.width = (100*value/Math.max(before,error))+'%';
-  }
+  showMetric('终点位置误差',before,error,'纠偏前','纠偏后');
   Array.from($('phases').children).forEach((button,i) => {
     const distance = candidates()[i].error.toFixed(3);
     button.lastElementChild.textContent = distance;
@@ -310,19 +358,19 @@ function projection(paths,width,height,padding) {
 function drawMap(trials) {
   const s = scene();
   // Use identical bounds at every step size so changing step doesn't zoom.
-  const paths = mode === 'euler' ? s.estimates :
+  const paths = mode === 'euler' ? s.estimates : mode === 'recovery' ? [comparison,overlay] :
     [...s.offsets,...(mode === 'trim' ? trials : data.biases.map(prediction))];
   const {transform, scale} = projection([s.path,...paths],760,380,57);
   project = transform;
   const path = points(s.path.map(project));
   for (const edge of $('route').children) edge.setAttribute('d',path);
   $('scale').setAttribute('d','M24 358v5h'+5*scale+'v-5');
-  $('estimate').setAttribute('d',points(estimate().map(project)));
+  $('estimate').setAttribute('d',points(comparison.map(project)));
   $('linear').setAttribute('d',points(overlay.map(project)));
   $('activeArc').setAttribute('d',mode === 'trim' ?
     points(overlay.slice(phase*data.hz,(phase+1)*data.hz+1).map(project)) : '');
   $('predictedPoint').style.display = overlay.length ? '' : 'none';
-  $('nodes').innerHTML = mode !== 'euler' ? '' : estimate().map((p,i) => {
+  $('nodes').innerHTML = mode !== 'euler' ? '' : comparison.map((p,i) => {
     if (i % Math.round(data.hz*data.periods[step])) return '';
     const [x,y] = project(p);
     return '<circle cx="'+x+'" cy="'+y+'" r="3"/>';
@@ -347,6 +395,11 @@ function drawChart() {
       Number((scale*f).toFixed(2))+'</text>';
   }).join('') + [0,2,4,6,8].map(t =>
     '<text text-anchor="middle" x="'+chartX(t*data.hz)+'" y="124">'+t+' s</text>').join('');
+  if (mode === 'recovery') {
+    $('note').textContent = '曲线显示优化后的沿途误差。前 '+data.delays[delay]+
+      ' 秒无法纠偏，之后每秒可修正一次，正值向左，负值向右。';
+    return;
+  }
   if (mode === 'trim') {
     $('note').textContent = '曲线显示纠偏后的沿途位置误差。只调整紫色粗线所示的一秒，最多修正 6°。';
     return;
@@ -359,11 +412,11 @@ function drawChart() {
 }
 function show(i) {
   frame = i;
-  const p = scene().path[i], [x,y] = project(p), [a,b] = project(estimate()[i]);
+  const p = scene().path[i], [x,y] = project(p), [a,b] = project(comparison[i]);
   $('car').setAttribute('transform','translate('+x+' '+y+') rotate('+(-p[2]*180/Math.PI)+')');
   $('dot').setAttribute('cx',a);
   $('dot').setAttribute('cy',b);
-  const [x2,y2] = mode === 'trim' ? project(overlay[i]) : [a,b];
+  const [x2,y2] = mode === 'trim' || mode === 'recovery' ? project(overlay[i]) : [a,b];
   for (const [key,v] of Object.entries({x1:x,y1:y,x2,y2})) $('delta').setAttribute(key,v);
   if (overlay.length) {
     const [u,v] = project(overlay[i]);
@@ -382,6 +435,11 @@ function show(i) {
   $('cursor').lastElementChild.setAttribute('cy',chartY(i));
   $('distance').textContent = data.profile[i][0].toFixed(2);
   $('speed').textContent = data.profile[i][1].toFixed(2);
+  if (mode === 'recovery') {
+    const active = Math.floor(Math.min(i,last-1)/data.hz);
+    Array.from($('schedule').children).forEach((button,k) =>
+      button.setAttribute('aria-current',k===active));
+  }
   $('steer').textContent = (angleAt(i)*180/Math.PI).toFixed(1);
   $('error').textContent = errors[i].toFixed(2);
   $('time').value = i;
@@ -391,37 +449,44 @@ function show(i) {
 }
 function update() {
   const s = scene();
-  const steering = mode !== 'euler', correcting = mode === 'trim';
+  const steering = mode !== 'euler', delayed = mode === 'recovery', correcting = mode === 'trim' || delayed;
   document.body.classList.toggle('correcting',correcting);
   $('title').textContent = s.name;
-  $('question').textContent = correcting ? '已知转向偏差，只改一秒的指令，哪一秒最能减小终点误差？' :
+  $('question').textContent = delayed ? '行驶 '+data.delays[delay]+' 秒才发现偏差，校准转角后还需要怎样调整路线？' :
+    correcting ? '已知转向偏差，只改一秒的指令，哪一秒最能减小终点误差？' :
     steering ? '前轮转角持续偏'+(data.biases[bias]>0?'左':'右')+' '+Math.abs(data.biases[bias])+'°，行驶 40 米后会偏离多远？' :
     '同一组速度和转向指令，积分步长会让车辆偏离多远？';
   $('setting').textContent = steering ? '前轮转角偏差（度，正值向左）' : '欧拉积分步长（秒）';
   $('steerLabel').textContent = steering ? '原始转角' : '前轮转角';
   $('periods').hidden = steering;
   $('biases').hidden = !steering;
-  $('corrections').hidden = !correcting;
+  $('corrections').hidden = mode !== 'trim';
+  $('recoveryPanel').hidden = !delayed;
   $('endpoints').hidden = !correcting;
   $('prediction').hidden = !steering;
-  $('prediction').textContent = correcting ? '纠偏路线' : '一阶预测';
+  $('prediction').textContent = delayed ? '沿途优化' : correcting ? '纠偏路线' : '一阶预测';
   $('baseline').textContent = steering ? '原始路线' : '解析轨迹';
-  $('compare').textContent = steering ? '偏转路线' : '欧拉法';
-  $('map').setAttribute('aria-label',correcting ?
+  $('compare').textContent = delayed ? '只校准' : steering ? '偏转路线' : '欧拉法';
+  $('map').setAttribute('aria-label',delayed ? '绿色为原始路线，琥珀色为仅校准转角，紫色为沿途优化' : correcting ?
     '绿色为原始路线，琥珀色为偏转路线，紫色为纠偏路线，粗线为纠偏时段' : steering ?
     '绿色为原始路线，琥珀色为偏转路线，紫色为一阶预测' : '后轴中心平面轨迹，绿色为解析轨迹，琥珀色为欧拉近似');
   $('verification').textContent = '对未加转向偏差的原始路线，独立校验使用 Dormand–Prince 5(4) 自适应积分，从第二段起沿用前一段的数值终态。'+
     '本场景共调用向量场 '+s.calls+' 次，与解析解相比，采样位置差最大为 '+s.max_position.toExponential(3)+
     ' m，航向差最大为 '+s.max_heading.toExponential(3)+' rad。';
   for (const button of $('mode').children) button.setAttribute('aria-pressed',button.dataset.mode===mode);
-  for (const [key,index] of [['periods',step],['scenes',scenario],['biases',bias]]) {
+  for (const [key,index] of [['periods',step],['scenes',scenario],['biases',bias],['delays',delay]]) {
     Array.from($(key).children).forEach((button,i) => button.setAttribute('aria-pressed',i===index));
   }
-  const trials = correcting ? candidates().map(correctedPath) : [];
-  if (correcting) showCorrection();
-  overlay = correcting ? trials[phase] : steering ? prediction(data.biases[bias]) : [];
-  errors = (correcting ? overlay : estimate()).map((p,i) => positionError(p,s.path[i]));
-  residuals = mode === 'bias' ? overlay.map((p,i) => positionError(p,estimate()[i])) : [];
+  comparison = steering ? s.offsets[bias] : s.estimates[step];
+  overlay = mode === 'bias' ? prediction(data.biases[bias]) : [];
+  const trials = mode === 'trim' ? candidates().map(correctedPath) : [];
+  if (mode === 'trim') {
+    showCorrection();
+    overlay = trials[phase];
+  }
+  if (delayed) showRecovery();
+  errors = (correcting ? overlay : comparison).map((p,i) => positionError(p,s.path[i]));
+  residuals = mode === 'bias' ? overlay.map((p,i) => positionError(p,comparison[i])) : [];
   drawMap(trials);
   drawChart();
   show(frame);
@@ -480,6 +545,18 @@ candidates().forEach((_,i) => {
 });
 $('best').onclick = () => {phase=bestPhase();update()};
 phase=bestPhase();
+data.delays.forEach((seconds,i) => {
+  const button = document.createElement('button');
+  button.textContent = seconds+' s';
+  button.onclick = () => {delay=i;update()};
+  $('delays').append(button);
+});
+scene().angles.forEach((_,i) => {
+  const button = document.createElement('button');
+  button.innerHTML = '<b></b><span><i></i></span><small>'+i+'–'+(i+1)+' s</small>';
+  button.onclick = () => {pause();show(i*data.hz)};
+  $('schedule').append(button);
+});
 data.biases.forEach((degrees,i) => {
   const button = document.createElement('button');
   button.textContent = (degrees>0?'+':'') + degrees;
@@ -489,28 +566,36 @@ data.biases.forEach((degrees,i) => {
 function steeringRows() {
   const rows = ['scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,biased_x_m,biased_y_m,biased_heading_rad,predicted_x_m,predicted_y_m,predicted_heading_rad,error_m,residual_m'];
   data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
-    angleAt(i),...scene().path[i],...estimate()[i],...overlay[i],errors[i],residuals[i]].join(',')));
+    angleAt(i),...scene().path[i],...comparison[i],...overlay[i],errors[i],residuals[i]].join(',')));
   return rows;
 }
 function correctionRows() {
   const rows = ['scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,trim_start_s,trim_rad,x_m,y_m,heading_rad,biased_x_m,biased_y_m,biased_heading_rad,corrected_x_m,corrected_y_m,corrected_heading_rad,biased_error_m,error_m'];
   data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
-    angleAt(i),phase,candidates()[phase].trim,...scene().path[i],...estimate()[i],...overlay[i],
-    positionError(estimate()[i],scene().path[i]),errors[i]].join(',')));
+    angleAt(i),phase,candidates()[phase].trim,...scene().path[i],...comparison[i],...overlay[i],
+    positionError(comparison[i],scene().path[i]),errors[i]].join(',')));
+  return rows;
+}
+function recoveryRows() {
+  const rows = ['scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,delay_s,trim_rad,x_m,y_m,heading_rad,calibrated_x_m,calibrated_y_m,calibrated_heading_rad,corrected_x_m,corrected_y_m,corrected_heading_rad,calibrated_error_m,error_m'];
+  data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
+    angleAt(i),data.delays[delay],recovery().trims[Math.floor(Math.min(i,last-1)/data.hz)],
+    ...scene().path[i],...comparison[i],...overlay[i],positionError(comparison[i],scene().path[i]),errors[i]].join(',')));
   return rows;
 }
 function eulerRows() {
   const rows = ['scene,step_s,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,euler_x_m,euler_y_m,euler_heading_rad,error_m'];
   data.profile.forEach((v,i) => rows.push([scene().name,data.periods[step],i/data.hz,...v,
-    angleAt(i),...scene().path[i],...estimate()[i],errors[i]].join(',')));
+    angleAt(i),...scene().path[i],...comparison[i],errors[i]].join(',')));
   return rows;
 }
 $('download').onclick = () => {
-  const rows = mode === 'trim' ? correctionRows() : mode === 'bias' ? steeringRows() : eulerRows();
+  const rows = {trim:correctionRows,recovery:recoveryRows,bias:steeringRows,euler:eulerRows}[mode]();
   const link = document.createElement('a');
   link.href=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const setting = mode === 'euler' ? data.periods[step]+'s' : 'bias'+data.biases[bias]+'deg';
-  link.download='drive-'+(scenario+1)+'-'+setting+(mode === 'trim' ? '-trim'+phase+'s' : '')+'.csv';
+  const suffix = mode === 'trim' ? '-trim'+phase+'s' : mode === 'recovery' ? '-delay'+data.delays[delay]+'s' : '';
+  link.download='drive-'+(scenario+1)+'-'+setting+suffix+'.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),1000);
 };

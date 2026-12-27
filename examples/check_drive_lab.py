@@ -9,7 +9,7 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 
-def reference(rows, steering, offset=None, trim_start=None, trim=0.):
+def reference(rows, steering, offset=None, trims=None):
     """Rebuild poses from longitudinal commands without using displayed positions."""
     poses = [(0., 0., 0.)]
     for i, (a, b) in enumerate(zip(rows, rows[1:])):
@@ -17,8 +17,8 @@ def reference(rows, steering, offset=None, trim_start=None, trim=0.):
             x, y, heading = poses[-1]
             bias = math.radians(float(a['bias_deg'])) if offset is None else offset
             delta = float(a['steer_rad']) + bias
-            if i // 40 == trim_start:
-                delta += trim
+            if trims is not None:
+                delta += trims[i // 40]
             curvature = math.tan(delta) / 2.7
             distance = float(b['distance_m']) - float(a['distance_m'])
             turn = curvature * distance
@@ -51,38 +51,60 @@ def check_predictions(test, rows):
 
 
 class DriveLabCheck(unittest.TestCase):
-    def check_correction(self, page, reader, choice, phase):
+    def check_correction(self, page, reader, choice, phase, delayed=False):
+        setting = 'delay_s' if delayed else 'trim_start_s'
+        other = 'calibrated_' if delayed else 'biased_'
         columns = ['scene', 'bias_deg', 't_s', 'distance_m', 'speed_m_s', 'acceleration_m_s2',
-                   'steer_rad', 'trim_start_s', 'trim_rad']
+                   'steer_rad', setting, 'trim_rad']
         fields = ('x_m', 'y_m', 'heading_rad')
-        for prefix in ('', 'biased_', 'corrected_'):
+        for prefix in ('', other, 'corrected_'):
             columns.extend(prefix + k for k in fields)
-        self.assertEqual(reader.fieldnames, columns + ['biased_error_m', 'error_m'])
+        self.assertEqual(reader.fieldnames, columns + [other+'error_m', 'error_m'])
         rows = list(reader)
         self.assertEqual(len(rows), 321)
-        trim = float(rows[0]['trim_rad'])
-        self.assertLessEqual(abs(trim), math.radians(6.))
+        trims = [float(rows[40*i]['trim_rad']) for i in range(8)]
+        self.assertTrue(all(abs(angle) <= math.radians(6.) for angle in trims))
+        if delayed:
+            self.assertEqual(trims[:phase], [0.] * phase)
+            applied = trims
+            calibration = [0.] * phase + [-math.radians(choice)] * (8-phase)
+        else:
+            self.assertEqual(trims, [trims[0]] * 8)
+            applied = [trims[0] if i == phase else 0. for i in range(8)]
+            calibration = None
         # Re-integrate the entire trip, including the rigidly transformed tail.
         baseline = reference(rows, True, 0.)
-        biased = reference(rows, True)
-        corrected = reference(rows, True, trim_start=phase, trim=trim)
-        errors = []
+        comparison = reference(rows, True, trims=calibration)
+        corrected = reference(rows, True, trims=applied)
+        errors, before = [], []
         title = page.locator('#title').text_content()
         for i, row in enumerate(rows):
             self.assertNotIn(None, row)
             self.assertEqual(row['scene'], title)
             self.assertEqual(float(row['t_s']), i/40)
             self.assertEqual(float(row['bias_deg']), choice)
-            self.assertEqual(int(row['trim_start_s']), phase)
-            self.assertEqual(float(row['trim_rad']), trim)
-            for prefix, path in (('', baseline), ('biased_', biased), ('corrected_', corrected)):
+            self.assertEqual(int(row[setting]), phase)
+            self.assertEqual(float(row['trim_rad']), trims[min(i // 40, 7)])
+            for prefix, path in (('', baseline), (other, comparison), ('corrected_', corrected)):
                 self.assertLess(math.dist(path[i], [float(row[prefix + k]) for k in fields]), 1e-10)
-            self.assertAlmostEqual(float(row['biased_error_m']),
-                                   math.dist(baseline[i][:2], biased[i][:2]), delta=1e-10)
+            before.append(math.dist(baseline[i][:2], comparison[i][:2]))
+            self.assertAlmostEqual(float(row[other+'error_m']), before[-1], delta=1e-10)
             errors.append(math.dist(baseline[i][:2], corrected[i][:2]))
             self.assertAlmostEqual(float(row['error_m']), errors[i], delta=1e-10)
-        label = page.locator('#phases button[aria-pressed=true] b')
-        self.assertAlmostEqual(float(label.text_content()), errors[-1], delta=.000501)
+        if delayed:
+            self.assertLess(sum(x*x for x in errors), sum(x*x for x in before))
+            for key, distances in (('#before', before), ('#after', errors)):
+                rms = math.sqrt(sum(x*x for x in distances[1:])/320)
+                self.assertAlmostEqual(float(page.locator(key).text_content().split()[0]),
+                                       rms, delta=.000501)
+            for i, label in enumerate(page.locator('#schedule b').all_text_contents()):
+                if i < phase:
+                    self.assertEqual(label, '未发现')
+                else:
+                    self.assertAlmostEqual(float(label.rstrip('°')), math.degrees(trims[i]), delta=.00501)
+        else:
+            label = page.locator('#phases button[aria-pressed=true] b')
+            self.assertAlmostEqual(float(label.text_content()), errors[-1], delta=.000501)
         self.assertAlmostEqual(float(page.locator('#peak').text_content()), max(errors), delta=.00501)
         self.assertAlmostEqual(float(page.locator('#error').text_content()), errors[160], delta=.00501)
         return errors[-1]
@@ -124,7 +146,7 @@ class DriveLabCheck(unittest.TestCase):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda req: requests.append(req.url))
             page.goto(filename.resolve().as_uri())
-            for mode, group in enumerate(('periods', 'biases', 'biases')):
+            for mode, group in enumerate(('periods', 'biases', 'biases', 'biases')):
                 page.locator('#mode button').nth(mode).click()
                 choices = page.locator('#' + group + ' button')
                 self.assertEqual(choices.count(), 5 if mode == 0 else 6)
@@ -142,15 +164,22 @@ class DriveLabCheck(unittest.TestCase):
                             self.assertEqual(phases.count(), 8)
                             selected = phases.evaluate_all(
                                 "buttons => buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true')")
-                        for phase in range(8 if mode == 2 else 1):
+                        if mode == 3:
+                            self.assertEqual(page.locator('#delays button').count(), 4)
+                            self.assertEqual(page.locator('#schedule button').count(), 8)
+                        for phase in range((1, 1, 8, 4)[mode]):
                             if mode == 2:
                                 phases.nth(phase).click()
+                            if mode == 3:
+                                page.locator('#delays button').nth(phase).click()
                             with page.expect_download() as event:
                                 page.locator('#download').click()
                             download = event.value
                             with download.path().open(encoding='utf-8-sig', newline='') as file:
                                 reader = csv.DictReader(file)
-                                if mode == 2:
+                                if mode == 3:
+                                    self.check_correction(page, reader, choice, phase+1, delayed=True)
+                                elif mode == 2:
                                     costs.append(self.check_correction(page, reader, choice, phase))
                                 else:
                                     self.check_csv(page, reader, mode == 1, choice)
@@ -160,7 +189,11 @@ class DriveLabCheck(unittest.TestCase):
                             self.assertEqual(selected, costs.index(min(costs)))
                             page.locator('#best').click()
                             self.assertEqual(phases.nth(selected).get_attribute('aria-pressed'), 'true')
+            page.locator('#schedule button').nth(6).click()
+            self.assertEqual(page.locator('#time').input_value(), '240')
+            self.assertEqual(page.locator('#schedule button').nth(6).get_attribute('aria-current'), 'true')
             page.locator('#mode button').first.click()
+            self.assertTrue(page.locator('#recoveryPanel').is_hidden())
             self.assertTrue(page.locator('#corrections').is_hidden())
             self.assertFalse(page.locator('#activeArc').get_attribute('d'))
             page.locator('#reset').click()
@@ -183,4 +216,4 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 177 downloads and 56,817 rows')
+    print('Drive lab passed with 249 downloads and 79,929 rows')
