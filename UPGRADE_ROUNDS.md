@@ -2431,3 +2431,35 @@ targeted suites passed 914 checks with verified inputs and logs. The
      With 70 observations across 33 suites, four balanced single-worker
      shards had a predicted peak of 611.86 s using per-suite medians and
      841.75 s using maxima. These estimates exclude scheduling overhead.
+
+## Batch CV — selecting how many steering changes to keep
+
+454. The [drive lab](examples/DRIVE_LAB.md#连续试算与停止条件) and
+     [Julia replay](examples/replay_drive.jl) recheck all editable seconds
+     after each accepted change, including the final one. A driver can
+     preview any prefix and apply or undo it as one operation.
+455. The [comparison page](docs/drive_suggestions.html) checks each
+     recorded transition. Of 144 manual variations and the published
+     sample, 75 still admitted an improvement after eight steps. With the
+     cap raised to 32, all 75 reduced the objective further, while 19 of
+     them increased terminal heading error relative to step eight.
+
+## Batch CW — checking PushT coverage against poses
+
+456. The [audit](examples/policy_audit.py) reconstructs the intersections
+     of the moving and target T shapes at 13,420 steps. The maximum
+     absolute difference from recorded coverage was below 5e-15.
+457. The [paired viewer](docs/pusht_viewer.html) compares Julia episodes
+     with upstream Python summaries for 50 seeds. Both reached the goal
+     on the same 14 seeds. Only Julia has archived poses for playback.
+
+## Batch CX — evaluating estimates on independent timings
+
+458. The [holdout command](scripts/check_holdout.py) compares three
+     estimates using the same shard membership, order and worker count.
+     It rejects measurements already present in the history.
+459. The [viewer](docs/holdout_viewer.html) separates peak error from
+     mean absolute error across shards. On the four original shards in
+     batch CU, the replay peak was 980.24 s. Per-suite medians predicted
+     692.44 s on that fixed assignment. The earlier 611.86 s forecast
+     used a different assignment optimized for the medians.

@@ -34,6 +34,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 
 要复核多份轨迹，可把 `--suggest` 输出重定向到 CSV，再用[离线建议对照页](docs/drive_suggestions.html)筛出「位置改善、航向误差增大」等情形。[批量操作说明](examples/DRIVE_LAB.md#批量筛选位置和航向的取舍)
 
+想知道应该调整几次？重新载入航向偏差示例，点「手动调节」和「只校准」，展开[连续试算](examples/DRIVE_LAB.md#连续试算与停止条件)。第 2 步的终点航向误差为 0.26°，第 8 步的位置误差更小，航向误差却回到 1.82°。可任选一步采用并一次撤销。命令行用 `--improve 8` 导出每一步，建议对照页也可打开这份记录。
+
 [![绕行变道中对照手动与自动方案。紫色轨迹表示手动方案，琥珀色虚线表示自动方案](examples/drive_edit.png)](examples/DRIVE_LAB.md#手动调节和回放)
 
 | 想复现的内容 | 入口 |
@@ -60,6 +62,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 [![方块移动后两种控制方式的实测回放](act/results/recovery/preview.png)](act/RECOVERY.md)
 
 [PushT.jl](pusht/README.md) 在 Julia 中直接加载 Diffusion Policy 的官方 Transformer 权重，用两帧关键点预测推杆动作。可离线查看 100 步去噪、50 个测试初态的闭环回放和 206 段演示的物理复核结果。
+
+用 [PushT 逐种子对照](pusht/README.md#逐种子对照与覆盖率复算)复算 Julia 轨迹中 13,420 步的覆盖率，再与 Python 的回合摘要配对。双方均有 14 回合达标。打开[离线查看器](docs/pusht_viewer.html)定位最大分差或查看某一步距离达标还有多远。
 
 [![Push-T 扩散策略闭环回放](pusht/results/preview.png)](pusht/README.md)
 
@@ -169,6 +173,8 @@ python3 scripts/check_report.py --require-changed-since "$base" --changed-profil
 最近只重跑了几个套件？可为每份近期报告加一个 [`--refresh-from`](docs/OFFLINE_REGRESSION.md#用近期部分回归更新耗时)。规划器核验报告和日志后更新这些套件的耗时，其他套件沿用基准。加 `--json` 保存结果，再用[离线分片查看器](docs/shard_viewer.html)比较两种分配方式。
 
 如果多次运行的用时差异很大，可用 [`--sample-from`](docs/OFFLINE_REGRESSION.md#用多轮实测估计耗时和波动) 汇总多份历史报告。默认按各套件的中位数估时，`--statistic max` 改用各自的最大实测值。查看器会列出样本数、范围和运行条件的差异。同机并行时，资源竞争仍可能让耗时超出历史范围。
+
+已有一轮未参与估计的完整分片结果时，用 [`check_holdout.py`](docs/OFFLINE_REGRESSION.md#在同一批分片上比较三种估时方法) 固定实际分配和并发度，比较基准、中位数和最大值。将 JSON 交给[离线查看器](docs/holdout_viewer.html)，可逐片追查低估最多的套件。
 
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
