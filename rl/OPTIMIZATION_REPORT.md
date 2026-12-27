@@ -4,6 +4,12 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BR 训练停滞检测
+
+[学习进程](../examples/r2d2_supervised.jl)每批完成 10 次更新和目标网络同步后报告进度。[监督脚本](../scripts/r2d2_supervisor.py)可分别设置首批和后续批次的超时。首批为 Julia 编译预留时间，后续批次只有完整的新进度才会重新计时。[协议测试](../scripts/tests/test_r2d2_watchdog.py)检查了部分写入、重复批号、断点超前、主动中断和多种故障共用重启限额等情况。
+
+[训练停滞实验](../examples/RL_R2D2_STREAM.md#检测训练停滞)分别在第 8 批后暂停训练、第 7 批后用 Linux 信号暂停学习进程。两次均从第 5 批断点恢复。[三组实测记录](../evidence/rl-r2d2/watchdog.txt)显示，两次恢复与无中断对照的最终日志均与归档逐字节一致。
+
 ## Batch BQ 学习进程自动重启
 
 [监督脚本](../scripts/r2d2_supervisor.py)在本次运行的私有目录中查找最近发布的断点。恢复时只沿用该断点覆盖的日志行，重新核对每个采集器的批号、策略版本和滞后次数。重复计算的批次保留在原始日志里。[协议测试](../scripts/tests/test_r2d2_supervisor.py)覆盖无断点重启、连续两次中断、重启次数耗尽、错误日志和主动停止。

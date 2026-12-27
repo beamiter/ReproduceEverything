@@ -163,12 +163,52 @@ sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/run/training.log"
 ### 适用范围
 
 - `--interval` 和可选的 `--crash-after` 取 1 至 19 的整数。退出演练只在第一次启动时生效。`--max-restarts 0` 禁用重启。
-- 仅重试退出码 86 和 POSIX 下学习进程收到的 `SIGKILL`。用户中断、训练报错、断点损坏或日志校验失败都会停止。重复执行的批次可能重复外部写入，示例的环境仅在内存中运行。
+- 默认只重试退出码 86 和 POSIX 下学习进程收到的 `SIGKILL`。可另外开启下文的超时检测。用户中断、训练报错、断点损坏或日志校验失败都会停止。重复执行的批次可能重复外部写入，示例的环境仅在内存中运行。
 - 在 Linux 上，Julia 工作进程可能处于独立会话。监督脚本通过内核的子进程收养机制，回收本次学习进程退出后遗留的工作进程。若清理超时则停止。其他系统未验证这项清理能力。
-- 监督脚本本身须保持运行。当前没有检测卡死、跨机器切换或主机掉电恢复。使用相同的 Julia、Flux 和代码版本，保持断点目录私有，勿载入他人提供的序列化文件。
+- 监督脚本本身须保持运行。当前不支持跨机器切换或主机掉电恢复。使用相同的 Julia、Flux 和代码版本，保持断点目录私有，勿载入他人提供的序列化文件。
 
 [协议测试](../scripts/tests/test_r2d2_supervisor.py)使用临时子进程验证连续重启、历史日志截断、重试次数限制、中断和工作进程回收，无需安装 Julia。
 
 ```sh
 python3 -m unittest scripts.tests.test_r2d2_supervisor -v
 ```
+
+## 检测训练停滞
+
+学习进程还在运行，却长时间没有完成新一批训练时，可用 `--stall-timeout` 指定等待秒数。默认关闭。以下命令让首次训练在第 8 批完成后停住，允许重启一次。正常训练时去掉 `--stall-after 8`。
+
+```sh
+work=$(mktemp -d)
+python3 scripts/r2d2_supervisor.py "$work/run" --interval 5 \
+    --startup-timeout 360 --stall-timeout 25 --max-restarts 1 --stall-after 8
+sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/run/training.log"
+```
+
+日志中的 `arrival=8` 表示第 8 批数据已送达。学习进程完成这一批的 10 次更新和目标网络同步、刷新日志后，才把批号写入 `attempt-1.progress`。监督脚本读到新的完整批号后重新计时。普通输出、错误信息和没写完的一行都不会延长等待时间。
+
+本例的标准错误会依次出现以下两行。
+
+```text
+attempt=1 timeout=stall completed=8
+attempt=1 exit=timeout checkpoint=5 resume_at=6
+```
+
+第 8 批已算完，最新的完整断点仍是第 5 批。监督脚本先终止本次训练并回收工作进程，再从第 6 批重算。`attempt-2.progress` 从 6 记到 20。超时与异常退出共用 `--max-restarts` 限额。
+
+### 如何设置超时
+
+- 每次启动都要为 Julia 编译、加载断点和完成首批训练留出时间。`--startup-timeout` 默认取 300 秒和 `--stall-timeout` 中较大者。超过该时间仍未完成首批时会记录 `timeout=startup`。
+- 此后按 `--stall-timeout` 计时，写断点、等待采集、最终评估和进程退出都可能耗时。建议先测量正常训练，再给最慢的阶段留出余量。阈值过小会误判。检测以读到完整进度为准，轮询间隔最多 0.25 秒，清理进程另需时间。
+- 两项超时均以正的有限秒数指定。`--stall-after` 仅供首次启动演练，批号取 1 至 19，与 `--crash-after` 互斥。演练最多暂停一小时，因此演练时 `--stall-timeout` 须小于 3600 秒。
+
+### 三次训练的对照
+
+| 实验 | 首次完成的批次 | 重启后完成的批次 | 最终日志与连续训练归档的差异 |
+| --- | --- | --- | --- |
+| 正常训练，禁用重启 | 1–20 | 无 | 0 字节 |
+| 第 8 批后暂停，等待 25 秒 | 1–8 | 6–20 | 0 字节 |
+| 第 7 批后由外部发送 `SIGSTOP`，等待 20 秒 | 1–7 | 6–20 | 0 字节 |
+
+第三次在 Linux 上只暂停学习进程。进程收到暂停信号约 25.35 秒后退出，其中包含等待它响应终止信号的 5 秒宽限期。两个独立会话中的旧工作进程均在创建 `attempt-2.log` 之前被回收。[实测记录](../evidence/rl-r2d2/watchdog.txt)列出了命令、逐批进度、进程事件和三份最终日志的摘要。
+
+[协议测试](../scripts/tests/test_r2d2_watchdog.py)可用 `python3 -m unittest scripts.tests.test_r2d2_watchdog -v` 运行。

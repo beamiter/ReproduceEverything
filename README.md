@@ -175,6 +175,8 @@ julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 
 [学习进程自动重启](examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)每 5 批保存一次断点。第 8 批结束时退出，监督脚本会从第 6 批重新训练。每次尝试保留独立日志，最终日志中每批只出现一次。
 
+加上 [`--stall-timeout 25`](examples/RL_R2D2_STREAM.md#检测训练停滞) 可检测训练停滞。首批完成后，如果连续 25 秒没有完成新一批训练，监督脚本会清理旧进程并从最近的断点重启。
+
 ### 延迟奖励、探索和离线策略迭代
 
 [五步决策实验](examples/RL_DELAYED_CHOICE.md)先让 R-MAX 从零收集 4,720 次交互，再把同一批记录交给 LSPI 和三个风险水平的 Expectile Q-learning。确定的 0.225 分与延迟抽奖之间，LSPI 选择继续，τ = 0.2 的策略选择立即领取。实验附解析解与逐项对照。

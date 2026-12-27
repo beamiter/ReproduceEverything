@@ -1,0 +1,56 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+Linux, recorded actor order, network seed 933, replay seed 934
+Reference from lines 4-27 of stream.txt
+SHA-256 dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Uninterrupted control
+python3 scripts/r2d2_supervisor.py "$work/run" --interval 6 --stall-timeout 45 --startup-timeout 360 --max-restarts 0
+attempt=1 start_batch=0 crash_after=0
+attempt=1 complete batches=20
+attempt-1.progress 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+attempt-1.log lines=24 retained_batches=1..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Pause after eight batches
+python3 scripts/r2d2_supervisor.py "$work/run" --interval 5 --stall-timeout 25 --startup-timeout 360 --max-restarts 1 --stall-after 8
+attempt=1 start_batch=0 crash_after=0
+attempt=1 timeout=stall completed=8
+attempt=1 exit=timeout checkpoint=5 resume_at=6
+attempt=2 start_batch=5 crash_after=0
+attempt=2 complete batches=20
+attempt-1.progress 1 2 3 4 5 6 7 8
+attempt-1.log lines=9 retained_batches=1..5
+attempt-2.progress 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+attempt-2.log lines=18 retained_batches=6..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+External SIGSTOP after seven batches
+python3 scripts/r2d2_supervisor.py "$work/run" --interval 5 --stall-timeout 20 --startup-timeout 360
+attempt=1 start_batch=0 crash_after=0
+attempt=1 timeout=stall completed=7
+attempt=1 exit=timeout checkpoint=5 resume_at=6
+attempt=2 start_batch=5 crash_after=0
+attempt=2 complete batches=20
+attempt-1.progress 1 2 3 4 5 6 7
+attempt-1.log lines=8 retained_batches=1..5
+attempt-2.progress 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+attempt-2.log lines=18 retained_batches=6..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Linux process monitor excerpts, elapsed seconds
+0.088 verified learner 11441 attempt 1 start 0
+16.475 verified workers [11476, 11478]
+87.523 checkpoint 5 published
+87.659 sent SIGSTOP via pidfd to learner only 11441
+105.677 still stopped 18 s later with no progress
+113.012 learner exited after 25.353 seconds
+113.187 supervisor adopted workers [11476, 11478] all old PIDs absent before attempt-2.log True
+113.424 verified learner 11698 attempt 2 start 5
+140.419 verified workers [11727, 11730]
+250.716 supervisor exit 0
+250.718 replacement learner and workers fully reaped
+
+Final report shared by all three runs
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239

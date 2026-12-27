@@ -2055,3 +2055,14 @@ targeted suites passed 914 checks with verified inputs and logs. The
      interrupted logs, retry limits and cleanup of detached workers on Linux.
      The [cue experiment](examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)
      distinguishes repeated computations from updates retained in the model.
+
+## Batch BR — detecting stalled R2D2 training
+
+382. The [learner](examples/r2d2_supervised.jl) reports a batch after all ten
+     updates and target synchronization. The [supervisor](scripts/r2d2_supervisor.py)
+     can allow extra time for Julia to compile and finish the first batch of
+     each attempt.
+383. [Watchdog tests](scripts/tests/test_r2d2_watchdog.py) cover interrupted
+     progress writes, startup timeouts and the shared restart limit. The
+     [Linux experiment](examples/RL_R2D2_STREAM.md#检测训练停滞) compares a
+     scheduled pause and an external SIGSTOP with uninterrupted training.

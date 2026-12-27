@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run the recorded R2D2 cue experiment, restarting a lost local learner."""
+"""Run the recorded R2D2 cue experiment, restarting a lost or stalled local learner."""
 
 import argparse
+import math
 import os
 from pathlib import Path
 import re
@@ -67,7 +68,34 @@ def reap_workers():
         time.sleep(0.05)
 
 
-def run_attempt(command, directory, attempt, cancelled, adopted):
+class BatchWatchdog:
+    """Track completed updates independently of the learner's arrival log."""
+
+    def __init__(self, directory, attempt, start, startup_timeout, stall_timeout):
+        self.path = directory / f'attempt-{attempt}.progress'
+        self.path.touch(exist_ok=False)
+        self.start = self.completed = start
+        self.expected = b''.join(f'{i}\n'.encode() for i in range(start + 1, BATCHES + 1))
+        self.stall_timeout = stall_timeout
+        self.deadline = time.monotonic() + startup_timeout
+
+    def observe(self):
+        # At most twenty records. A partial final write is permissible,
+        # but never extends the deadline until its newline is visible.
+        data = self.path.read_bytes()
+        completed = self.start + data.count(b'\n')
+        if not self.expected.startswith(data) or completed < self.completed:
+            raise ValueError(f'inconsistent batch progress in {self.path}')
+        if completed > self.completed:
+            self.completed = completed
+            self.deadline = time.monotonic() + self.stall_timeout
+
+    def wait_seconds(self):
+        self.observe()
+        return min(0.25, self.stall_timeout, self.deadline - time.monotonic())
+
+
+def run_attempt(command, directory, attempt, cancelled, adopted, watchdog):
     """Keep partial output for diagnosis, separate from the completed run."""
     env = dict(os.environ, JULIA_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
     with (directory / f'attempt-{attempt}.log').open('xb') as out, \
@@ -76,8 +104,16 @@ def run_attempt(command, directory, attempt, cancelled, adopted):
                                  start_new_session=(os.name == 'posix'))
         try:
             while not cancelled():
+                delay = watchdog.wait_seconds() if watchdog else 0.25
+                if delay <= 0:
+                    if child.poll() is not None:
+                        return child.returncode
+                    phase = 'startup' if watchdog.completed == watchdog.start else 'stall'
+                    print(f'attempt={attempt} timeout={phase} completed={watchdog.completed}',
+                          file=sys.stderr, flush=True)
+                    return None
                 try:
-                    return child.wait(timeout=0.25)
+                    return child.wait(timeout=delay)
                 except subprocess.TimeoutExpired:
                     pass
             raise KeyboardInterrupt
@@ -138,10 +174,20 @@ def supervise(args, cancelled):
             raise KeyboardInterrupt
         crash = args.crash_after if attempt == 1 and args.crash_after else 0
         print(f'attempt={attempt} start_batch={start} crash_after={crash}', file=sys.stderr, flush=True)
-        code = run_attempt(command + [str(start), str(crash)], directory, attempt, cancelled, adopted)
+        launch = command + [str(start), str(crash)]
+        watchdog = None
+        if args.stall_timeout is not None:
+            watchdog = BatchWatchdog(directory, attempt, start, args.startup_timeout, args.stall_timeout)
+            stall = args.stall_after if attempt == 1 and args.stall_after else 0
+            launch.extend([str(attempt), str(stall)])
+        code = run_attempt(launch, directory, attempt, cancelled, adopted, watchdog)
         if cancelled():
             raise KeyboardInterrupt
         path = directory / f'attempt-{attempt}.log'
+        if watchdog:
+            watchdog.observe()
+            if code == 0 and watchdog.completed != BATCHES:
+                raise ValueError(f'incomplete progress in {watchdog.path}')
         if code == 0:
             rows = collect_rows(path, rows, start, BATCHES)
             data = b''.join(rows)
@@ -153,18 +199,21 @@ def supervise(args, cancelled):
             return
 
         # Do not conceal application errors, incompatible files or user stops.
-        if code != DEMO_EXIT and not (os.name == 'posix' and code == -signal.SIGKILL):
+        if code not in (None, DEMO_EXIT) and not (os.name == 'posix' and code == -signal.SIGKILL):
             raise RuntimeError(f'learner exit {code}, see {path.with_suffix(".err")}')
+        reason = 'timeout' if code is None else code
         if attempt > args.max_restarts:
-            raise RuntimeError(f'restart limit reached after learner exit {code}, see {path}')
+            raise RuntimeError(f'restart limit reached after learner exit {reason}, see {path}')
         # A killed learner may already have printed part of a later batch.
         # The Julia writer flushes its log before publishing a whole file.
         saved = max((i for i in range(args.interval, BATCHES, args.interval)
                      if (directory / f'checkpoint-{i}.jls').is_file()), default=0)
         if saved < start:
             raise RuntimeError('last committed checkpoint disappeared')
+        if watchdog and saved > watchdog.completed:
+            raise ValueError('checkpoint ahead of reported progress')
         rows = collect_rows(path, rows, start, saved)
-        print(f'attempt={attempt} exit={code} checkpoint={saved} resume_at={saved + 1}',
+        print(f'attempt={attempt} exit={reason} checkpoint={saved} resume_at={saved + 1}',
               file=sys.stderr, flush=True)
         start = saved
 
@@ -175,12 +224,32 @@ def main():
     parser.add_argument('--julia', default=os.environ.get('JULIA', 'julia'))
     parser.add_argument('--interval', type=int, default=5, help='save every N batches (default 5)')
     parser.add_argument('--max-restarts', type=int, default=2)
-    parser.add_argument('--crash-after', type=int, help='simulate one learner exit after batch N')
+    parser.add_argument('--stall-timeout', type=float, metavar='SECONDS',
+                        help='restart after this long without a completed batch (disabled by default)')
+    parser.add_argument('--startup-timeout', type=float, metavar='SECONDS',
+                        help='time for the first batch of each attempt (default max(300, stall timeout))')
+    demo = parser.add_mutually_exclusive_group()
+    demo.add_argument('--crash-after', type=int, help='simulate one learner exit after batch N')
+    demo.add_argument('--stall-after', type=int,
+                      help='stall once after batch N (requires --stall-timeout below 3600s)')
     args = parser.parse_args()
     if not 1 <= args.interval < BATCHES or args.max_restarts < 0:
         parser.error('interval must be 1..19 and max-restarts must be nonnegative')
     if args.crash_after is not None and not 1 <= args.crash_after < BATCHES:
         parser.error('crash-after must be 1..19')
+    if args.stall_after is not None and not 1 <= args.stall_after < BATCHES:
+        parser.error('stall-after must be 1..19')
+    for seconds in (args.startup_timeout, args.stall_timeout):
+        if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
+            parser.error('timeouts must be positive and finite')
+    if args.stall_timeout is None:
+        if args.startup_timeout is not None or args.stall_after is not None:
+            parser.error('startup-timeout and stall-after require --stall-timeout')
+    else:
+        if args.stall_after is not None and args.stall_timeout >= 3600:
+            parser.error('stall-after requires a stall-timeout below the one-hour demo limit')
+        if args.startup_timeout is None:
+            args.startup_timeout = max(300, args.stall_timeout)
 
     # Record cancellation even when a signal arrives while Popen is returning.
     received = None
