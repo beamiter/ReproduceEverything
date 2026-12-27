@@ -318,7 +318,7 @@ python3 scripts/r2d2_handoff.py verify "$work/source/cue.zip" "$work/restored" -
 
 `prepare` 检查第 13 批已完成、学习进程按约定以 86 退出，并确认最新断点在第 10 批。此处标准错误中的重启次数耗尽是演练预期。验证通过后命令退出码为 0，标准输出仅含 `cue.zip` 的 SHA-256。分开执行时，把这个 ZIP 和通过可信渠道取得的摘要交给目标端。目标端不需要源目录。
 
-`verify` 核对摘要，检查导入的第 1–10 批记录，再从第 11 批训练到第 20 批。前 22 行必须与[种子 933 的归档](../evidence/rl-r2d2/stream.txt)逐字节一致，包括种子、每批的策略版本、回报和最终计数。最后两行按[原实验](r2d2.jl)的解析解检查。保留线索应答对 2/2，遮住线索应答对 1/2，四个动作价值的最大绝对误差须小于 0.12，且与程序报告的误差一致。
+`verify` 核对摘要，检查导入的第 1–10 批记录，再从第 11 批训练到第 20 批。前 22 行必须与[种子 933 的归档](../evidence/rl-r2d2/stream.txt)逐字节一致，包括种子、每批的策略版本、回报和最终计数。最后两行按[原实验](r2d2.jl)的解析解检查。保留线索应答对 2/2，遮住线索应答对 1/2。四个动作价值的最大绝对误差须小于 0.12，按 Julia 日志的 8 位有效数字取整后须与报告值相等。
 
 命令成功后输出一行 JSON。不同 CPU 上浮点计算可能有差异，验收通过时 `byte_identical` 仍可能为 `false`。
 
@@ -330,6 +330,22 @@ python3 scripts/r2d2_handoff.py verify "$work/source/cue.zip" "$work/restored" -
 | `max_q_error` | 四项动作价值与解析解相比的最大绝对误差 |
 | `training_sha256` | 本次完整训练日志的 SHA-256 |
 
-[本地实测记录](../evidence/rl-r2d2/handoff.txt)来自同机独立检出。[命令行测试](../scripts/tests/test_r2d2_handoff.py)还覆盖了错误摘要、错误退出码、恢复批号和浮点差异。
+在[同机独立检出实验](../evidence/rl-r2d2/handoff.txt)中，两次恢复使用同一个 ZIP，只改变恢复端的 OpenBLAS 内核。
+
+| 恢复端内核 | 与归档相同的日志行 | 动作价值与归档的最大绝对差 | 与解析解的最大绝对误差 |
+| --- | --- | ---: | ---: |
+| Cooperlake（默认） | 全部 24 行 | 0 | 0.00107342 |
+| Nehalem | 第 1–22 行 | 0.00034691 | 0.00085148 |
+
+两次的采集顺序、回报、更新次数和答对题数都相同，只有最后两行的动作价值和误差发生变化。若使用支持 Nehalem 的动态架构 OpenBLAS，可保留上面的 `$work` 和 `$digest`，换一个新目录复测。默认内核取决于主机。
+
+```sh
+OPENBLAS_CORETYPE=NEHALEM python3 scripts/r2d2_handoff.py verify "$work/source/cue.zip" "$work/second" --sha256 "$digest"
+diff -u "$work/restored/training.log" "$work/second/training.log"
+```
+
+日志有差异时 `diff` 返回 1。[命令行测试](../scripts/tests/test_r2d2_handoff.py)还覆盖了错误摘要、错误退出码、恢复批号和接近零的数值误差。
 
 [GitHub Actions 工作流](../.github/workflows/r2d2-transfer.yml)在相关代码推送到 `master` 时自动运行，也可在 `master` 上手动启动。两个任务分别使用独立的 Ubuntu 24.04 运行器。第一个任务上传合成实验的 ZIP，通过任务输出传递摘要。第二个任务只下载本次运行的 ZIP，并把比对结果写入运行摘要。ZIP 保留一天，过期后需重跑整个工作流。
+
+另一次[跨环境实测](../evidence/rl-r2d2/handoff.txt)使用 GitHub 托管运行器生成的迁移包，在本地 Linux 环境恢复。下载后先按 GitHub 产物元数据核对外层 ZIP 摘要，再取出唯一的 `cue.zip` 并计算内层摘要。两层摘要对应不同文件。恢复后的 24 行日志与归档逐字节一致。

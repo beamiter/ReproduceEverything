@@ -71,8 +71,9 @@ def check_report(data, expected):
     # Same analytical action values and acceptance bound as examples/r2d2.jl.
     truth = (1.405, -0.595, -0.595, 1.405)
     error = max(abs(a - b) for a, b in zip(q, truth))
+    # Julia prints this run's maximum error with @printf("%.8g", ...).
     if (not all(map(math.isfinite, q)) or error >= 0.12
-            or not math.isclose(error, float(score[1]), rel_tol=1e-7, abs_tol=1e-12)):
+            or float(score[1]) != float(format(error, '.8g'))):
         raise ValueError('cue action values or reported maximum error are inconsistent')
     delta = max(abs(a - float(b)) for a, b in zip(q, baseline.groups()))
     return error, delta

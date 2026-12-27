@@ -2116,3 +2116,7 @@ targeted suites passed 914 checks with verified inputs and logs. The
      two commands on separate GitHub-hosted runners. The first job uploads
      only the synthetic checkpoint archive and passes its digest as a job
      output. The second publishes the comparison in the run summary.
+392. Reusing the same archive with [two OpenBLAS kernels](evidence/rl-r2d2/handoff.txt)
+     preserved all batch records and changed the final action values.
+     Verification checks the reported error at Julia's eight significant
+     digits, including nonzero errors close to zero.

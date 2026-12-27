@@ -11,8 +11,10 @@ on:
       - scripts/tests/test_r2d2_*.py
       - examples/r2d2*.jl
       - evidence/rl-r2d2/stream.txt
-      - rl/recurrent_*.jl
-      - rl/rl_final.jl
+      # Match the learner files fingerprinted by r2d2_run.source_digest.
+      - rl/*.jl
+      - '!rl/test_*.jl'
+      - '!rl/*_test.jl'
       - rl/Project.toml
       - rl/Manifest-v1.12.toml
       - shared/returns.jl

@@ -24,3 +24,26 @@ training.log rows=24 bytes=1811
 workers=[2, 3] steps=1600 sequences=320 updates=200
 report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
 visible=2/2 masked=1/2 report_Q_max_error=0.0010734239
+
+Same host and archive, changing only the OpenBLAS kernel for the second restore
+OpenBLAS 0.3.29, DYNAMIC_ARCH, one thread, CPU sapphirerapids
+Default openblas_get_corename64_() = Cooperlake
+OPENBLAS_CORETYPE=NEHALEM openblas_get_corename64_() = Nehalem
+OPENBLAS_CORETYPE=NEHALEM python3 scripts/r2d2_handoff.py verify DOWNLOAD/cue.zip SECOND --sha256 "$digest"
+{"checkpoint": 10, "resume_at": 11, "byte_identical": false, "training_sha256": "ebee2e3694e5d08146a2f2d005e4a4d7c20dc83a84b769f9b27578ff45ffa157", "max_q_error": 0.0008514837386781604, "max_q_delta_vs_reference": 0.0003469137426515001}
+training.log rows=24 bytes=1815 unchanged=1..22 changed=23,24
+report_Q_by_cue=[1.4045731304257998 -0.5941568455669076; -0.5949345614865105 1.4058514837386782]
+visible=2/2 masked=1/2 report_Q_max_error=0.00085148374
+
+GitHub-hosted prepare, independent restore on the local Linux x86_64 host
+Source https://github.com/beamiter/ReproduceEverything/actions/runs/52079472247/job/161032555492
+Source commit 5b4acaacad37ae691568453b0a9dd7049976a560
+GitHub artifact 17963827821 outer ZIP verified against GitHub metadata
+bytes=160333 sha256=baff975d479653ca432d80be3293cd79d2d6d8171148193b0f8ae54de3064ea0
+Inner cue.zip bytes=160205 sha256=1afb5987b82be4540df5255d946395731eee15f5ea490e44e83b6bcf6837a1b5
+Learner source_sha256=d61165981b6c6e1e637ce66bf78ba5616ddb41eef2a47c721c1934f3afa96b79
+Local verify with the inner digest after verifying the downloaded artifact
+{"checkpoint": 10, "resume_at": 11, "byte_identical": true, "training_sha256": "dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868", "max_q_error": 0.001073423856455591, "max_q_delta_vs_reference": 0.0}
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239

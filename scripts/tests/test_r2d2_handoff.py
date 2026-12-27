@@ -130,18 +130,36 @@ class HandoffTests(unittest.TestCase):
 
     def test_verify_rejects_well_formed_but_incorrect_results(self):
         digest = self.prepare()
-        for index, row in (
+        changes = (
             (20, self.rows[20].split(b'mean_return=')[0] + b'mean_return=0.0000\n'),
             (-2, b'report_Q_by_cue=[0.0 0.0; 0.0 0.0]\n'),
+            (-1, self.rows[-1].replace(b'0.0010734239', b'0.0010734238')),
             (-1, b'visible=2/2 masked=1/2 report_Q_max_error=0.00001\n'),
-        ):
-            with self.subTest(index=index):
+        )
+        for n, (index, row) in enumerate(changes):
+            with self.subTest(index=index, row=row):
                 rows = self.rows.copy()
                 rows[index] = row
                 self.reference.write_bytes(b''.join(rows))
-                self.command('verify', self.bundle, self.root / f'bad-{index}',
+                self.command('verify', self.bundle, self.root / f'bad-{n}',
                              '--sha256', digest, success=False)
-        self.assertEqual(self.calls.read_text().splitlines(), ['0', '10', '10', '10'])
+        self.assertEqual(self.calls.read_text().splitlines(), ['0'] + ['10'] * len(changes))
+
+    def test_near_zero_error_must_match_the_eight_digit_report(self):
+        digest = self.prepare()
+        for n, (q, report, valid) in enumerate((
+            ('1.405', '-1e-13', False),
+            ('1.4050000000001', '0', False),
+            ('1.4050000000001', '9.9920072e-14', True),
+            ('1.405', '0', True),
+        )):
+            with self.subTest(q=q, report=report):
+                rows = self.rows[:22] + [
+                    f'report_Q_by_cue=[{q} -0.595; -0.595 1.405]\n'.encode(),
+                    f'visible=2/2 masked=1/2 report_Q_max_error={report}\n'.encode()]
+                self.reference.write_bytes(b''.join(rows))
+                self.command('verify', self.bundle, self.root / f'near-zero-{n}',
+                             '--sha256', digest, success=valid)
 
 
 if __name__ == '__main__':
