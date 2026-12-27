@@ -73,6 +73,17 @@ include("drive_lab.jl")
                 @test run.cancel_rms ≈ rms(simple) atol=1e-11
                 @test run.rms ≈ rms(actual) atol=1e-11
                 @test 0 < run.rms < run.cancel_rms
+                @test 1 <= run.evaluations <= 80
+                @test 0 <= run.projected_gradient < 1e-5
+                # No feasible single-command nudge of 0.1° should lower
+                # the RMS. Evaluate the arcs independently of the optimizer.
+                for i in delay+1:length(run.trims), direction in (-1, 1)
+                    candidate = copy(run.trims)
+                    candidate[i] += deg2rad(0.1 * direction)
+                    abs(candidate[i]) > deg2rad(6.) && continue
+                    shifted = DriveLab.offset_path(tr, scene.angles + candidate, offset)
+                    @test rms(shifted) >= run.rms - 1e-11
+                end
             end
             # Verify the reduction from 320 frame-level derivatives to
             # eight shared steering commands by independent perturbations.

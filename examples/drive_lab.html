@@ -78,6 +78,12 @@ small{font-size:12px}
 #endpoints span{flex:1;height:7px;border-radius:4px;background:#eef2f4}
 #endpoints i{display:block;height:100%;border-radius:inherit;background:#e99732}
 #endpoints #afterBar{background:#7952b2}
+#yawStats{margin-top:14px;padding:10px 12px;background:#f2f6f6;border-radius:8px;font-size:13px}
+#yawStats .row{gap:8px;flex-wrap:wrap}
+#yawStats b{min-width:0}
+#yawStats small{display:block;margin-top:4px}
+#yawStats.worse{background:#fff5e5}
+#yawStats.worse small{color:#8f4e08}
 #note{min-height:3.4em}
 @media(max-width:800px){
   .intro.row{display:block}
@@ -242,6 +248,13 @@ aside{gap:16px}
         <h3 id="metric">终点位置误差</h3>
         <div class="row"><label id="beforeLabel">纠偏前</label><span><i id="beforeBar"></i></span><b id="before"></b></div>
         <div class="row"><label id="afterLabel">纠偏后</label><span><i id="afterBar"></i></span><b id="after"></b></div>
+        <div id="yawStats" hidden>
+          <div class="row">
+            <strong>终点航向误差</strong>
+            <div><b id="yawBefore"></b> → <b id="yawAfter"></b></div>
+          </div>
+          <small id="yawNote"></small>
+        </div>
       </div>
       <div class="chart">
         <div class="row">
@@ -265,7 +278,8 @@ aside{gap:16px}
     <p id="window"></p>
     <p>「转向偏差」给每段前轮转角加上相同的零点偏差。绿色为原始路线，琥珀色为加入偏差后的解析路线，紫色为原始路线加上雅可比矩阵给出的一阶修正。图表中的误差比较前两条路线。预测残差单独比较紫色和琥珀色。</p>
     <p>「单段纠偏」假设出发前已知持续偏差。Julia 反向计算终点坐标对各段转角的导数，分别求使线性预测的终点距离最小的修正量，限制在 ±6° 内，再用圆弧模型复算八个候选。紫色粗线标出唯一修正的时段。图表比较纠偏路线与原始路线，不约束途中偏离或终点航向。</p>
-    <p>「延迟纠偏」在发现偏差前无法修改指令。琥珀色路线从发现时刻起抵消偏差，保留当时的位置和航向。紫色路线从同一位姿出发，逐秒调整余下的转角，目标是降低全程 320 个步末的位置均方根误差。修正量均相对带偏差的转角，限制在 ±6° 内。实验未约束转向速率，也没有检测碰撞。</p>
+    <p>「延迟纠偏」在发现偏差前无法修改指令。琥珀色路线从发现时刻起抵消偏差，保留当时的位置和航向。紫色路线从同一位姿出发，逐秒调整余下的转角，目标是降低全程 320 个步末的位置均方根误差。修正量均相对带偏差的转角，限制在 ±6° 内。终点航向误差取车头与原始路线末端方向的最小夹角，不参与优化。实验未约束转向速率，也没有检测碰撞。</p>
+    <p id="solverInfo" hidden></p>
     <p>每段转角固定，解析法用实际行驶距离计算圆弧。显式欧拉法在每步起点读取速度、转角和航向，步内沿切线推进。车辆图标仅示意朝向，绿色圆点标出后轴中心。位置误差按 40 Hz 采样，步内使用欧拉直线插值。</p>
     <p id="verification"></p>
   </details>
@@ -319,6 +333,17 @@ function showRecovery() {
   comparison = continuePath(prefix,scene().path);
   overlay = prefix.concat(run.tail);
   showMetric('全程位置均方根误差',run.cancel_rms,run.rms,'只校准','沿途优化');
+  const yawError = path => {
+    const delta = path[last][2]-scene().path[last][2];
+    return Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))*180/Math.PI;
+  };
+  const before = yawError(comparison), after = yawError(overlay);
+  $('yawBefore').textContent = before.toFixed(2)+'°';
+  $('yawAfter').textContent = after.toFixed(2)+'°';
+  $('yawStats').classList.toggle('worse',after>before);
+  $('yawNote').textContent = after>before ? '沿途位置更准，但终点航向偏差增大。' : '只校准 → 沿途优化';
+  $('solverInfo').textContent = '本组共评估 '+run.evaluations+' 条轨迹，含只校准的起始方案。'+
+    '最终投影梯度的最大绝对值为 '+run.projected_gradient.toExponential(2)+'。该指标衡量当前解在转角限制下的一阶最优性，不能保证全局最优。';
   Array.from($('schedule').children).forEach((button,i) => {
     const degrees = run.trims[i]*180/Math.PI;
     const early = i<data.delays[delay];
@@ -462,6 +487,7 @@ function update() {
   $('biases').hidden = !steering;
   $('corrections').hidden = mode !== 'trim';
   $('recoveryPanel').hidden = !delayed;
+  $('yawStats').hidden = $('solverInfo').hidden = !delayed;
   $('endpoints').hidden = !correcting;
   $('prediction').hidden = !steering;
   $('prediction').textContent = delayed ? '沿途优化' : correcting ? '纠偏路线' : '一阶预测';

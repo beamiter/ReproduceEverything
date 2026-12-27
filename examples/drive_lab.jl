@@ -1,6 +1,7 @@
 """Compare analytic and numerical rear-axle motion under a planned speed profile."""
 module DriveLab
 
+using LinearAlgebra: dot, mul!
 using JuliaFun: bicycle_step, bicycle_step_jacobian, bicycle_rollout, bicycle_rollout_pullback,
                 bicycle_rollout_pullback!, bicycle_velocity
 include(joinpath(@__DIR__, "..", "traj", "traj_final.jl"))
@@ -117,40 +118,106 @@ function tracking_gradient(trial, reference, stages, buffer)
     return gradient
 end
 
-# Simply cancelling the bias after detection leaves an accumulated pose
-# error. Starting there, adjust only future commands. Spectral step sizes
-# accelerate the projected gradient method. Backtrack on actual arc costs.
+# Initialize BFGS with the Gauss–Newton matrix of the sampled positions.
+# Each steering angle is held for HZ steps, so J has just eight columns.
+function tracking_metric(trial)
+    n = length(trial.controls)
+    J = Matrix{Float64}(undef, 2n, PHASES)
+    D = zeros(3, PHASES)
+    tmp = similar(D)
+    for k in eachindex(trial.controls)
+        (; A, B) = bicycle_step_jacobian(trial.path[k], trial.controls[k]...; L)
+        mul!(tmp, A, D)
+        @views tmp[:,cld(k,HZ)] .+= B[:,1]
+        @views J[2k-1:2k,:] .= tmp[1:2,:]
+        D, tmp = tmp, D
+    end
+    return (J' * J) / n
+end
+
+# Minimize g' * p + p' * H * p / 2 on the remaining steering intervals.
+# Stop at the first bound, then solve again with that coordinate fixed.
+function bounded_step(H, g, x, active)
+    p = zeros(PHASES)
+    free = collect(active)
+    for _ in 1:4PHASES
+        if !isempty(free)
+            d = -(H[free,free] \ (g + H*p)[free])
+            scale, hit = 1., 0
+            for (j, i) in enumerate(free)
+                iszero(d[j]) && continue
+                limit = (copysign(MAX_TRIM, d[j]) - x[i] - p[i]) / d[j]
+                if limit < scale
+                    scale, hit = max(0., limit), j
+                end
+            end
+            p[free] .+= scale .* d
+            if hit != 0
+                i = free[hit]
+                p[i] = copysign(MAX_TRIM, d[hit]) - x[i]
+                deleteat!(free, hit)
+                continue
+            end
+        end
+        # Other bounds may have made a previous constraint unnecessary.
+        residual = g + H*p
+        violation, release = 1e-11, 0
+        for i in active
+            i in free && continue
+            inward = sign(x[i] + p[i]) * residual[i]
+            if inward > violation
+                violation, release = inward, i
+            end
+        end
+        release == 0 && break
+        push!(free, release)
+    end
+    return p
+end
+
 function recover(commands, offset, delay, reference)
     trims = [i <= delay ? 0. : -offset for i in 1:PHASES]
+    active = delay+1:PHASES
     current = track(commands, trims, reference)
     baseline = current.loss
+    evaluations = 1
     stages, buffer = similar(current.path), similar(commands)
     gradient = tracking_gradient(current, reference, stages, buffer)
-    step = 1.
-    active = delay+1:PHASES
-    for _ in 1:80
-        candidate = copy(trims)
-        for i in active
-            candidate[i] = clamp(trims[i]-step*gradient[i], -MAX_TRIM, MAX_TRIM)
+    H = tracking_metric(current)
+    local projected_gradient
+    while true
+        projected_gradient = maximum(abs(trims[i] - clamp(trims[i]-gradient[i], -MAX_TRIM, MAX_TRIM))
+                                     for i in active)
+        (projected_gradient < 5e-7 || evaluations >= 80) && break
+        direction = bounded_step(H, gradient, trims, active)
+        slope = dot(direction, gradient)
+        slope < 0 || break
+        # Backtrack on the true arc loss. Count every trial, including rejections.
+        scale = 1.
+        while evaluations < 80
+            candidate = @. clamp(trims + scale * direction, -MAX_TRIM, MAX_TRIM)
+            trial = track(commands, candidate, reference)
+            evaluations += 1
+            if trial.loss > current.loss + 1e-4*scale*slope
+                scale *= 0.5
+                continue
+            end
+            next = tracking_gradient(trial, reference, stages, buffer)
+            s, y = candidate - trims, next - gradient
+            sy = dot(s, y)
+            if sy > 1e-15
+                h = H*s
+                sh = dot(s, h)
+                H .+= (y*y')/sy - (h*h')/sh
+            end
+            current, gradient, trims = trial, next, candidate
+            break
         end
-        delta = candidate - trims
-        slope = sum(delta .* gradient)
-        slope >= -1e-15 && break
-        trial = track(commands, candidate, reference)
-        if trial.loss > current.loss + 1e-4*slope
-            step *= 0.5
-            continue
-        end
-        next = tracking_gradient(trial, reference, stages, buffer)
-        curvature = sum(delta .* (next - gradient))
-        if curvature > 0
-            step = clamp(sum(abs2, delta)/curvature, 1e-8, 1.)
-        end
-        current, gradient, trims = trial, next, candidate
     end
     # The unobserved prefix is shared with the constant-bias experiment.
     tail = collect.(current.path[delay*HZ+2:end])
-    return (;trims, tail, cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss))
+    return (;trims, tail, cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss),
+            evaluations, projected_gradient)
 end
 
 function scene(name, tr, angles)

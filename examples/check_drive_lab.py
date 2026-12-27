@@ -97,6 +97,9 @@ class DriveLabCheck(unittest.TestCase):
                 rms = math.sqrt(sum(x*x for x in distances[1:])/320)
                 self.assertAlmostEqual(float(page.locator(key).text_content().split()[0]),
                                        rms, delta=.000501)
+            for key, path in (('#yawBefore', comparison), ('#yawAfter', corrected)):
+                turn = math.remainder(path[-1][2] - baseline[-1][2], math.tau)
+                self.assertEqual(page.locator(key).inner_text(), f'{abs(math.degrees(turn)):.2f}°')
             for i, label in enumerate(page.locator('#schedule b').all_text_contents()):
                 if i < phase:
                     self.assertEqual(label, '未发现')
@@ -148,6 +151,7 @@ class DriveLabCheck(unittest.TestCase):
             page.goto(filename.resolve().as_uri())
             for mode, group in enumerate(('periods', 'biases', 'biases', 'biases')):
                 page.locator('#mode button').nth(mode).click()
+                self.assertEqual(page.locator('#yawStats').is_visible(), mode == 3)
                 choices = page.locator('#' + group + ' button')
                 self.assertEqual(choices.count(), 5 if mode == 0 else 6)
                 for width in (320, 390, 820, 1366):
@@ -194,6 +198,7 @@ class DriveLabCheck(unittest.TestCase):
             self.assertEqual(page.locator('#schedule button').nth(6).get_attribute('aria-current'), 'true')
             page.locator('#mode button').first.click()
             self.assertTrue(page.locator('#recoveryPanel').is_hidden())
+            self.assertTrue(page.locator('#yawStats').is_hidden())
             self.assertTrue(page.locator('#corrections').is_hidden())
             self.assertFalse(page.locator('#activeArc').get_attribute('d'))
             page.locator('#reset').click()
