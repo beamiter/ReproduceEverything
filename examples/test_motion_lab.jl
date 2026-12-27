@@ -13,12 +13,13 @@ end
 
 @testset "Offline motion lab contract" begin
     data = MotionLab.examples()
-    @test length(data.scenes) == 4
+    @test length(data.scenes) == 5
     @test length(data.radii) == 31 && length(data.periods) == 6
     @test all(diff(data.radii) .> 0) && all(diff(data.periods) .< 0)
     plans = [MotionLab.crossing(),
              [MotionLab.JuliaFunTraj.SyncResult([MotionLab.axis(-4.,2.,0.,0.,4.), MotionLab.axis(.75,0.,0.,0.,4.)],4.)],
-             MotionLab.crossing(side=-1.), MotionLab.route()]
+             MotionLab.crossing(side=-1.), MotionLab.route(),
+             [MotionLab.JuliaFunTraj.SyncResult([MotionLab.axis(3.,-4.,2.,0.,4.), MotionLab.axis(-2.,1.,0.,0.,4.)],4.)]]
     missed = detected = clear = 0
     for (scene_index,s) in enumerate(data.scenes)
         @test s.lower <= s.distance <= nextfloat(s.lower)
@@ -45,6 +46,16 @@ end
             end
             for (index,r) in enumerate(data.radii)
                 truth = s.contact[index] !== nothing
+                info = s.coverage[index]
+                span,phase = info.duration,info.phases[i]
+                @test truth == !isempty(span.spans) == !isempty(phase.spans)
+                @test 0 <= span.lower <= span.upper <= s.duration+1e-12
+                @test 0 <= phase.lower <= phase.upper <= 1
+                @test span.upper-span.lower < 1e-12 && phase.upper-phase.lower < 1e-12
+                @test phase.lower*data.periods[i] <= span.upper+1e-12
+                if index>1
+                    @test s.coverage[index-1].phases[i].lower <= phase.upper
+                end
                 sampled = minimum(last,rows) <= r
                 if sampled && !truth
                     error("a sampled contact is missing from the continuous answer")
@@ -57,9 +68,14 @@ end
                 end
             end
         end
+        scene_index==4 && @test (missed,detected,clear) == (69,345,330)
     end
-    @test missed+detected+clear == 744
-    @test (missed,detected,clear) == (69,345,330)
+    @test (missed,detected,clear) == (89,511,330)
+    repeated = data.scenes[5].coverage[6]
+    @test length(repeated.duration.spans)==2
+    @test repeated.duration.lower <= sqrt(big(5))-sqrt(big(3)) <= repeated.duration.upper
+    @test repeated.phases[2].lower <= 2-sqrt(big(3)) <= repeated.phases[2].upper
+    @test data.scenes[2].coverage[16].duration.upper==0
     @test data.scenes[2].distance==.75
     @test data.scenes[4].contact[data.scenes[4].radius+1].segment==2
     mktempdir() do dir

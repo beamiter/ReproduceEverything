@@ -138,6 +138,28 @@ details{margin:17px 0 25px;border:1px solid var(--line);border-radius:11px;paddi
 summary{cursor:pointer;font-weight:620;color:#354f52}
 details p{margin:9px 0 0;max-width:100ch}
 .precision{font:12px/1.75 var(--mono);overflow-wrap:anywhere;color:#244b4d;white-space:pre-line}
+.phase-card{padding:20px 22px;margin-top:16px}
+.phase-card .row,.phase-card .section-head{gap:10px;flex-wrap:wrap}
+.phase-card p{color:var(--dim);font-size:13px;margin:7px 0 12px}
+.phase-layout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(230px,1fr);gap:25px;margin-top:16px}
+.phase-summary{background:#f2f7f5;border-radius:10px;padding:16px 18px}
+.phase-summary .row{font-size:13px;color:var(--dim);margin-bottom:7px}
+.phase-summary output{font:bold 18px var(--mono);color:var(--aqua)}
+.phase-summary #offsetResult{color:var(--ink);font-weight:600}
+#offsetResult[data-missed=true]{color:var(--coral)}
+.strip{position:relative;background:#e8efed;height:17px;border-radius:4px;margin:12px 0 4px}
+.strip i{position:absolute;height:100%;top:0;min-width:2px;border-radius:2px;background:#007969}
+.strip .point{position:absolute;top:50%;border-radius:50%;width:8px;height:8px;border:1.5px solid #234547;
+  background:white;transform:translate(-50%,-50%)}
+.strip .point.hit{background:#ffc265;border-color:#764109}
+#offsetStrip b{position:absolute;background:#172e39;width:2px;height:25px;top:-4px;box-shadow:0 0 0 1px #fff}
+#offset{background:#dde9e6;height:7px;margin:11px 0}
+#offsetValue{font-weight:600;color:var(--aqua)}
+.phase-actions{display:flex;gap:8px;flex-wrap:wrap}
+.phase-actions button,.phase-summary .jump{font-family:inherit;font-size:13px;justify-content:center;min-width:0}
+.phase-summary .jump{background:white;border:1px solid var(--line)}
+@media(max-width:790px){.phase-layout{grid-template-columns:1fr;gap:14px}.phase-card{padding:16px}}
+@media(max-width:405px){.tabs{display:grid;grid-template-columns:repeat(3,1fr)}}
 @media(max-width:1035px){
  .title-line{margin:20px 0 15px;gap:12px}
  .tabs{width:100%}
@@ -289,12 +311,45 @@ details p{margin:9px 0 0;max-width:100ch}
 </div>
 </aside>
 </div>
+<section class="card phase-card" aria-labelledby="phaseTitle">
+<div class="section-head"><h2 id="phaseTitle">改变首次采样时刻，还能检测到接触吗？</h2>
+<button class="download" id="downloadCoverage" type="button">导出全部覆盖率 CSV</button></div>
+<p>保留上方的半径和间隔，单独移动下方的整组采样点。每次等间隔采样，终点不补测。</p>
+<div class="phase-layout">
+<div>
+  <div class="row"><b>连续接触时段</b><span class="note">绿色为接触，圆点为采样</span></div>
+  <div id="timeStrip" class="strip" aria-hidden="true"></div>
+  <div class="range-labels"><span>0 s</span><span id="timeEnd"></span></div>
+  <p id="spanText"></p>
+  <div class="row"><label for="offset"><b>首次采样时刻</b></label><output for="offset" id="offsetValue"></output></div>
+  <div id="offsetStrip" class="strip" aria-hidden="true"></div>
+  <div class="range-labels"><span>0 s</span><span id="offsetEnd"></span></div>
+  <input type="range" id="offset" min="0" max="999" value="0" step="1">
+  <p>绿色标出可采到接触的起始时刻。拖动滑杆，黑线表示当前选择。</p>
+  <div class="phase-actions">
+    <button type="button" class="jump" id="offsetReset">从零开始</button>
+    <button type="button" class="jump" id="offsetHalf">推迟半个间隔</button>
+    <button type="button" class="jump" id="downloadShifted">导出本组采样 CSV</button>
+  </div>
+</div>
+<div class="phase-summary">
+  <div class="row">累计接触时长<output id="contactDuration"></output></div>
+  <div class="row">采样覆盖率<output id="coverage"></output></div>
+  <p id="coverageNote"></p>
+  <div class="rule"></div>
+  <p id="offsetResult" role="status"></p>
+  <button type="button" class="jump" id="jumpShifted">跳到本组最近点</button>
+</div>
+</div>
+</section>
 <details>
 <summary>计算方法与精度</summary>
 <p>Julia 从每个轴的初始状态和分段恒定加加速度重建轨迹，按所有轴的切换时刻分段。在每段内，轨迹点与目标中心的相对位置是三次多项式，距离平方最高为六次。程序用有理数计算距离上下界，并检验半径边界上的根。恰好相切也算接触。</p>
 <p>连续结果和采样点都由 Julia 预先计算。图形显示使用浏览器浮点数，单位为米和秒。这里用点与圆演示，不含真实物体的形状和测量误差。</p>
 <p>窗口统计由 Julia 的 MotionMetricIndex 对采样边界之间的轨迹连续积分。合成 RMS 为各轴平方积分之和除以窗口时长再开方。它描述运动点的速度、加速度和加加速度，不包含目标中心运动。最后一窗可以短于采样间隔，运动终点显示最后一窗。</p>
 <p class="precision" id="precision"></p>
+<p>累计时长按接触区间的并集计算。将每段接触时间对采样间隔取余，合并重复部分，所得长度除以间隔就是起始时刻均匀分布时至少检出一次的概率。孤立相切也算接触，但单点没有长度。细线为显示而加宽。首次采样时刻试验与上方固定从零开始、补测终点的采样独立。</p>
+<p class="precision" id="coverageBounds"></p>
 </details>
 </main>
 <script id="scene-data" type="application/json">__JULIAFUN_MOTION_DATA__</script>
@@ -493,6 +548,62 @@ function redraw(){
   if(!scene || $('map').clientWidth<100 || $('graph').clientWidth<100)return
   drawMap();drawGraph();paint()
 }
+function strip(id,spans,scale){
+  const track=$(id)
+  track.replaceChildren()
+  for(const [lo,hi] of spans){
+    const bar=document.createElement('i')
+    bar.style.left=100*lo/scale+'%'
+    bar.style.width=100*(hi-lo)/scale+'%'
+    track.append(bar)
+  }
+  return track
+}
+const middle=b=>(b.lower+b.upper)/2
+function shiftSamples(){
+  const dt=data.periods[period], offset=Number($('offset').value)*dt/1000
+  const info=scene.coverage[Number($('radius').value)], phase=info.phases[period]
+  const track=strip('timeStrip',info.duration.spans,scene.duration)
+  const marker=document.createElement('b')
+  marker.style.left=100*offset/dt+'%'
+  strip('offsetStrip',phase.spans,dt).append(marker)
+  $('offsetValue').textContent=decimal(offset,5)+' s'
+  $('offset').setAttribute('aria-valuetext',decimal(offset,5)+' 秒')
+  const shifted=[]
+  let count=0
+  for(let k=0; ;k++){
+    const clock=offset+k*dt
+    if(clock>scene.duration)break
+    const row=pose(clock), hit=row[5]<=radius
+    const dot=document.createElement('span')
+    dot.className=hit?'point hit':'point'
+    dot.style.left=100*clock/scene.duration+'%'
+    track.append(dot)
+    shifted.push([...row,radius,Number(hit)])
+    if(hit)count++
+  }
+  const best=shifted.reduce((a,b)=>a[5]<=b[5]?a:b)
+  $('offsetResult').dataset.missed=!count && info.duration.spans.length>0
+  $('offsetResult').textContent='本组 '+shifted.length+' 个点，'+count+' 个检出接触。最近距离 '+
+    decimal(best[5])+' m。'
+  $('jumpShifted').onclick=()=>seek(best[0])
+  $('downloadShifted').onclick=()=>exportCSV(sampleHeader,shifted,'r-'+radius+'m-offset-'+decimal(offset,5)+'s')
+}
+function showCoverage(idx){
+  const info=scene.coverage[idx], duration=info.duration, phase=info.phases[period]
+  $('timeEnd').textContent=decimal(scene.duration)+' s'
+  $('offsetEnd').textContent=data.periods[period]+' s'
+  $('spanText').textContent=duration.spans.map(([lo,hi])=>lo===hi?decimal(lo,5)+' s':
+    decimal(lo,5)+' – '+decimal(hi,5)+' s').join('　/　') || '全程未接触'
+  $('contactDuration').textContent=decimal(middle(duration),5)+' s'
+  $('coverage').textContent=decimal(100*middle(phase),2)+'%'
+  $('coverageNote').textContent=!duration.spans.length?'没有接触，任何起始时刻都无法检出。':
+    duration.upper===0?'只有瞬时接触。个别时刻能命中，均匀随机起点的命中概率为零。':
+    '在一个间隔内均匀选取首次采样时刻，至少检出一次接触的概率。重复覆盖只计一次。'
+  $('coverageBounds').textContent='连续接触时长  ['+duration.lower+', '+duration.upper+'] s\n'+
+    '均匀起点检出概率  ['+phase.lower+', '+phase.upper+']'
+  shiftSamples()
+}
 function change(){
   const idx=Number($('radius').value),first=scene.contact[idx]
   radius=data.radii[idx]
@@ -521,11 +632,13 @@ function change(){
   jumpButton('first',first?(first.lower+first.upper)/2:null)
   jumpButton('nearest',scene.time)
   jumpButton('nearestSample',bestRow[0])
+  showCoverage(idx)
   Array.from($('periods').children).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===period)))
   redraw()
 }
 function choose(i){
   pause();sceneNumber=i;scene=data.scenes[i];period=scene.interval;t=scene.time
+  $('offset').value=0
   $('clock').max=scene.duration
   $('graph').setAttribute('aria-valuemax',String(scene.duration))
   $('duration').textContent='/ '+decimal(scene.duration,2)+' s'
@@ -554,8 +667,16 @@ $('radius').oninput=change
 $('play').onclick=play
 $('clock').oninput=()=>seek(Number($('clock').value))
 $('rewind').onclick=()=>seek(0)
-$('download').onclick=()=>exportCSV(
-  'time_s,point_x_m,point_y_m,center_x_m,center_y_m,distance_m,radius_m,contact',
+const sampleHeader='time_s,point_x_m,point_y_m,center_x_m,center_y_m,distance_m,radius_m,contact'
+$('offset').oninput=shiftSamples
+$('offsetReset').onclick=()=>{$('offset').value=0;shiftSamples()}
+$('offsetHalf').onclick=()=>{$('offset').value=500;shiftSamples()}
+$('downloadCoverage').onclick=()=>{
+  const rows=data.scenes.flatMap(s=>s.coverage.flatMap(({duration,phases},i)=>phases.map((p,k)=>
+    [s.name,data.radii[i],data.periods[k],Number(duration.spans.length>0),duration.lower,duration.upper,p.lower,p.upper])))
+  exportCSV('scene,radius_m,period_s,intersects,contact_lower_s,contact_upper_s,coverage_lower,coverage_upper',rows,'coverage')
+}
+$('download').onclick=()=>exportCSV(sampleHeader,
   samples.map(row=>[...row,radius,row[5]<=radius?1:0]),'r-'+radius+'m')
 $('previousWindow').onclick=()=>seek(scene.windows[period][Math.max(0,windowIndex()-1)][0])
 $('nextWindow').onclick=()=>seek(scene.windows[period][Math.min(scene.windows[period].length-1,windowIndex()+1)][0])

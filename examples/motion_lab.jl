@@ -76,6 +76,14 @@ function sample_at(plan,center,velocity,acceleration,t)
     return [t,p[1],p[2],c[1],c[2],hypot(p[1]-c[1],p[2]-c[2])]
 end
 
+# Enclose the analytic bounds even when the nearest Float64 rounds inward.
+function enclosure(result)
+    lo,hi = Float64(result.lower),Float64(result.upper)
+    return (;lower=lo>result.lower ? prevfloat(lo) : lo,
+            upper=hi<result.upper ? nextfloat(hi) : hi,
+            spans=[[Float64(a),Float64(b)] for (a,b) in result.outer])
+end
+
 function scene(name,plan,center,velocity,acceleration,radius,interval)
     duration = sum(sr.duration for sr in plan)
     bounds = [closest_approach(plan,center;velocity,acceleration,radius=r) for r in RADII]
@@ -83,6 +91,10 @@ function scene(name,plan,center,velocity,acceleration,radius,interval)
     @assert all(b -> (b.distance,b.time,b.segment) == (result.distance,result.time,result.segment),bounds)
     @assert all(i -> !bounds[i].intersects || bounds[i+1].intersects,1:length(bounds)-1)
     @assert all(b -> b.intersects==(b.first_contact!==nothing),bounds)
+    coverage = map(RADII) do r
+        hits = contact_windows(plan,center;velocity,acceleration,radius=r)
+        (;duration=enclosure(hits),phases=[enclosure(sampling_coverage(hits,dt)) for dt in PERIODS])
+    end
     samples = map(PERIODS) do dt
         grid = collect(0.:dt:duration)
         last(grid)<duration && push!(grid,duration)
@@ -97,7 +109,7 @@ function scene(name,plan,center,velocity,acceleration,radius,interval)
         [[edges[k], edges[k+1], m.duration, m.rms_velocity, m.rms_acceleration, m.rms_jerk]
          for (k,m) in enumerate(metrics)]
     end
-    return (;name,duration,center,velocity,acceleration,windows,
+    return (;name,duration,center,velocity,acceleration,windows,coverage,
             radius=findfirst(==(radius),RADII)-1,interval=findfirst(==(interval),PERIODS)-1,
             commands=[axis_table(plan,i) for i in 1:2],
             segments=cumsum([s.duration for s in plan]),
@@ -107,11 +119,15 @@ end
 
 function examples()
     tangent = SyncResult([axis(-4.,2.,0.,0.,4.),axis(.75,0.,0.,0.,4.)],4.)
+    # Two crossings of a moving target, at 1 s and 3 s. Their sampling
+    # phase intervals overlap even though their contact times are disjoint.
+    double = SyncResult([axis(3.,-4.,2.,0.,4.),axis(-2.,1.,0.,0.,4.)],4.)
     scenes = [
         scene("移动交会",crossing(),[.7,2.675],[0.,-.7],[0.,0.],.75,1.),
         scene("恰好相切",[tangent],[0.,0.],[-1.,0.],[0.,0.],.75,.5),
         scene("错时通过",crossing(side=-1.),[0.,2.],[0.,-1.9],[0.,.25],.55,.5),
         scene("多段转向",route(),[.1,1.],[0.,-.2],[0.,0.],.5,1.),
+        scene("两次交会",[double],[0.,-2.],[0.,1.],[0.,0.],.25,1.),
     ]
     @assert scenes[1].distance < .75 < minimum(last,scenes[1].samples[2])
     @assert scenes[2].distance == .75 && scenes[2].time == 4/3

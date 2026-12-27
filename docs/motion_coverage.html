@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>采样间隔对照 · 连续轨迹间距实验室</title>
+<style>
+:root{color:#142e3d;background:#f3f6f6;font:16px/1.55 system-ui,sans-serif;--ink:#005f56;--line:#d7e0e2;--muted:#526875}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:40px 24px 80px;font-variant-numeric:tabular-nums}
+header,.row,.actions,.controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+small,p{color:var(--muted)}
+p{margin:8px 0}
+h1,h2{line-height:1.3;margin:6px 0 12px}
+h1{font-size:clamp(24px,3vw,34px)}
+h2{font-size:19px}
+.eyebrow{font-weight:700;letter-spacing:.08em;color:var(--ink);font-size:14px}
+section{background:white;padding:22px 24px;margin-top:20px;border-radius:14px;border:1px solid var(--line)}
+button,select,input{font:inherit;accent-color:var(--ink)}
+button,select,.open{background:white;font-size:14px;font-weight:600;color:var(--ink);cursor:pointer;border:1px solid #b5caca;border-radius:8px;padding:9px 14px}
+.open{background:var(--ink);color:white;position:relative;border-color:var(--ink)}
+.open input{position:absolute;opacity:0;inset:0;width:100%;cursor:pointer}
+.open:focus-within,:focus-visible{outline:3px solid #ea980e;outline-offset:2px}
+button:hover,select:hover{background:#e7f7f4}
+.controls{justify-content:start;gap:12px 26px;margin:0 0 18px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.controls label{display:flex;align-items:center;flex-wrap:wrap;gap:9px;font-size:14px}
+output{font-size:18px;font-weight:700;color:var(--ink);min-width:3em}
+#result{padding:12px 14px;background:#f1f8f7;color:var(--ink);border-radius:7px;margin-bottom:10px}
+[role=alert]{color:#a6331b;font-weight:600}
+.scroll{overflow:auto;max-height:640px;margin:14px 0}
+table{border-spacing:0;width:100%;white-space:nowrap;text-align:right;font-size:14px}
+th,td{padding:10px 12px;border-bottom:1px solid #ecf0f1}
+th{text-align:left;background:white;font-weight:600;position:sticky;left:0}
+thead th{top:0;z-index:1;text-align:right;background:#edf2f3;color:#415968;font-size:13px}
+thead th:first-child{text-align:left;z-index:2}
+td:nth-child(2){font-weight:700}
+td.good{color:#035447;background:#dff3ec}
+td.miss{color:#8a4316;background:#fff2df}
+td.none{color:#617683;background:#f4f6f7}
+td.maybe{color:#513478;background:#efeaff}
+tr.focus th{box-shadow:inset 4px 0 var(--ink);background:#e1f2ee}
+details{margin-top:16px}
+summary{font-weight:600;cursor:pointer}
+[hidden]{display:none!important}
+@media(max-width:650px){
+body{padding:24px 12px 45px}section{padding:16px 12px}.controls{gap:14px}
+.scroll{margin-right:-12px}td,th{padding:10px 8px}input[type=range]{max-width:34vw}
+}
+</style>
+<header>
+<div>
+<div class="eyebrow">连续轨迹间距实验室　/　采样间隔对照</div>
+<h1>最长能隔多久测一次？</h1>
+</div>
+<div class="actions">
+<label class="open">打开覆盖率 CSV<input id="file" type="file" accept=".csv,text/csv" aria-label="打开覆盖率 CSV"></label>
+<button id="save" hidden>保存离线页面</button>
+</div>
+</header>
+<p>在一个周期内均匀随机选择首次采样时刻。比较 6 种固定间隔，找出能达到目标检出率的最长一档。</p>
+<p id="error" role="alert" hidden></p>
+<section id="start">
+<h2>从轨迹实验室导入 930 组结果</h2>
+<p>在实验室的「改变首次采样时刻」区域，点击「导出全部覆盖率 CSV」。在此页打开该文件即可查看 5 个场景和 31 档半径。数据仅在浏览器中处理。</p>
+</section>
+<main hidden>
+<section>
+<div class="controls">
+<label>检测半径 <select id="radius"></select></label>
+<label>检出目标 <input id="target" type="range" min="1" max="100" value="95"><output id="value" for="target"></output></label>
+</div>
+<h2>同一半径下的五个场景</h2>
+<p id="result" aria-live="polite"></p>
+<div class="scroll" tabindex="0" aria-label="各场景采样间隔对比"><table id="compare"></table></div>
+<small>每格显示检出概率下界。绿色 ✓ 已达标，橙色未达标，紫色 ? 表示上下界跨过目标。横线表示全程未接触。窄屏可左右滚动。</small>
+</section>
+<section>
+<div class="row">
+<h2>换一个检测半径</h2>
+<label>场景　<select id="scene"></select></label>
+</div>
+<p>左侧标出当前半径。每行独立选择最长达标间隔，频率为间隔的倒数。</p>
+<div class="scroll" tabindex="0" aria-label="各半径采样间隔对比"><table id="detail"></table></div>
+<div class="row"><small id="totals"></small><button id="csv">导出 155 组选择 CSV</button></div>
+<details><summary>如何理解相切、临界值和未达标</summary>
+<p>单点相切也算接触，但只有精确命中的起点才能检出，均匀随机检出概率为零。上方汇总只统计发生接触的场景，使用所有这些场景都能达标的同一档间隔。</p>
+<p>用 CSV 中的浮点下界直接比较目标，显示百分数才进行舍入。临界项不计入已达标。若没有任何一档达标，请另行检验其他间隔或连续检测。此处不在档位间插值。</p>
+<p>结果只适用于文件中的运动指令、球形目标和无额外终点测量的等间隔网格。具体起点的结果可回到轨迹实验室查看。</p>
+</details>
+</section>
+</main>
+<script type="application/json" id="snapshot"></script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const scenes=['移动交会','恰好相切','错时通过','多段转向','两次交会']
+const radii=Array.from({length:31},(_,i)=>i/20), periods=[2,1,.5,.25,.1,.05]
+const header='scene,radius_m,period_s,intersects,contact_lower_s,contact_upper_s,coverage_lower,coverage_upper'
+const main=document.querySelector('main')
+let all=[],focusRadius=null
+function check(ok,i){
+  if(!ok) throw Error('覆盖率 CSV 第 '+i+' 行不符合实验室导出格式。')
+}
+function parse(text){
+  const lines=text.trim().split(/\r?\n/)
+  if(lines.shift()!==header || lines.length!==930) throw Error('请选择实验室导出的完整覆盖率 CSV，需有表头及 930 行数据。')
+  const groups=scenes.flatMap(scene=>radii.map(radius=>({scene,radius,values:[]})))
+  for(const [index,line] of lines.entries()){
+    const [scene,...fields]=line.split(','), i=index+2
+    check(fields.length===7 && fields.every(s=>/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(s) && Number.isFinite(+s)),i)
+    const [r,t,hit,a,b,lo,hi]=fields.map(Number)
+    const group=groups[scenes.indexOf(scene)*31+radii.indexOf(r)], j=periods.indexOf(t)
+    check(group && group.radius===r && j>=0 && !group.values[j],i)
+    check((hit===0 || hit===1) && a>=0 && a<=b && lo>=0 && lo<=hi && hi<=1,i)
+    check(hit ? lo*t<=b+1e-12 : b===0 && hi===0,i)
+    if(group.values.length) check(hit===group.hit && a===group.a && b===group.b,i)
+    Object.assign(group,{hit,a,b})
+    group.values[j]={lo,hi}
+  }
+  return groups
+}
+function meets(v){return v.lo>=Number($('target').value)/100}
+function choice(g){return g.hit ? g.values.findIndex(meets) : -1}
+function showPeriod(i){return periods[i]+' s · '+1/periods[i]+' Hz'}
+function status(g){
+  if(!g.hit)return '无接触'
+  const pick=choice(g)
+  if(pick>=0)return showPeriod(pick)
+  return g.values.some(v=>v.hi>=Number($('target').value)/100)?'临界待定':'均未达标'
+}
+function cell(row,tag,label,kind=''){
+  const elem=document.createElement(tag)
+  elem.textContent=label
+  elem.className=kind
+  row.append(elem)
+  return elem
+}
+function fill(table,groups,byScene){
+  table.replaceChildren()
+  const header=table.createTHead().insertRow()
+  for(const label of [byScene?'场景':'半径 (m)','最长达标间隔',...periods.map(t=>t+' s')]){
+    cell(header,'th',label).scope='col'
+  }
+  const body=table.createTBody()
+  for(const g of groups){
+    const row=body.insertRow()
+    if(g.radius===+$('radius').value && g.scene===$('scene').value)row.className='focus'
+    cell(row,'th',byScene?g.scene:g.radius.toFixed(2)).scope='row'
+    cell(row,'td',status(g))
+    for(const v of g.values){
+      const kind=!g.hit?'none':meets(v)?'good':v.hi>=Number($('target').value)/100?'maybe':'miss'
+      const sign=kind==='good'?'✓ ':kind==='maybe'?'? ':''
+      const text=g.hit?sign+(100*v.lo).toFixed(2)+'%':'—'
+      cell(row,'td',text,kind).title='覆盖率区间 ['+v.lo+', '+v.hi+']'
+    }
+  }
+}
+function render(){
+  if(!all.length)return
+  const r=+$('radius').value, scene=$('scene').value
+  $('value').textContent=$('target').value+'%'
+  const selected=all.filter(g=>g.radius===r)
+  const contacts=selected.filter(g=>g.hit)
+  const index=periods.findIndex((_,i)=>contacts.every(g=>meets(g.values[i])))
+  $('result').textContent=contacts.length===0 ? '该半径下所有场景都没有接触。' :
+    '半径 '+r.toFixed(2)+' m 时，有 '+contacts.length+' 个场景发生接触。'+
+    (index>=0?'共同达标的最长间隔为 '+showPeriod(index)+'。':'没有一档能让这些场景同时达标。')
+  fill($('compare'),selected,true)
+  fill($('detail'),all.filter(g=>g.scene===scene),false)
+  if(r!==focusRadius){
+    const list=$('detail').parentElement
+    const row=$('detail').querySelector('tr.focus')
+    list.scrollTop+=row.getBoundingClientRect().top-list.getBoundingClientRect().top-
+      (list.clientHeight-row.clientHeight)/2
+    focusRadius=r
+  }
+  const count=all.filter(g=>g.hit).length, pass=all.filter(g=>choice(g)>=0).length
+  $('totals').textContent='全部 155 组中，'+count+' 组发生接触，'+pass+' 组至少有一档达标。'
+}
+function download(filename,content,type){
+  const url=URL.createObjectURL(new Blob([content],{type:type+';charset=utf-8'}))
+  const a=document.createElement('a')
+  a.href=url;a.download=filename
+  document.body.append(a);a.click();a.remove()
+  setTimeout(()=>URL.revokeObjectURL(url),1500)
+}
+$('csv').onclick=()=>{
+  const rows=['scene,radius_m,target_percent,intersects,period_s,frequency_hz,coverage_lower,coverage_upper']
+  for(const g of all){
+    const k=choice(g)
+    const selection=k<0?['','','','']:[periods[k],1/periods[k],g.values[k].lo,g.values[k].hi]
+    rows.push([g.scene,g.radius,$('target').value,g.hit,...selection].join(','))
+  }
+  download('sampling-'+$('target').value+'percent.csv',rows.join('\r\n')+'\r\n','text/csv')
+}
+for(const r of radii)$('radius').add(new Option(r.toFixed(2)+' m',r))
+for(const s of scenes)$('scene').add(new Option(s,s))
+$('radius').value='0.75'
+for(const id of ['target','radius','scene'])$(id).oninput=render
+const initial=document.documentElement.cloneNode(true)
+let source=''
+$('save').onclick=()=>{
+  const doc=initial.cloneNode(true)
+  for(const id of ['radius','scene'])doc.querySelector('#'+id).replaceChildren()
+  doc.querySelector('#snapshot').textContent=JSON.stringify({
+    source,radius:$('radius').value,scene:$('scene').value,target:$('target').value
+  }).replaceAll('<','\\u003c')
+  download('sampling-intervals.html','<!doctype html>\n'+doc.outerHTML,'text/html')
+}
+function showError(message){
+  $('error').textContent=message+(all.length?' 下方保留上次成功导入的结果。':'')
+  $('error').hidden=false
+}
+function load(text){
+  try{
+    all=parse(text)
+    source=text
+    $('save').hidden=main.hidden=false
+    $('error').hidden=$('start').hidden=true
+    render()
+  }catch(e){
+    showError(e.message)
+  }
+}
+$('file').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file)return
+  e.target.value=''
+  try{
+    if(file.size>512*1024)throw Error()
+    load(await file.text())
+  }catch{
+    showError('无法读取文件。请选择实验室导出的覆盖率 CSV，最大 512 KiB。')
+  }
+}
+if($('snapshot').textContent.trim()){
+  const state=JSON.parse($('snapshot').textContent)
+  for(const id of ['radius','scene','target'])$(id).value=state[id]
+  load(state.source)
+}
+</script>
+</html>

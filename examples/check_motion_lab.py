@@ -1,5 +1,6 @@
-"""Optional Chromium regression of a generated motion lab and both CSV exports."""
+"""Optional Chromium regression of motion lab sampling, coverage and window exports."""
 import argparse
+import bisect
 import csv
 import math
 from pathlib import Path
@@ -11,6 +12,8 @@ SAMPLE_COLUMNS = ['time_s', 'point_x_m', 'point_y_m', 'center_x_m', 'center_y_m'
                   'distance_m', 'radius_m', 'contact']
 WINDOW_COLUMNS = ['window', 'start_s', 'stop_s', 'duration_s', 'rms_velocity_m_s',
                   'rms_acceleration_m_s2', 'rms_jerk_m_s3']
+COVERAGE_COLUMNS = ['scene', 'radius_m', 'period_s', 'intersects', 'contact_lower_s',
+                    'contact_upper_s', 'coverage_lower', 'coverage_upper']
 
 
 def position(table, time):
@@ -58,9 +61,13 @@ class MotionLabCheck(unittest.TestCase):
             download.save_as(output / Path(download.suggested_filename).name)
         return rows
 
-    def samples(self, rows, scene, period, radius):
+    def samples(self, rows, scene, period, radius, offset=None):
         duration = scene['duration']
-        times = [i*period for i in range(math.ceil(duration/period))] + [duration]
+        if offset is None:
+            times = [i*period for i in range(math.ceil(duration/period))] + [duration]
+        else:
+            times = [offset+i*period for i in range(math.ceil(duration/period)+1)
+                     if offset+i*period <= duration]
         self.assertEqual(len(rows), len(times))
         for row, time in zip(rows, times):
             x, y = [position(table, time) for table in scene['commands']]
@@ -70,6 +77,41 @@ class MotionLabCheck(unittest.TestCase):
             for key, expected in zip(SAMPLE_COLUMNS[:-1], (time, x, y, cx, cy, distance, radius)):
                 self.close_number(row[key], expected)
             self.assertEqual(int(row['contact']), int(distance <= radius))
+
+    def coverage(self, rows, data):
+        """Compare analytic coverage with independent point evaluations on shifted grids."""
+        self.assertEqual(len(rows), 930)
+        checked = set()
+        for scene in data['scenes']:
+            for period in data['periods']:
+                nearest = []
+                # One distance sweep per offset serves every radius. Midpoints avoid
+                # giving isolated contacts at exact multiples of a period extra mass.
+                n = 512
+                for i in range(n):
+                    offset = period*(i+.5)/n
+                    best = math.inf
+                    for k in range(math.ceil(scene['duration']/period)):
+                        t = offset+k*period
+                        if t > scene['duration']:
+                            break
+                        rel = [position(table,t)-c-t*(v+t*a/2) for table,c,v,a in zip(
+                            scene['commands'],scene['center'],scene['velocity'],scene['acceleration'])]
+                        best = min(best,math.hypot(*rel))
+                    nearest.append(best)
+                nearest.sort()
+                group = [r for r in rows if r['scene']==scene['name'] and float(r['period_s'])==period]
+                self.assertEqual([float(r['radius_m']) for r in group],data['radii'])
+                for r in group:
+                    radius = float(r['radius_m'])
+                    checked.add((r['scene'],radius,period))
+                    lo, hi = float(r['coverage_lower']), float(r['coverage_upper'])
+                    a, b = float(r['contact_lower_s']), float(r['contact_upper_s'])
+                    self.assertTrue(0 <= lo <= hi <= 1 and hi-lo < 1e-12)
+                    self.assertTrue(0 <= a <= b <= scene['duration']+1e-12 and b-a < 1e-12)
+                    self.assertEqual(int(r['intersects']),int(scene['distance'] <= radius))
+                    self.assertAlmostEqual(bisect.bisect_right(nearest,radius)/n,lo,delta=3/n)
+        self.assertEqual(len(checked),len(rows))
 
     def windows(self, page, rows, scene, samples):
         self.assertEqual(len(rows), len(samples)-1)
@@ -85,23 +127,38 @@ class MotionLabCheck(unittest.TestCase):
         markers = page.locator('#graph > circle').evaluate_all(
             '(dots) => dots.map(dot => dot.cx.baseVal.value)')
         self.assertEqual(len(markers), len(samples))
-        for i, row in enumerate(rows):
-            self.assertEqual(page.locator('#windowCount').text_content(), f'{i+1} / {len(rows)}')
-            left, width = page.locator('#windowBand').evaluate(
-                '(band) => [band.x.baseVal.value, band.width.baseVal.value]')
+        # Keep a real click for the first transition. Read the subsequent
+        # synchronous updates in one trip to the browser for long traces.
+        read = """(button, count) => {
+            const get = id => document.getElementById(id)
+            const band = get('windowBand')
+            return Array.from({length: count}, (_, i) => {
+                if (i) button.click()
+                const rms = ['windowVelocity', 'windowAcceleration', 'windowJerk']
+                    .map(id => get(id).textContent)
+                return [get('windowCount').textContent, band.x.baseVal.value,
+                        band.width.baseVal.value, rms]
+            })
+        }"""
+        next_button = page.locator('#nextWindow')
+        frames = next_button.evaluate(read, 1)
+        if len(rows)>1:
+            next_button.click()
+            frames.extend(next_button.evaluate(read, len(rows)-1))
+        self.assertEqual(len(frames), len(rows))
+        for i, (label, left, width, rms) in enumerate(frames):
+            self.assertEqual(label, f'{i+1} / {len(rows)}')
             self.assertAlmostEqual(left, markers[i], delta=.0001)
             self.assertAlmostEqual(left + width, markers[i+1], delta=.0001)
-            for element, key in zip(('windowVelocity', 'windowAcceleration', 'windowJerk'), WINDOW_COLUMNS[4:]):
-                shown = float(page.locator('#'+element).text_content().split()[0])
-                self.assertAlmostEqual(shown, float(row[key]), delta=.00005001)
-            if i+1 < len(rows):
-                page.locator('#nextWindow').click()
+            for value, key in zip(rms, WINDOW_COLUMNS[4:]):
+                self.assertAlmostEqual(float(value.split()[0]), float(rows[i][key]), delta=.00005001)
         self.assertTrue(page.locator('#nextWindow').is_disabled())
         if len(rows) > 1:
             page.locator('#previousWindow').click()
             self.assertEqual(page.locator('#windowCount').text_content(), f'{len(rows)-1} / {len(rows)}')
-        page.locator('#clock').fill(str(scene['duration']))
-        page.locator('#clock').dispatch_event('input')
+        # Range inputs may canonicalize high-precision decimal strings.
+        page.locator('#clock').press('End')
+        self.close_number(page.locator('#clock').input_value(), scene['duration'])
         self.assertEqual(page.locator('#windowCount').text_content(), f'{len(rows)} / {len(rows)}')
 
     def check_page(self, filename, output, chromium=None):
@@ -113,10 +170,14 @@ class MotionLabCheck(unittest.TestCase):
             page = browser.new_page(offline=True)
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.on('request', lambda request: requests.append(request.url))
-            page.goto(filename.resolve().as_uri())
+            # The exported document must work without a base URL or file access.
+            page.set_content(filename.read_text(encoding='utf-8'))
             data = page.locator('#scene-data').evaluate('(node) => JSON.parse(node.textContent)')
-            self.assertEqual(len(data['scenes']), 4)
+            self.assertEqual(len(data['scenes']), 5)
             self.assertEqual(len(data['periods']), 6)
+            coverage = self.download(page, '#downloadCoverage', COVERAGE_COLUMNS, output)
+            self.coverage(coverage, data)
+            downloads += 1
             for i, scene in enumerate(data['scenes']):
                 page.locator('#tabs button').nth(i).click()
                 for k, period in enumerate(data['periods']):
@@ -129,10 +190,24 @@ class MotionLabCheck(unittest.TestCase):
                     self.samples(samples, scene, period, radius)
                     windows = self.download(page, '#downloadWindows', WINDOW_COLUMNS, output)
                     self.windows(page, windows, scene, samples)
-                    downloads += 2
+                    page.locator('#offsetHalf').click()
+                    shifted = self.download(page, '#downloadShifted', SAMPLE_COLUMNS, output)
+                    self.samples(shifted, scene, period, radius, offset=period/2)
+                    self.assertEqual(page.locator('#timeStrip .point.hit').count(),
+                                     sum(int(r['contact']) for r in shifted))
+                    page.locator('#jumpShifted').click()
+                    best = min(shifted,key=lambda r:float(r['distance_m']))
+                    self.assertEqual(page.locator('#seconds').inner_text().split()[0],
+                                     f"{float(best['time_s']):.3f}")
+                    page.locator('#offsetReset').click()
+                    if i==4 and period==1:
+                        self.assertEqual(page.locator('#coverage').inner_text(), '26.79%')
+                        self.assertEqual(page.locator('#timeStrip .point.hit').count(), 2)
+                        self.assertEqual(page.locator('#timeStrip i').count(), 2)
+                    downloads += 3
                     sample_count += len(samples)
                     window_count += len(windows)
-            self.assertEqual(downloads, 48)
+            self.assertEqual(downloads, 91)
             self.assertFalse(errors)
             self.assertFalse([url for url in requests if url.startswith(('http:', 'https:'))])
             browser.close()
