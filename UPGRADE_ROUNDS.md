@@ -2120,3 +2120,6 @@ targeted suites passed 914 checks with verified inputs and logs. The
      preserved all batch records and changed the final action values.
      Verification checks the reported error at Julia's eight significant
      digits, including nonzero errors close to zero.
+393. Both jobs at commit `b1867af` completed on GitHub-hosted runners.
+     The [receiving job](evidence/rl-r2d2/handoff.txt) resumed at batch 11
+     and matched all 24 lines of the reference log.

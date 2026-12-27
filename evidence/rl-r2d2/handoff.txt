@@ -47,3 +47,16 @@ Local verify with the inner digest after verifying the downloaded artifact
 workers=[2, 3] steps=1600 sequences=320 updates=200
 report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
 visible=2/2 masked=1/2 report_Q_max_error=0.0010734239
+
+Two GitHub-hosted jobs on Ubuntu 24.04, Julia 1.12.6
+Commit b1867af4731dc0b2b7c7bbd99230131ebdf3aa1d
+Prepare https://github.com/beamiter/ReproduceEverything/actions/runs/52080148286/job/161034712456
+attempt=1 start_batch=0 crash_after=13
+Expected learner exit 86, prepare succeeded
+GitHub artifact 17964930379 outer ZIP bytes=159917 sha256=a2fd6bc7f105c0fb850f2b4eddbbde7cf635b65d283c2f2ecf52dba4cec62828
+Verify https://github.com/beamiter/ReproduceEverything/actions/runs/52080148286/job/161037065476
+Inner cue.zip SHA-256 from prepare job output fc77c51b6a29fa59f28ce13588e8d6d8ec6f7dfc002cf283899d9b4795bc8af1
+resume attempts=1 checkpoint=10 resume_at=11
+attempt=2 start_batch=10 crash_after=0
+attempt=2 complete batches=20
+{"checkpoint": 10, "resume_at": 11, "byte_identical": true, "training_sha256": "dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868", "max_q_error": 0.001073423856455591, "max_q_delta_vs_reference": 0.0}

@@ -349,3 +349,5 @@ diff -u "$work/restored/training.log" "$work/second/training.log"
 [GitHub Actions 工作流](../.github/workflows/r2d2-transfer.yml)在相关代码推送到 `master` 时自动运行，也可在 `master` 上手动启动。两个任务分别使用独立的 Ubuntu 24.04 运行器。第一个任务上传合成实验的 ZIP，通过任务输出传递摘要。第二个任务只下载本次运行的 ZIP，并把比对结果写入运行摘要。ZIP 保留一天，过期后需重跑整个工作流。
 
 另一次[跨环境实测](../evidence/rl-r2d2/handoff.txt)使用 GitHub 托管运行器生成的迁移包，在本地 Linux 环境恢复。下载后先按 GitHub 产物元数据核对外层 ZIP 摘要，再取出唯一的 `cue.zip` 并计算内层摘要。两层摘要对应不同文件。恢复后的 24 行日志与归档逐字节一致。
+
+提交 `b1867af` 的[双运行器实测](../evidence/rl-r2d2/handoff.txt)中，GitHub Actions 的两个任务均通过。接收端从第 11 批续训到第 20 批，最终日志与归档逐字节一致，四个动作价值的最大差异为 0。
