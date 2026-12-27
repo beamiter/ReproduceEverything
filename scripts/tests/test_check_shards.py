@@ -419,6 +419,78 @@ class ShardTests(unittest.TestCase):
         missing = fixture(self.root / 'missing', {'core': 5})
         self.assertIn('each selected suite', self.cli(*args[:-1], missing, code=2))
 
+    def holdout(self, sample, *reports, code=0):
+        return self.cli('--balance-from', self.history, '--sample-from', sample, '--holdout',
+                        *reports, script='check_holdout.py', code=code)
+
+    def test_holdout_compares_original_groups_without_rebalancing(self):
+        first, second = self.parts(source=b'independent')
+        sample = fixture(self.root / 'extra', dict(core=17, embedding=9, motion_lab=6), jobs=1,
+                         log=TOTALS.replace(b'passed=3', b'passed=4'))
+        result = json.loads(self.holdout(sample, second, first, '--json'))
+        self.assertEqual(result['strategy'], 'balanced')
+        self.assertEqual(result['history']['samples']['multiple'], 3)
+        self.assertEqual(result['jobs'], 2)
+        replay = result['replay']
+        self.assertEqual(replay['peak_seconds'], 23)
+        self.assertEqual(replay['measurements']['core']['notes'], ['counts', 'inputs', 'jobs'])
+        self.assertEqual(replay['measurements']['traj']['notes'], ['inputs'])
+        # These alternate weights would move suites. All predictions still
+        # use the archived group order and overlap two jobs per shard.
+        for key, times in [('baseline', [7, 7]), ('median', [8, 11]), ('max', [9, 17])]:
+            estimate = result['estimates'][key]
+            self.assertEqual(estimate['matches_assignment'], key == 'baseline')
+            self.assertEqual([s['estimated_seconds'] for s in estimate['shards']], times)
+            self.assertEqual([s['suites'] for s in estimate['shards']],
+                             [s['suites'] for s in replay['shards']])
+            self.assertEqual(estimate['peak_delta_seconds'], 23-max(times))
+            self.assertAlmostEqual(estimate['peak_delta_percent'], (23-max(times))*100/23)
+            self.assertEqual(estimate['shards'][0]['largest_underestimate'], 'motion_lab')
+        high = result['estimates']['max']
+        self.assertEqual(high['shard_mae_seconds'], 12)
+        self.assertEqual(high['largest_shard'], 1)
+        self.assertEqual(high['largest_suite'], 'core')
+        self.assertEqual(high['suites']['core'], dict(shard=2, estimated_seconds=17, delta_seconds=-16))
+        self.assertIn('motion_lab +14.00s', self.holdout(sample, first, second))
+        self.assertIn('stable inputs', self.holdout(sample, first, second, '--current', code=2))
+
+    def test_holdout_round_robin_overestimate_and_single_sample_fallback(self):
+        parts = self.parts(False, source=b'independent')
+        sample = fixture(self.root / 'extra', dict(core=49))
+        result = json.loads(self.holdout(sample, *parts, '--json'))
+        self.assertEqual(result['strategy'], 'round_robin')
+        high = result['estimates']['max']
+        self.assertIsNone(high['matches_assignment'])
+        self.assertIsNone(high['shards'][0]['largest_underestimate'])
+        self.assertEqual(high['peak_delta_seconds'], -26)
+        self.assertLess(high['peak_delta_percent'], 0)
+        self.assertEqual(high['suites']['astar']['estimated_seconds'], TIMES['astar'])
+
+    def test_holdout_rejects_even_one_shared_observation_in_another_report(self):
+        parts = self.parts(source=b'independent')
+        copy = fixture(self.root / 'copy', dict(motion_lab=20), source=b'independent')
+        self.assertIn('motion_lab already used', self.holdout(copy, *parts, code=2))
+        self.assertIn('already used', self.holdout(parts[0], *parts, code=2))
+        # The baseline must cover every suite even when one passed shard is available.
+        self.history = copy
+        extra = fixture(self.root / 'other', dict(core=10))
+        self.assertIn('cover each', self.holdout(extra, *parts, code=2))
+
+    def test_holdout_requires_independent_baseline_and_valid_measured_shards(self):
+        first, second = self.parts()
+        sample = fixture(self.root / 'extra', dict(core=9))
+        self.assertIn('already used', self.holdout(sample, first, second, code=2))
+        for subset in ([first], [first, first], [first, second, self.history]):
+            self.assertIn('one report per shard', self.holdout(sample, *subset, code=2))
+        raw = json.loads(first.read_text())
+        for change, expected in [({'complete': False}, 'completed'), ({'status': 'failed'}, 'passing'),
+                                 ({'jobs': 1}, 'same concurrency'), ({'inputs': None}, 'stable inputs')]:
+            first.write_text(json.dumps(dict(raw, **change)))
+            self.assertIn(expected, self.holdout(sample, first, second, code=2))
+        first.write_text(json.dumps(raw))
+        (second.parent / 'core.log').write_bytes(b'tampered')
+        self.assertIn('verified logs', self.holdout(sample, first, second, code=2))
+
 
 if __name__ == '__main__':
     unittest.main()

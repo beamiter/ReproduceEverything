@@ -115,15 +115,15 @@ def compare_times(report, baseline):
     report['timing']['comparison'] = dict(baseline=baseline, suites=pairs)
 
 
-def summarize(directories, *, current=False, refresh=False, sample=False):
+def summarize(directories, *, current=False, refresh=False, sample=False, holdout=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     resumable = set()
     shards = []
     for directory in directories:
         path, report, rows = load_report(directory)
-        if refresh or sample:
+        if refresh or sample or holdout:
             if not report['complete'] or report.get('status', 'passed') != 'passed':
-                flag = '--refresh-from' if refresh else '--sample-from'
+                flag = '--holdout' if holdout else '--refresh-from' if refresh else '--sample-from'
                 raise ValueError(f'{flag} needs a completed passing report: {path}')
         if refresh:
             # A refresh is one batch, not an ordered retry chain. Do not

@@ -243,6 +243,34 @@ python3 scripts/check_shards.py --profile portable --count 2 --jobs 2 --balance-
 计划与回放都未计入排队、环境准备和调度开销。机器负载与并发度也会影响套件用时。
 CI 的实际墙钟时长请以作业计时为准。
 
+### 在同一批分片上比较三种估时方法
+
+如果想知道哪种历史取值更接近一次独立运行，用[留出验证工具](../scripts/check_holdout.py)。
+先把这批实测保留给 `--holdout`，其余记录用作历史。假设最近两轮的分片分别在
+`../recent/` 和 `../trial/`，独立运行的所有分片在 `../measured/`。
+
+```sh
+python3 scripts/check_holdout.py --balance-from /tmp/juliafun-portable \
+    --sample-from ../recent/part-* ../trial/part-* --holdout ../measured/part-*
+python3 scripts/check_holdout.py --balance-from /tmp/juliafun-portable \
+    --sample-from ../recent/part-* ../trial/part-* --holdout ../measured/part-* \
+    --json > holdout.json
+```
+
+工具从留出报告读取原分片的套件、顺序和片内并发。固定这些条件，分别代入单份基准
+（`baseline`）、逐套中位数（`median`）、逐套最大值（`max`）和留出实测秒数，模拟各片的完成时间。
+因此数字可能与重新规划分片的结果不同。要核对原分配是否按指定历史产生，仍用
+[`check_shards.py --actual`](#用本次记录核对计划)。
+
+- 基准和样本遵循[多轮实测规则](#用多轮实测估计耗时和波动)。留出组须为同一计划的所有分片，每片恰好一份，片内并发设置和输入摘要一致，每项都须通过计时及证据核验。可加 `--current` 比对留出组与本地检出。出现重跑时，仅选通过的完整分片，单独保存失败记录。
+- 同一套件的输入摘要、日志摘要和秒数均相同时，即使只重用了单项或复制了目录，也拒绝计入历史。工具无法判断记录的实际先后，需自行留出独立的一轮。
+- `replay` 是按留出计时重建的结果。`estimates` 下每种方法的 `peak_delta_seconds` 为回放峰值减估计峰值，正数表示低估，`peak_delta_percent` 为该差值除以回放峰值再乘 100。比如回放 100 秒、估计 80 秒，低估 20%。`shard_mae_seconds` 是各片用时绝对差的平均值。
+- `largest_shard` 和 `largest_suite` 分别指向绝对偏差最大的分片和套件。每片的 `largest_underestimate` 指出低估秒数最多的套件，无低估时为 `null`。并发时任务可重叠，逐套偏差不能直接相加解释峰值。估计和回放都不含调度开销，机器负载和编译缓存也会影响结果。
+
+用浏览器打开[留出验证查看器](holdout_viewer.html)，载入 `holdout.json`。选择估计方法和分片，
+按绝对偏差查看套件，再点选套件核对样本和条件差异。保存的 HTML 副本可离线重开，省略本地路径和摘要。
+页面检查数值之间的一致性，核验原始日志仍需使用命令行。
+
 ### 离线查看分片计划
 
 在浏览器中打开[分片计划查看器](shard_viewer.html)，点「打开 JSON」，选择
@@ -287,7 +315,7 @@ python3 examples/policy_audit.py --json > policy-metrics.json
 | 项目 | [离线核验](../examples/policy_audit.py)读取的内容 | Julia 测试覆盖示例 |
 | --- | --- | --- |
 | [Playground](../playground/README.md) | Julia 和上游的 15 次移动、6 次手部旋转结果。区分曾经到达与最终成功，核对六个网络的最大误差 | 仓库内六个 ONNX 网络的批量与单帧前向 |
-| [PushT](../pusht/README.md) | 按种子配对 50 个初态，从压缩轨迹中的覆盖率复算终止、得分和与 Python 的差值 | 初态、关键点、几何覆盖率、扩散训练目标 |
+| [PushT](../pusht/README.md#逐种子对照与覆盖率复算) | 从 Julia 位姿逐步复算覆盖率，核对终止、得分和 50 个种子与 Python 摘要的差值 | 初态、关键点、几何覆盖率、扩散训练目标 |
 | [BimanualACT](../act/TRAINING.md) | 逐帧读取 100 段双臂轨迹，核对奖励、首次成功及末段稳握记录，校验交接策略摘要 | 图像定位、示范、训练、策略序列化及再观察 |
 | [TD-MPC2](../tdmpc2/SCRATCH.md) | 用 16 个开发初态重算检查点选择，与 20 个标准初态、100 个新初态分开。校验起身参数的来源、文件摘要、回放误差、步行条件和分组统计 | 模型更新、训练状态恢复、从零训练策略与缓冲推理的一致性 |
 
