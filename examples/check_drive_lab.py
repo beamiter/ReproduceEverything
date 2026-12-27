@@ -9,7 +9,7 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 
-def reference(rows, steering, offset=None):
+def reference(rows, steering, offset=None, trim_start=None, trim=0.):
     """Rebuild poses from longitudinal commands without using displayed positions."""
     poses = [(0., 0., 0.)]
     for i, (a, b) in enumerate(zip(rows, rows[1:])):
@@ -17,6 +17,8 @@ def reference(rows, steering, offset=None):
             x, y, heading = poses[-1]
             bias = math.radians(float(a['bias_deg'])) if offset is None else offset
             delta = float(a['steer_rad']) + bias
+            if i // 40 == trim_start:
+                delta += trim
             curvature = math.tan(delta) / 2.7
             distance = float(b['distance_m']) - float(a['distance_m'])
             turn = curvature * distance
@@ -49,6 +51,42 @@ def check_predictions(test, rows):
 
 
 class DriveLabCheck(unittest.TestCase):
+    def check_correction(self, page, reader, choice, phase):
+        columns = ['scene', 'bias_deg', 't_s', 'distance_m', 'speed_m_s', 'acceleration_m_s2',
+                   'steer_rad', 'trim_start_s', 'trim_rad']
+        fields = ('x_m', 'y_m', 'heading_rad')
+        for prefix in ('', 'biased_', 'corrected_'):
+            columns.extend(prefix + k for k in fields)
+        self.assertEqual(reader.fieldnames, columns + ['biased_error_m', 'error_m'])
+        rows = list(reader)
+        self.assertEqual(len(rows), 321)
+        trim = float(rows[0]['trim_rad'])
+        self.assertLessEqual(abs(trim), math.radians(6.))
+        # Re-integrate the entire trip, including the rigidly transformed tail.
+        baseline = reference(rows, True, 0.)
+        biased = reference(rows, True)
+        corrected = reference(rows, True, trim_start=phase, trim=trim)
+        errors = []
+        title = page.locator('#title').text_content()
+        for i, row in enumerate(rows):
+            self.assertNotIn(None, row)
+            self.assertEqual(row['scene'], title)
+            self.assertEqual(float(row['t_s']), i/40)
+            self.assertEqual(float(row['bias_deg']), choice)
+            self.assertEqual(int(row['trim_start_s']), phase)
+            self.assertEqual(float(row['trim_rad']), trim)
+            for prefix, path in (('', baseline), ('biased_', biased), ('corrected_', corrected)):
+                self.assertLess(math.dist(path[i], [float(row[prefix + k]) for k in fields]), 1e-10)
+            self.assertAlmostEqual(float(row['biased_error_m']),
+                                   math.dist(baseline[i][:2], biased[i][:2]), delta=1e-10)
+            errors.append(math.dist(baseline[i][:2], corrected[i][:2]))
+            self.assertAlmostEqual(float(row['error_m']), errors[i], delta=1e-10)
+        label = page.locator('#phases button[aria-pressed=true] b')
+        self.assertAlmostEqual(float(label.text_content()), errors[-1], delta=.000501)
+        self.assertAlmostEqual(float(page.locator('#peak').text_content()), max(errors), delta=.00501)
+        self.assertAlmostEqual(float(page.locator('#error').text_content()), errors[160], delta=.00501)
+        return errors[-1]
+
     def check_csv(self, page, reader, steering, choice):
         columns = ['scene', 'bias_deg' if steering else 'step_s', 't_s', 'distance_m',
                    'speed_m_s', 'acceleration_m_s2', 'steer_rad']
@@ -86,10 +124,10 @@ class DriveLabCheck(unittest.TestCase):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda req: requests.append(req.url))
             page.goto(filename.resolve().as_uri())
-            for steering, group in enumerate(('periods', 'biases')):
-                page.locator('#mode button').nth(steering).click()
+            for mode, group in enumerate(('periods', 'biases', 'biases')):
+                page.locator('#mode button').nth(mode).click()
                 choices = page.locator('#' + group + ' button')
-                self.assertEqual(choices.count(), 5 + steering)
+                self.assertEqual(choices.count(), 5 if mode == 0 else 6)
                 for width in (320, 390, 820, 1366):
                     page.set_viewport_size({'width': width, 'height': 900})
                     self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), width)
@@ -97,14 +135,34 @@ class DriveLabCheck(unittest.TestCase):
                     page.locator('#scenes button').nth(i).click()
                     for button in choices.all():
                         button.click()
-                        with page.expect_download() as event:
-                            page.locator('#download').click()
-                        download = event.value
-                        with download.path().open(encoding='utf-8-sig', newline='') as file:
-                            self.check_csv(page, csv.DictReader(file), steering,
-                                           float(button.text_content()))
-                        if output:
-                            download.save_as(output / Path(download.suggested_filename).name)
+                        choice = float(button.text_content())
+                        phases = page.locator('#phases button')
+                        costs = []
+                        if mode == 2:
+                            self.assertEqual(phases.count(), 8)
+                            selected = phases.evaluate_all(
+                                "buttons => buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true')")
+                        for phase in range(8 if mode == 2 else 1):
+                            if mode == 2:
+                                phases.nth(phase).click()
+                            with page.expect_download() as event:
+                                page.locator('#download').click()
+                            download = event.value
+                            with download.path().open(encoding='utf-8-sig', newline='') as file:
+                                reader = csv.DictReader(file)
+                                if mode == 2:
+                                    costs.append(self.check_correction(page, reader, choice, phase))
+                                else:
+                                    self.check_csv(page, reader, mode == 1, choice)
+                            if output:
+                                download.save_as(output / Path(download.suggested_filename).name)
+                        if mode == 2:
+                            self.assertEqual(selected, costs.index(min(costs)))
+                            page.locator('#best').click()
+                            self.assertEqual(phases.nth(selected).get_attribute('aria-pressed'), 'true')
+            page.locator('#mode button').first.click()
+            self.assertTrue(page.locator('#corrections').is_hidden())
+            self.assertFalse(page.locator('#activeArc').get_attribute('d'))
             page.locator('#reset').click()
             self.assertEqual(page.locator('#time').input_value(), '0')
             page.locator('#play').click()
@@ -125,4 +183,4 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 33 downloads and 10,593 rows')
+    print('Drive lab passed with 177 downloads and 56,817 rows')

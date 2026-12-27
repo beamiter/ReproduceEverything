@@ -1,7 +1,8 @@
 """Compare analytic and numerical rear-axle motion under a planned speed profile."""
 module DriveLab
 
-using JuliaFun: bicycle_step_jacobian, bicycle_rollout, bicycle_velocity
+using JuliaFun: bicycle_step, bicycle_step_jacobian, bicycle_rollout, bicycle_rollout_pullback,
+                bicycle_velocity
 include(joinpath(@__DIR__, "..", "traj", "traj_final.jl"))
 using .JuliaFunTraj: PVA, JerkBasis, jerk_plan, motion_metrics, MotionMetricIndex, step_pva
 include(joinpath(@__DIR__, "..", "diffusion", "diffusion_final.jl"))
@@ -11,6 +12,7 @@ include("lab_export.jl")
 const HZ = 40
 const PERIODS = [1., 0.5, 0.25, 0.1, 0.05]
 const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
+const MAX_TRIM = deg2rad(6.)
 const L = 2.7
 const START = (0., 0., 0.)
 const PHASES = 8
@@ -57,6 +59,34 @@ function offset_path(tr, angles, offset)
     return collect.(bicycle_rollout(START, commands; L))
 end
 
+# Given a known constant bias, change the steering in just one phase. Two
+# reverse passes give the columns of the endpoint position Jacobian for all
+# phases. Solve each scalar bounded least-squares problem independently,
+# then evaluate that candidate on the original nonlinear model.
+function corrections(tr, controls, offset, goal)
+    biased = [(δ+offset,v,dt) for (δ,v,dt) in controls]
+    x = bicycle_rollout_pullback(START, biased, (1.,0.,0.); L)
+    y = bicycle_rollout_pullback(START, biased, (0.,1.,0.); L)
+    ex, ey = x.final[1]-goal[1], x.final[2]-goal[2]
+    return map(eachindex(biased)) do i
+        jx, jy = first(x.controls[i]), first(y.controls[i])
+        norm2 = jx^2 + jy^2
+        trim = iszero(norm2) ? 0. : clamp(-(ex*jx + ey*jy)/norm2, -MAX_TRIM, MAX_TRIM)
+        trial = copy(biased)
+        δ, v, dt = trial[i]
+        trial[i] = (δ+trim, v, dt)
+        path = bicycle_rollout(START, trial; L)
+        error = hypot(last(path)[1]-goal[1], last(path)[2]-goal[2])
+        # Store only the changed second. The rest of the biased path after
+        # that phase undergoes the same rigid rotation and translation.
+        arc = map(1:HZ) do k
+            ds = first(longitudinal(tr, i, k/HZ)) - tr.knots[i].p
+            collect(bicycle_step(path[i], δ+trim, ds, 1.; L))
+        end
+        (;trim, error, arc)
+    end
+end
+
 function scene(name, tr, angles)
     # Rear-axle velocity and yaw rate are linear in speed. At fixed
     # steering only the signed distance matters for the exact endpoint.
@@ -96,8 +126,9 @@ function scene(name, tr, angles)
     @assert max_position < 1e-8 && max_heading < 1e-9
     estimates = [euler(tr, angles, dt) for dt in PERIODS]
     offsets = [offset_path(tr, angles, deg2rad(b)) for b in BIASES]
+    trims = [corrections(tr, controls, deg2rad(b), last(knots)) for b in BIASES]
     return (;name, angles, path, estimates, max_position, max_heading, calls,
-            sensitivity, offsets)
+            sensitivity, offsets, trims)
 end
 
 function examples()

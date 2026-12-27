@@ -50,7 +50,8 @@ include("drive_lab.jl")
             isapprox(scene.sensitivity[k], (plus[k]-minus[k])/(2h); atol=1e-7, rtol=1e-9)
         end
         residuals = Float64[]
-        for (degrees, biased) in zip(data.biases, scene.offsets)
+        @test length(scene.trims) == length(data.biases)
+        for (degrees, biased, trials) in zip(data.biases, scene.offsets, scene.trims)
             @test length(biased) == length(scene.path)
             @test first(biased) == zeros(3)
             # Independent yaw integral over the eight physical phases.
@@ -62,6 +63,29 @@ include("drive_lab.jl")
                 d = biased[k] - (scene.path[k] + ε*scene.sensitivity[k])
                 hypot(d[1],d[2])
             end)
+            # Perturb one physical second at a time, holding the bias on
+            # all eight commands. Check the bounded linear fit independently
+            # of the reverse sweep and re-integrate all 320 display steps.
+            @test length(trials) == length(scene.angles)
+            ex, ey = last(biased) - last(scene.path)
+            @test minimum(t.error for t in trials) < hypot(ex, ey)
+            for (i, trial) in enumerate(trials)
+                function drive(change)
+                    angles = copy(scene.angles)
+                    angles[i] += change
+                    DriveLab.offset_path(tr, angles, ε)
+                end
+                jx, jy = (last(drive(h)) - last(drive(-h))) / (2h)
+                fit = -(ex*jx + ey*jy) / (jx^2 + jy^2)
+                @test trial.trim ≈ clamp(fit, -deg2rad(6.), deg2rad(6.)) atol=1e-8
+                @test abs(trial.trim) <= deg2rad(6.)
+                corrected = drive(trial.trim)
+                @test length(trial.arc) == data.hz
+                @test all(isapprox(p, corrected[(i-1)*data.hz+k+1]; atol=1e-11)
+                          for (k,p) in enumerate(trial.arc))
+                dx, dy = last(corrected) - last(scene.path)
+                @test trial.error ≈ hypot(dx, dy) atol=1e-11
+            end
         end
         for (a,b,c) in (residuals[3:-1:1], residuals[4:6])
             @test 0 < a < b < c
