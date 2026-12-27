@@ -164,8 +164,13 @@ class ChangeTests(unittest.TestCase):
         (out / 'summary.json').write_text(json.dumps(raw))
         before = report('HEAD~', code=1)
         self.assertEqual(before['coverage']['changes']['missing'], ['rpl', 'robotics_lab'])
-        portable = report('HEAD~', '--changed-profile', 'portable', code=1)
+        portable = report('HEAD~', '--changed-profile', 'portable', '--plan-retry', 'retry', code=1)
         self.assertEqual(portable['coverage']['changes']['missing'], ['robotics_lab'])
+        plan = portable['retry']
+        self.assertEqual(plan['reasons'], {'robotics_lab': ['not_selected']})
+        self.assertEqual(plan['verify'][4:8], ['--require-changed-since', before['coverage']['changes']['base'],
+                                               '--changed-profile', 'portable'])
+        self.assertNotIn('HEAD~', plan['verify'])
         self.write('evidence/rl-apex/training.txt', 'changed')
         self.assertEqual(report(code=1)['verification']['inputs'], 'different')
         self.write('evidence/rl-apex/training.txt')

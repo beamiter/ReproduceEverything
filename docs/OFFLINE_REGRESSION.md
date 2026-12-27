@@ -442,6 +442,44 @@ python3 scripts/check_report.py --verify --attempts --json "$first" "$again" > a
   对照报告独立处理，不参与复跑计数。重复片号不能满足 `--require-shards`，
   请另外用最终选定的每片一份报告核验分片。
 
+### 从多份报告生成补跑命令
+
+已有分片与部分补测时，先按从旧到新的顺序合并，再决定还要跑哪些套件。
+`--plan-retry OUTPUT` 隐含 `--current`，只读检查当前仓库和本地报告。
+有待补项时，文本末尾给出两条可在仓库根目录运行的 POSIX shell 命令。
+第一条用 `check_all.py --only` 运行建议的套件。第二条将新目录放在原有报告之后，
+按原顺序重新核验。规划本身不会启动测试或创建目录。
+
+```sh
+work=$(mktemp -d)
+first=/tmp/juliafun-portable
+again=/tmp/juliafun-retry
+python3 scripts/check_report.py --require-profile portable \
+    --plan-retry "$work/repair" "$first" "$again"
+```
+
+例如旧报告覆盖 `core` 和 `drive_lab`，新报告只覆盖 `core`。如果只有新报告的源码匹配，
+且新结果、日志和计数都合格，省略额外覆盖要求时只建议补跑 `drive_lab`。
+若指定了 `--require-profile portable`，还会补上未选入的其他便携套件。
+
+- 每套只看最后一次选择。失败、未执行、日志无法核验、应有计数缺失，或输入不稳定、与当前检出不同，
+  都会建议重跑。未正常收尾的来源需要重测其仍保留的所有项。正常响应中断并保存稳定输入的运行，
+  可保留其中证据齐全的通过项。判定仍比对整份输入清单，不能跨版本复用未重新核查的测试结果。
+- `--require-all`、`--require-profile` 和 `--require-changed-since REV` 的缺项取并集。
+  核验命令保留覆盖要求，将 REV 固定为解析后的提交哈希。只提供部分分片时，未指定覆盖范围就只检查
+  实际选过的套件。若要求原计划每片恰有一份报告，请单独使用 `--require-shards`，不能与此规划合用。
+- 建议的命令只使用当前矩阵中的名称和本次提供的路径。新输出目录须尚不存在。
+  若出现已移出矩阵的套件，或无法计算当前源码摘要，规划会报错。需要并发、超时上限或
+  特定 Julia 时可在运行命令中另加 `--jobs`、`--timeout` 或 `--julia`。
+- 增加 `--confirm-recovered` 会启用 `--attempts`，对同一输入下最近一次失败或超时后
+  仅通过一次的套件建议再确认。只参考去重后、日志可核验且计时有效的记录。
+  第二次独立通过后不再建议确认，历史中仍能看到首次失败。
+
+用 `--json` 可以取得 `retry.suites`、逐套原因 `retry.reasons` 和命令参数数组
+`retry.run`、`retry.verify`。没有待跑项时两个命令均为 `null`。
+退出码仍反映当前验收结果。未通过时为 1，仍可读取计划。仅需额外确认时验收可返回 0，
+此时 `retry.reasons` 中的 `confirm_recovered` 表示建议。在 CI 中请分别检查退出码和计划内容。
+
 ## 怎么选校验方式
 
 | 用途 | 命令选项 | 退出成功的附加条件 |

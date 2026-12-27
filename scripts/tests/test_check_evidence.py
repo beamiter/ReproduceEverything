@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -301,6 +302,101 @@ class EvidenceTests(unittest.TestCase):
         self.retry(out, '--output', str(target))
         self.assertFalse(target.exists())
 
+    def test_merged_retry_runs_only_stale_retained_rows_then_verifies_in_order(self):
+        # The generated command can run this one fixture without Julia.
+        examples = self.checkout / 'examples'
+        examples.mkdir()
+        (examples / 'test_robotics_lab.py').write_text('print(' + repr(PYTHON) + ')')
+        old = self.run_fixtures(('robotics_lab', 'core'))
+        self.source.write_text('x = 2')
+        recent = self.run_fixtures(('core', 'inventory'))
+        output = "new report's dir"
+        options = ['--plan-retry', os.path.join('missing', '..', output), old.name, recent.name]
+        merged = self.read(*options, code=1)
+        self.assertTrue(merged['verification']['current'])
+        plan = merged['retry']
+        self.assertEqual(plan['reasons'], {'robotics_lab': ['inputs_different']})
+        self.assertEqual(plan['suites'], ['robotics_lab'])
+        self.assertEqual(plan['run'][-1], str(self.root / output))
+        self.assertFalse((self.root / output).exists())
+        self.assertEqual(plan['verify'][-3:], [str(old), str(recent), str(self.root / output)])
+        printed = subprocess.run(
+            [sys.executable, self.checkout/'scripts/check_report.py', *options],
+            cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(printed.returncode, 1)
+        for line, key in zip(printed.stdout.splitlines()[-2:], ('run', 'verify')):
+            self.assertEqual(shlex.split(line), plan[key])
+        subprocess.run([sys.executable, *plan['run'][1:]], cwd=self.checkout,
+                       check=True, stdout=subprocess.DEVNULL)
+        result = json.loads(subprocess.check_output([sys.executable, *plan['verify'][1:], '--json'],
+                                                   cwd=self.checkout))
+        self.assertTrue(result['verification']['verified'])
+        self.assertEqual({r['suite']: r['source'] for r in result['results']},
+                         {'core': 2, 'inventory': 2, 'robotics_lab': 3})
+        done = self.read('--plan-retry', 'next', old, recent, output)['retry']
+        self.assertEqual(done['suites'], [])
+        self.assertIsNone(done['run'])
+        self.assertIsNone(done['verify'])
+
+    def test_retry_plan_matches_runner_then_unions_required_coverage(self):
+        prior = self.run_fixtures(('runner', 'core', 'act', 'pusht', 'inventory'))
+        path = prior / 'summary.json'
+        raw = json.loads(path.read_text())
+        (prior / 'core.log').write_text(JULIA * 2)
+        raw['results'][1]['log_sha256'] = runner.file_sha256(prior / 'core.log')
+        raw['results'][2].update(status='timeout', exit=None, command=['never-run-me'])
+        (prior / 'inventory.log').unlink()
+        path.write_text(json.dumps(raw))
+        args = ('--plan-retry', 'new', prior)
+        plan = self.read(*args, code=1)['retry']
+        self.assertEqual(plan['suites'], self.retry(prior, '--list'))
+        self.assertEqual(plan['reasons']['core'], ['counts_unavailable'])
+        self.assertEqual(plan['reasons']['inventory'], ['log_missing'])
+        self.assertIn('not_passed', plan['reasons']['act'])
+        self.assertNotIn('never-run-me', str(plan))
+        profile = self.read(*args, '--require-profile', 'policies', code=1)['retry']
+        self.assertEqual(set(profile['suites']), set(plan['suites']) | {'tdmpc2', 'playground', 'policy_audit'})
+        self.assertEqual(profile['reasons']['tdmpc2'], ['not_selected'])
+        self.assertIn('--require-profile', profile['verify'])
+        full = self.read(*args, '--require-all', code=1)['retry']
+        self.assertIn('--require-all', full['verify'])
+        self.assertEqual(full['suites'], [name for name, _ in runner.commands('julia')
+                                          if name not in ('pusht', 'runner')])
+
+    def test_confirmation_needs_two_independent_passes_on_the_same_inputs(self):
+        first, second, third = [self.run_fixtures(('core',)) for _ in range(3)]
+        for i, run in enumerate((first, second, third), 1):
+            path = run / 'summary.json'
+            raw = json.loads(path.read_text())
+            raw['results'][0]['seconds'] = i
+            if i == 1:
+                raw['results'][0].update(status='failed', exit=1)
+                raw.update(status='failed')
+            path.write_text(json.dumps(raw))
+        args = ('--plan-retry', 'new', first, second)
+        self.assertEqual(self.read(*args)['retry']['suites'], [])
+        confirm = ('--confirm-recovered', *args)
+        self.assertEqual(self.read(*confirm)['retry']['reasons'], {'core': ['confirm_recovered']})
+        self.assertEqual(self.read(*confirm, second)['retry']['suites'], ['core'])
+        self.assertEqual(self.read(*confirm, third)['retry']['suites'], [])
+        self.source.write_text('x = 3')
+        changed = self.run_fixtures(('core',))
+        self.assertEqual(self.read(*confirm, changed)['retry']['suites'], [])
+
+    def test_retry_plan_rejects_incompatible_flags_and_invalid_destinations(self):
+        prior = self.run_fixtures(('core',))
+        (prior / 'core.log').unlink()
+        obsolete = self.run_fixtures(('obsolete',))
+        for args in (('--confirm-recovered', prior), ('--plan-retry', 'new', '--require-shards', prior),
+                     ('--plan-retry', 'new', obsolete), ('--plan-retry', prior, prior),
+                     ('--plan-retry', self.root / 'absent' / '..' / prior.name, prior),
+                     ('--plan-retry', self.source / 'file', prior)):
+            result = subprocess.run([sys.executable, self.checkout/'scripts/check_report.py', *args],
+                                    cwd=self.root, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn('Traceback', result.stderr)
+            self.assertFalse(result.stdout)
+
     def test_empty_retry_still_validates_shard_number(self):
         out = self.run_fixtures()
         target = self.root / 'empty'
@@ -324,6 +420,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.retry(archive, '--list'), ['runner', 'inventory'])
         partial = self.run_fixtures(('runner',))
         self.assertFalse(self.read(archive, partial, code=1)['complete'])
+        plan = self.read('--plan-retry', 'new', archive, partial, code=1)['retry']
+        self.assertEqual(plan['suites'], ['inventory'])
         rest = self.run_fixtures(('inventory',))
         merged = self.read('--current', archive, partial, rest)
         self.assertTrue(merged['complete'])
@@ -348,6 +446,8 @@ class EvidenceTests(unittest.TestCase):
                 data.update(status=mode, complete=False)
             path.write_text(json.dumps(data))
             self.assertEqual(self.retry(out, '--list'), ['core', 'inventory'])
+            self.assertEqual(self.read('--plan-retry', 'new', out, code=1)['retry']['suites'],
+                             ['core', 'inventory'])
         path.write_text(original)
         self.source.write_text('x = 2')
         self.assertEqual(self.retry(out, '--list'), ['core', 'inventory'])

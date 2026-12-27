@@ -3,8 +3,10 @@
 
 import argparse
 import json
+import os
 import pathlib
 import re
+import shlex
 import statistics
 import sys
 from fractions import Fraction
@@ -19,12 +21,14 @@ load_report = runner.load_report
 input_status = runner.input_status
 
 
-def verify(inputs, rows, current):
+def verify(inputs, rows, current, *, require_snapshot=False):
     # Ignore fully superseded reports just as we do for assertion totals.
     # Read only the local checkout and the archived suite logs. Manifest
     # paths from a report are data for comparison, never files to open.
     reference = runner.source_snapshot(runner.ROOT) if current else None
     baseline = reference.get('files') if current else None
+    if require_snapshot and baseline is None:
+        raise ValueError('cannot plan retries without a current checkout fingerprint')
     origins = []
     for source in sorted({r['source'] for r in rows}):
         record = inputs[source-1]
@@ -186,7 +190,8 @@ def attempt_history(histories, inputs):
                 after_pass_count=len(after_pass), after_pass_seconds=total(after_pass))
 
 
-def summarize(directories, *, current=False, refresh=False, sample=False, holdout=False, attempts=False):
+def summarize(directories, *, current=False, refresh=False, sample=False, holdout=False, attempts=False,
+              plan_retry=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     histories = {}
     resumable = set()
@@ -229,7 +234,7 @@ def summarize(directories, *, current=False, refresh=False, sample=False, holdou
                 newest[name]['e2e_settings'] = settings
     for row in newest.values():
         row['log_status'] = runner.log_status(pathlib.Path(row['log']), row)
-    evidence = verify(inputs, newest.values(), current)
+    evidence = verify(inputs, newest.values(), current, require_snapshot=plan_retry)
     # An orderly interruption may contribute verified successes only when
     # every other selection from that run has been superseded.
     complete = all(
@@ -266,7 +271,94 @@ def summarize(directories, *, current=False, refresh=False, sample=False, holdou
                               unavailable=[name for name, r in newest.items() if 'seconds' not in r])
     if attempts:
         combined['attempts'] = attempt_history(histories, inputs)
+    if plan_retry:
+        combined['retry'] = dict(unfinished_sources=sorted(incomplete - resumable))
     return combined
+
+
+def needs_confirmation(events):
+    """Two distinct, timed passes after the last failure on the retained input."""
+    digest = events[-1].get('input_sha256')
+    pending = 0
+    for event in events:
+        if event['kind'] not in ('first', 'repeat') or event['input_sha256'] != digest:
+            continue
+        if event['status'] in ('failed', 'timeout'):
+            pending = 2
+        elif event['status'] == 'passed' and pending:
+            pending -= 1
+    return pending == 1
+
+
+def plan_retry(report, args):
+    """Plan a minimal replacement for each retained row, then recheck the union."""
+    coverage = report['coverage']
+    if coverage['unexpected']:
+        raise ValueError('cannot retry suites outside the current matrix: ' + ', '.join(coverage['unexpected']))
+    plan = report['retry']
+    sources = {s['source']: s for s in report['verification']['sources']}
+    rows = {r['suite']: r for r in report['results']}
+    histories = report.get('attempts', {}).get('suites', {})
+    missing = set(coverage['missing']) if args.require_all else set()
+    for scope in ('profile', 'changes'):
+        missing.update(coverage.get(scope, {}).get('missing', []))
+    reasons = {}
+    for name, _ in runner.commands('julia'):
+        if name in missing:
+            reasons[name] = ['not_selected']
+        elif name in rows:
+            row = rows[name]
+            source = sources[row['source']]
+            issues = []
+            if row['source'] in plan['unfinished_sources']:
+                issues.append('not_finalized')
+            if source['status'] != 'stable':
+                issues.append('inputs_' + source['status'])
+            elif source['different_files']:
+                issues.append('inputs_different')
+            if row['status'] != 'passed':
+                issues.append('not_passed')
+            if row['log_status'] != 'verified':
+                issues.append('log_' + row['log_status'])
+            if name in report['test_counts']['unavailable']:
+                issues.append('counts_unavailable')
+            if (not issues and args.confirm_recovered and name in histories
+                    and needs_confirmation(histories[name]['events'])):
+                issues.append('confirm_recovered')
+            if issues:
+                reasons[name] = issues
+    plan.update(suites=list(reasons), reasons=reasons, run=None, verify=None)
+    if not reasons:
+        return
+
+    # Only CLI arguments and known suite names enter these commands. Never
+    # replay archived commands, paths, or a revision from a summary file.
+    def argument_path(value):
+        if os.getcwd() != os.fspath(runner.ROOT):
+            return os.path.join(os.getcwd(), value)
+        return os.path.join('.', value) if value.startswith('-') else value
+
+    path = pathlib.Path(args.plan_retry)
+    # check_all resolves paths before creating the output. A non-existent
+    # prefix like "missing/../retry" will still be absent when we read it
+    # back. Resolve such prefixes now, keeping the final symlink check.
+    if any(p.name == '..' and not p.is_dir() for p in (path, *path.parents)):
+        path = path.resolve() if path.name == '..' else path.parent.resolve() / path.name
+    if path.is_symlink() or path.resolve().exists() or any(
+            (p.exists() or p.is_symlink()) and not p.is_dir() for p in path.parents):
+        raise ValueError('--plan-retry needs a new output directory under a valid parent')
+    output = argument_path(str(path))
+    plan['run'] = ['python3', 'scripts/check_all.py', '--only', ','.join(reasons), '--output', output]
+    verify_args = ['python3', 'scripts/check_report.py', '--current', '--attempts']
+    if args.require_all:
+        verify_args.append('--require-all')
+    if args.require_profile:
+        verify_args += ['--require-profile', args.require_profile]
+    if 'changes' in coverage:
+        verify_args += ['--require-changed-since', coverage['changes']['base']]
+        if args.changed_profile:
+            verify_args += ['--changed-profile', args.changed_profile]
+    plan['verify'] = [*verify_args, *map(argument_path, args.reports), output]
 
 
 def verified_timings(report, flag):
@@ -462,6 +554,10 @@ def main(argv=None):
     parser.add_argument('--json', action='store_true', help='write the combined report to stdout')
     parser.add_argument('--attempts', action='store_true',
                         help='audit repeated selections and their timing without changing acceptance')
+    parser.add_argument('--plan-retry', metavar='OUTPUT',
+                        help='suggest a merged retry in a new directory and recheck command (implies --current)')
+    parser.add_argument('--confirm-recovered', action='store_true',
+                        help='also suggest confirming a single pass after failure (requires --plan-retry)')
     parser.add_argument('--baseline', action='append', metavar='REPORT',
                         help='compare elapsed seconds with a previous run (repeat for shards, oldest first)')
     parser.add_argument('--sort', choices=('slowest', 'delta'),
@@ -487,13 +583,21 @@ def main(argv=None):
         parser.error('--sort delta requires --baseline')
     if args.changed_profile and args.require_changed_since is None:
         parser.error('--changed-profile requires --require-changed-since')
+    if args.confirm_recovered and args.plan_retry is None:
+        parser.error('--confirm-recovered requires --plan-retry')
+    if args.plan_retry is not None:
+        if args.require_shards:
+            parser.error('--plan-retry cannot mix a separate retry into --require-shards')
+        args.current = True
+        args.attempts = args.attempts or args.confirm_recovered
     changes = None
     try:
         if args.require_changed_since is not None:
             # Compute this from the checkout, never from an archived path list or revision.
             args.current = True
             changes = runner.change_plan(args.require_changed_since, args.changed_profile)
-        report = summarize(args.reports, current=args.current, attempts=args.attempts)
+        report = summarize(args.reports, current=args.current, attempts=args.attempts,
+                           plan_retry=args.plan_retry is not None)
         if args.baseline:
             compare_times(report, summarize(args.baseline))
     except (OSError, ValueError) as error:
@@ -508,6 +612,11 @@ def main(argv=None):
     if changes is not None:
         missing_changes = [name for name in changes['suites'] if name not in report['selected']]
         report['coverage']['changes'] = dict(changes, missing=missing_changes, complete=not missing_changes)
+    if args.plan_retry is not None:
+        try:
+            plan_retry(report, args)
+        except (ValueError, OSError, RuntimeError) as error:
+            parser.error(str(error))
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
@@ -527,6 +636,15 @@ def main(argv=None):
             for kind in ('missing', 'unexpected'):
                 if report['coverage'][kind]:
                     print('Suites ' + kind + ' ' + ', '.join(report['coverage'][kind]))
+        if 'retry' in report:
+            plan = report['retry']
+            print(f"Suggested retries: {len(plan['suites'])}. No tests were started.")
+            if plan['suites']:
+                for name, issues in plan['reasons'].items():
+                    print(f"  {name}: " + ', '.join(issues))
+                print('From the repository root, run and then verify (POSIX shell):')
+                print(shlex.join(plan['run']))
+                print(shlex.join(plan['verify']))
     verification = report['verification']
     damaged = (set(verification['logs']) & {'missing', 'invalid', 'changed'} or
                verification['inputs'] == 'invalid')
