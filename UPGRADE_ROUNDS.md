@@ -2327,3 +2327,37 @@ targeted suites passed 914 checks with verified inputs and logs. The
      requires a complete, verified set of shards. The planner holds each
      shard's original membership fixed and replaces the historical suite
      durations with the observed values to estimate the change.
+
+## Batch CM — limiting changes between steering corrections
+
+436. The [drive lab](examples/DRIVE_LAB.md#每次最多改变三度会怎样) can now limit
+     each correction to within 3° of its predecessor, starting from zero.
+     For each objective, 52 of the 72 original plans exceeded this limit.
+     The [solver](examples/drive_lab.jl) fits the remaining commands jointly
+     while keeping each correction within ±6°.
+437. The [offline browser test](examples/check_drive_lab.py) reconstructs
+     609 trajectories. It checks the 432 delayed recovery plans against a
+     separate summary export and exercises three ways to rank the 72 pairs
+     for a selected objective.
+
+## Batch CN — reviewing Ape-X updates on another machine
+
+438. The [audit command](scripts/apex_audit.py) exports a trace for review
+     without the training directory. The [reader](scripts/apex_bundle.py)
+     checks attempt boundaries, repeated updates and a reconstructed final
+     log. An optional external digest identifies the expected file.
+439. The two [complete traces](examples/RL_APEX.md#在另一台机器复核更新记录)
+     matched all 258 reference rows. Interrupted copies matched the first
+     149 and 128 updates respectively. Trace review cannot verify the
+     contents of a checkpoint.
+
+## Batch CO — choosing a CI plan within a time budget
+
+440. The [planner](scripts/check_shards.py) estimates the peak duration of
+     both strategies for every allowed shard count. It chooses the fewest
+     shards that meet the target, then the shortest estimate. If no plan
+     qualifies, it names the limiting factor and returns the fastest plan.
+441. The [generated commands](docs/OFFLINE_REGRESSION.md#按资源预算选择分片数)
+     preserve the selected suites and worker count. Each shard writes to a
+     separate directory. A final command compares the completed run with
+     the plan using the same historical report.
