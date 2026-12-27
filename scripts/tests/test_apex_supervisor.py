@@ -14,11 +14,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SUPERVISOR = ROOT / 'scripts/apex_supervisor.py'
 LEARNER = r"""#!/usr/bin/env python3
+from hashlib import sha256
 import os
 from pathlib import Path
 import signal
 import sys
 import time
+
+def saved_batch(batch):
+    # Mimic the Julia envelope around opaque, deliberately non-Julia bytes.
+    payload = str(batch).encode()
+    return (b'Ape-X training v1 Julia 1.12.6 Flux 0.16.10 x86_64-linux-gnu\n'
+            + sha256(payload).digest() + payload)
 
 directory = Path(sys.argv[5])
 interval, start, crash = map(int, sys.argv[6:9])
@@ -35,7 +42,7 @@ if mode == 'cancel':
     signal.pause()
 attempt = len((directory / 'calls').read_text().splitlines())
 if start:
-    assert (directory / f'checkpoint-{start}.jls').read_text() == str(start)
+    assert (directory / f'checkpoint-{start}.jls').read_bytes() == saved_batch(start)
     if mode == 'lost_after_resume':
         (directory / f'checkpoint-{start}.jls').unlink()
         os.kill(os.getpid(), signal.SIGKILL)
@@ -100,8 +107,8 @@ for update in range(16 * start + 1, 257):
         batch = update // 16
         if mode == 'missing_file' and batch == 12:
             continue
-        with (directory / f'checkpoint-{batch}.jls').open('x') as checkpoint:
-            checkpoint.write(str(batch))
+        with (directory / f'checkpoint-{batch}.jls').open('xb') as checkpoint:
+            checkpoint.write(saved_batch(batch))
 if mode == 'wrong_totals':
     rows[-1] = rows[-1].replace('updated=8192', 'updated=8191')
 if mode == 'wrong_value':
@@ -116,21 +123,26 @@ if mode != 'incomplete':
 """
 
 
+def setup_learner(root):
+    julia = root / 'fake julia'
+    julia.write_text(LEARNER)
+    julia.chmod(0o700)
+    summary = next(line for line in (ROOT / 'evidence/rl-apex/training.txt').read_text().splitlines()
+                   if line.startswith('seed=941 '))
+    rows = [f'update={i} sha256={i:064x}\n' for i in range(1, 257)]
+    rows += [summary + '\n', 'complete updates=256 inserted=768 sampled=8192 '
+             'updated=8192 stale=0 sha256=' + 'f' * 64 + '\n']
+    (root / 'reference').write_text(''.join(rows))
+    return julia, rows
+
+
 @unittest.skipUnless(os.name == 'posix', 'uses a POSIX executable and signals')
 class ApexSupervisorTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.julia = self.root / 'fake julia'
-        self.julia.write_text(LEARNER)
-        self.julia.chmod(0o700)
-        summary = next(line for line in (ROOT / 'evidence/rl-apex/training.txt').read_text().splitlines()
-                       if line.startswith('seed=941 '))
-        self.rows = [f'update={i} sha256={i:064x}\n' for i in range(1, 257)]
-        self.rows += [summary + '\n', 'complete updates=256 inserted=768 sampled=8192 '
-                      'updated=8192 stale=0 sha256=' + 'f' * 64 + '\n']
-        (self.root / 'reference').write_text(''.join(self.rows))
+        self.julia, self.rows = setup_learner(self.root)
 
     def invoke(self, mode, *args):
         return subprocess.run(

@@ -54,9 +54,9 @@ def latest_checkpoint(directory, interval):
     return saved
 
 
-def read_history(directory, interval):
+def read_history(directory, interval, *, allow_complete=False):
     """Validate the run identity and attempt boundaries under the directory lock."""
-    if os.path.lexists(directory / 'result.log'):
+    if not allow_complete and os.path.lexists(directory / 'result.log'):
         raise ValueError('result.log already exists, refusing to resume')
     path = directory / 'run.json'
     private_file(path)

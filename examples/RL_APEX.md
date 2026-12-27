@@ -204,6 +204,28 @@ cmp "$run/baseline/result.log" "$run/boundary/result.log"
 
 `--stall-after` 仅用于演练，取值为 1 至 255，与 `--crash-after` 互斥。演练暂停一小时，因此需指定小于 3600 秒的 `--stall-timeout`。若在指定更新前就超时，脚本会报告未观察到预定暂停。可先调大相应时限，再换新目录演练。
 
+## 离线复核训练记录
+
+训练退出后，在仓库根目录用 [Python 脚本](../scripts/apex_audit.py)复核已有的私有目录。沿用[超时实验](#学习进程不再更新时自动重启)中的 `run` 变量。第一条命令与本机连续训练比较，第二条与[仓库归档](../evidence/rl-apex/updates.txt)比较并输出 JSON。
+
+```sh
+python3 scripts/apex_audit.py "$run/stalled" --reference "$run/baseline/result.log" --require-complete
+python3 scripts/apex_audit.py "$run/boundary" --reference evidence/rl-apex/updates.txt --require-complete --json
+```
+
+脚本只用 Python 标准库。它以只读方式打开目录并取得 POSIX 排他锁，校验 `run.json` 中的来源摘要和平台信息，逐次核对更新编号、重复更新的摘要、断点边界和最终报告。运行中的目录会被拒绝。复核时请使用原来的实验源码和项目清单，无需安装 Julia。
+
+| 超时位置 | 第二次尝试起点 | `replayed_updates` | 与归档相同的行数 |
+| --- | ---: | ---: | ---: |
+| 更新 149 后 | 129 | 21 | 258/258 |
+| 更新 128 后，保存第 8 批前 | 65 | 64 | 258/258 |
+
+复核这两次[实测](../evidence/rl-apex/stall.txt)时，程序分别检查了 3 份断点的文件头、负载校验和及 `run.json` 中的整文件摘要。若最后一次尝试尚未写回摘要，JSON 报告中的 `recorded` 为 `false`。`recorded_checkpoints` 只统计已有整文件摘要的断点。程序不反序列化模型，也无法凭摘要确认文件来源或证明模型可恢复。
+
+- `status=complete` 表示 `result.log` 与各次尝试的更新和最终报告一致。指定 `--reference` 时还会核对给定的完整日志。跨平台数值可能不同，建议优先用同机连续训练作参考。
+- `status=interrupted` 表示尚无 `result.log`。`observed_updates` 是所有尝试中有完整记录的最大更新编号，`resume_at` 是按最新断点恢复时的下一次更新。未写完的末行不参与比较。`reference.matching_rows` 只统计已经观测到的完整行。
+- 默认情况下，上述两种状态通过校验都返回 0。自动验收请加 `--require-complete`，这会让中断状态返回 1。日志分歧、断点损坏或目录占用也返回 1。加 `--json` 后可读取 `ok` 和失败时的 `error`。
+
 ## 监督进程中断后继续训练
 
 若监督脚本已经退出，在同一台机器上使用原来的源码、Julia 和 Flux 环境，指定原目录并加 `--resume`。脚本沿用原来的保存间隔，保留已有尝试的日志，先校验断点和更新记录，再为新尝试分配下一个编号。恢复时可以调整本次调用的 `--max-restarts`，不能再指定 `--crash-after` 或 `--stall-after`。超时设置仅对本次调用生效，恢复后仍需监测时请再次传入 `--stall-timeout`。
@@ -218,7 +240,13 @@ python3 scripts/apex_supervisor.py "$run/paused" --crash-after 149 --max-restart
 wc -l "$run/paused/attempt-1.log"
 ```
 
-第二条 Python 命令应报告 `restart limit reached after learner exit 86` 并返回 1。确认日志恰好有 149 行且已生成 `checkpoint-8.jls` 后，在同一个终端单独启动恢复。
+第二条 Python 命令应报告 `restart limit reached after learner exit 86` 并返回 1。在同一个终端先复核中断记录。
+
+```sh
+python3 scripts/apex_audit.py "$run/paused" --reference "$run/baseline/result.log"
+```
+
+确认输出中的 `status=interrupted`、`observed_updates=149/256` 和 `resume_at=129` 后，再启动恢复。
 
 ```sh
 python3 scripts/apex_supervisor.py "$run/paused" --resume
