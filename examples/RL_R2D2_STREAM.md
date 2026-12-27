@@ -79,4 +79,48 @@ julia -O0 --startup-file=no --project=rl examples/r2d2_failover.jl
 
 - 采集进程退出后，主进程按列表顺序选择仍在线的备用进程。逻辑编号 `actor` 不变，`stats.pid` 标明实际执行的进程。未交付的批次沿用原随机种子和策略版本，仍受 `max_lag` 限制。
 - 有备用进程时，主进程为在途批次保留网络副本。环境须能从头运行同一批次。回放只写入成功交付的数据，外部文件或服务上的写入可能重复。
-- [异常测试](../rl/test_recurrent_failover.jl)还检查了回调抛错的情形。回调错误会直接传回主进程。如果没有可用的备用进程，进程退出也会终止采集流。这里没有处理进程卡死、跨机器网络分区或学习进程重启。
+- [异常测试](../rl/test_recurrent_failover.jl)还检查了回调抛错的情形。回调错误会直接传回主进程。如果没有可用的备用进程，进程退出也会终止采集流。备用进程无法处理回调卡死或网络分区。学习进程退出时可使用下文的断点。
+
+## 学习进程退出后如何续训
+
+[断点示例](r2d2_resume.jl)用两个独立的 Julia 进程先后训练同一个模型，网络种子为 933。第一条训练命令在第 7 批完成后保存并退出，同时关闭全部工作进程。第二条命令用新进程加载断点，从第 8 批开始，只执行剩余 130 次更新。它从断点读取剩余交付顺序，无需再次读取归档。
+
+在仓库根目录运行。最后两条命令将两段输出与[连续训练的第一组](../evidence/rl-r2d2/stream.txt)逐行比较。
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+work=$(mktemp -d)
+julia -O0 --startup-file=no --project=rl examples/r2d2_resume.jl --save "$work/cue.jls" > "$work/before.txt"
+julia -O0 --startup-file=no --project=rl examples/r2d2_resume.jl --resume "$work/cue.jls" > "$work/after.txt"
+cat "$work/before.txt" "$work/after.txt" > "$work/combined.txt"
+sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/combined.txt"
+```
+
+[两次运行的实测日志](../evidence/rl-r2d2/resume.txt)分别有 8 行和 16 行输出。在相同的 Julia 1.12.6 和 Flux 0.16.10 环境中，合并的 24 行与连续训练逐字节一致，包括 20 批的策略版本、平均回报和最终四个动作价值。断点文件为 73,800 字节。
+
+用下列命令[检查断点](test_r2d2_resume.jl)。测试会核对模型、回放抽样和待交付批次，并用临时副本检验截断、内容损坏及重复写入。
+
+```sh
+julia -O0 --startup-file=no --project=rl examples/test_r2d2_resume.jl "$work/cue.jls"
+```
+
+### 为什么要保存尚未入库的两批数据
+
+第 7 批训练结束时，学习进程已更新 70 次，回放里有 112 条序列。此时两个工作进程各自接过一份旧网络。若重启时直接用版本 70 的网络重新采集，探索动作和奖励都可能改变。
+
+| 交付顺序 | 采集器 | 该采集器的批次 | 策略版本 | 入库前已完成的更新 |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 2 | 6 | 50 | 70 |
+| 9 | 1 | 3 | 60 | 80 |
+| 10 | 2 | 7 | 70 | 90 |
+
+[采集流快照](../rl/recurrent_resume.jl)会等待这两批完成，把 32 条序列留在待交付队列里。它们在原定的第 8 和第 9 批才进入回放。新进程接手后首次采集的数据在第 10 批入库。
+
+### 在自己的训练循环中使用
+
+1. 完成该批更新，写回回放优先级并按训练计划同步目标网络。调用 `snapshot_recurrent_stream(stream)`。成功后，原流可以继续运行，也可以关闭。
+2. 同时保存在线网络、目标网络、优化器状态、训练配置、计数和完整回放。回放包括优先级树、下次覆盖位置和抽样随机数生成器。跨进程复现时显式传入 `MersenneTwister` 等带独立状态的生成器，默认的 `TaskLocalRNG` 依赖当前任务。
+3. 在新工作进程上加载相同的模型和环境定义，调用 `resume_recurrent_stream(snapshot, make_env, pids)`。保持采集器数量和逻辑顺序一致。已存批次的 `stats.pid` 指向原进程，新批次使用新进程。备用进程需重新指定。
+4. 用恢复的更新次数调用 `next_recurrent_batch!`。不指定交付顺序时，快照保留已收批次的先后关系，后续新批次的到达顺序仍可能变化。[恢复测试](../rl/test_recurrent_resume.jl)覆盖进程编号互换、过旧批次过滤、重复恢复和回放数据隔离。
+
+**文件限制**　仅加载自己生成的可信断点，保持 Julia、Flux、依赖和代码版本一致。示例在目标目录写完临时文件后用硬链接创建断点，要求文件系统支持硬链接，并拒绝覆盖已有文件。载入前检查格式、Julia 和 Flux 版本及 SHA-256 摘要。摘要只能帮助发现意外损坏，不能证明文件来源。若进程意外终止，只能回到最近一次成功写入的断点。

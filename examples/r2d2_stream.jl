@@ -1,7 +1,7 @@
 # julia -O0 --startup-file=no --project=rl examples/r2d2_stream.jl [--replay]
 include("r2d2.jl")
 
-function train_streaming_cue_recall(pids, seed, arrival_order)
+function train_streaming_cue_recall(pids, seed, arrival_order; stop_after=nothing)
     @printf("network_seed=%d replay_seed=%d\n", seed, seed + 1)
     model = RecurrentQNetwork(4, 12, 2; rng=MersenneTwister(seed))
     target = deepcopy(model)
@@ -12,11 +12,17 @@ function train_streaming_cue_recall(pids, seed, arrival_order)
     versions = zeros(Int, length(pids))
     steps = sequences = updates = 0
 
-    # The next actor to arrive depends on scheduling. Compare against the
-    # last dispatch to that actor, regardless of how often its peer ran.
+    state = (; seed, model, target, opt, buffer, config, counts, versions, steps,
+             sequences, updates, arrival_order, owners=copy(pids))
     stream = start_recurrent_stream(model, cue_environment, pids;
         epsilons=[0.2, 0.8], episodes_per_batch=16, batches_per_actor=10,
         sequence_length=5, seed=1, policy_version=updates, arrival_order)
+    train_streaming_batches(pids, stream, state; stop_after)
+end
+
+function train_streaming_batches(pids, stream, state; stop_after=nothing)
+    (; model, target, opt, buffer, config, counts, versions, steps,
+       sequences, updates, arrival_order, owners) = state
     try
         while true
             result = next_recurrent_batch!(buffer, stream, model; policy_version=updates)
@@ -25,7 +31,10 @@ function train_streaming_cue_recall(pids, seed, arrival_order)
             counts[i] += 1
             arrival = sum(counts)
             @assert isnothing(arrival_order) || arrival_order[arrival] == i
-            @assert stats.pid == pids[i] && result.batch == counts[i]
+            # A saved batch belongs to the old worker. Its successor is
+            # dispatched to the new worker when we consume the saved one.
+            @assert stats.pid == owners[i] && result.batch == counts[i]
+            owners[i] = pids[i]
             @assert stats.terminated == stats.episodes == stats.sequences == 16
             @assert result.policy_version == versions[i]
             @assert result.accepted && result.lag_updates == updates - versions[i]
@@ -46,6 +55,11 @@ function train_streaming_cue_recall(pids, seed, arrival_order)
                 updates += 1
             end
             hard_update!(target, model)
+            if arrival == stop_after
+                # Store the updated counters alongside the in-place learner state.
+                learner = merge(state, (; steps, sequences, updates))
+                return (; learner, snapshot=snapshot_recurrent_stream(stream))
+            end
         end
     finally
         close(stream)
@@ -76,18 +90,24 @@ function archived_arrivals()
     return orders
 end
 
-function run_r2d2_stream(seeds=(933,); arrival_orders=nothing)
+function with_cue_workers(f)
     project = dirname(Base.active_project())
     entry = joinpath(@__DIR__, "r2d2.jl")
     pids = addprocs(2; exeflags=`--project=$project --startup-file=no -O0`)
     try
         @everywhere pids include($entry)
+        f(pids)
+    finally
+        rmprocs(pids)
+    end
+end
+
+function run_r2d2_stream(seeds=(933,); arrival_orders=nothing)
+    with_cue_workers() do pids
         for seed in seeds
             order = isnothing(arrival_orders) ? nothing : arrival_orders[seed]
             train_streaming_cue_recall(pids, seed, order)
         end
-    finally
-        rmprocs(pids)
     end
 end
 

@@ -20,6 +20,17 @@ mutable struct _RecurrentStream{F,A}
     closed::Bool
 end
 
+function _empty_recurrent_stream(make_env,actors,spare_pids,batches,episodes,seed,width,order,version)
+    if !isempty(spare_pids)
+        _check_recurrent_workers(spare_pids)
+        all(actor -> actor.pid ∉ spare_pids,actors) ||
+            throw(ArgumentError("spare workers must be distinct from active workers"))
+    end
+    return _RecurrentStream(make_env,actors,collect(Int,spare_pids),batches,episodes,BigInt(seed),width,
+        Channel{NamedTuple}(length(actors)),order,Dict{Int,NamedTuple}(),ReentrantLock(),
+        0,version,false,false)
+end
+
 function _stream_order(order,n,batches)
     isnothing(order) && return Int[]
     order isa AbstractVector && length(order) == widen(n)*batches ||
@@ -86,6 +97,7 @@ While spares remain, the learner holds a policy copy per outstanding batch.
 Keep `make_env` stable and safe to rerun. External effects can occur twice.
 Callback errors and failures without an available spare invalidate the stream.
 
+Use [`snapshot_recurrent_stream`](@ref) to save pending batches between updates.
 Use [`next_recurrent_batch!`](@ref) from a single learner. In a finally
 block call `close(stream)` to drain any outstanding requests. Closing waits
 for callbacks to finish and discards unread results, including failures.
@@ -99,16 +111,11 @@ function start_recurrent_stream(online::RecurrentQNetwork,make_env,pids::Abstrac
     batches = _positive_integer("batches_per_actor",batches_per_actor)
     episodes = _positive_integer("episodes_per_batch",episodes_per_batch)
     actors = _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
-    allunique(spare_pids) && isdisjoint(pids,spare_pids) &&
-        all(pid -> pid != Distributed.myid() && pid in Distributed.workers(),spare_pids) ||
-        throw(ArgumentError("expected distinct, active spare workers outside pids"))
-    spares = collect(Int,spare_pids)
     version = _recurrent_version(policy_version)
     width = length(Flux.initialstates(online.cell))
     order = _stream_order(arrival_order,length(actors),batches)
-    stream = _RecurrentStream(make_env,actors,spares,batches,episodes,BigInt(seed),width,
-        Channel{NamedTuple}(length(actors)),order,Dict{Int,NamedTuple}(),ReentrantLock(),
-        0,version,false,false)
+    stream = _empty_recurrent_stream(make_env,actors,spare_pids,batches,episodes,seed,width,order,version)
+    spares = stream.spares
     snapshot = isempty(spares) ? nothing : deepcopy(online)
     requests = _dispatch_recurrent_round(actors,something(snapshot,online),make_env,seed,episodes,spares)
     for (i,request) in enumerate(requests)
@@ -117,8 +124,7 @@ function start_recurrent_stream(online::RecurrentQNetwork,make_env,pids::Abstrac
     return stream
 end
 
-function _await_recurrent_event!(stream)
-    isempty(stream.order) && return take!(stream.ready)
+function _await_ordered_event!(stream)
     # Recorded order only. Each early actor retains one result and cannot
     # be dispatched again until its result is delivered to the learner.
     wanted = last(stream.order)
@@ -129,12 +135,19 @@ function _await_recurrent_event!(stream)
     return pop!(stream.held,wanted)
 end
 
-function _take_recurrent_event!(stream)
+function _take_recurrent_event!(stream; ordered=!isempty(stream.order))
     while true
-        event = _await_recurrent_event!(stream)
+        event = if ordered
+            _await_ordered_event!(stream)
+        elseif !isempty(stream.held)
+            # A snapshot drains even results held for a later turn.
+            last(pop!(stream.held))
+        else
+            take!(stream.ready)
+        end
         stream.pending -= 1
         if !(event.result isa Exception)
-            isempty(stream.order) || pop!(stream.order)
+            ordered && pop!(stream.order)
             return event
         end
         _replace_recurrent_worker!(stream.actors,stream.spares,event.actor,event.result) ||

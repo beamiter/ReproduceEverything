@@ -2034,3 +2034,14 @@ targeted suites passed 914 checks with verified inputs and logs. The
 377. The [three-worker experiment](examples/r2d2_failover.jl) removes an
      actor after one episode and changes the learner's greedy action. All
      [24 replay sequences](evidence/rl-r2d2/failover.txt) match the control.
+
+## Batch BP — resuming a recurrent learner on new processes
+
+378. [Stream snapshots](rl/recurrent_resume.jl) retain completed but
+     undelivered batches and the remaining actor order. [Tests](rl/test_recurrent_resume.jl)
+     restore the same snapshot twice, reassign workers and check that
+     replay changes in one run cannot affect the other.
+379. The [cue training example](examples/r2d2_resume.jl) stops after 70
+     updates and restores the networks, optimizer and prioritized replay
+     for the remaining 130. [Checkpoint tests](examples/test_r2d2_resume.jl)
+     check pending batches, subsequent sampling and damaged files.

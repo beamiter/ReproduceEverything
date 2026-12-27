@@ -48,12 +48,17 @@ function _recurrent_version(value)
     return Int(value)
 end
 
-function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
-    Base.require_one_based_indexing(pids,epsilons)
+function _check_recurrent_workers(pids)
+    Base.require_one_based_indexing(pids)
     workers = Distributed.workers()
     !isempty(pids) && allunique(pids) &&
         all(pid -> pid != Distributed.myid() && pid in workers,pids) ||
         throw(ArgumentError("expected distinct, active worker IDs"))
+end
+
+function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+    _check_recurrent_workers(pids)
+    Base.require_one_based_indexing(epsilons)
     length(epsilons) == length(pids) ||
         throw(DimensionMismatch("provide one epsilon per worker"))
     n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)

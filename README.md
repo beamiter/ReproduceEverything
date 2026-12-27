@@ -171,7 +171,7 @@ julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 
 [独立采集与顺序重放](examples/RL_R2D2_STREAM.md)让快进程连续交回多批数据。用同一个种子训练两次，前五批的进程顺序分别是 2、2、1、2、2 和 2、1、2、2、1。运行 `julia -O0 --startup-file=no --project=rl examples/r2d2_stream.jl --replay` 可按归档顺序重新训练五组模型。
 
-[备用进程接管实验](examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)中途移除一个工作进程，恢复后的 24 条序列与无中断对照逐项一致。
+[备用进程接管实验](examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)中途移除一个工作进程，恢复后的 24 条序列与无中断对照逐项一致。[断点续训实验](examples/RL_R2D2_STREAM.md#学习进程退出后如何续训)在第 70 次更新后退出，由新的 Julia 进程完成剩余 130 次更新。合并日志与连续训练逐字节一致。
 
 ### 延迟奖励、探索和离线策略迭代
 

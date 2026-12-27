@@ -4,6 +4,12 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BP 学习进程断点续训
+
+[采集流快照](recurrent_resume.jl)等待在途批次完成，并保留待交付结果和剩余顺序。[训练示例](../examples/RL_R2D2_STREAM.md#学习进程退出后如何续训)把快照与网络、优化器、优先回放和计数一起保存。种子 933 在第 70 次更新后停止，重启时从第 8 批继续训练。[两次输出](../evidence/rl-r2d2/resume.txt)拼接后与连续训练的 24 行日志逐字节一致。
+
+[恢复测试](test_recurrent_resume.jl)验证工作进程互换、快照与回放互不影响、异常传播以及剩余调度和待交付批次的一致性。[文件测试](../examples/test_r2d2_resume.jl)检查新旧进程交界处的两个批次、模型参数和抽样结果。
+
 ## Batch BO 备用进程接管采集
 
 [独立采集流](recurrent_stream.jl)支持预先指定备用进程。工作进程退出后，主进程沿用原策略快照和随机种子重派未完成批次。[三进程实验](../examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)在一个批次中途移除进程，24 条序列与无中断对照逐项一致。[回归测试](test_recurrent_failover.jl)还在首批提交后中断第二批，核对策略版本、滞后次数和后续采集的随机流。
