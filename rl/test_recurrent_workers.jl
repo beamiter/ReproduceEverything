@@ -4,8 +4,9 @@ include("test_recurrent_resume.jl")
 include("test_recurrent_timeout.jl")
 include("test_recurrent_failover.jl")
 include("test_apex_workers.jl")
+include("test_apex_replay.jl")
 
-@testset "Recurrent actors share a policy snapshot and commit in actor order" begin
+@testset "Distributed recurrent and Ape-X DQN workers" begin
     model = linear_recurrent_q(1,0,[1,-1])
     replay = IndexedReplayBuffer{RecurrentSequence}(8)
     # Positive observation => greedy action 1, then 2 after a weight flip.
@@ -169,6 +170,7 @@ include("test_apex_workers.jl")
         test_recurrent_stream(pids)
         test_recurrent_resume(pids)
         test_apex_workers(pids)
+        test_apex_replay(pids)
         test_recurrent_timeout(pids)
         test_recurrent_failover(pids)
     finally

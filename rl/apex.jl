@@ -5,8 +5,8 @@ const _ApexReplay = Union{IndexedReplayBuffer{_ApexTransition},
                           PrioritizedReplayBuffer{_ApexTransition}}
 const _ApexStream = _ActorStream{F,A,Nothing} where {F,A}
 
-# Workers need both networks to estimate initial replay priorities. Only the
-# learner owns the optimizer and the replay ring.
+# Actors need both networks to estimate initial replay priorities. The
+# optimizer stays with the learner, whether replay is local or remote.
 struct _ApexPolicy{O,T}
     online::O
     target::T
@@ -85,9 +85,10 @@ end
     next_apex_batch!(buffer, stream, online, target; policy_version, max_lag=nothing)
 
 Wait for one actor, send it fresh snapshots if it has another batch, and
-insert each transition with its actor TD priority. Use an IndexedReplayBuffer
-or PrioritizedReplayBuffer of `Transition{Vector{Float32}}` on one learner.
-Finish any pending priority writes before calling. Pass nondecreasing update
+insert each transition with its actor TD priority. Use a local IndexedReplayBuffer
+or PrioritizedReplayBuffer of `Transition{Vector{Float32}}`, or a handle from
+[`start_apex_replay`](@ref). Finish pending priority writes to a local buffer
+before calling. Pass nondecreasing update
 counts as `policy_version`. The result reports `actor`, `batch`, `stats`,
 the dispatched `policy_version`, `lag_updates` and `accepted`. A batch older
 than `max_lag` consumes its budget without entering replay. Return `nothing`
@@ -106,7 +107,10 @@ Sample with replacement, use the importance weights in the DQN loss, and
 refresh the sampled slots with unweighted TD errors. Recompute the current
 state values after the update against the same targets used for training. Return
 `(; loss, errors, indices, weights)`. The caller synchronizes the target
-network and must keep the replay ring exclusive until this call returns.
+network and must keep a local replay ring exclusive until this call returns.
+With [`start_apex_replay`](@ref) the result also reports `updated` and `stale`
+counts. A priority write can fail after the optimizer has stepped. The model
+and optimizer are not rolled back in that case.
 """
 function apex_replay_update!(online,target,optimizer_state,buffer::_ApexReplay;
                              batch_size::Integer,config::DQNConfig=DQNConfig(),beta::Real=0.4)
