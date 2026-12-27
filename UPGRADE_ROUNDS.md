@@ -2293,3 +2293,37 @@ targeted suites passed 914 checks with verified inputs and logs. The
      steering command by ±0.1° within its bounds. The [browser check](examples/check_drive_lab.py)
      also reconstructs the final heading. In [13 of 72 scenarios](examples/DRIVE_LAB.md#位置更准时航向也更准吗),
      a lower RMS position error came with a larger final heading error.
+
+## Batch CJ — trading route accuracy for final heading
+
+430. The [drive lab](examples/DRIVE_LAB.md#用多少位置误差换取更准的朝向)
+     compares three steering objectives on each of 72 scenarios. The two
+     additional objectives penalize the chord between heading vectors of
+     length 2.7 m or 8 m. Both improved the final heading over calibration
+     alone in all 72 cases, including the 13 where position-only tracking
+     made the final heading worse.
+431. The [solver](examples/drive_lab.jl) combines a terminal heading
+     derivative with 320 position samples. The [browser](examples/drive_lab.html)
+     reconstructs each new path from eight steering corrections. Its
+     [offline test](examples/check_drive_lab.py) checks 393 downloads and
+     compares position and heading errors independently.
+
+## Batch CK — checking Ape-X records without starting Julia
+
+432. The [read-only audit](scripts/apex_audit.py) checks attempt boundaries,
+     repeated updates, checkpoint digests and the published trace under
+     the supervisor's directory lock. It can compare an interrupted run
+     to a reference prefix or require a complete result.
+433. In the two [recovery runs](examples/RL_APEX.md#离线复核训练记录),
+     21 and 64 overlapping updates matched respectively. Both final logs
+     matched all 258 reference rows. No model state was deserialized.
+
+## Batch CL — forecasting and reviewing CI shard assignments
+
+434. The [planner](scripts/check_shards.py) compares round-robin and
+     duration-balanced assignments with a configurable worker count per
+     shard. It shares the runner's suite order and assignment rules.
+435. [Replaying a plan](docs/OFFLINE_REGRESSION.md#用本次记录核对计划)
+     requires a complete, verified set of shards. The planner holds each
+     shard's original membership fixed and replaces the historical suite
+     durations with the observed values to estimate the change.
