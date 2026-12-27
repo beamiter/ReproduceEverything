@@ -176,8 +176,11 @@ end
         end
     end
     with_server("backpressure") do directory, _process
-        client = Client(joinpath(directory, "visual.sock"); timeout=0.1)
+        # Readiness precedes accept and hello. Give negotiation its normal
+        # deadline and apply the short timeout only to the stalled write.
+        client = Client(joinpath(directory, "visual.sock"))
         @test connect!(client)
+        client.timeout = 0.1
         payload = zeros(UInt8, 4096 * 2048 * 4)
         elapsed = @elapsed @test !publish!(client, payload, 4096, 2048)
         @test elapsed < 2
