@@ -1993,3 +1993,15 @@ targeted suites passed 914 checks with verified inputs and logs. The
 368. [LSTDQ and LSPI](rl/LEAST_SQUARES.md) evaluate and improve policies from
      a fixed batch. The [five-step experiment](examples/RL_DELAYED_CHOICE.md)
      compares LSPI with three expectile policies on the same R-MAX records.
+
+## Batch BL — recurrent replay with multiple actors
+
+369. [Recurrent actors](rl/recurrent_actor.jl) capture the hidden state before
+     each replay window. Overlapping windows stay within one episode and
+     keep the last observation for bootstrapping at time limits.
+370. [Distributed collection](rl/recurrent_workers.jl) sends the current
+     network to Julia workers each round. The learner waits for all workers
+     before inserting sequences in a reproducible order.
+371. [Value rescaling](rl/recurrent_dqn.jl) converts bootstrap values back to
+     return units before adding rewards. The [R2D2 experiment](examples/RL_R2D2.md)
+     checks the learned values against analytic returns with two local actors.

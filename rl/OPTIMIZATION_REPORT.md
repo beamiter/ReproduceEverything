@@ -4,6 +4,16 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BL 多进程 R2D2
+
+[线索回忆实验](../examples/RL_R2D2.md)把两个采集进程接到已有的循环 Double DQN 学习端。每轮分发同一份在线网络，汇总后由主进程独占回放和优化器。三个测试文件均纳入 `rl_final_test.jl`。
+
+| 实现 | 独立检查 |
+| --- | --- |
+| [单回合采集](recurrent_actor.jl) | [重叠片段](test_recurrent_actor.jl)检查起始隐藏状态、复用观测缓冲区、末段对齐和截断自举 |
+| [多进程采集](recurrent_workers.jl) | [两个本地进程](test_recurrent_workers.jl)交换顺序并翻转网络权重，检查动作、随机流和失败后回放内容 |
+| [非线性价值变换](recurrent_dqn.jl) | [手算多步目标](test_recurrent_rescaling.jl)核对原始回报、变换后的误差、优先级和梯度更新 |
+
 ## Batch BB 策略适应与序列学习
 
 [六个 CPU 实验](../examples/RL_ADAPTATION.md)检验策略如何利用候选动作的特征、已知动力学和历史反馈。表格策略搜索和元学习从有限 MDP 计算期望回报。三个序列模型对历史的使用方式不同，测试分别检查哪些信息应当保留、何时重置，以及哪些信息不能提前用于决策。

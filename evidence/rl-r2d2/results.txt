@@ -1,0 +1,73 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl -e 'include("examples/r2d2.jl"); run_r2d2(933:937)'
+network_seed=933 replay_seed=934
+round=1 mean_return_eps_0.2=0.8750 mean_return_eps_0.8=0.5000
+round=2 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.8750
+round=3 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.405811115329122 -0.5939634031956746; -0.5966581624562001 1.4072443084329636]
+visible=2/2 masked=1/2 report_Q_max_error=0.0022443084
+network_seed=934 replay_seed=935
+round=1 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.8750
+round=3 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.405763558457888 -0.5960388090003568; -0.5929992935156395 1.4027919996537725]
+visible=2/2 masked=1/2 report_Q_max_error=0.0022080003
+network_seed=935 replay_seed=936
+round=1 mean_return_eps_0.2=0.0000 mean_return_eps_0.8=0.3750
+round=2 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.8750
+round=3 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4071176378788166 -0.5981504361441049; -0.589906291818633 1.4017021255288546]
+visible=2/2 masked=1/2 report_Q_max_error=0.0050937082
+network_seed=936 replay_seed=937
+round=1 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.8750
+round=3 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.3988114790369475 -0.5937581133691278; -0.5954288123188075 1.4086176156999064]
+visible=2/2 masked=1/2 report_Q_max_error=0.006188521
+network_seed=937 replay_seed=938
+round=1 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.8750
+round=3 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4052950192988893 -0.5972217317317002; -0.5923973040998401 1.402385271137472]
+visible=2/2 masked=1/2 report_Q_max_error=0.0026147289

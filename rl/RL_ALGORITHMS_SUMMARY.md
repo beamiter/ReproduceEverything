@@ -100,7 +100,9 @@
   - `RainbowNetwork` 在每个原子上分离价值和优势，使用因子化噪声层。
   - `rainbow_replay_update!` 串联优先回放、Double 动作选择、C51 多步投影和 KL 优先级回写。
 
-- [**循环 Double DQN**](recurrent_dqn.jl) 在单进程学习端采用 R2D2 的序列回放方法。`RecurrentQNetwork` 默认使用 GRU。在线网络和目标网络分别用前缀预热，学习区间使用多步目标。
+- [**R2D2 多进程采集与训练**](../examples/RL_R2D2.md) 用 [collect_recurrent_round!](recurrent_workers.jl) 按轮分发网络，按进程列表顺序写入优先回放。[单回合采集器](recurrent_actor.jl)保存片段起点的隐藏状态。学习端可用 `rescale_epsilon=0.001` 启用非线性价值变换。
+
+- [**循环 Double DQN**](recurrent_dqn.jl) 采用 R2D2 的序列回放方法。`RecurrentQNetwork` 默认使用 GRU。在线网络和目标网络分别用前缀预热，学习区间使用多步目标。
   - `recurrent_dqn_replay_update!` 按整段抽样，按段加权训练，用绝对 TD 误差的最大值和均值更新优先级。同批片段须等长，每段限于一个回合。调用者负责同步目标网络。
 
 ### 二、策略梯度方法 (Policy Gradient Methods)
@@ -252,7 +254,7 @@
 ### 一、分布式训练
 
 - **Ape-X DQN** 的多进程采集和分布式优先经验回放。
-- **R2D2** 的分布式采集、参数广播和非线性价值变换。现有循环 Double DQN 示例仅验证单进程学习端。
+- **R2D2** 的异步采集与学习重叠、跨机器容错。目前的多进程实验按轮同步。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
 
@@ -297,7 +299,7 @@
 | 根据候选特征选择动作 | [LinUCB 与线性 Thompson 采样](../examples/contextual_bandits.jl) |
 | 已知模型下的策略搜索 | [表格策略梯度、自然梯度与 TRPO](../examples/policy_search.jl) |
 | 适应不同任务 | [表格 MAML、FOMAML 与 Reptile](../examples/meta_policy.jl)、[跨回合记忆 RL²](../examples/rl2.jl) |
-| 根据历史线索选择动作 | [循环 Double DQN 与序列优先回放](../examples/recurrent_dqn.jl) |
+| 根据历史线索选择动作 | [循环 Double DQN 与序列优先回放](../examples/recurrent_dqn.jl)、[多进程 R2D2](../examples/r2d2.jl) |
 | 按目标回报选择动作 | [离散 Decision Transformer](../examples/decision_transformer.jl) |
 | 双表更新与优先规划 | [Double Q-Learning 和优先扫描](../examples/gridworld_sweeping.jl) |
 | 从行为日志估计回报 | [IS、WIS、PDIS、WPDIS、DR 与 WDR](../examples/off_policy_evaluation.jl) |

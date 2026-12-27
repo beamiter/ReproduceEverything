@@ -1,3 +1,50 @@
+export r2d2_rescale, r2d2_unscale
+
+function _r2d2_epsilon(epsilon)
+    epsilon isa Real && !(epsilon isa Bool) && epsilon >= 0 && isfinite(Float64(epsilon)) ||
+        throw(ArgumentError("rescaling epsilon must be finite and nonnegative"))
+    return Float64(epsilon)
+end
+
+"""
+    r2d2_rescale(x; epsilon=0.001)
+
+Map a scalar return to the R2D2 network scale in Float64 using
+`sign(x) * (sqrt(1 + abs(x)) - 1) + epsilon * x`. The transform is strictly
+increasing for finite, nonnegative epsilon, so greedy actions are unchanged.
+"""
+function r2d2_rescale(x::Real; epsilon=0.001)
+    e = _r2d2_epsilon(epsilon)
+    value = Float64(x)
+    # Rationalize near zero. At the other extreme use the square root
+    # directly so that its reciprocal cannot round the result up to 2^512.
+    s = sqrt(1 + abs(value))
+    y = s < 2 ? value * (e + inv(s + 1)) : muladd(e,value,copysign(s - 1,value))
+    isfinite(y) || throw(ArgumentError("rescaled value must be finite in Float64"))
+    return y
+end
+
+"""
+    r2d2_unscale(y; epsilon=0.001)
+
+Convert a scalar network prediction back to a return in Float64. Use the
+same epsilon as in [`r2d2_rescale`](@ref), including for epsilon zero.
+"""
+function r2d2_unscale(y::Real; epsilon=0.001)
+    e = _r2d2_epsilon(epsilon)
+    value = Float64(y)
+    # For t = sqrt(1 + |x|) - 1, solve e*t² + (1 + 2e)*t = |y| for t ≥ 0.
+    # Scale the coefficients to avoid overflow and use the rationalized
+    # root, which avoids subtraction and remains valid when e is zero.
+    scale = max(1.0,e)
+    b = (0.5 + e) / scale
+    c = abs(value) / scale
+    t = c / (b + sqrt(b*b + (e/scale)*c))
+    x = value / (e + inv(t + 2))
+    isfinite(x) || throw(ArgumentError("unscaled value must be finite in Float64"))
+    return x
+end
+
 """
     RecurrentQNetwork(input_dim, hidden_dim, n_actions; rng=Random.default_rng())
 
@@ -89,7 +136,8 @@ function _rnn_bootstrap(q,frozen,double_q)
     return gather_actions(frozen,selected)
 end
 
-function _rnn_batch(online,target,sequences,burn_in,n_steps,config)
+function _rnn_batch(online,target,sequences,burn_in,n_steps,config,rescale_epsilon)
+    epsilon = isnothing(rescale_epsilon) ? nothing : _r2d2_epsilon(rescale_epsilon)
     sequences isa AbstractVector{<:RecurrentSequence} && !isempty(sequences) ||
         throw(ArgumentError("expected a nonempty vector of sequences"))
     n = _positive_integer("n_steps",n_steps)
@@ -141,24 +189,36 @@ function _rnn_batch(online,target,sequences,burn_in,n_steps,config)
             _add_reward!(partials,power*sequences[b].rewards[burn+t+offset])
             power *= gamma
         end
-        _add_reward!(partials,power*values[t+steps,b])
-        targets[t,b] = _reward_total(partials)
+        continuation = values[t+steps,b]
+        if !isnothing(epsilon)
+            continuation = r2d2_unscale(continuation;epsilon)
+        end
+        _add_reward!(partials,power*continuation)
+        total = _reward_total(partials)
+        targets[t,b] = isnothing(epsilon) ? total : r2d2_rescale(total;epsilon)
     end
     return (;x,actions,burn,initial,targets,errors=predictions .- targets)
 end
 
 """
-    recurrent_dqn_targets(online, target, sequences; burn_in=0, n_steps=1, config=DQNConfig())
+    recurrent_dqn_targets(online, target, sequences; burn_in=0, n_steps=1,
+                          config=DQNConfig(), rescale_epsilon=nothing)
 
 Return a (T - burn_in) × batch matrix of n-step targets. Both networks
 unroll the same observation histories, including their own burn-in. Double
 DQN selects actions online and evaluates those actions on the target.
 At a nonterminal fragment end, shorten the horizon and bootstrap. Only
 true termination (or a zero discount) removes the final continuation.
+
+By default predictions and targets are ordinary returns. With a nonnegative
+`rescale_epsilon` (typically 0.001), both networks predict rescaled values.
+Unscale the selected bootstrap, add it to the discounted raw rewards, then
+rescale the entire n-step target. Zero enables the pure signed square root.
 """
 function recurrent_dqn_targets(online,target,sequences;burn_in::Integer=0,
-                               n_steps::Integer=1,config::DQNConfig=DQNConfig())
-    return _rnn_batch(online,target,sequences,burn_in,n_steps,config).targets
+                               n_steps::Integer=1,config::DQNConfig=DQNConfig(),
+                               rescale_epsilon=nothing)
+    return _rnn_batch(online,target,sequences,burn_in,n_steps,config,rescale_epsilon).targets
 end
 
 function _rnn_loss(model,data,delta,weights)
@@ -175,20 +235,23 @@ end
 
 """
     recurrent_dqn_update!(online, target, opt, sequences; burn_in=0, n_steps=1,
-                          config=DQNConfig(), eta=0.9, weights=nothing)
+                          config=DQNConfig(), eta=0.9, weights=nothing, rescale_epsilon=nothing)
 
 One CPU learner step over equal-length fragments. Truncated BPTT covers
 only the suffix after burn-in. Average Huber losses across learning steps
 and normalize one nonnegative importance weight per sequence. Priorities
 use eta times max absolute TD error plus (1-eta) times mean absolute TD
 error before weighting and before the update. Synchronize target separately.
+With `rescale_epsilon` enabled as in [`recurrent_dqn_targets`](@ref), the
+Huber loss, TD errors and priorities all use the network's rescaled units.
 """
 function recurrent_dqn_update!(online,target,opt,sequences;burn_in::Integer=0,n_steps::Integer=1,
-                               config::DQNConfig=DQNConfig(),eta::Real=0.9,weights=nothing)
+                               config::DQNConfig=DQNConfig(),eta::Real=0.9,weights=nothing,
+                               rescale_epsilon=nothing)
     _check_disjoint(online,target)
     _offline_pair(online,target)
     0 <= eta <= 1 || throw(ArgumentError("eta must be in [0,1]"))
-    data = _rnn_batch(online,target,sequences,burn_in,n_steps,config)
+    data = _rnn_batch(online,target,sequences,burn_in,n_steps,config,rescale_epsilon)
     normalized = _quantile_weights(weights,length(sequences))
     absolute = abs.(data.errors)
     priorities = vec(eta .* maximum(absolute;dims=1) .+ (1-eta) .* mean(absolute;dims=1))
