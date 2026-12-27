@@ -74,14 +74,30 @@ end
 
 function apply_gradient!(p::Policy,opt::ACTOptimizer,grad::Weights;
                          lr=1f-5, backbone_lr=lr, weight_decay=1f-4, clip=1f0)
-    all(r->isfinite(r) && r>0, (lr,backbone_lr,clip)) && isfinite(weight_decay) &&
-        weight_decay>=0 || throw(ArgumentError("Invalid optimizer settings"))
-    # Check every gradient before the first write, including after resuming.
+    all(r->0 < Float32(r) < Inf32, (lr,backbone_lr,clip)) &&
+        0 <= weight_decay && isfinite(Float32(weight_decay)) ||
+        throw(ArgumentError("Invalid optimizer settings"))
+    # A dropped key would advance the shared bias-correction step while
+    # leaving that tensor's moments behind. Reject it before mutating state.
+    0 <= opt.step < typemax(Int) || throw(ArgumentError("Invalid AdamW step"))
+    if opt.step == 0
+        isempty(opt.m) && isempty(opt.v) || throw(ArgumentError("Expected empty AdamW state"))
+    else
+        keys(grad) == keys(opt.m) == keys(opt.v) ||
+            throw(ArgumentError("AdamW parameter set changed"))
+    end
+    pos = "encoder_1d_feature_pos_embed.weight"
+    if haskey(grad,pos)
+        size(grad[pos]) == (size(p.positions,1),2) && size(p.positions,2) >= 2 ||
+            throw(DimensionMismatch(pos))
+    end
     squared = 0.0
     for (key,d) in grad
         size(p.w[key]) == size(d) || throw(DimensionMismatch(key))
         if opt.step != 0
             size(opt.m[key]) == size(opt.v[key]) == size(d) || throw(DimensionMismatch(key))
+            all(isfinite,opt.m[key]) && all(x->0 <= x < Inf32,opt.v[key]) ||
+                throw(ArgumentError("Invalid AdamW moments for $key"))
         end
         squared += sum(abs2,d)
     end
@@ -98,6 +114,6 @@ function apply_gradient!(p::Policy,opt::ACTOptimizer,grad::Weights;
         rate = Float32(startswith(key,"backbone.") ? backbone_lr : lr)
         _adamw!(p.w[key],opt.m[key],opt.v[key],d,scale,rate,Float32(weight_decay),a,b)
     end
-    p.positions[:,1:2] .= p.w["encoder_1d_feature_pos_embed.weight"]
+    haskey(grad,pos) && (p.positions[:,1:2] .= p.w[pos])
     norm
 end

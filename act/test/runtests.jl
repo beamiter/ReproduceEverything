@@ -120,6 +120,8 @@ include("learner.jl")
 include("readout.jl")
 include("handoff.jl")
 include("reacquire.jl")
+include("gradient_comparison.jl")
+include("optimizer.jl")
 
 has_models = get(ENV,"REPRODUCE_OFFLINE","0") != "1" &&
              all(name->isfile(joinpath(ACT.ASSETS,"$name.safetensors")),("lerobot","original","stats"))
