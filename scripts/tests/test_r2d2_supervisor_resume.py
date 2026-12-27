@@ -154,6 +154,15 @@ class ResumeTests(unittest.TestCase):
         metadata.unlink()
         self.reject()
 
+    def test_local_resume_rechecks_the_original_learner_identity(self):
+        self.interrupt()
+        metadata = self.directory / 'run.json'
+        record = json.loads(metadata.read_text())
+        for field in ('source_sha256', 'platform'):
+            with self.subTest(field=field):
+                metadata.write_text(json.dumps({**record, field: 'different'}))
+                self.reject()
+
     def test_do_not_follow_symlinks_into_other_runs(self):
         self.interrupt()
         for name in ('run.json', 'attempt-1.log', 'checkpoint-5.jls'):

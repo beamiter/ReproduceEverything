@@ -1,15 +1,54 @@
 """Exclusive ownership and the on-disk attempt history of a local cue run."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import platform
 import stat
+import sys
 import tempfile
 
 
 BATCHES = 20
-FORMAT = 'r2d2-cue-run-v1'
+FORMAT = 'r2d2-cue-run-v2'
+LOCAL_FORMAT = 'r2d2-cue-run-v1'
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def source_digest():
+    """Identify the Julia learner independently of the checkout location."""
+    paths = [ROOT / 'examples' / f'r2d2{suffix}.jl'
+             for suffix in ('', '_stream', '_resume', '_supervised')]
+    paths.extend(ROOT / 'shared' / name for name in
+                 ('returns.jl', 'policy_terms.jl', 'categorical_projection.jl'))
+    paths.extend([ROOT / 'evidence/rl-r2d2/stream.txt', ROOT / 'rl/Project.toml',
+                  ROOT / 'rl/Manifest-v1.12.toml'])
+    paths.extend(p for p in (ROOT / 'rl').glob('*.jl')
+                 if not p.name.startswith('test_') and not p.name.endswith('_test.jl'))
+    result = sha256()
+    for path in sorted(paths):
+        result.update(path.relative_to(ROOT).as_posix().encode() + b'\0')
+        result.update(sha256(path.read_bytes()).digest())
+    return result.hexdigest()
+
+
+def run_identity():
+    return {'source_sha256': source_digest(),
+            'platform': f'{sys.platform}-{platform.machine()}-{sys.byteorder}'}
+
+
+def new_history(interval):
+    return {'format': FORMAT, 'interval': interval, 'attempts': [], **run_identity()}
+
+
+def attempt_ranges(record, saved):
+    """The next attempt's starting point commits this attempt's prefix."""
+    attempts = record['attempts']
+    for number, item in enumerate(attempts, 1):
+        end = attempts[number]['start'] if number < len(attempts) else saved
+        yield number, item['start'], end, item['watchdog']
 
 
 @contextmanager
@@ -56,11 +95,10 @@ def publish(path, data):
         Path(name).unlink(missing_ok=True)
 
 
-def record_attempt(directory, interval, attempts, start, watchdog):
+def record_attempt(directory, record, start, watchdog):
     # Reserve the attempt number before creating any of its output files.
     # The next start boundary also commits the preceding attempt's log prefix.
-    attempts.append({'start': start, 'watchdog': watchdog})
-    record = {'format': FORMAT, 'interval': interval, 'attempts': attempts}
+    record['attempts'].append({'start': start, 'watchdog': watchdog})
     publish(directory / 'run.json', (json.dumps(record) + '\n').encode())
 
 
@@ -85,15 +123,24 @@ def latest_checkpoint(directory, interval):
     return saved
 
 
-def read_history(directory, interval):
+def read_history(directory, interval, *, transfer=False):
     """Validate the append-only attempt boundaries before a learner can run."""
     if os.path.lexists(directory / 'training.log'):
         raise ValueError('training.log already exists, refusing to resume')
     path = directory / 'run.json'
     _owned_file(path)
     record = json.loads(path.read_bytes())
-    if not isinstance(record, dict) or record.get('format') != FORMAT:
+    if not isinstance(record, dict) or record.get('format') not in (FORMAT, LOCAL_FORMAT):
         raise ValueError('unrecognized run metadata')
+    if record['format'] == LOCAL_FORMAT:
+        if transfer:
+            raise ValueError('legacy runs have no source identity and can only resume locally')
+    else:
+        current = run_identity()
+        if record.get('source_sha256') != current['source_sha256']:
+            raise ValueError('learner sources or Julia environment differ from the original run')
+        if record.get('platform') != current['platform']:
+            raise ValueError('platform does not match the original run')
     saved_interval = record.get('interval')
     if type(saved_interval) is not int or not 1 <= saved_interval < BATCHES:
         raise ValueError('invalid interval in run metadata')
@@ -121,4 +168,4 @@ def read_history(directory, interval):
             if path.name not in allowed:
                 raise ValueError(f'unexpected run file: {path}')
             _owned_file(path)
-    return saved_interval, attempts, saved
+    return record, saved

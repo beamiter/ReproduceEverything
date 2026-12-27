@@ -2092,3 +2092,15 @@ targeted suites passed 914 checks with verified inputs and logs. The
      The [process test](scripts/tests/test_r2d2_guard.py) verifies that a
      competing invocation cannot start during cleanup. The [Julia runs](evidence/rl-r2d2/supervisor-resume.txt)
      compare the restored logs with uninterrupted training.
+
+## Batch BU — transferring interrupted R2D2 runs
+
+388. The [transfer tool](scripts/r2d2_transfer.py) exports completed
+     checkpoints and the log rows they cover. [Archive checks](scripts/r2d2_archive.py)
+     verify file names, size limits and digests before import. The
+     [supervisor](scripts/r2d2_supervisor.py) rechecks the platform and
+     learner sources before resuming a version 2 run.
+389. [Transfer tests](scripts/tests/test_r2d2_transfer.py) exercise repeated
+     interruptions and preserve attempt numbers. The [Julia experiment](evidence/rl-r2d2/transfer.txt)
+     moves a run between separate checkouts on one Linux host and compares
+     its final output with uninterrupted training.

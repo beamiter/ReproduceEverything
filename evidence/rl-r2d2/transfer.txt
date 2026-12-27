@@ -1,0 +1,46 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+Linux, two separate checkouts on one host, seed 933, recorded actor order
+Reference from lines 4-27 of stream.txt
+Source directory moved out of the original path before import
+platform=linux-x86_64-little source_sha256=d61165981b6c6e1e637ce66bf78ba5616ddb41eef2a47c721c1934f3afa96b79
+
+Source checkout
+python3 scripts/r2d2_supervisor.py RUN --interval 5 --max-restarts 0 --crash-after 13 --stall-timeout 90 --startup-timeout 360
+attempt=1 start_batch=0 crash_after=13
+R2D2 supervisor stopped: restart limit reached after learner exit 86, see RUN/attempt-1.log
+attempt-1.log lines=14 completed=1..13 retained=1..10 discarded=11..13
+python3 scripts/r2d2_transfer.py export RUN cue.zip
+export checkpoint=10 resume_at=11
+cue.zip bytes=160597 sha256=944ce5fd4d54a34a54b536a385dc1b13b5d1354da2953e017af451a5f04adb7b
+Repeated export matched the original archive byte for byte
+  manifest.json bytes=479 sha256=a26ace06d51943b139d4a5149ac42f0e6dcaf1795651213dbdcb5ed65ec5be7c
+  attempt-1.log bytes=810 sha256=631c28c5a0e12003a8b6ce661c3e1a855eb645c5126c9801216af7d14199841c
+  attempt-1.progress bytes=21 sha256=bf794518e35d7f1ce3a50b3058c4191bb9401e568fc645d77e10b0f404cf1f22
+  checkpoint-10.jls bytes=92340 sha256=f5cbd5837852780b0a67bd91c8d27389b2669f72dab0339df4ef6643ec799f77
+  checkpoint-5.jls bytes=66088 sha256=6181d9156527fe3340583b3eaeb371b6fc90a46409fa8783277c30d8a3fd82b7
+  run.json bytes=211 sha256=fc06d432f9cd4bc6bfbd3ff535103980418f93912fe1386ed0d381d54df73982
+
+Destination checkout
+python3 scripts/r2d2_transfer.py import cue.zip RESTORED
+import checkpoint=10 resume_at=11
+python3 scripts/r2d2_supervisor.py RESTORED --resume --stall-timeout 90 --startup-timeout 360
+resume attempts=1 checkpoint=10 resume_at=11
+attempt=2 start_batch=10 crash_after=0
+attempt=2 complete batches=20
+attempt-1.log lines=11 completed=1..10
+attempt-2.log lines=13 completed=11..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+Standard output and training.log both matched the reference byte for byte
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239
+
+Input mismatch checks in the destination checkout
+Import refused after appending a newline to each file separately
+examples/r2d2.jl rc=1 destination_exists=False
+shared/returns.jl rc=1 destination_exists=False
+rl/Manifest-v1.12.toml rc=1 destination_exists=False
+rl/recurrent_stream.jl rc=1 destination_exists=False
+examples/r2d2_resume.jl rc=1 destination_exists=False
+evidence/rl-r2d2/stream.txt rc=1 destination_exists=False
+Resume refused after changing rl/Project.toml after import

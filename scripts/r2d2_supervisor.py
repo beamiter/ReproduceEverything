@@ -14,11 +14,13 @@ import time
 if __package__:
     from .check_all import ROOT
     from .r2d2_guard import guarded_learner
-    from .r2d2_run import BATCHES, latest_checkpoint, publish, read_history, record_attempt, run_directory
+    from .r2d2_run import (BATCHES, attempt_ranges, latest_checkpoint, new_history,
+                           publish, read_history, record_attempt, run_directory)
 else:
     from check_all import ROOT
     from r2d2_guard import guarded_learner
-    from r2d2_run import BATCHES, latest_checkpoint, publish, read_history, record_attempt, run_directory
+    from r2d2_run import (BATCHES, attempt_ranges, latest_checkpoint, new_history,
+                          publish, read_history, record_attempt, run_directory)
 
 DEMO_EXIT = 86
 NUMBER = rb'[-+]?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?'
@@ -34,8 +36,9 @@ SUMMARY = (
 def completed_batches(path, start):
     # At most twenty records. Ignore a partial final write until its
     # newline arrives. Use the same validation when recovering an old run.
-    data = path.read_bytes()
     expected = b''.join(f'{i}\n'.encode() for i in range(start + 1, BATCHES + 1))
+    with path.open('rb') as stream:
+        data = stream.read(len(expected) + 1)
     if not expected.startswith(data):
         raise ValueError(f'inconsistent batch progress in {path}')
     return start + data.count(b'\n')
@@ -90,15 +93,18 @@ def collect_rows(path, committed, start, end):
     """Keep only rows covered by a published checkpoint or a clean exit."""
     if start == end:
         return committed
-    lines = path.read_bytes().splitlines(keepends=True)
     count = end - start + int(start == 0)
     if end == BATCHES:
         count += len(SUMMARY)
-        if len(lines) != count:
+    # Only read the committed prefix. An interrupted process may have
+    # written an arbitrarily large diagnostic tail beyond this checkpoint.
+    with path.open('rb') as stream:
+        lines = [stream.readline(4096) for _ in range(count)]
+        if end == BATCHES and stream.read(1):
             raise ValueError(f'unexpected final log length in {path}')
-    if len(lines) < count or any(not row.endswith(b'\n') for row in lines[:count]):
+    if any(not row.endswith(b'\n') for row in lines):
         raise ValueError(f'incomplete rows in {path}')
-    rows = committed + lines[:count]
+    rows = committed + lines
     if rows[0] != b'network_seed=933 replay_seed=934\n':
         raise ValueError(f'unexpected seed in {path}')
 
@@ -123,22 +129,18 @@ def collect_rows(path, committed, start, end):
     return rows
 
 
-def restore(directory, interval):
-    interval, attempts, saved = read_history(directory, interval)
+def restore(directory, interval, *, transfer=False):
+    record, saved = read_history(directory, interval, transfer=transfer)
     rows = []
-    for number, item in enumerate(attempts, 1):
-        start = item['start']
-        end = attempts[number]['start'] if number < len(attempts) else saved
+    for number, start, end, watched in attempt_ranges(record, saved):
         # A supervisor can die after reserving a number but before opening
         # the logs. Such an attempt cannot have advanced the checkpoint.
         progress = directory / f'attempt-{number}.progress'
-        if item['watchdog'] and (end > start or progress.exists()):
+        if watched and (end > start or progress.exists()):
             if completed_batches(progress, start) < end:
                 raise ValueError(f'checkpoint ahead of reported progress in {progress}')
         rows = collect_rows(directory / f'attempt-{number}.log', rows, start, end)
-    print(f'resume attempts={len(attempts)} checkpoint={saved} resume_at={saved + 1}',
-          file=sys.stderr, flush=True)
-    return interval, attempts, saved, rows
+    return record, saved, rows
 
 
 def supervise(args, cancelled):
@@ -149,16 +151,19 @@ def supervise(args, cancelled):
 
 def run_training(args, cancelled, directory, lock_fd):
     if args.resume:
-        interval, attempts, start, rows = restore(directory, args.interval)
+        record, start, rows = restore(directory, args.interval)
+        print(f"resume attempts={len(record['attempts'])} checkpoint={start} resume_at={start + 1}",
+              file=sys.stderr, flush=True)
     else:
-        interval, attempts, start, rows = args.interval or 5, [], 0, []
+        record, start, rows = new_history(args.interval or 5), 0, []
+    interval = record['interval']
     command = [args.julia, '-O0', '--startup-file=no', f'--project={ROOT / "rl"}',
                str(ROOT / 'examples/r2d2_supervised.jl'), str(directory), str(interval)]
     for retry in range(args.max_restarts + 1):
         if cancelled():
             raise KeyboardInterrupt
-        record_attempt(directory, interval, attempts, start, args.stall_timeout is not None)
-        attempt = len(attempts)
+        record_attempt(directory, record, start, args.stall_timeout is not None)
+        attempt = len(record['attempts'])
         crash = args.crash_after if attempt == 1 and args.crash_after else 0
         print(f'attempt={attempt} start_batch={start} crash_after={crash}', file=sys.stderr, flush=True)
         launch = command + [str(start), str(crash)]

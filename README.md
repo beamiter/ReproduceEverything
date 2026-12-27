@@ -181,6 +181,8 @@ julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 
 监督脚本自身中断后，可用 [`--resume`](examples/RL_R2D2_STREAM.md#监督进程退出后如何恢复) 继续原目录中未完成的训练。Linux 上的清理进程会在旧任务退出前保持目录锁，避免两个学习进程同时写入。
 
+[离线迁移](examples/RL_R2D2_STREAM.md#离线迁移未完成的训练)可把中断的训练导出成 ZIP，在同平台、同版本的另一份仓库中导入并续训。演练在第 13 批中断，恢复时从第 11 批重算，最终日志与连续训练逐字节一致。
+
 ### 延迟奖励、探索和离线策略迭代
 
 [五步决策实验](examples/RL_DELAYED_CHOICE.md)先让 R-MAX 从零收集 4,720 次交互，再把同一批记录交给 LSPI 和三个风险水平的 Expectile Q-learning。确定的 0.225 分与延迟抽奖之间，LSPI 选择继续，τ = 0.2 的策略选择立即领取。实验附解析解与逐项对照。

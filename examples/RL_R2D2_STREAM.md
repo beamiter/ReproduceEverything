@@ -189,7 +189,7 @@ sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/run/training.log"
 - `--interval` 和可选的 `--crash-after` 取 1 至 19 的整数。退出演练只在第一次启动时生效。`--max-restarts 0` 禁用重启。
 - 默认只重试退出码 86 和 POSIX 下学习进程收到的 `SIGKILL`。可另外开启下文的超时检测。用户中断、训练报错、断点损坏或日志校验失败都会停止。重复执行的批次可能重复外部写入，示例的环境仅在内存中运行。
 - 在 Linux 上，Julia 工作进程可能处于独立会话。监督脚本为每次尝试启动[独立的清理进程](../scripts/r2d2_guard.py)，通过内核的子进程收养机制回收本次学习进程退出后遗留的工作进程。若清理超时则停止。其他系统未验证这项清理能力。
-- 当前不支持跨机器切换或主机掉电恢复。使用相同的 Julia、Flux 和代码版本，保持断点目录私有，勿载入他人提供的序列化文件。
+- 当前不支持自动切换到其他机器或主机掉电恢复。可手动[离线迁移未完成的训练](#离线迁移未完成的训练)。使用相同的 Julia、Flux 和代码版本，保持断点目录私有，勿载入他人提供的序列化文件。
 
 [协议测试](../scripts/tests/test_r2d2_supervisor.py)使用临时子进程验证连续重启、历史日志截断、重试次数限制、中断和工作进程回收，无需安装 Julia。
 
@@ -252,7 +252,7 @@ sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/run/training.log"
 
 ### 如何判断可以继续
 
-- 需要支持目录锁的 POSIX 本地文件系统。原目录须归当前用户所有，其他用户和组无访问权限。目录被占用、已有 `training.log`、缺少有效的 `run.json` 或关键文件为符号链接时，脚本拒绝恢复。旧版运行目录缺少这份记录，不能直接续跑。
+- 需要支持目录锁的 POSIX 本地文件系统。原目录须归当前用户所有，其他用户和组无访问权限。目录被占用、已有 `training.log`、缺少有效的 `run.json` 或关键文件为符号链接时，脚本拒绝恢复。已有 v1 记录的目录可继续本地训练。v2 还会检查训练源码和平台是否一致。
 - [运行记录](../scripts/r2d2_run.py)在启动学习进程前写入新的尝试编号、起始批号和进度记录开关。恢复时按每次尝试的起点划分日志，检查断点是否连续、已保存批次是否有完整记录，再由 Julia 核验断点版本和内容。未写完的临时文件不会被用作断点。
 - `--interval` 可省略，指定时必须与原值一致。每次调用重新计算 `--max-restarts` 限额。需要停滞检测时重新传入 `--stall-timeout` 和可选的 `--startup-timeout`。恢复时不能注入 `--crash-after` 或 `--stall-after`。
 
@@ -263,3 +263,45 @@ sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/run/training.log"
 [实测记录](../evidence/rl-r2d2/supervisor-resume.txt)列出两组实验的命令、尝试编号和恢复批号。每次恢复后，最终日志都与连续训练归档逐字节一致，共 24 行、1,811 字节。
 
 清理进程不会自行启动新的监督脚本。它与监督脚本同时被杀时，不能保证回收所有工作进程。[恢复测试](../scripts/tests/test_r2d2_supervisor_resume.py)覆盖跨多次中断的日志拼接和错误目录拒绝，[清理测试](../scripts/tests/test_r2d2_guard.py)检查强制退出后的目录锁和独立会话回收。
+
+## 离线迁移未完成的训练
+
+要在另一份同版本的仓库中继续训练，可用[迁移脚本](../scripts/r2d2_transfer.py)导出一个 ZIP 文件。源目录须已停止训练，包含 v2 运行记录和至少一个完整断点。只导入自己保管的可信文件。ZIP 内含 Julia 序列化数据，摘要能发现意外损坏，无法证明来源。
+
+### 在源端导出
+
+已有中断的运行时，直接对原目录执行最后一条命令。下面的演练先在第 13 批后退出，禁用自动重启，因此训练命令会以状态码 1 结束。
+
+```sh
+work=$(mktemp -d)
+python3 scripts/r2d2_supervisor.py "$work/run" --interval 5 --max-restarts 0 \
+    --stall-timeout 90 --startup-timeout 360 --crash-after 13
+python3 scripts/r2d2_transfer.py export "$work/run" "$work/cue.zip"
+```
+
+导出时会先锁定原目录，核验各断点文件、批号、策略版本和进度。包中保留第 5、10 批断点和前 10 批日志。第 11–13 批只留在源目录，错误输出、临时文件和无关文件也不会打包。原目录保持不变。导出路径必须尚不存在。
+
+### 在目标端导入并续训
+
+将 ZIP 文件复制到目标端的私有目录，使用相同的仓库版本和 Julia 环境。在目标仓库根目录运行以下命令。同机演练可沿用上面的 `$work`，换机器时将它设为存放 `cue.zip` 的目录。
+
+```sh
+python3 scripts/r2d2_transfer.py import "$work/cue.zip" "$work/restored"
+python3 scripts/r2d2_supervisor.py "$work/restored" --resume \
+    --stall-timeout 90 --startup-timeout 360
+sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/restored/training.log"
+```
+
+导入与训练分开执行。导入只校验并创建新的私有目录。已有目录不会被覆盖。续训会沿用原尝试编号，从第 11 批开始重算。最后一条命令没有输出即表示与连续训练归档逐字节一致。
+
+| 检查阶段 | 检查内容 |
+| --- | --- |
+| [ZIP 读取](../scripts/r2d2_archive.py) | 文件名、重复成员、普通文件类型、每个成员的 SHA-256。仅接收该工具生成的无压缩格式，整包上限 16 MiB |
+| [导入与本地恢复](../scripts/r2d2_run.py) | 系统、处理器架构、字节序，以及训练示例、RL 模块、共享代码、Julia 项目与依赖清单、交付顺序归档的源码摘要 |
+| [Julia 加载](r2d2_resume.jl) | Julia 和 Flux 版本、断点内容摘要、更新次数、回放数量和剩余调度 |
+
+[实测记录](../evidence/rl-r2d2/transfer.txt)来自同一台 Linux 主机上的两份独立检出。导入前已移走原运行目录。迁移包共 160,597 字节，重新导出得到相同字节。恢复后的 24 行日志与归档完全一致。未在两台物理主机之间验证。可运行[迁移测试](../scripts/tests/test_r2d2_transfer.py)和[归档测试](../scripts/tests/test_r2d2_archive.py)检查异常文件和多次中断。
+
+```sh
+python3 -m unittest scripts.tests.test_r2d2_transfer scripts.tests.test_r2d2_archive
+```
