@@ -1,0 +1,115 @@
+{
+    "config": {
+        "epochs": 120,
+        "grid": 14,
+        "validation": 64,
+        "seed": 7,
+        "data_sha": "fdb8cef13318f2d58f8ae8a4747d116a6d5466a6d52efc10dcf786bb02b460ff"
+    },
+    "policy_sha": "2cd5674857efcf06db11f15f7457763ffc81247d5f7c75c3775c96f456007057",
+    "ridge": 1.0e-5,
+    "start": 12000,
+    "n": 20,
+    "stages": [
+        {
+            "epoch": 0,
+            "updates": 0,
+            "valid_mae": {
+                "raw": 0.035472807117870875,
+                "readout": 2.654498743054102e-5
+            },
+            "success": {
+                "raw": 0,
+                "readout": 20,
+                "gained": 20,
+                "lost": 0
+            },
+            "left_hold": {
+                "raw": 0,
+                "readout": 20,
+                "gained": 20,
+                "lost": 0
+            }
+        },
+        {
+            "epoch": 1,
+            "updates": 7,
+            "valid_mae": {
+                "raw": 0.03030895851907276,
+                "readout": 1.3263088947583345e-5
+            },
+            "success": {
+                "raw": 0,
+                "readout": 20,
+                "gained": 20,
+                "lost": 0
+            },
+            "left_hold": {
+                "raw": 0,
+                "readout": 20,
+                "gained": 20,
+                "lost": 0
+            }
+        },
+        {
+            "epoch": 10,
+            "updates": 70,
+            "valid_mae": {
+                "raw": 0.016584019288420678,
+                "readout": 1.544343947205648e-5
+            },
+            "success": {
+                "raw": 1,
+                "readout": 20,
+                "gained": 19,
+                "lost": 0
+            },
+            "left_hold": {
+                "raw": 1,
+                "readout": 20,
+                "gained": 19,
+                "lost": 0
+            }
+        },
+        {
+            "epoch": 40,
+            "updates": 280,
+            "valid_mae": {
+                "raw": 0.002272649583007608,
+                "readout": 1.6347198453288346e-5
+            },
+            "success": {
+                "raw": 20,
+                "readout": 20,
+                "gained": 0,
+                "lost": 0
+            },
+            "left_hold": {
+                "raw": 19,
+                "readout": 20,
+                "gained": 1,
+                "lost": 0
+            }
+        },
+        {
+            "epoch": 120,
+            "updates": 840,
+            "valid_mae": {
+                "raw": 0.002149402100060667,
+                "readout": 1.5045872214180972e-5
+            },
+            "success": {
+                "raw": 20,
+                "readout": 20,
+                "gained": 0,
+                "lost": 0
+            },
+            "left_hold": {
+                "raw": 17,
+                "readout": 20,
+                "gained": 3,
+                "lost": 0
+            }
+        }
+    ]
+}

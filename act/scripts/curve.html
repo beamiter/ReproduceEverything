@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ACT 双臂交接 · 训练阶段对照</title>
+<style>
+:root{--ink:#182f42;--sub:#516777;--line:#d7e0e5;--a:#bb5026;--b:#00766c;--bg:#f2f5f7;--pale:#e4eaef;
+  font:15px/1.5 system-ui,"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px 20px 42px;max-width:1240px}
+header,.row,.key,.group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row,header{justify-content:space-between}
+header{margin-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3.2vw,30px);letter-spacing:.015em}
+h2{font-size:18px}.note,small{font-size:13px;color:var(--sub)}
+section{background:white;border:1px solid var(--line);border-radius:16px;padding:20px 24px;margin-top:14px}
+button,select{font:inherit;font-size:14px;background:white;color:var(--ink);border:1px solid #b8c7d1;
+  border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover,select:hover{border-color:var(--b);background:#ecf9f6}
+:focus-visible{outline:3px solid #2865ca;outline-offset:2px}
+button.primary{color:white;background:var(--ink);border-color:var(--ink)}button.primary:hover{background:#2a536a}
+label{display:flex;align-items:center;gap:6px;font-size:14px}
+input{accent-color:var(--b);cursor:pointer;margin:0}input:disabled{cursor:auto}
+#limit{width:116px}output{min-width:49px;font-weight:650}
+.key{font-size:13px;color:var(--sub);gap:16px;margin-top:10px}.key span{display:flex;align-items:center;gap:6px}
+i{display:inline-block;background:var(--pale);width:18px;height:8px;border-radius:3px}
+.a i,i.a,.hitA{background:var(--a)}.b i,i.b,.hitB{background:var(--b)}
+.a{color:var(--a)}.b{color:var(--b)}
+.scroll{overflow-x:auto;margin:12px -5px 0;padding:0 5px 6px;scrollbar-color:#b9cad4 white}
+table{font-size:14px;border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{text-align:right;padding:7px 6px;border-bottom:1px solid #e8eef2}
+th{font-size:13px;font-weight:500;color:var(--sub)}
+th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:none}
+#grid{table-layout:fixed}
+#grid th,#grid td{text-align:center;padding:4px 0;border:0;background:white}
+#grid th:first-child,#grid td:first-child{position:sticky;left:-5px;width:140px;text-align:left;padding-left:6px;z-index:1}
+#grid td:first-child{font-weight:600;font-size:15px}
+#grid td span{float:right;margin-right:11px;font-weight:600;font-size:14px}
+#grid .selected td{background:var(--bg)}
+.cell{padding:4px;display:flex;flex-direction:column;gap:3px;width:calc(100% - 4px);border:2px solid transparent;margin:0 auto;border-radius:6px;background:transparent}
+.cell i{width:100%;height:10px;border-radius:2px}
+.cell[aria-pressed=true]{border-color:var(--ink)}
+#grid th.current{color:var(--ink);font-weight:700}
+#comparison{font-weight:600;margin-top:6px}
+#detail{display:grid;grid-template-columns:minmax(0,.83fr) minmax(0,1.3fr);gap:28px;align-items:start;margin-top:16px}
+#step{width:100%;margin-top:4px}#chart{width:100%;height:180px;display:block;cursor:crosshair}
+#diagnosis{font-size:14px;line-height:1.75;background:var(--bg);border-radius:9px;margin-top:14px;padding:12px}
+#cursor{display:flex;flex-wrap:wrap;gap:0 12px;font-size:13px;line-height:1.7}
+#window{margin-left:auto}
+#source{margin-top:14px}
+@media(max-width:940px){#detail{grid-template-columns:minmax(0,1fr);gap:16px}section{padding:16px}}
+@media(max-width:600px){body{padding:14px 10px}header{margin-bottom:10px}header svg{display:none}
+  th,td{padding:7px 3px}#metrics{font-size:13px}section{padding:13px}.group,.row,.key{gap:8px}
+  button,select{padding:6px 8px}h2{font-size:17px}.note,small,.key{font-size:12px}
+  #limit{width:92px}#grid th:first-child,#grid td:first-child{width:117px}#grid td span{margin-right:5px}
+  #grid td:first-child,#grid td span{font-size:13px}}
+</style>
+<header>
+  <div class="row">
+    <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="15" fill="#182f42"/>
+      <path d="M10 45V23H22V30 M54 19V41H42V34" fill="none" stroke="#fbad78" stroke-width="5"/>
+      <circle cx="10" cy="23" r="5" fill="#fff"/><circle cx="54" cy="41" r="5" fill="#fff"/>
+      <rect x="25" y="25" width="14" height="14" rx="2" fill="#56cfb8"/>
+    </svg>
+    <div><h1>双臂交接的训练阶段对照</h1><p class="note" id="meta">紧凑 ACT · MuJoCo</p></div>
+  </div>
+  <div class="group"><button id="reset">还原默认值</button><button class="primary" id="csv">导出全部配对 CSV</button></div>
+</header>
+<section>
+  <div class="row">
+    <h2>同一初态，拟合读出层前后</h2>
+    <div class="group">
+      <select id="metric" aria-label="评判标准">
+        <option value="hold">末段连续独持</option><option value="success">曾达到 4 分</option>
+      </select>
+      <label>至少 <input id="limit" type="range" min="1" max="30" value="10"><output id="cut">10 步</output></label>
+    </div>
+  </div>
+  <div class="key">
+    <span><i class="a"></i>上行 · 拟合前通过</span><span><i class="b"></i>下行 · 拟合后通过</span>
+    <span><i></i>未通过</span><span>点击任一格查看轨迹</span>
+  </div>
+  <div class="scroll"><table id="grid" aria-label="各轮训练与各初态的配对结果"></table></div>
+  <p id="comparison" aria-live="polite"></p>
+  <p class="note" id="method"></p>
+</section>
+<section>
+  <div class="row">
+    <h2 id="title">逐步对照</h2>
+    <div class="group">
+      <label>轮次 <select id="stage"></select></label><label>初态 <select id="seed"></select></label>
+      <button id="steps">导出本格 CSV</button>
+    </div>
+  </div>
+  <div id="detail">
+    <div>
+      <div class="scroll"><table id="metrics">
+        <thead><tr><th>指标</th><th class="a">拟合前</th><th class="b">拟合后</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p id="diagnosis"></p>
+    </div>
+    <div>
+      <div class="row"><b>方块中心高度 <small>cm</small></b>
+        <label id="window"><input id="zoom" type="checkbox" checked>放大最后 50 步</label></div>
+      <canvas id="chart" aria-label="两种策略的逐步方块高度"></canvas>
+      <input id="step" type="range" min="250" max="300" value="300" aria-label="查看步号">
+      <p id="cursor"></p>
+      <p class="note" id="scale"></p>
+    </div>
+  </div>
+</section>
+<p id="source" class="note"></p>
+<script type="application/json" id="curve">__CURVE__</script>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const data = JSON.parse(el('curve').textContent), stages = data.stages;
+const seeds = stages[0].raw.map(r => r.seed), n = seeds.length;
+let index = stages.length-1, column = 0;
+const last = stages[index], previous = stages[index-1];
+const firstLoss = last.raw.findIndex((r,i) => !r.left_hold && previous.raw[i].left_hold && last.readout[i].left_hold);
+const initial = Math.max(0,firstLoss);
+el('meta').textContent = '紧凑 ACT · MuJoCo · '+stages.length+' 个训练阶段 · '+n+' 个相同初态 · '+2*n*stages.length+' 回合';
+el('source').textContent = '所有阶段沿用同一训练过程。0 轮代表随机特征，拟合后仍使用 '+data.examples+' 条合成示范。动作 MAE 来自 '+data.validation+' 个验证位置，使用准确坐标。交接从相机画面估计位置，每回合执行 300 步。改变独持门槛只重新统计末尾连续步数。';
+stages.forEach((s,i) => el('stage').add(new Option(s.epoch,i)));
+seeds.forEach((seed,i) => el('seed').add(new Option(seed,i)));
+const grid = el('grid');
+grid.style.minWidth = (140+n*34)+'px';
+const head = grid.createTHead().insertRow();
+function heading(text) {
+  const cell = document.createElement('th');
+  cell.scope='col';cell.textContent=text;head.append(cell);
+}
+const prefix = Math.floor(seeds[0]/100) === Math.floor(seeds[n-1]/100);
+heading('轮次 / 通过数');
+seeds.forEach(s=>heading(prefix ? String(s%100).padStart(2,'0') : s));
+if (!prefix) grid.style.minWidth=(140+n*98)+'px';
+const body = grid.createTBody();
+const cells = stages.map((s,i)=>{
+  const row = body.insertRow();
+  const label = row.insertCell();
+  label.textContent = s.epoch+' 轮';
+  label.append(document.createElement('span'));
+  return seeds.map((seed,j)=>{
+    const btn = document.createElement('button');
+    btn.className = 'cell';
+    btn.append(document.createElement('i'),document.createElement('i'));
+    btn.onclick=()=>select(i,j);
+    row.insertCell().append(btn);
+    return btn;
+  });
+});
+function passed(r) {return el('metric').value==='hold' ? r.hold_steps>=+el('limit').value : r.success}
+function select(i,j) {
+  index=i;column=j;
+  el('stage').value=i;el('seed').value=j;
+  refresh();
+  const scroller=grid.parentElement, cell=cells[i][j];
+  const x=cell.getBoundingClientRect().left-scroller.getBoundingClientRect().left;
+  if(x<head.cells[0].offsetWidth || x+cell.offsetWidth>scroller.clientWidth)
+    scroller.scrollLeft+=x-(head.cells[0].offsetWidth+scroller.clientWidth-cell.offsetWidth)/2;
+}
+function refresh() {
+  const hold = el('metric').value==='hold';
+  el('limit').disabled=!hold;
+  el('cut').textContent=el('limit').value+' 步';
+  for(let j=0;j<n;j++) head.cells[j+1].className=column===j?'current':'';
+  for(const [i,s] of stages.entries()) {
+    const row=body.rows[i];
+    row.className=index===i?'selected':'';
+    const before=s.raw.filter(passed).length,after=s.readout.filter(passed).length;
+    row.querySelector('span').textContent=before+' → '+after;
+    cells[i].forEach((btn,j)=>{
+      const a=passed(s.raw[j]), b=passed(s.readout[j]);
+      btn.firstChild.className=a?'hitA':'';
+      btn.lastChild.className=b?'hitB':'';
+      btn.title=s.epoch+' 轮，初态 '+seeds[j]+' · 拟合前'+(a?'通过':'未通过')+'，拟合后'+(b?'通过':'未通过');
+      btn.setAttribute('aria-label',btn.title);
+      btn.setAttribute('aria-pressed',i===index && j===column);
+    });
+  }
+  const s=stages[index], a=s.raw[column], b=s.readout[column];
+  const gained=s.raw.filter((r,k)=>!passed(r)&&passed(s.readout[k])).length;
+  const lost=s.raw.filter((r,k)=>passed(r)&&!passed(s.readout[k])).length;
+  el('comparison').textContent='第 '+s.epoch+' 轮 · 拟合读出层后，'+gained+' 个初态转为通过，'+lost+' 个转为未通过。';
+  el('method').textContent=(prefix?'列名为初态编号末两位。':'')+'共 '+n+' 个初态。'+(hold?
+    '独持要求左夹爪双指接触，右手和桌面无接触，方块中心高于 10 cm。原实验要求末尾至少连续 10 步。':
+    '官方达标只要求回合中至少有一步达到 4 分。');
+  el('title').textContent='初态 '+a.seed+' · '+s.updates+' 次 Adam 更新';
+  const m=document.querySelector('#metrics tbody');m.replaceChildren();
+  function line(name,x,y) {
+    const tr=m.insertRow();
+    for (const value of [name,x,y]) tr.insertCell().textContent=value;
+  }
+  line('当前判据',...[a,b].map(r=>passed(r)?'通过':'未通过'));
+  line('首次 4 分 / 步',a.first_success||'未达到',b.first_success||'未达到');
+  line('末段独持 / 步',a.hold_steps,b.hold_steps);
+  line('累计奖励',a.total,b.total);
+  line('验证集 MAE',s.valid_mae.raw.toPrecision(4),s.valid_mae.readout.toPrecision(4));
+  const diagnosis=el('diagnosis');
+  if(index>0) {
+    const prior=stages[index-1];
+    const count=v=>v.raw.filter(passed).length;
+    const value=r=>hold ? r.hold_steps+' 步' : (r.first_success?'第 '+r.first_success+' 步':'未达到');
+    diagnosis.textContent='只看拟合前，从第 '+prior.epoch+' 轮到第 '+s.epoch+' 轮，当前初态的'+
+      (hold?'末段独持时长':'首次 4 分记录')+'从 '+value(prior.raw[column])+' 变为 '+value(a)+
+      '。全部初态中，通过数从 '+count(prior)+' 变为 '+count(s)+'。';
+  } else diagnosis.textContent='第 0 轮没有 Adam 更新。两次评测共用随机初始化的解码特征，只有后者用示范拟合了残差读出层。';
+  plot();
+}
+el('stage').onchange=el('seed').onchange=()=>select(+el('stage').value,+el('seed').value);
+el('metric').onchange=el('limit').oninput=refresh;
+function reset() {
+  el('limit').value=10;el('metric').value='hold';el('zoom').checked=true;
+  el('step').min=250;el('step').value=300;
+  select(stages.length-1,initial);
+}
+el('reset').onclick=reset;
+function save(name,rows) {
+  const url=URL.createObjectURL(new Blob([rows.map(row=>row.join(',')).join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');link.href=url;link.download=name+'.csv';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+el('csv').onclick=()=>{
+  const columns=['valid_mae','first_success','hold_steps','total','pass'];
+  const rows=[['epoch','updates','seed','metric','min_hold_steps',...['raw','readout'].flatMap(k=>columns.map(c=>k+'_'+c))]];
+  for(const s of stages) seeds.forEach((seed,j)=>{
+    const metric=el('metric').value;
+    const row=[s.epoch,s.updates,seed,metric,metric==='hold'?el('limit').value:''];
+    for(const k of ['raw','readout']){
+      const r=s[k][j];
+      row.push(s.valid_mae[k],r.first_success,r.hold_steps,r.total,+passed(r));
+    }
+    rows.push(row);
+  });
+  save('act-checkpoints',rows);
+};
+el('steps').onclick=()=>{
+  const s=stages[index],a=s.raw[column],b=s.readout[column];
+  const rows=[['seed','epoch','step','raw_height_m','raw_reward','readout_height_m','readout_reward']];
+  for(let t=0;t<=300;t++) rows.push([a.seed,s.epoch,t,a.height[t],t?a.rewards[t-1]:'',b.height[t],t?b.rewards[t-1]:'']);
+  save('act-'+s.epoch+'-'+a.seed,rows);
+};
+const canvas=el('chart');
+function plot(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,ratio=window.devicePixelRatio||1;
+  if(!w||!h)return;
+  canvas.width=w*ratio;canvas.height=h*ratio;
+  const ctx=canvas.getContext('2d');
+  ctx.scale(ratio,ratio);
+  const t=+el('step').value,start=+el('step').min;
+  const a=stages[index].raw[column],b=stages[index].readout[column];
+  const heights=[...a.height.slice(start),...b.height.slice(start)];
+  const outside=Math.min(...heights)<0||Math.max(...heights)>.3;
+  const x=k=>38+(k-start)*(w-52)/(300-start);
+  let lo=0,hi=30,ticks=3;
+  if(start && !outside) {
+    const low=Math.min(...heights)*100,high=Math.max(...heights)*100;
+    for(const delta of [.1,.2,.5,1,2,5]){
+      const base=Math.floor(low/delta)*delta;
+      if(base+4*delta>=high){lo=base;hi=base+4*delta;ticks=4;break}
+    }
+  }
+  const y=cm=>12+(hi-Math.max(lo,Math.min(hi,cm)))*(h-52)/(hi-lo);
+  ctx.font='12px system-ui';ctx.fillStyle='#516777';ctx.textAlign='right';
+  for(let k=0;k<=ticks;k++){
+    const cm=lo+k*(hi-lo)/ticks;
+    ctx.fillText(+cm.toFixed(1),30,y(cm)+4);
+    ctx.strokeStyle='#dbe3ea';ctx.beginPath();ctx.moveTo(x(start),y(cm));ctx.lineTo(x(300),y(cm));ctx.stroke();
+  }
+  ctx.textAlign='center';
+  for(let k=start;k<=300;k+=(300-start)/5)ctx.fillText(k,x(k),h-5);
+  ctx.strokeStyle='#516777';ctx.beginPath();ctx.moveTo(x(t),y(lo));ctx.lineTo(x(t),y(hi));ctx.stroke();
+  for(const [r,c] of [[b,'#00766c'],[a,'#bb5026']]){
+    ctx.strokeStyle=c;ctx.fillStyle=c;ctx.lineWidth=2.5;ctx.setLineDash(r===a?[5,4]:[]);
+    ctx.beginPath();
+    for(let k=start;k<=300;k++)ctx.lineTo(x(k),y(r.height[k]*100));
+    ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.arc(x(t),y(r.height[t]*100),r===a?3:5,0,2*Math.PI);ctx.fill();
+    const left=x(Math.max(start,300-r.hold_steps));
+    ctx.fillRect(left,h-(r===a?34:28),x(300)-left,4);
+  }
+  const description=r=>(r.height[t]*100).toFixed(2)+' cm'+(t?' · '+r.rewards[t-1]+' 分':'');
+  const cursor=el('cursor');cursor.replaceChildren(t?'第 '+t+' 步':'初始帧');
+  for(const [r,label,cls] of [[a,'前','a'],[b,'后','b']]){
+    const span=document.createElement('span');span.className=cls;
+    span.style.whiteSpace='nowrap';span.textContent='拟合'+label+' '+description(r);cursor.append(span);
+  }
+  el('scale').textContent='虚线为拟合前，实线为拟合后。底部色条标出末段连续独持。'+(outside?'超出 0–30 cm 的部分贴边显示，读数和 CSV 保留原值。':start?'放大时纵轴随数据调整。':'拖动滑块查看逐步高度和奖励。');
+}
+el('step').oninput=plot;
+el('zoom').onchange=()=>{el('step').min=el('zoom').checked?250:0;plot()};
+canvas.onpointerdown=e=>{
+  const start=+el('step').min;
+  el('step').value=Math.round(start+(e.offsetX-38)*(300-start)/(canvas.clientWidth-52));
+  plot();
+};
+window.addEventListener('resize',plot);
+reset();
+</script>
+</html>

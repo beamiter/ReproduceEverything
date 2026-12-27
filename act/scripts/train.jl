@@ -4,7 +4,13 @@ using BimanualACT, LinearAlgebra
 import JSON3, SHA
 
 function train(dir; epochs=120, grid=14, validation=64, seed=7, resume=false, stop_at=epochs)
-    1 <= stop_at <= epochs || throw(ArgumentError("Require 1 <= stop_at <= epochs"))
+    # Zero epochs is a control: fit the same readout on the initial random features.
+    if epochs == 0
+        !resume && stop_at == 0 || throw(ArgumentError("A readout-only run cannot resume or pause"))
+        ispath(dir) && throw(ArgumentError("Choose a new directory for the readout-only run"))
+    else
+        1 <= stop_at <= epochs || throw(ArgumentError("Require 1 <= stop_at <= epochs"))
+    end
     mkpath(dir)
     data = demonstrations(grid,validation;seed)
     target = data.Y .* data.scale .+ data.mean
@@ -42,7 +48,7 @@ function train(dir; epochs=120, grid=14, validation=64, seed=7, resume=false, st
         end
     end
     stop_at == epochs || return
-    adam = last(history)
+    adam = epochs == 0 ? nothing : last(history)
     # A final linear readout of learned decoder features. No skip from x,y.
     fit_decoder!(m,data.X,data.Y;ridge=1e-5)
     push!(history,measure(epochs+1))

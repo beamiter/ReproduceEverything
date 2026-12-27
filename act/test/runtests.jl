@@ -120,6 +120,7 @@ include("learner.jl")
 include("readout.jl")
 include("handoff.jl")
 include("reacquire.jl")
+include("learning_curve.jl")
 include("gradient_comparison.jl")
 include("optimizer.jl")
 
