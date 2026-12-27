@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>转向建议对照 · ReproduceEverything</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#123539;--soft:#506c71;--accent:#006858;--line:#d6e2e0;--pale:#ecf7f3;--warn:#974200}
+body{margin:0;background:#f2f6f5;color:var(--ink);font:14px/1.55 system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1180px,93%);margin:auto}
+header{background:#112f34;border-bottom:4px solid #50ddba;color:#fff}
+header>div,.flex,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header>div{padding:27px 0 25px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(23px,3vw,31px);line-height:1.4}
+h2{font-size:20px}
+h3{font-size:15px}
+header small{font:600 14px system-ui;color:#98e3cf;letter-spacing:.25px}
+button,select{font:inherit;font-weight:550;padding:7px 12px;cursor:pointer;color:var(--accent);background:white;border-radius:8px;border:1px solid var(--line)}
+button:hover,select:hover{background:var(--pale);border-color:#84beb1}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #3688d7;outline-offset:2px}
+#load{background:#91f0d6;color:#143a37;border-color:transparent}
+#load:hover{background:#bbfae7}
+button:disabled{opacity:.6;cursor:default}
+main{margin:22px auto 32px}
+p,small,label{color:var(--soft)}
+small{font-size:13px}
+#intro,article,aside,#counts{border:1px solid var(--line);background:white;border-radius:14px;overflow:hidden}
+#intro{padding:25px}
+#intro p{margin-top:10px}
+pre{padding:12px 14px;background:#f4f7f7;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+#error:not(:empty){color:#963b18;background:#ffeee1;padding:9px 15px;border-radius:8px;margin-bottom:15px}
+#counts{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:18px}
+#counts div{padding:16px 24px;border-left:1px solid var(--line)}
+#counts div:first-child{border:0}
+#counts b{display:block;font:650 29px/1.3 system-ui}
+#improved,.good{color:var(--accent)}
+#mixed,.mixed,.worse{color:var(--warn)}
+.split{display:grid;grid-template-columns:minmax(300px, .83fr) minmax(0,1.5fr);gap:18px}
+aside{display:flex;flex-direction:column}
+.tools{padding:15px 16px 10px;display:flex;flex-wrap:wrap;gap:9px;align-items:center;border-bottom:1px solid var(--line)}
+label{font-size:13px;display:grid;gap:3px;flex:1 0 110px}
+select{font-size:13px;padding:6px}
+#match{width:100%}
+#rows{height:0;min-height:370px;flex:auto;overflow:auto;scrollbar-color:#a3c6bf #eef3f2}
+#rows button{display:block;text-align:left;width:100%;color:var(--ink);font-weight:400;border:0;border-left:4px solid transparent;border-radius:0;border-bottom:1px solid var(--line);padding:11px 16px 11px 12px}
+#rows button[aria-pressed=true]{background:var(--pale);border-left-color:var(--accent)}
+#rows button:focus-visible{outline-offset:-3px}
+#rows small,#rows strong{display:block}
+#rows strong{font-size:14px}
+#rows b{font-size:13px}
+article{padding:22px 25px}
+#source{display:block;overflow-wrap:anywhere;margin:3px 0 14px}
+#verdict{font-weight:600;color:var(--accent);background:var(--pale);padding:9px 13px;border-radius:7px}
+#verdict.mixed{background:#fff1e3;color:var(--warn)}
+#verdict.stable{background:#eff3f4;color:var(--soft)}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin:18px 0 21px}
+.metrics b{display:block;font-size:clamp(14px,1.5vw,18px);margin:3px 0 8px}
+.metrics hr{border:0;height:6px;border-radius:4px;margin:4px 0;background:#adc0c2}
+.metrics hr+hr{background:var(--accent)}
+.metrics .worse hr+hr{background:#d57426}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0 12px}
+td,th{padding:7px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:var(--soft)}
+td:first-child,th:first-child{text-align:left}
+tr.best{color:var(--accent);background:var(--pale);font-weight:600}
+td:last-child{width:32%;background:linear-gradient(90deg,#bee8dc var(--w),transparent var(--w))}
+footer{margin:16px 0 0;color:var(--soft);font-size:13px}
+@media(max-width:930px){
+  .metrics{grid-template-columns:1fr;gap:10px;margin:12px 0}
+  .metrics div{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .metrics b{margin:0;text-align:right}
+  .metrics hr{grid-column:1/-1;margin:2px 0}
+  article{padding:17px}
+  .split{gap:12px}
+}
+@media(max-width:760px){
+  .split{grid-template-columns:1fr}
+  #rows{min-height:0;flex:none;height:auto;max-height:196px}
+  #counts{grid-template-columns:1fr 1fr}
+  #counts div{padding:10px 14px}
+  #counts div:nth-child(odd){border-left:0}
+  #counts div:nth-child(n+3){border-top:1px solid var(--line)}
+  #counts b{font-size:23px}
+  header>div{padding:17px 0}
+  .tools{padding:10px}
+  main{margin-top:14px}
+  article{padding:13px}
+  table{font-size:12px}
+  td,th{padding:7px 2px}
+  td:last-child{width:26%}
+  h2{font-size:17px}
+}
+</style>
+<header><div>
+  <div><small>ReproduceEverything</small><h1>转向建议对照</h1></div>
+  <nav><input hidden id="file" type="file" accept=".csv,text/csv">
+    <button id="load">打开建议表</button><button id="save" disabled>保存离线副本</button>
+  </nav>
+</div></header>
+<main>
+  <div id="error" role="alert"></div>
+  <section id="intro">
+    <h2>只改一秒，位置和航向会怎样变化？</h2>
+    <p>选择车辆轨迹实验室导出的「建议表」，或用 Julia 一次复算多份延迟纠偏轨迹。下列命令从仓库根目录执行。</p>
+    <pre>julia --startup-file=no --project=core examples/replay_drive.jl --suggest evidence/drive-lab/manual.csv &gt; suggestions.csv</pre>
+    <p>点击「打开建议表」选择 suggestions.csv。可以按目标降幅排序，也可以只看位置和航向有取舍的方案。</p>
+  </section>
+  <section id="report" hidden>
+    <div id="counts">
+      <div><small>输入方案</small><b id="total"></b></div><div><small>目标值可降低</small><b id="improved"></b></div>
+      <div><small>其中一项误差增大</small><b id="mixed"></b></div><div><small>未找到单段改进</small><b id="stable"></b></div>
+    </div>
+    <div class="split">
+      <aside>
+        <div class="tools">
+          <label>筛选结果<select id="filter">
+            <option value="all">全部方案</option><option value="both">两项均改善</option>
+            <option value="mixed">一项误差增大</option><option value="stable">无单段改进</option>
+          </select></label>
+          <label>排序方式<select id="sort">
+            <option value="gain">目标降幅最大</option><option value="yaw">航向增幅最大</option>
+            <option value="pos">位置增幅最大</option><option value="index">按输入顺序</option>
+          </select></label>
+          <small id="match" role="status"></small>
+        </div>
+        <div id="rows" role="group" aria-label="选择一份方案"></div>
+      </aside>
+      <article id="detail" aria-live="polite">
+        <div class="flex"><h2 id="title"></h2><span id="limit"></span></div>
+        <small id="source"></small>
+        <p id="verdict"></p>
+        <div id="metrics" class="metrics"></div>
+        <div class="flex"><h3>各时段独立试算</h3><small id="choices"></small></div>
+        <table aria-label="各时段只改一次的建议"><thead><tr><th>时段 (s)</th><th>候选</th><th>修正量 (°)</th><th>降低 (m²)</th></tr></thead><tbody id="steps"></tbody></table>
+        <small>每行只改变一个时段，条形按本方案最大降幅缩放。候选数包含原值。没有单段改进仍可能通过联合调节多段降低目标值。</small>
+      </article>
+    </div>
+  </section>
+  <footer>文件仅在本机处理。保存副本会包含全部方案及文件名，去掉目录。此页核对表内数据，逐帧轨迹需用 Julia 复算。各方案可能采用不同的航向权重，绝对降幅不代表方案之间的优劣。</footer>
+</main>
+<script type="application/json" id="snapshot">null</script>
+<script>
+'use strict';
+function parseReport(text) {
+  const keys = 'scene,bias_deg,delay_s,lookahead_m,max_trim_change_deg,start_s,candidates,trim_rad,suggested_trim_rad,rms_m,final_heading_error_deg,cost_m2,suggested_rms_m,suggested_final_heading_error_deg,suggested_cost_m2,gain_m2,is_best'.split(',');
+  const fail = (n, message) => { throw Error((n ? '第 '+n+' 条数据：' : '')+message); };
+  // Consume a whole field, including any commas or line breaks in quotes.
+  const csv = /(?:"((?:[^"]|"")*)"|([^,"\r\n]*))(,|\r\n?|\n|$)/y;
+  const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+  const records = [];
+  let fields = [], header;
+  text = text.replace(/^\uFEFF/,'');
+  while (csv.lastIndex < text.length) {
+    const m = csv.exec(text), n = header ? records.length+1 : 0;
+    if (!m) fail(n,'CSV 引号未配对或引号后有多余字符。');
+    fields.push(m[1]===undefined ? m[2] : m[1].replace(/""/g,'"'));
+    if (fields.length > 18) fail(n,'列数过多。');
+    if (m[3]===',') continue;
+    if (!header) {
+      header = fields[0]==='file' ? ['file',...keys] : keys;
+      if (fields.length!==header.length || fields.some((s,j)=>s!==header[j]))
+        fail(0,'请选择单段建议 CSV，表头和列序须与导出时一致。');
+    } else {
+      if (fields.length!==header.length) fail(n,'列数与表头不符。');
+      const row = {};
+      header.forEach((key,j)=>{
+        const s = fields[j];
+        if (key==='file' || key==='scene') {
+          if (!s) fail(n,key+' 不能为空。');
+          row[key] = s;
+        } else if (key==='max_trim_change_deg' && s==='') {
+          row[key] = 0;
+        } else {
+          if (!decimal.test(s) || !Number.isFinite(+s)) fail(n,key+' 不是有效数值。');
+          if (key==='max_trim_change_deg' && +s!==3) fail(n,'修正变化上限应为空或 3°。');
+          row[key] = +s;
+        }
+      });
+      records.push(row);
+    }
+    fields = [];
+  }
+  if (fields.length || !records.length) fail(0,'报告为空或最后一条数据不完整。');
+
+  const groups = [], grid = Math.PI/720;
+  const metrics = ['rms_m','final_heading_error_deg','cost_m2'];
+  const fixed = ['file',...keys.slice(0,5),...metrics];
+  for (let offset=0; offset<records.length;) {
+    const first = records[offset], file = first.file || '';
+    if (!file && offset) fail(offset+1,'没有 file 列的报告只能包含一个方案。');
+    if (!['连续转弯','绕行变道','发卡弯'].includes(first.scene) ||
+        ![0.5,1,2].includes(Math.abs(first.bias_deg)) || ![1,2,3,4].includes(first.delay_s) ||
+        ![0,2.7,8].includes(first.lookahead_m)) fail(offset+1,'路线、偏差、发现时刻或航向权重不匹配。');
+    const rows = records.slice(offset, offset+8-first.delay_s);
+    if (rows.length!==8-first.delay_s) fail(offset+1,'缺少可调整的时段。');
+    let best = null;
+    rows.forEach((r,i)=>{
+      const n = offset+i+1;
+      if (fixed.some(k=>r[k]!==first[k])) fail(n,'同一方案的文件、设置或原始指标不一致。');
+      if (r.start_s!==first.delay_s+i) fail(n,'时段须从发现时刻起逐秒排列至第 7 秒。');
+      const from = r.trim_rad, to = r.suggested_trim_rad;
+      const feasible = u => Math.abs(u)<=24*grid && (!r.max_trim_change_deg ||
+        (Math.abs(u-(i ? rows[i-1].trim_rad : 0))<=12*grid &&
+         (i+1===rows.length || Math.abs(u-rows[i+1].trim_rad)<=12*grid)));
+      if (!feasible(from)) fail(n,'原修正量超过幅度或相邻变化上限。');
+      const options = [from];
+      for (let q=-24; q<=24; ++q) {
+        const u = q*grid;
+        if (Math.abs(u-from)>1e-12 && feasible(u)) options.push(u);
+      }
+      if (r.candidates!==options.length || !options.includes(to))
+        fail(n,'候选数或建议修正量与 0.25° 网格和约束不符。');
+      for (const prefix of ['','suggested_']) {
+        const [rms,yaw,cost] = metrics.map(k=>r[prefix+k]);
+        const expected = (rms**2+(2*r.lookahead_m*Math.sin(yaw*Math.PI/360))**2)/2;
+        if (rms<0 || rms>80 || yaw<0 || yaw>180 || cost<0 || Math.abs(expected-cost)>1e-10)
+          fail(n,(prefix ? '建议' : '原始')+'误差或组合目标不符。');
+      }
+      if (from===to) {
+        if (r.gain_m2!==0 || metrics.some(k=>r[k]!==r['suggested_'+k]))
+          fail(n,'修正量未变，指标也应保持不变。');
+      } else if (r.suggested_cost_m2>=r.cost_m2-1e-10 ||
+                 Math.abs(r.cost_m2-r.suggested_cost_m2-r.gain_m2)>1e-10 || r.gain_m2<=0) {
+        fail(n,'目标降幅与建议不符。');
+      }
+      if (r.suggested_cost_m2 < (best ? best.suggested_cost_m2 : first.cost_m2)-1e-10) best = r;
+    });
+    rows.forEach((r,i)=>{
+      if (r.is_best!==Number(r===best)) fail(offset+i+1,'最佳时段标记与最低目标值不符。');
+    });
+    groups.push({file,rows,best});
+    offset += rows.length;
+  }
+  return groups;
+}
+
+const $ = id => document.getElementById(id);
+const template = '<!doctype html>\n'+document.documentElement.outerHTML;
+const deg = u => u*180/Math.PI;
+const signed = n => (n>0?'+':'')+n;
+const fmt = (x,k=4) => x>0 && x<10**(-k) ? '<'+(10**(-k)).toFixed(k) : x.toFixed(k);
+const angle = u => Math.abs(u)<1e-12?'0':deg(u).toFixed(2);
+const stamp = r => r.start_s+'–'+(r.start_s+1);
+let records=[],selected=null;
+function item(tag, text, parent) {
+  const e=document.createElement(tag);
+  if (text!==null) e.textContent=text;
+  parent.append(e);
+  return e;
+}
+function decorate(group, i) {
+  const first=group.rows[0], trial=group.best || first;
+  const pos=trial.suggested_rms_m-first.rms_m;
+  const yaw=trial.suggested_final_heading_error_deg-first.final_heading_error_deg;
+  const kind=!group.best?'stable':pos>1e-9 || yaw>1e-9?'mixed':pos< -1e-9 && yaw< -1e-9?'both':'other';
+  const title=first.scene+' · '+signed(first.bias_deg)+'° · '+first.delay_s+' s 发现';
+  return {...group,file:group.file.split(/[\\/]/).pop(),index:i+1,title,kind,first,trial,pos,yaw,gain:trial.gain_m2};
+}
+function details(r) {
+  const {first,trial,best}=r;
+  $('title').textContent=r.title;
+  $('source').textContent='方案 '+r.index+(r.file?'　'+r.file:'');
+  $('limit').textContent='d = '+first.lookahead_m+' m · '+(first.max_trim_change_deg?'每次最多 3°':'不限变化');
+  $('verdict').className=r.kind;
+  $('verdict').textContent=best?'建议将 '+stamp(best)+' s 的修正从 '+angle(best.trim_rad)+'° 调到 '+
+    angle(best.suggested_trim_rad)+'°。'+(r.kind==='mixed'?(r.pos>1e-9?'位置':'航向')+'误差会增大。':''):
+    '保持原值。单独调整任何一段都未找到更低的目标值。';
+  $('metrics').replaceChildren();
+  for (const [key,label,k] of [['cost_m2','组合目标 (m²)',4],['rms_m','位置均方根误差 (m)',3],['final_heading_error_deg','终点航向误差 (°)',2]]) {
+    const before=first[key], after=trial['suggested_'+key], scale=Math.max(before,after,1e-15);
+    const col=item('div',null,$('metrics'));
+    col.className=after>before+1e-9?'worse':after<before-1e-9?'good':'';
+    item('small',label,col);
+    item('b',fmt(before,k)+' → '+fmt(after,k),col);
+    for (const n of [before,after]) {
+      const bar=item('hr',null,col);
+      bar.setAttribute('aria-hidden','true');
+      bar.style.width=100*n/scale+'%';
+    }
+  }
+  $('steps').replaceChildren();
+  $('choices').textContent=r.rows.length+' 个时段 · '+r.rows.reduce((n,v)=>n+v.candidates,0)+' 个候选';
+  for (const t of r.rows) {
+    const row=$('steps').insertRow();
+    row.classList.toggle('best',t===best);
+    row.insertCell().textContent=stamp(t);
+    row.insertCell().textContent=t.candidates;
+    row.insertCell().textContent=angle(t.trim_rad)+' → '+(t.gain_m2?angle(t.suggested_trim_rad):'不变');
+    const cell=row.insertCell();
+    cell.textContent=fmt(t.gain_m2);
+    cell.style.setProperty('--w',(r.gain?100*t.gain_m2/r.gain:0)+'%');
+  }
+}
+function render() {
+  const filter=$('filter').value, sort=$('sort').value;
+  const list=records.filter(r=>filter==='all'||r.kind===filter);
+  if (sort!=='index') list.sort((a,b)=>b[sort]-a[sort]);
+  $('rows').replaceChildren();
+  $('match').textContent=list.length?'显示 '+list.length+' 份，选择一份查看各段':'没有符合条件的方案';
+  $('detail').hidden=!list.length;
+  selected=null;
+  for (const r of list) {
+    const btn=item('button',null,$('rows'));
+    btn.setAttribute('aria-pressed','false');
+    const line=item('div',null,btn);
+    line.className='flex';
+    item('strong',r.title,line);
+    item('b',r.best?'降低 '+fmt(r.gain)+' m²':'保持原值',line).className=r.best?'good':'';
+    const note=r.kind==='mixed'?(r.pos>1e-9?'位置误差增大':'航向误差增大'):r.kind==='both'?'两项均改善':'';
+    item('small','#'+r.index+' · d = '+r.first.lookahead_m+' m · '+(r.first.max_trim_change_deg?'限 3°':'不限')+(note?' · '+note:''),btn).className=r.kind;
+    btn.onclick=()=>{
+      if (selected) selected.setAttribute('aria-pressed','false');
+      selected=btn;
+      btn.setAttribute('aria-pressed','true');
+      details(r);
+    };
+  }
+  $('rows').scrollTop=0;
+  if (list.length) $('rows').firstElementChild.click();
+}
+function openReport(csv) {
+  const parsed=parseReport(csv).map(decorate);
+  if (!parsed.length) throw Error('建议表为空。');
+  records=parsed;
+  $('total').textContent=records.length;
+  $('improved').textContent=records.filter(r=>r.best).length;
+  $('mixed').textContent=records.filter(r=>r.kind==='mixed').length;
+  $('stable').textContent=records.filter(r=>!r.best).length;
+  $('filter').value='all';
+  $('sort').value='gain';
+  $('intro').hidden=true;
+  $('report').hidden=false;
+  $('save').disabled=false;
+  $('error').textContent='';
+  render();
+}
+$('filter').onchange=$('sort').onchange=render;
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const file=e.target.files[0];
+  e.target.value='';
+  if (!file) return;
+  $('load').disabled=true;
+  try {
+    if (file.size>8*1024*1024) throw Error('建议表超过 8 MiB。请分批导出。');
+    openReport(await file.text());
+  } catch (err) {
+    $('error').textContent='未载入。'+err.message+(records.length?' 下方及保存内容仍为上一份报告。':'');
+  } finally { $('load').disabled=false; }
+};
+$('save').onclick=()=>{
+  const keys=Object.keys(records[0].first).filter(k=>k!=='file');
+  const lines=['file,'+keys.join(',')];
+  for (const r of records) {
+    const name='"'+(r.file||'方案 '+r.index).replaceAll('"','""')+'"';
+    for (const row of r.rows) lines.push([name,...keys.map(k=>k==='max_trim_change_deg'&&!row[k]?'':row[k])].join(','));
+  }
+  const payload=JSON.stringify(lines.join('\n')).replaceAll('<','\\u003c');
+  const html=template.replace(/(<script type="application\/json" id="snapshot">)[\s\S]*?(<\/script>)/,
+    (_,head,end)=>head+payload+end);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+  a.download='drive-review.html';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+try {
+  const csv=JSON.parse($('snapshot').textContent);
+  if (csv!==null) openReport(csv);
+} catch (err) { $('error').textContent='副本无法打开。'+err.message; }
+</script>
+</html>
