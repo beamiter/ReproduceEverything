@@ -49,6 +49,14 @@ def checkpoint_header(path):
     return header.decode('ascii').rstrip()
 
 
+def read_reference(path, seen):
+    """Validate a complete reference and retain its checked rows in seen."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f'expected a regular reference trace: {path}')
+    _, _, digest = read_attempt(path, 0, True, seen)
+    return digest
+
+
 def summarize(history, seen, complete, reference, *, capture=None):
     attempts = []
     observed = replayed = 0
@@ -71,9 +79,7 @@ def summarize(history, seen, complete, reference, *, capture=None):
         trace_sha256 = sha256(data).hexdigest()
     comparison = None
     if reference is not None:
-        if not stat.S_ISREG(reference.stat().st_mode):
-            raise ValueError(f'expected a regular reference trace: {reference}')
-        _, _, digest = read_attempt(reference, 0, True, seen.copy())
+        digest = read_reference(reference, seen.copy())
         comparison = dict(matching_rows=len(seen), sha256=digest)
     saved = attempts[-1]['checkpoint_batch']
     return dict(status='complete' if complete else 'interrupted', attempts=attempts,
@@ -82,14 +88,19 @@ def summarize(history, seen, complete, reference, *, capture=None):
                 trace_sha256=trace_sha256, reference=comparison)
 
 
-def audit_bundle(path, reference=None, expected_sha256=None):
+def verified_bundle(path, reference=None, expected_sha256=None):
+    """Return the report and checkable rows from the same validated input bytes."""
     review, digest = read_bundle(path, expected_sha256)
     seen = {}
     report = summarize(bundle_attempts(review, seen), seen, review['status'] == 'complete', reference)
     if report['trace_sha256'] != review['trace_sha256']:
         raise ValueError('reconstructed trace differs from the review digest')
     report.update(bundle_sha256=digest, trace_only=True)
-    return report
+    return report, seen, review['interruption']
+
+
+def audit_bundle(path, reference=None, expected_sha256=None):
+    return verified_bundle(path, reference, expected_sha256)[0]
 
 
 def audit(directory, reference=None, *, export=None, require_complete=False):

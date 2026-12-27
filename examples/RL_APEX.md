@@ -255,6 +255,39 @@ python3 scripts/apex_audit.py --bundle stall-review.json \
 | 仅保留至更新 149 | 14,568 | 149 | 0 |
 | 仅保留至更新 128 | 12,552 | 128 | 0 |
 
+## 交叉比对多份审阅包
+
+[比对脚本](../scripts/apex_compare.py)先单独验证每份包，再按更新编号比较所有可见记录，包括各次重算后留下的最长前缀和最后两行报告。接收方只需 Python 标准库和脚本。沿用上一节的 `stall-review.json`，从另一次演练导出第二份包，即可在没有参考日志时比较两次训练。
+
+```sh
+python3 scripts/apex_audit.py "$run/boundary" --export boundary-review.json --require-complete
+python3 scripts/apex_compare.py stall-review.json boundary-review.json --require-complete
+```
+
+输入至少两份包，编号从 1 开始，顺序与命令行相同。也可以直接使用仓库中的[四份实测审阅包](../evidence/rl-apex/review/)对照归档日志，无需先完成本机训练。
+
+```sh
+review=evidence/rl-apex/review
+python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
+    "$review/stall-prefix.json" "$review/boundary-prefix.json" \
+    --reference evidence/rl-apex/updates.txt --json > comparison.json
+```
+
+用浏览器打开本地的[更新覆盖图](../docs/apex_viewer.html)，点击“打开比对报告”并选择 `comparison.json`。拖动滑块或输入编号查看覆盖该次更新的审阅包，选中区间可跳到起点。若发生分歧，页面会列出首处分歧对应的包和参考日志分组。可用“保存离线副本”把图表和比对数据合并为一个 HTML 文件。页面只在本机展示命令行结果，不能代替原始日志校验。
+
+这四份实测记录中，前两份已完成，分别重算 21 和 64 次。两份中断记录各自保留至更新 149 和 128。四份包的公共前缀为 128 次更新，全部 256 次更新均有至少两份包可核对。参考日志匹配 258 行，包含两行报告。
+
+| `coverage.ranges` 更新区间 | 覆盖该段的包编号 |
+| --- | --- |
+| 1 至 128 | 1、2、3、4 |
+| 129 至 149 | 1、2、3 |
+| 150 至 256 | 1、2 |
+
+- `coverage.covered_updates` 和 `ranges` 表示有记录的范围。`common_prefix_updates` 统计所有包从头一致的更新数，`cross_checked_updates` 统计至少两份包从头一致的更新数。两项均在首次分歧前停止。同一包中的重算只计一次，参考日志不增加覆盖。可用 `head -n 128 evidence/rl-apex/updates.txt | sha256sum` 复算本例的 `common_prefix_sha256`，摘要包含每行末尾的换行符。
+- `records` 列出每包状态、文件摘要、演练中断位置、重算次数及完成时的 `trace_sha256`。默认允许混合或仅有中断记录，此时 `status=partial`。需确认每份包都有已发布结果时加 `--require-complete`。即使已看到 256 次更新，仍可能尚未发布。
+- 出现分歧时，`first_conflict` 按内容将涉及的包分组，标注参考日志所在组。更新分歧给出 `update` 编号，末两行分歧以 `payout` 或 `completion` 标记。即使最短记录已经结束，仍继续比较其余记录。例如在第三份包的副本里改动更新 141 并重算包内摘要后，脚本定位到第 141 次更新，第一、二份与参考日志相同，第三份不同，第四份已结束。
+- 验收看退出码和 JSON 的 `ok`。重复文件、损坏、分歧、没有共同更新或未满足完整性要求时均返回 1。脚本按整文件摘要拒绝重复输入，包括改名后的副本。不同文件可能来自同次训练，例如表中的中断副本。覆盖数不能证明有多少次独立实验，也不能确认来源或断点可恢复性。
+
 ## 监督进程中断后继续训练
 
 若监督脚本已经退出，在同一台机器上使用原来的源码、Julia 和 Flux 环境，指定原目录并加 `--resume`。脚本沿用原来的保存间隔，保留已有尝试的日志，先校验断点和更新记录，再为新尝试分配下一个编号。恢复时可以调整本次调用的 `--max-restarts`，不能再指定 `--crash-after` 或 `--stall-after`。超时设置仅对本次调用生效，恢复后仍需监测时请再次传入 `--stall-timeout`。

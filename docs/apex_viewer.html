@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Ape-X 更新覆盖 · ReproduceEverything</title>
+<style>
+:root{--ink:#172e35;--soft:#516970;--edge:#d9e3e1;--common:#007461;--cross:#70c4b6;--empty:#e7eeed;--red:#a43322;--single:#ebbf6a;--after:#f5c6b3}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f4f6f5;font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+header{background:#102e34;color:white;padding:23px 0 26px}
+main,.top{width:min(1040px,92%);margin:auto}
+.flex,.brand,.legend,.choose,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.flex{justify-content:space-between}
+.brand{color:#bce7cc;font-size:14px;font-weight:650;letter-spacing:.04em}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,34px);margin-top:10px;line-height:1.3}h2{font-size:18px}
+button,input{border:1px solid #b9cdca;border-radius:7px;padding:9px 14px;background:white;font:inherit;color:inherit}
+button,summary,input[type=range]{cursor:pointer}
+button:hover,summary:hover{filter:brightness(.94)}
+:focus-visible{outline:3px solid #df9212;outline-offset:3px}
+header button{background:#bce7cc;border-color:transparent;color:#133735;font-weight:650}
+#save{color:white;background:transparent;border-color:#7e9b9c}
+main{padding:20px 0}
+section,aside{border:1px solid var(--edge);background:white;border-radius:12px;padding:20px 24px;margin-bottom:16px}
+#intro{max-width:770px;margin:6vh auto;padding:clamp(20px,4vw,40px)}
+#intro h2{font-size:24px}#intro p{margin:12px 0}
+pre,code{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{padding:16px;background:#f2f6f5;color:#134e46;border-radius:8px}
+code{display:block;color:#295653}
+small,.legend,footer,.muted{font-size:13px;color:var(--soft)}
+footer{margin:8px 0 12px}
+aside{background:#fff2e8;color:#7f2c19;border-color:#eec7af}
+aside b{display:block;margin-bottom:4px}
+aside code{color:#7f2c19}
+.headline{margin-bottom:14px;font-size:14px}
+#state{font-weight:650;color:var(--common)}
+#state.issue{color:var(--red)}
+.numbers{display:grid;grid-template-columns:repeat(4,1fr)}
+.numbers>div{padding-left:24px;border-left:1px solid var(--edge);color:var(--soft);font-size:14px}
+.numbers>div:first-child{padding-left:0;border:0}
+strong{font-size:clamp(27px,3.1vw,35px);line-height:1.25;letter-spacing:-.02em;color:var(--ink);display:block;margin-top:4px}
+#prefix{color:var(--common)}
+.legend{gap:8px 16px}
+.legend span:before{display:inline-block;content:"";width:12px;height:12px;border-radius:3px;background:var(--color);vertical-align:-1px;margin-right:6px}
+#matrix{margin-top:16px;--left:118px;--right:58px;--gap:12px}
+.line{display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);align-items:center;gap:var(--gap);min-height:36px}
+.line>span:last-child{text-align:right}
+.ticks,.axis{font-size:12px;color:var(--soft);min-height:24px}
+.axis{display:flex;justify-content:space-between;align-items:center}
+.track{position:relative;height:21px;display:flex;overflow:hidden;cursor:crosshair;border-radius:5px;background:var(--empty)}
+.track i{background-position:center}
+.track:after,.track:before{position:absolute;content:"";top:0;bottom:0}
+.track:after{left:var(--cursor);width:2px;background:#18353b;box-shadow:0 0 0 1px white;transform:translateX(-50%)}
+.track:before{left:var(--conflict);width:4px;background:var(--red);z-index:1;transform:translateX(-50%)}
+.tag{display:flex;align-items:center;gap:10px;font-weight:650;font-size:14px}
+.tag small{font-size:12px;font-weight:500;color:var(--common)}
+.tag .stopped{color:#93581b}
+input[type=range]{width:calc(100% + 14px);margin:0 -7px;padding:0;accent-color:#153e42;height:28px}
+#inspect{border-radius:9px;background:#edf5f3;padding:12px 15px;margin:6px 0 16px;font-size:14px}
+#number{width:80px;font-weight:650;padding:5px 7px;margin:0 5px}
+#sources{font-weight:650}
+.choose{gap:7px}
+.choose button{flex:auto;text-align:left;padding:8px 12px;font-size:13px;overflow-wrap:anywhere}
+.choose button[aria-pressed=true]{background:#e4f4ed;color:#005649;border-color:var(--common)}
+.choose button b{margin-right:10px}
+details{border-top:1px solid var(--edge);margin-top:12px;padding-top:10px;overflow-wrap:anywhere}
+summary{font-size:14px;font-weight:600}
+summary span{display:inline-block;margin-right:22px}
+details code{margin-top:6px}
+@media(max-width:680px){
+  header{padding:18px 0}.top{gap:16px}.tools button{font-size:14px;padding:8px 13px}
+  main{padding-top:14px}section,aside{padding:15px;margin-bottom:12px}
+  .numbers{grid-template-columns:1fr 1fr;row-gap:16px}
+  .numbers>div{padding-left:13px}.numbers>div:nth-child(odd){padding:0;border:none}
+  .legend{font-size:12px;gap:4px 10px}
+  #matrix{--left:70px;--right:33px;--gap:6px;margin-top:9px}
+  .tag{gap:4px;font-size:13px}.line{font-size:13px}.ticks,.axis{font-size:11px}
+  .track{height:22px}.choose button{width:100%}
+  #inspect{padding:10px;gap:6px}.headline{gap:4px}summary span{margin-right:10px}
+}
+</style>
+<header>
+ <div class="top flex">
+  <div><div class="brand"><svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3.5" d="M3 9h14l-5-5M25 19H11l5 5M3 9v8M25 19v-8"/></svg>ReproduceEverything</div>
+  <h1>Ape-X 更新覆盖</h1></div>
+  <div class="tools"><button id="save" hidden>保存离线副本</button><button id="open">打开比对报告</button></div>
+  <input type="file" hidden id="file" accept=".json,application/json">
+ </div>
+</header>
+<main>
+ <aside id="error" role="alert" hidden></aside>
+ <section id="intro">
+  <h2>查看多份审阅包的更新记录</h2>
+  <p>在仓库根目录运行以下命令，比对两份完整记录和它们的中断副本。打开生成的 comparison.json，逐次查看更新由哪些包覆盖。</p>
+  <pre>review=evidence/rl-apex/review
+python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
+    "$review/stall-prefix.json" "$review/boundary-prefix.json" \
+    --reference evidence/rl-apex/updates.txt --json &gt; comparison.json</pre>
+  <p class="muted">没有参考日志时省略 --reference 和路径。报告在本机打开，保存的 HTML 只带比对数据，不含原文件名或目录。</p>
+ </section>
+ <div id="report" hidden>
+  <div class="headline flex"><span id="state"></span><span id="reference" class="muted"></span></div>
+  <aside id="warning" hidden></aside>
+  <section class="numbers">
+   <div>全部包共同一致<strong id="prefix"></strong></div>
+   <div>至少两包一致<strong id="cross"></strong></div>
+   <div>有记录的更新<strong id="covered"></strong></div>
+   <div>已完成的包<strong id="complete"></strong></div>
+  </section>
+  <section>
+   <div class="flex"><h2>逐次更新覆盖</h2><div class="legend">
+    <span style="--color:var(--common)">共同前缀</span><span style="--color:var(--cross)">多包一致</span>
+    <span style="--color:var(--single)">仅一包</span><span id="after" style="--color:var(--after)">分歧及以后</span>
+    <span style="--color:var(--empty)">无记录</span>
+   </div></div>
+   <div id="matrix">
+    <div class="line ticks"><span>审阅包</span><div class="axis"><span>1</span><span>64</span><span>128</span><span>192</span><span>256</span></div><span>更新</span></div>
+    <div id="tracks"></div>
+    <div class="line"><span></span><input id="slider" type="range" min="1" max="256" aria-label="选择更新编号"></div>
+   </div>
+   <div id="inspect" class="flex"><label>更新<input id="number" aria-label="更新编号" type="number" min="1" max="256">/ 256</label><span id="sources" aria-live="polite"></span></div>
+   <div id="ranges" class="choose" aria-label="按覆盖区间定位"></div>
+  </section>
+  <section>
+   <div class="flex"><h2>审阅包详情</h2><span class="muted">展开查看 SHA-256 摘要</span></div>
+   <div id="records"></div>
+   <details><summary>共同前缀与参考日志</summary><div id="hashes"></div></details>
+  </section>
+ </div>
+ <footer>此页只展示 apex_compare.py 的输出，不能代替原始记录复核。重算和参考日志不增加包数，不同包也可能来自同一次训练。</footer>
+</main>
+<script type="application/json" id="snapshot"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const initial = document.documentElement.cloneNode(true);
+const node = (tag, text = '', cls = '') => {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = cls;
+  return el;
+};
+const labels = ids => ids.map(id => '#' + id).join('、');
+const number = (x, lo = 0, hi = 256) => Number.isSafeInteger(x) && x >= lo && x <= hi;
+const digest = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const check = valid => { if (!valid) throw Error('invalid'); };
+const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
+let current, request = 0;
+
+// Project only digests, numbers and fixed labels. Never copy input names, errors or unknown fields.
+function read(data) {
+  const {status, trace_only, records, complete_records, coverage:c, first_conflict:f, reference:r, ok} = data;
+  check(trace_only === true && typeof ok === 'boolean' && Array.isArray(records) && records.length >= 2);
+  const rows = records.map((a, i) => {
+    const {index, bundle_sha256, status, attempts, interruption, observed_updates, resume_at, replayed_updates, trace_sha256} = a;
+    check(index === i + 1 && digest(bundle_sha256) && number(observed_updates) && number(attempts, 1, 1e6));
+    check((interruption === null || number(interruption, 1, 255)) && number(replayed_updates, 0, attempts * 256));
+    check(status === 'complete' ? observed_updates === 256 && resume_at === null && digest(trace_sha256)
+          : status === 'interrupted' && trace_sha256 === null && number(resume_at, 1, Math.min(241, observed_updates + 1)));
+    return {index, bundle_sha256, status, attempts, interruption, observed_updates, resume_at, replayed_updates, trace_sha256};
+  });
+  check(new Set(rows.map(a => a.bundle_sha256)).size === rows.length);
+  check(complete_records === rows.filter(a => a.status === 'complete').length);
+  const lengths = rows.map(a => a.observed_updates).sort((a,b) => a-b);
+  const covered = lengths.at(-1);
+  const idsAt = n => rows.filter(a => a.observed_updates >= n).map(a => a.index);
+  const ranges = [];
+  let first = 1;
+  for (const last of new Set(lengths)) {
+    if (!last) continue;
+    const ids = idsAt(last), span = c.ranges[ranges.length];
+    check(span.first === first && span.last === last && same(span.records, ids));
+    ranges.push({first, last, records:ids});
+    first = last + 1;
+  }
+  check(Array.isArray(c.ranges) && c.ranges.length === ranges.length && c.total_updates === 256 && c.covered_updates === covered);
+  let conflict = null;
+  if (f !== null) {
+    const {kind, update, row} = f;
+    check(number(row, 1, covered === 256 ? 258 : covered) && update === (row <= 256 ? row : null));
+    check(kind === (row <= 256 ? 'update' : row === 257 ? 'payout' : 'completion') && f.groups.length >= 2);
+    const groups = f.groups.map(({records, reference, line_sha256}) => {
+      check(Array.isArray(records) && typeof reference === 'boolean' && (records.length || reference) && digest(line_sha256));
+      check(records.every(id => number(id, 1, rows.length)));
+      return {records, reference, line_sha256};
+    });
+    const ids = groups.flatMap(g => g.records).sort((a,b) => a-b);
+    check(new Set(ids).size === ids.length && new Set(groups.map(g => g.line_sha256)).size === groups.length);
+    check(row <= 256 ? same(ids, idsAt(row)) : ids.every(id => rows[id-1].observed_updates === 256));
+    check(groups.filter(g => g.reference).length === Number(r !== null));
+    conflict = {kind, update, row, groups};
+  }
+  const limit = conflict ? conflict.row - 1 : 256;
+  const {common_prefix_updates, common_prefix_sha256, cross_checked_updates} = c;
+  check(digest(common_prefix_sha256) && common_prefix_updates === Math.min(lengths[0], limit));
+  check(cross_checked_updates === Math.min(lengths.at(-2), limit));
+  check(status === (conflict ? 'conflict' : !lengths[0] ? 'insufficient' : complete_records === rows.length ? 'complete' : 'partial'));
+  check(status === 'partial' || ok === (status === 'complete'));
+  if (r !== null) {
+    check(digest(r.sha256));
+    check(conflict ? r.matching_rows === limit
+          : number(r.matching_rows, complete_records ? 258 : covered, covered === 256 ? 258 : covered));
+  }
+  return {status, trace_only, records:rows, complete_records, ok, first_conflict:conflict,
+    reference:r === null ? null : {sha256:r.sha256, matching_rows:r.matching_rows},
+    coverage:{common_prefix_updates, common_prefix_sha256, cross_checked_updates, ranges,
+              covered_updates:covered, total_updates:256}};
+}
+
+function select(n) {
+  n = Math.max(1, Math.min(256, Math.round(n)));
+  $('number').value = $('slider').value = n;
+  $('matrix').style.setProperty('--cursor', (n-.5)/256*100 + '%');
+  const {coverage:c, first_conflict:f} = current;
+  const span = c.ranges.find(s => n >= s.first && n <= s.last);
+  const desc = !span ? '无记录' : f?.update === n ? '首次分歧' : f?.update && n > f.update ? '分歧之后，未核对'
+    : n <= c.common_prefix_updates ? '全部包一致' : n <= c.cross_checked_updates ? '多包一致' : '仅一包覆盖';
+  $('sources').textContent = span ? labels(span.records) + ' · ' + desc : desc;
+  for (const [i, button] of [...$('ranges').children].entries())
+    button.setAttribute('aria-pressed', String(c.ranges[i] === span));
+}
+function draw(data) {
+  const {records, coverage:c, reference:r, first_conflict:f, ok, status} = data;
+  $('report').hidden = $('save').hidden = false;
+  $('error').hidden = $('intro').hidden = true;
+  $('state').className = ok ? '' : 'issue';
+  $('state').textContent = ok ? (status === 'complete' ? '比对通过 · 全部完成' : '比对通过 · 包含中断记录')
+    : f ? '发现分歧' : status === 'insufficient' ? '共同记录不足' : '未满足全部完成的要求';
+  $('reference').textContent = r ? '参考日志匹配 ' + r.matching_rows + ' / 258 行' : '未提供参考日志';
+  $('prefix').textContent = c.common_prefix_updates;
+  $('cross').textContent = c.cross_checked_updates;
+  $('covered').textContent = c.covered_updates + ' / 256';
+  $('complete').textContent = data.complete_records + ' / ' + records.length;
+  for (const id of ['warning','tracks','ranges','records','hashes']) $(id).replaceChildren();
+  $('warning').hidden = !f;
+  if (f) {
+    const kind = f.update ? '更新 ' + f.update : f.row === 257 ? '收益报告' : '完成报告';
+    $('warning').append(node('b', '首次分歧 · ' + kind + '（第 ' + f.row + ' 行）'));
+    for (const g of f.groups) {
+      const details = node('details');
+      details.append(node('summary', [labels(g.records), g.reference ? '参考日志' : ''].filter(Boolean).join(' 与 ')),
+                     node('code', '行摘要 ' + g.line_sha256));
+      $('warning').append(details);
+    }
+  }
+  $('after').hidden = !f?.update;
+  $('matrix').style.setProperty('--conflict', f?.update ? (f.update-.5)/256*100+'%' : '-10px');
+  for (const a of records) {
+    const done = a.status === 'complete';
+    const row = node('div', '', 'line'), tag = node('span', '#' + a.index, 'tag');
+    tag.append(node('small', done ? '完成' : '中断', done ? '' : 'stopped'));
+    const track = node('div', '', 'track');
+    if (f?.update > a.observed_updates) track.style.setProperty('--conflict', '-10px');
+    let start = 0;
+    for (const [stop, color] of [[c.common_prefix_updates,'common'], [c.cross_checked_updates,'cross'],
+        [f?.update ? f.update - 1 : 256,'single'], [256,'after']]) {
+      const end = Math.min(stop, a.observed_updates);
+      if (end <= start) continue;
+      const part = node('i');
+      part.style.width = (end-start)/256*100 + '%';
+      part.style.backgroundColor = 'var(--'+color+')';
+      track.append(part);
+      start = end;
+    }
+    track.onclick = e => select(Math.floor((e.clientX-track.getBoundingClientRect().left)/track.clientWidth*256)+1);
+    row.append(tag, track, node('span', a.observed_updates));
+    $('tracks').append(row);
+    const details=node('details'), title=node('summary');
+    for (const text of ['#'+a.index+' · '+(done?'完成':'中断'), a.attempts+' 次尝试', '重算 '+a.replayed_updates+' 次',
+         a.interruption ? '演练位置 '+a.interruption : '', done ? '' : '续训起点 '+a.resume_at])
+      if (text) title.append(node('span', text));
+    details.append(title, node('code', '审阅包 '+a.bundle_sha256));
+    if (done) details.append(node('code', '训练结果 '+a.trace_sha256));
+    $('records').append(details);
+  }
+  for (const span of c.ranges) {
+    const button=node('button');
+    button.append(node('b', span.first+'–'+span.last), node('span', labels(span.records)));
+    button.onclick = () => select(span.first);
+    $('ranges').append(button);
+  }
+  $('hashes').append(node('code', '共同前缀 '+c.common_prefix_sha256));
+  if (r) $('hashes').append(node('code', '参考日志 '+r.sha256));
+  select(f?.update || c.common_prefix_updates || 1);
+}
+function load(text) {
+  try {
+    current = read(JSON.parse(text));
+    draw(current);
+  } catch {
+    current = null;
+    $('error').textContent = '未能打开报告。请选择 apex_compare.py --json 生成的比对结果，并检查更新区间、摘要和报告状态。';
+    $('report').hidden = $('save').hidden = true;
+    $('intro').hidden = $('error').hidden = false;
+  }
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const id = ++request;
+  e.target.value = '';
+  let text = '';
+  try { if (file.size <= 16*1024*1024) text = await file.text(); } catch {}
+  if (id === request) load(text);
+};
+$('number').oninput = e => { if (e.target.validity.valid && e.target.value) select(Number(e.target.value)); };
+$('number').onchange = e => select(Number(e.target.value));
+$('slider').oninput = e => select(Number(e.target.value));
+$('save').onclick = () => {
+  if (!current) return;
+  const copy = initial.cloneNode(true);
+  copy.querySelector('#snapshot').textContent = JSON.stringify(current).replaceAll('<','\\u003c');
+  const link = node('a');
+  link.href = URL.createObjectURL(new Blob(['<!doctype html>\n',copy.outerHTML], {type:'text/html;charset=utf-8'}));
+  link.download = 'apex-coverage.html';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+if ($('snapshot').textContent.trim()) load($('snapshot').textContent);
+</script>
+</html>
