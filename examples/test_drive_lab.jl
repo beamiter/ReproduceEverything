@@ -1,5 +1,6 @@
 using Test
 include("drive_lab.jl")
+include("replay_drive.jl")
 
 # Measure the heading mismatch by subtracting unit direction vectors. This
 # checks the optimizer's half-angle formula without duplicating it.
@@ -12,6 +13,99 @@ function recovery_metrics(path, reference)
 end
 
 score(metrics, d) = (metrics.rms^2 + (d * metrics.chord)^2)/2
+
+# Export a full manual drive using offset_path rather than the replay
+# command's track calls. Angles belong to step beginnings, poses to nodes.
+function recovery_csv(tr, data, scene, bias, delay, trims, d, limited)
+    offset = deg2rad(bias)
+    cancel = [i <= delay ? 0. : -offset for i in eachindex(trims)]
+    simple = DriveLab.offset_path(tr, scene.angles + cancel, offset)
+    corrected = DriveLab.offset_path(tr, scene.angles + trims, offset)
+    distance(a,b) = hypot(a[1]-b[1], a[2]-b[2])
+    header = DriveReplay.HEADER * (iszero(d) ? "" : ",lookahead_m") *
+             (limited ? ",max_trim_change_deg" : "")
+    rows = ["\ufeff" * header]
+    for (k, ref) in enumerate(scene.path)
+        i = min(length(trims), fld(k-1,data.hz)+1)
+        row = (scene.name, bias, (k-1)/data.hz, data.profile[k]..., scene.angles[i], delay,
+               trims[i], ref..., simple[k]..., corrected[k]...,
+               distance(ref, simple[k]), distance(ref, corrected[k]))
+        push!(rows, join(row, ',') * (iszero(d) ? "" : ",$d") * (limited ? ",3" : ""))
+    end
+    return join(rows, "\r\n"), recovery_metrics(corrected, scene.path)
+end
+
+function change_cell(text, row, col, replacement)
+    lines = split(text, "\r\n")
+    cells = split(lines[row], ',')
+    cells[col] = replacement
+    lines[row] = join(cells, ',')
+    return join(lines, "\r\n")
+end
+
+function check_replay(data, tr)
+    scene = data.scenes[2]
+    bias, delay = last(data.biases), 2
+    export_plan(u, d, limited) = recovery_csv(tr, data, scene, bias, delay, u, d, limited)
+    verify(text) = DriveReplay.replay(IOBuffer(text), data, tr)
+    # A deliberately poor but feasible manual schedule, including exact
+    # amplitude and rate boundaries and an initial change from zero.
+    trims = deg2rad.([0.,0.,3.,6.,3.,0.,-3.,-6.])
+    for d in (0., data.lookaheads...), limited in (false, true)
+        text, measured = export_plan(trims, d, limited)
+        row = verify(text)
+        @test (row.scene, row.bias_deg, row.delay_s) == (scene.name, bias, delay)
+        @test row.lookahead_m == d && row.max_trim_change_deg == (limited ? "3" : "")
+        @test row.rms_m ≈ measured.rms atol=1e-11
+        @test row.rms_m > scene.recovery[end][delay].cancel_rms
+        @test row.final_heading_error_deg ≈ rad2deg(2asin(measured.chord/2)) atol=1e-10
+        @test row.peak_trim_change_deg ≈ 3.
+        @test row.cost_m2 ≈ score(measured, d) atol=1e-10
+        @test row.delta_cost_m2 == row.cost_m2 - row.auto_cost_m2 > 0
+        commands = DriveLab.sampled_controls(tr, scene.angles, deg2rad(bias))
+        plan = DriveLab.recover(commands, deg2rad(bias), delay, scene.path; lookahead=d, limited)
+        original, _ = export_plan(plan.trims, d, limited)
+        auto = verify(replace(original, "\ufeff"=>"", "\r\n"=>"\n") * "\n")
+        @test auto.delta_cost_m2 ≈ 0. atol=1e-12
+        @test row.auto_rms_m ≈ auto.rms_m && auto.rms_m ≈ plan.rms
+        @test row.auto_final_heading_error_deg ≈ auto.final_heading_error_deg
+        @test row.auto_peak_trim_change_deg ≈ auto.peak_trim_change_deg
+    end
+    # Supply consistent poses even for illegal schedules. The constraints
+    # must reject these before a comparison to the automatic solution.
+    for (i, u, limited) in ((2,1e-13,true), (3,nextfloat(data.max_change),true),
+                            (4,-data.max_change,true), (4,nextfloat(deg2rad(6.)),false))
+        illegal = copy(trims)
+        illegal[i] = u
+        @test_throws ArgumentError verify(first(export_plan(illegal, 8., limited)))
+    end
+    text, _ = export_plan(trims, 8., true)
+    for col in 1:22
+        @test_throws ArgumentError verify(change_cell(text, 103, col, "17"))
+    end
+    for bad in ("", "NaN", "Inf", "1e999", "0x0", "0 0", "0,0")
+        @test_throws ArgumentError verify(change_cell(text, 2, 3, bad))
+    end
+    @test_throws ArgumentError verify(change_cell(text, 322, 9, "0"))
+    @test_throws ArgumentError verify(replace(text, scene.name=>"unknown"))
+    @test_throws ArgumentError verify(replace(text, "t_s,distance_m"=>"distance_m,t_s"))
+    @test_throws ArgumentError verify(text * "\r\n\r\n")
+    @test_throws ArgumentError verify(first(split(text, "\r\n")))
+    mktempdir() do dir
+        path = joinpath(dir, "manual,plan.csv")
+        bad = joinpath(dir, "invalid.csv")
+        write(path, text)
+        write(bad, change_cell(text, 8, 16, "5"))
+        output, errors = IOBuffer(), IOBuffer()
+        @test DriveReplay.run([bad,path,path]; output, errors, data) == 1
+        @test occursin("line 8, corrected_x_m", String(take!(errors)))
+        report = readlines(IOBuffer(take!(output)))
+        @test length(report) == 3 && report[2] == report[3]
+        @test startswith(report[2], "\"$path\",")
+        @test DriveReplay.run([path]; output, errors, data) == 0
+        @test DriveReplay.run(String[]; output, errors, data) == 2
+    end
+end
 
 # Maximize a linear functional over the rate-limited corrections. At a
 # vertex, each chain of tight differences must connect to zero or a ±6°
@@ -137,6 +231,9 @@ end
     @test data.metrics.rms_velocity > 40/8
     @test data.metrics.rms_jerk ≈ sqrt(12/7)
     tr = DriveLab.route()
+    @testset "Delayed-recovery CSV replay" begin
+        check_replay(data, tr)
+    end
     @test length(data.rolling) == length(data.profile)
     @test first(data.rolling) == zeros(3)
     for i in 0:length(data.rolling)-1

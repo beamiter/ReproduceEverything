@@ -243,6 +243,99 @@ class DriveLabCheck(unittest.TestCase):
         self.assertEqual(page.locator('#time').input_value(), '160')
         page.locator('#catalog summary').click()
 
+    def check_manual(self, page, download_csv):
+        q = page.locator
+        q('#headingDemo').click()
+        q('#changeOptions button').last.click()
+        q('#editToggle').click()
+        for width in (320, 390, 820, 1366):
+            page.set_viewport_size({'width': width, 'height': 900})
+            self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), width)
+        self.assertEqual(q('#editInterval').inner_text(), '4–5 s')
+        self.assertTrue(q('#undo').is_disabled())
+        self.assertEqual(q('#before').inner_text(), q('#after').inner_text())
+        # Editing the first command can also move the next one. Undo both together.
+        q('#adjust').press('Home')
+        self.assertEqual(q('#schedule b').all_text_contents()[4:6], ['-3.00°', '0.00°'])
+        q('#undo').click()
+        self.assertEqual(q('#editValue').inner_text(), '+3.00°')
+        q('#redo').click()
+        self.assertEqual(q('#editValue').inner_text(), '-3.00°')
+        q('#restore').click()
+        q('#less').click()
+        q('#less').click()
+        self.assertTrue(q('#redo').is_disabled())
+        self.assertEqual(q('#editValue').inner_text(), '+2.00°')
+        self.assertEqual(q('#yawAfter').inner_text(), '2.61°')
+        self.assertEqual(q('#after').inner_text(), '1.233 m')
+        self.assertIn('0.7672', q('#cost').inner_text())
+        constrained = download_csv('#savePlan')
+        self.assertEqual(constrained.suggested_filename,
+                         'drive-2-bias-1deg-delay4s-lookahead2.7m-change3deg-manual.csv')
+        q('#changeOptions button').first.click()
+        q('#goals button').first.click()
+        q('#calibrate').click()
+        self.assertEqual(q('#schedule b').all_text_contents()[4:], ['+1.00°']*4)
+        q('#schedule button').last.click()
+        q('#adjust').press('End')
+        self.assertEqual(q('#editValue').inner_text(), '+6.00°')
+        unrestricted = download_csv()
+        self.assertEqual(unrestricted.suggested_filename, 'drive-2-bias-1deg-delay4s-manual.csv')
+        q('#goals button').nth(1).click()
+        q('#changeOptions button').last.click()
+        self.assertEqual(q('#schedule b').nth(4).inner_text(), '+2.00°')
+        for download, limited in ((unrestricted, False), (constrained, True)):
+            with download.path().open(encoding='utf-8-sig', newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 321)
+            trims = [float(row['trim_rad']) for row in rows[:-1:40]]
+            self.assertEqual(trims[:4], [0.]*4)
+            self.assertLessEqual(max(map(abs, trims)), math.radians(6))
+            if limited:
+                self.assertLessEqual(max(abs(x-y) for x, y in zip(trims, trims[1:])), math.radians(3))
+            else:
+                for angle, degrees in zip(trims[4:], (1, 1, 1, 6)):
+                    self.assertAlmostEqual(angle, math.radians(degrees), delta=1e-15)
+            poses = reference(rows, True, trims=trims)
+            errors = []
+            for row, p, ref in zip(rows, poses, reference(rows, True, 0.)):
+                expected = math.dist(p[:2], ref[:2])
+                self.assertAlmostEqual(float(row['error_m']), expected, delta=1e-10)
+                self.assertLess(math.dist(p, [float(row['corrected_'+k]) for k in
+                                             ('x_m', 'y_m', 'heading_rad')]), 1e-10)
+                errors.append(expected)
+            q('#restore').click()
+            q('#scenes button').first.click()
+            q('#loadFile').set_input_files(download.path())
+            page.wait_for_function("document.getElementById('importStatus').textContent.includes('321')")
+            self.assertEqual(q('#time').input_value(), '320')
+            self.assertEqual(q('#title').inner_text(), '绕行变道')
+            rms = math.sqrt(sum(x*x for x in errors[1:])/320)
+            self.assertEqual(q('#after').inner_text(), f'{rms:.3f} m')
+            # Round-trip all trajectory columns, including the calibration baseline.
+            with page.expect_download() as event:
+                q('#savePlan').click()
+            self.assertEqual(event.value.path().read_bytes(), download.path().read_bytes())
+
+        # A bad upload must leave the selected plan and history intact.
+        lines = constrained.path().read_text(encoding='utf-8-sig').splitlines()
+        for sample, column, value in [(1, 19, '-1e-12'), (2, 1, 'NaN'), (7, 8, '0.1'),
+                                      (161, 8, '0.06'), (321, 15, '0'), (321, 21, '6')]:
+            fields = lines[sample].split(',')
+            fields[column] = value
+            bad = lines.copy()
+            bad[sample] = ','.join(fields)
+            q('#loadFile').set_input_files(dict(name='bad.csv', mimeType='text/csv',
+                                                buffer='\n'.join(bad).encode()))
+            page.wait_for_function("document.getElementById('importStatus').textContent.startsWith('未载入')")
+            self.assertEqual(q('#after').inner_text(), '1.233 m')
+            q('#chartMetric button').first.click()
+            q('#schedule button').nth(4).click()
+        q('#undo').click()
+        self.assertEqual(q('#after').inner_text(), q('#before').inner_text())
+        q('#editToggle').click()
+        self.assertTrue(q('#editor').is_hidden())
+
     def check_page(self, filename, output):
         errors, requests = [], []
         filenames = set()
@@ -307,6 +400,8 @@ class DriveLabCheck(unittest.TestCase):
                             self.assertEqual(phases.nth(selected).get_attribute('aria-pressed'), 'true')
             self.assertEqual(len(filenames), 609)
             self.check_catalog(page, download_csv, observed)
+            self.check_manual(page, download_csv)
+            self.assertEqual(len(filenames), 612)
             page.locator('#headingDemo').click()
             self.assertEqual(page.locator('#title').inner_text(), '绕行变道')
             self.assertEqual(page.locator('#time').input_value(), '320')
@@ -344,4 +439,4 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 609 trajectory downloads (195,489 rows) and 432 summary rows')
+    print('Drive lab passed with 609 preset trajectories, 2 manual round trips and 432 summary rows')

@@ -57,6 +57,22 @@ small{font-size:12px}
 #schedule span{width:85%;height:6px;background:linear-gradient(to right,#eef2f4 49%,#70808c 49% 51%,#eef2f4 51%);border-radius:4px}
 #schedule i{display:block;height:100%;border-radius:4px;background:#7952b2}
 #schedule button.early{color:var(--muted);background:#f6f8f9}
+#schedule button.editing{border-color:#007969;box-shadow:inset 0 0 0 1px #007969;background:#effaf7}
+.editActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.editActions button,#editor button{font-size:13px;padding:5px 10px;color:var(--green)}
+#editToggle[aria-pressed=true]{background:var(--green);color:#fff}
+#editor{margin-top:10px;border-radius:10px;background:#f1f8f6;padding:13px 15px}
+#editor button:disabled{background:none;border-color:transparent;color:#7b8f8d;cursor:default}
+#editor .row:last-child{margin:9px 0 0}
+#editor output{font:600 17px ui-monospace,monospace;color:var(--green)}
+#editor label{display:flex;align-items:center;gap:9px;font-weight:600}
+#editor .adjust{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;margin:10px 0}
+#editor .adjust button{min-width:55px}
+#editor p,#importStatus{font-size:13px}
+#importStatus:not(:empty){margin:0 0 10px;color:var(--green)}
+#importStatus[data-error=true]{color:#a13620}
+#recoveryPanel .editTools{margin:14px 0 10px}
+#cost{font-size:13px;font-weight:550;color:#553387}
 #gain{font-size:13px;margin-top:8px}
 #changePanel small{display:block;line-height:1.6;margin-top:7px}
 #changePanel .row{flex-wrap:wrap;margin-bottom:8px;font-size:13px}
@@ -268,8 +284,17 @@ aside{gap:16px}
           <h3>发现偏差的时刻</h3>
           <div id="delays" class="choices" role="group" aria-label="发现偏差的时刻"></div>
         </div>
+        <div class="row editTools">
+          <h3>每秒转角修正量</h3>
+          <div class="editActions">
+            <button id="editToggle" aria-pressed="false" aria-controls="editor">手动调节</button>
+            <input type="file" id="loadFile" accept=".csv,text/csv" hidden>
+            <button id="loadPlan">导入 CSV</button>
+          </div>
+        </div>
+        <p id="importStatus" role="status"></p>
         <div id="trimGraph" hidden>
-          <div class="row"><strong>每秒转角修正量</strong><small>灰色虚线为不限变化的方案</small></div>
+          <div class="row"><strong id="stepLabel">每次最多 3°</strong><small id="stepKey">灰色虚线为不限变化的方案</small></div>
           <svg id="steps" viewBox="0 0 720 80" preserveAspectRatio="none" role="img" aria-label="转角修正量，上方为左转，下方为右转，点击跳转">
             <path d="M0 40H720" stroke="#d8e1e9"/>
             <path id="unlimitedSteps" stroke="#78909a" stroke-dasharray="4 4"/>
@@ -279,8 +304,27 @@ aside{gap:16px}
           <div id="trimTicks"><span>0 s</span><span>2 s</span><span>4 s</span><span>6 s</span><span>8 s</span></div>
         </div>
         <div id="schedule" class="choices" role="group" aria-label="各段转角修正量，点击跳转"></div>
+        <div id="editor" hidden>
+          <div class="row">
+            <label for="adjust"><span id="editInterval"></span><output id="editValue" for="adjust"></output></label>
+            <div class="editActions">
+              <button id="undo">撤销</button><button id="redo">重做</button>
+              <button id="calibrate">只校准</button><button id="restore">恢复自动值</button>
+            </div>
+          </div>
+          <div class="adjust">
+            <button id="less" aria-label="向右调整半度">−0.5°</button>
+            <input id="adjust" type="range" min="-6" max="6" step="0.01">
+            <button id="more" aria-label="向左调整半度">+0.5°</button>
+          </div>
+          <p id="editHelp"></p>
+          <div class="row">
+            <span id="cost" aria-live="polite"></span>
+            <button id="savePlan">导出手动方案</button>
+          </div>
+        </div>
         <div class="row objectiveTitle">
-          <h3>纠偏目标</h3>
+          <h3 id="goalTitle">纠偏目标</h3>
           <button id="headingDemo">载入航向偏差示例</button>
         </div>
         <div id="goals" class="choices" role="group" aria-label="按全程位置均方根误差和终点航向误差比较纠偏目标"></div>
@@ -345,7 +389,7 @@ aside{gap:16px}
       </select>
       <button id="exportAll">导出全部 432 个方案</button>
     </div>
-    <p>每组从左至右对照不限变化和每次最多 3° 两个方案。点击「查看」将载入右侧方案。</p>
+    <p>每组从左至右对照不限变化和每次最多 3° 两个自动方案。点击「查看」将载入右侧方案。手动调整请单独导出。</p>
     <div class="scroll">
       <table>
         <thead><tr><th>场景</th><th>偏差</th><th>发现时刻</th><th>最大修正变化</th><th>全程位置均方根误差</th><th>终点航向误差</th><th>回放</th></tr></thead>
@@ -374,12 +418,22 @@ const last = data.profile.length-1;
 let scenario = 0, step = 1, bias = 4, mode = 'euler', phase = 0, delay = 1, goal = 0, frame = last/2;
 let errors, comparison, overlay, residuals, project, chartY, raf, started, alternatives, plotted;
 let yawChart = false, limited = false, freePath;
+let editing = false, editIndex = 2, dragStart;
+const drafts = new Map();
 const scene = () => data.scenes[scenario];
 const goals = ['只看位置','兼顾航向','侧重航向'];
 const distances = [0,...data.lookaheads];
 const changeLimit = +(data.max_change*180/Math.PI).toFixed(8);
 const trialsAt = (s,b,d,limit) => limit ? s.limited[b][d] : [s.recovery[b][d],...s.guided[b][d]];
-const recovery = () => trialsAt(scene(),bias,delay,limited)[goal];
+const automatic = () => trialsAt(scene(),bias,delay,limited)[goal];
+const manual = () => mode==='recovery' && editing;
+const draftKey = () => [scenario,bias,delay,goal,limited].join('/');
+function draft() {
+  const key = draftKey();
+  if (!drafts.has(key)) drafts.set(key,{trims:automatic().trims,past:[],future:[]});
+  return drafts.get(key);
+}
+const recovery = () => manual() ? draft() : automatic();
 const peakChange = trims => Math.max(...trims.map((u,i)=>Math.abs(u-(i?trims[i-1]:0))))*180/Math.PI;
 const candidates = () => scene().trims[bias];
 const prediction = degrees => scene().path.map((p,i) =>
@@ -418,13 +472,14 @@ function showMetric(label, before, error, first, second) {
 }
 // The guided trials only store one steering correction per second. Rebuild
 // exact circular arcs from the shared prefix and the travelled distance.
-function guidedPath(prefix, trims) {
+function guidedPath(prefix, trims, s=scene(), b=bias) {
   const path = prefix.slice();
-  const offset = data.biases[bias]*Math.PI/180;
+  const offset = data.biases[b]*Math.PI/180;
   for (let i=prefix.length-1; i<last; i++) {
     const [x,y,h] = path[i];
     const ds = data.profile[i+1][0]-data.profile[i][0];
-    const turn = ds*Math.tan(angleAt(i)+offset+trims[Math.floor(i/data.hz)])/data.wheelbase;
+    const k = Math.floor(i/data.hz);
+    const turn = ds*Math.tan(s.angles[k]+offset+trims[k])/data.wheelbase;
     const half = turn/2;
     const chord = half ? ds*Math.sin(half)/half : ds;
     path.push([x+chord*Math.cos(h+half),y+chord*Math.sin(h+half),h+turn]);
@@ -437,16 +492,50 @@ function yawError(pose,i) {
 }
 const finalYaw = path => yawError(path[last],last);
 const degreesText = value => value>0 && value<0.005 ? '<0.01°' : value.toFixed(2)+'°';
+const signedTrim = degrees => Math.abs(degrees)<.005 ? '0.00°' : (degrees>0?'+':'')+degrees.toFixed(2)+'°';
+const mapComparison = () => manual() ? alternatives[goal] : comparison;
+const chartComparison = () => manual() ? alternatives[goal] : limited ? freePath : alternatives[0];
+function showEditor(run) {
+  $('editor').hidden = !editing;
+  $('editToggle').setAttribute('aria-pressed',editing);
+  $('editToggle').textContent = editing ? '返回自动方案' : '手动调节';
+  $('goalTitle').textContent = editing ? '自动方案 · 选择对照目标' : '纠偏目标';
+  if (!editing) return;
+  editIndex = Math.max(editIndex,data.delays[delay]);
+  const value = run.trims[editIndex]*180/Math.PI;
+  const [low,high] = editBounds(run.trims,editIndex);
+  $('editInterval').textContent = editIndex+'–'+(editIndex+1)+' s';
+  $('editValue').textContent = signedTrim(value);
+  const input = $('adjust');
+  input.setAttribute('aria-label',$('editInterval').textContent+' 转角修正量（度）');
+  input.min = low;
+  input.max = high;
+  if (!dragStart) input.value = value;
+  input.style.setProperty('--progress',(value-low)/(high-low)*100+'%');
+  $('less').disabled = value<=low+1e-10;
+  $('more').disabled = value>=high-1e-10;
+  $('undo').disabled = !draft().past.length;
+  $('redo').disabled = !draft().future.length;
+  $('editHelp').textContent = '点击上方时段再调节。当前范围 '+low.toFixed(2)+'° 至 '+high.toFixed(2)+'°。'+
+    (limited ? '后续各秒若超出 3° 变化上限，会依次调到最近的允许值。' : '其他时段保持原值。');
+  const cost = (r,path) => (r.rms**2+(2*distances[goal]*Math.sin(finalYaw(path)*Math.PI/360))**2)/2;
+  const valueText = n => n>0 && n<.0001 ? '<0.0001' : n.toFixed(4);
+  $('cost').textContent = '目标值（越小越好）  自动 '+valueText(cost(automatic(),alternatives[goal]))+
+    ' → 手动 '+valueText(cost(run,overlay))+' m²';
+}
 function showRecovery() {
   const free = trialsAt(scene(),bias,delay,false);
   const runs = trialsAt(scene(),bias,delay,limited);
-  const run = runs[goal];
+  const auto = runs[goal];
   const prefix = scene().offsets[bias].slice(0,data.delays[delay]*data.hz+1);
   comparison = continuePath(prefix,scene().path);
   const pathFor = r => r.tail ? prefix.concat(r.tail) : guidedPath(prefix,r.trims);
   alternatives = runs.map(pathFor);
   freePath = limited ? pathFor(free[goal]) : alternatives[goal];
-  overlay = alternatives[goal];
+  overlay = editing ? guidedPath(prefix,draft().trims) : alternatives[goal];
+  const run = editing ? {trims:draft().trims,
+    rms:Math.sqrt(overlay.reduce((v,p,i)=>v+positionError(p,scene().path[i])**2,0)/last)} : auto;
+  showEditor(run);
   runs.forEach((r,i) => {
     const button = $('goals').children[i];
     const position = r.rms.toFixed(3)+' m', yaw = degreesText(finalYaw(alternatives[i]));
@@ -455,38 +544,44 @@ function showRecovery() {
     button.setAttribute('aria-label',goals[i]+'，全程位置均方根误差 '+position+'，终点航向误差 '+yaw);
     button.setAttribute('aria-pressed',i===goal);
   });
-  $('trimGraph').hidden = !limited;
-  $('maxChange').textContent = (limited ? degreesText(peakChange(free[goal].trims))+' → ' : '')+
+  $('trimGraph').hidden = !(limited || editing);
+  const reference = editing ? auto : free[goal];
+  $('maxChange').textContent = (limited || editing ? degreesText(peakChange(reference.trims))+' → ' : '')+
     degreesText(peakChange(run.trims));
-  if (limited) {
+  if (limited || editing) {
+    $('stepLabel').textContent = editing ? '手动方案' : '每次最多 3°';
+    $('stepKey').textContent = editing ? '灰色虚线为同一目标的自动方案' : '灰色虚线为不限变化的方案';
     // Draw actual steps. The correction at the end of each interval
     // changes instantly, while the command stays fixed inside it.
     const stairs = trims => trims.map((u,i) => (i ? 'V' : 'M0 ')+
       (40-6*u*180/Math.PI).toFixed(2)+'H'+90*(i+1)).join('');
-    $('unlimitedSteps').setAttribute('d',stairs(free[goal].trims));
+    $('unlimitedSteps').setAttribute('d',stairs(reference.trims));
     $('limitedSteps').setAttribute('d',stairs(run.trims));
   }
-  showMetric('全程位置均方根误差',run.cancel_rms,run.rms,'只校准',goals[goal]);
-  const before = finalYaw(comparison), after = finalYaw(overlay);
+  const first = editing ? '自动方案' : '只校准', second = editing ? '手动方案' : goals[goal];
+  showMetric('全程位置均方根误差',editing ? auto.rms : auto.cancel_rms,run.rms,first,second);
+  const before = finalYaw(mapComparison()), after = finalYaw(overlay);
   $('yawBefore').textContent = degreesText(before);
   $('yawAfter').textContent = degreesText(after);
-  $('yawStats').classList.toggle('worse',after>before);
-  $('yawNote').textContent = after>before ? '与只校准相比，终点航向偏差增大。' : '只校准 → '+goals[goal];
-  $('solverInfo').textContent = '本组共评估 '+run.evaluations+' 条轨迹，含只校准的起始方案。'+
-    '最终投影梯度的最大绝对值为 '+run.projected_gradient.toExponential(2)+'。该指标衡量当前解在转角限制下的一阶最优性，不能保证全局最优。';
+  const worse = after>before+1e-10;
+  $('yawStats').classList.toggle('worse',worse);
+  $('yawNote').textContent = worse ? '与'+first+'相比，终点航向偏差增大。' : first+' → '+second;
+  $('solverInfo').textContent = '自动方案共评估 '+auto.evaluations+' 条轨迹，含只校准的起始方案。'+
+    '最终投影梯度的最大绝对值为 '+auto.projected_gradient.toExponential(2)+'。该指标衡量当前解在转角限制下的一阶最优性，不能保证全局最优。';
   Array.from($('schedule').children).forEach((button,i) => {
     const degrees = run.trims[i]*180/Math.PI;
     const early = i<data.delays[delay];
+    button.classList.toggle('editing',editing && i===editIndex);
     button.classList.toggle('early',early);
-    const value = early ? '未发现' : (degrees>0 ? '+' : '')+degrees.toFixed(2)+'°';
+    const value = early ? '未发现' : signedTrim(degrees);
     button.firstElementChild.textContent = value;
     button.setAttribute('aria-label',i+' 至 '+(i+1)+' 秒，'+(early ? '尚未发现偏差' : '修正 '+value));
     const bar = button.querySelector('i');
     bar.style.width = Math.abs(degrees)/12*100+'%';
     bar.style.marginLeft = 50+Math.min(0,degrees)/12*100+'%';
   });
-  const change = 100*(run.rms/run.cancel_rms-1);
-  $('gain').textContent = limited || goal ?
+  const change = 100*(run.rms/auto.cancel_rms-1);
+  $('gain').textContent = editing ? '每组设置的手动方案在当前页面内分别保留。刷新前请导出 CSV，稍后可导入继续调整。' : limited || goal ?
     '与'+(limited?'不限变化':'只看位置')+'相比，位置均方根误差从 '+
     (limited?free[goal]:runs[0]).rms.toFixed(3)+' m 变为 '+run.rms.toFixed(3)+
     ' m，终点航向误差从 '+degreesText(finalYaw(limited?freePath:alternatives[0]))+' 变为 '+degreesText(after)+'。' :
@@ -518,14 +613,14 @@ function projection(paths,width,height,padding) {
 function drawMap(trials) {
   const s = scene();
   // Use identical bounds at every step size so changing step doesn't zoom.
-  const paths = mode === 'euler' ? s.estimates : mode === 'recovery' ? [comparison,...alternatives,freePath] :
+  const paths = mode === 'euler' ? s.estimates : mode === 'recovery' ? [comparison,...alternatives,freePath,overlay] :
     [...s.offsets,...(mode === 'trim' ? trials : data.biases.map(prediction))];
   const {transform, scale} = projection([s.path,...paths],760,380,57);
   project = transform;
   const path = points(s.path.map(project));
   for (const edge of $('route').children) edge.setAttribute('d',path);
   $('scale').setAttribute('d','M24 358v5h'+5*scale+'v-5');
-  $('estimate').setAttribute('d',points(comparison.map(project)));
+  $('estimate').setAttribute('d',points(mapComparison().map(project)));
   $('linear').setAttribute('d',points(overlay.map(project)));
   $('activeArc').setAttribute('d',mode === 'trim' ?
     points(overlay.slice(phase*data.hz,(phase+1)*data.hz+1).map(project)) : '');
@@ -549,7 +644,7 @@ function drawChart() {
   $('chart').setAttribute('aria-label',(angular?'航向':'位置')+'误差随时间变化，单击可跳转');
   // CSV and the position objective always use distances, whatever the chart shows.
   plotted = angular ? overlay.map(yawError) : errors;
-  const other = delayed && (limited || goal) ? (limited ? freePath : alternatives[0]).map(angular ? yawError :
+  const other = delayed && (editing || limited || goal) ? chartComparison().map(angular ? yawError :
     (p,i) => positionError(p,scene().path[i])) : [];
   const peak = Math.max(...plotted);
   $('peak').textContent = peak.toFixed(2);
@@ -568,7 +663,7 @@ function drawChart() {
   }).join('') + [0,2,4,6,8].map(t =>
     '<text text-anchor="middle" x="'+chartX(t*data.hz)+'" y="124">'+t+' s</text>').join('');
   if (mode === 'recovery') {
-    $('note').textContent = (limited ? '灰色虚线表示相同目标下不限变化的结果。' : goal ? '灰色虚线是只看位置的结果。' : '')+
+    $('note').textContent = (editing ? '灰色虚线表示同一目标的自动方案。' : limited ? '灰色虚线表示相同目标下不限变化的结果。' : goal ? '灰色虚线是只看位置的结果。' : '')+
       '紫线表示所选方案的'+(angular?'航向':'位置')+'误差。点击曲线查看对应时刻。';
     return;
   }
@@ -584,7 +679,7 @@ function drawChart() {
 }
 function show(i) {
   frame = i;
-  const p = scene().path[i], [x,y] = project(p), [a,b] = project(comparison[i]);
+  const p = scene().path[i], [x,y] = project(p), [a,b] = project(mapComparison()[i]);
   $('car').setAttribute('transform','translate('+x+' '+y+') rotate('+(-p[2]*180/Math.PI)+')');
   $('dot').setAttribute('cx',a);
   $('dot').setAttribute('cy',b);
@@ -622,6 +717,7 @@ function show(i) {
   $('now').textContent = (i/data.hz).toFixed(3);
 }
 function update() {
+  $('importStatus').textContent = '';
   const s = scene();
   const steering = mode !== 'euler', delayed = mode === 'recovery', correcting = mode === 'trim' || delayed;
   document.body.classList.toggle('correcting',correcting);
@@ -639,10 +735,11 @@ function update() {
   $('yawStats').hidden = $('solverInfo').hidden = !delayed;
   $('endpoints').hidden = !correcting;
   $('prediction').hidden = !steering;
-  $('prediction').textContent = delayed ? goals[goal] : correcting ? '纠偏路线' : '一阶预测';
+  $('prediction').textContent = manual() ? '手动方案' : delayed ? goals[goal] : correcting ? '纠偏路线' : '一阶预测';
   $('baseline').textContent = steering ? '原始路线' : '解析轨迹';
-  $('compare').textContent = delayed ? '只校准' : steering ? '偏转路线' : '欧拉法';
-  $('map').setAttribute('aria-label',delayed ? '绿色为原始路线，琥珀色为仅校准转角，紫色为沿途优化' : correcting ?
+  $('compare').textContent = manual() ? '自动方案' : delayed ? '只校准' : steering ? '偏转路线' : '欧拉法';
+  $('map').setAttribute('aria-label',manual() ? '绿色为原始路线，琥珀色为自动方案，紫色为手动方案' :
+    delayed ? '绿色为原始路线，琥珀色为仅校准转角，紫色为沿途优化' : correcting ?
     '绿色为原始路线，琥珀色为偏转路线，紫色为纠偏路线，粗线为纠偏时段' : steering ?
     '绿色为原始路线，琥珀色为偏转路线，紫色为一阶预测' : '后轴中心平面轨迹，绿色为解析轨迹，琥珀色为欧拉近似');
   $('verification').textContent = '对未加转向偏差的原始路线，独立校验使用 Dormand–Prince 5(4) 自适应积分，从第二段起沿用前一段的数值终态。'+
@@ -700,6 +797,77 @@ $('steps').onclick = e => {
   pause();
   show(Math.round(last*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))));
 };
+// Store immutable schedules. One drag is one undo step, even if several
+// later corrections have to move with it to respect the change bound.
+const maxTrim = 2*data.max_change;
+const clamp = (x,lo,hi) => Math.max(lo,Math.min(x,hi));
+function editBounds(trims,i) {
+  const prev = trims[i-1]*180/Math.PI;
+  return limited ? [Math.max(-6,prev-changeLimit),Math.min(6,prev+changeLimit)] : [-6,6];
+}
+function remember(before) {
+  const d = draft();
+  if (before.every((v,k)=>v===d.trims[k])) return;
+  d.past.push(before);
+  if (d.past.length>100) d.past.shift();
+  d.future = [];
+}
+function replaceTrims(trims) {
+  pause();
+  const before = draft().trims;
+  draft().trims = trims;
+  remember(before);
+  update();
+}
+function changeTrim(degrees) {
+  pause();
+  const before = dragStart || draft().trims;
+  const trims = before.slice();
+  trims[editIndex] = clamp(degrees*Math.PI/180,-maxTrim,maxTrim);
+  if (limited) {
+    for (let i=editIndex; i<trims.length; ++i) {
+      const delta = trims[i]-trims[i-1];
+      if (Math.abs(delta)>data.max_change) {
+        trims[i] = trims[i-1]+Math.sign(delta)*(data.max_change-Number.EPSILON);
+      }
+    }
+  }
+  draft().trims = trims;
+  if (!dragStart) remember(before);
+  update();
+}
+$('adjust').oninput = e => {
+  dragStart ||= draft().trims;
+  changeTrim(Number(e.target.value));
+};
+$('adjust').onchange = $('adjust').onblur = () => {
+  if (!dragStart) return;
+  remember(dragStart);
+  dragStart = null;
+  update();
+};
+for (const [id,sign] of [['less',-1],['more',1]]) {
+  $(id).onclick = () => changeTrim(draft().trims[editIndex]*180/Math.PI+sign*.5);
+}
+for (const [id,from,to] of [['undo','past','future'],['redo','future','past']]) {
+  $(id).onclick = () => {
+    pause();
+    const d = draft();
+    if (!d[from].length) return;
+    d[to].push(d.trims);
+    d.trims = d[from].pop();
+    update();
+  };
+}
+$('restore').onclick = () => replaceTrims(automatic().trims);
+$('calibrate').onclick = () => replaceTrims(automatic().trims.map((_,i)=>
+  i<data.delays[delay] ? 0 : -data.biases[bias]*Math.PI/180));
+$('editToggle').onclick = () => {
+  pause();
+  editing = !editing;
+  editIndex = data.delays[delay];
+  update();
+};
 Array.from($('changeOptions').children).forEach((button,i) => {
   button.onclick = () => {limited=i===1;update()};
 });
@@ -740,7 +908,7 @@ phase=bestPhase();
 data.delays.forEach((seconds,i) => {
   const button = document.createElement('button');
   button.textContent = seconds+' s';
-  button.onclick = () => {delay=i;update()};
+  button.onclick = () => {delay=i;editIndex=seconds;update()};
   $('delays').append(button);
 });
 goals.forEach((name,i) => {
@@ -753,14 +921,21 @@ goals.forEach((name,i) => {
 $('headingDemo').onclick = () => {
   pause();
   scenario=1;bias=data.biases.indexOf(-1);delay=data.delays.indexOf(4);
-  phase=bestPhase();goal=1;frame=last;limited=false;
+  phase=bestPhase();goal=1;frame=last;limited=false;editing=false;
   update();
   chooseChart(true);
 };
 scene().angles.forEach((_,i) => {
   const button = document.createElement('button');
   button.innerHTML = '<b></b><span><i></i></span><small>'+i+'–'+(i+1)+' s</small>';
-  button.onclick = () => {pause();show(i*data.hz)};
+  button.onclick = () => {
+    pause();
+    if (editing && i>=data.delays[delay]) {
+      editIndex = i;
+      update();
+    }
+    show(i*data.hz);
+  };
   $('schedule').append(button);
 });
 data.biases.forEach((degrees,i) => {
@@ -782,17 +957,83 @@ function correctionRows() {
     positionError(comparison[i],scene().path[i]),errors[i]].join(',')));
   return rows;
 }
-function recoveryRows() {
-  // Preserve all original columns and filenames when the change limit is off.
+function recoveryHeader(g,limit) {
   const header = 'scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,delay_s,trim_rad,x_m,y_m,heading_rad,calibrated_x_m,calibrated_y_m,calibrated_heading_rad,corrected_x_m,corrected_y_m,corrected_heading_rad,calibrated_error_m,error_m';
-  const rows = [header+(goal?',lookahead_m':'')+(limited?',max_trim_change_deg':'')];
-  const trims = recovery().trims;
-  data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
-    angleAt(i),data.delays[delay],trims[Math.floor(Math.min(i,last-1)/data.hz)],
-    ...scene().path[i],...comparison[i],...overlay[i],positionError(comparison[i],scene().path[i]),errors[i],
-    ...(goal?[distances[goal]]:[]),...(limited?[changeLimit]:[])].join(',')));
-  return rows;
+  return header+(g?',lookahead_m':'')+(limit?',max_trim_change_deg':'');
 }
+function recoveryData(s,b,d,g,limit,trims,calibration,path) {
+  return data.profile.map((v,i) => {
+    const k = Math.floor(Math.min(i,last-1)/data.hz);
+    return [s.name,data.biases[b],i/data.hz,...v,s.angles[k],data.delays[d],trims[k],
+      ...s.path[i],...calibration[i],...path[i],positionError(calibration[i],s.path[i]),positionError(path[i],s.path[i]),
+      ...(g?[distances[g]]:[]),...(limit?[changeLimit]:[])];
+  });
+}
+function recoveryRows() {
+  const rows = recoveryData(scene(),bias,delay,goal,limited,recovery().trims,comparison,overlay);
+  return [recoveryHeader(goal,limited),...rows.map(row=>row.join(','))];
+}
+// This reader accepts the numeric, unquoted dialect exported by the lab.
+// Validate the whole trajectory before changing either the UI or an undo stack.
+function readPlan(text) {
+  const lines = text.replace(/^\uFEFF/,'').replace(/\r?\n$/,'').split(/\r?\n/);
+  const header = lines.shift();
+  const weighted = header.includes(',lookahead_m'), limit = header.endsWith(',max_trim_change_deg');
+  if (header!==recoveryHeader(weighted,limit) || lines.length!==last+1)
+    throw Error('请选择延迟纠偏导出的 321 行轨迹 CSV。');
+  const columns = header.split(',');
+  const rows = lines.map((line,i) => {
+    const fields = line.split(',');
+    if (fields.length!==columns.length) throw Error('文件第 '+(i+2)+' 行列数不正确。');
+    return fields.map((field,j) => {
+      if (j===0) return field;
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(field) || !Number.isFinite(Number(field)))
+        throw Error('文件第 '+(i+2)+' 行的 '+columns[j]+' 不是有效数值。');
+      return Number(field);
+    });
+  });
+  const first = rows[0], index = data.scenes.findIndex(s=>s.name===first[0]);
+  const b = data.biases.indexOf(first[1]), d = data.delays.indexOf(first[7]);
+  const g = weighted ? distances.indexOf(first[20]) : 0;
+  if (index<0 || b<0 || d<0 || (weighted && g<1)) throw Error('场景、偏差、发现时刻或权重距离与本实验不匹配。');
+  const s = data.scenes[index];
+  const trims = s.angles.map((_,k)=>rows[k*data.hz][8]);
+  trims.forEach((u,i) => {
+    if ((i<data.delays[d] && u!==0) || Math.abs(u)>maxTrim ||
+        (limit && Math.abs(u-(i ? trims[i-1] : 0))>data.max_change))
+      throw Error('第 '+i+'–'+(i+1)+' 秒的修正量不符合约束。');
+  });
+  const prefix = s.offsets[b].slice(0,data.delays[d]*data.hz+1);
+  const expected = recoveryData(s,b,d,g,limit,trims,continuePath(prefix,s.path),guidedPath(prefix,trims,s,b));
+  rows.forEach((row,i)=>row.forEach((x,j)=>{
+    const y = expected[i][j];
+    const exact = j<=2 || j===7 || j===8 || j>=20;
+    if (((j===18 || j===19) && x<0) || (exact ? x!==y : Math.abs(x-y)>1e-10))
+      throw Error('文件第 '+(i+2)+' 行的 '+columns[j]+' 与复算结果不符。');
+  }));
+  return {index,b,d,g,limit,trims};
+}
+$('loadPlan').onclick = () => $('loadFile').click();
+$('loadFile').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  $('loadPlan').disabled = true;
+  try {
+    if (file.size>512*1024) throw Error('文件超过 512 KiB 上限。');
+    const plan = readPlan(await file.text());
+    scenario=plan.index;bias=plan.b;delay=plan.d;goal=plan.g;limited=plan.limit;
+    phase=bestPhase();mode='recovery';editing=true;editIndex=data.delays[delay];frame=last;
+    replaceTrims(plan.trims);
+    $('importStatus').dataset.error = 'false';
+    $('importStatus').textContent = '已复算并载入全部 '+(last+1)+' 帧。可继续调节。';
+  } catch (error) {
+    $('importStatus').dataset.error = 'true';
+    $('importStatus').textContent = '未载入。'+error.message;
+  } finally {
+    $('loadPlan').disabled = false;
+  }
+};
 function eulerRows() {
   const rows = ['scene,step_s,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,x_m,y_m,heading_rad,euler_x_m,euler_y_m,euler_heading_rad,error_m'];
   data.profile.forEach((v,i) => rows.push([scene().name,data.periods[step],i/data.hz,...v,
@@ -812,8 +1053,9 @@ $('download').onclick = () => {
   const suffix = mode === 'trim' ? '-trim'+phase+'s' : mode === 'recovery' ? '-delay'+data.delays[delay]+'s' : '';
   const weight = mode==='recovery' && goal ? '-lookahead'+distances[goal]+'m' : '';
   const limit = mode==='recovery' && limited ? '-change'+changeLimit+'deg' : '';
-  downloadCSV(rows,'drive-'+(scenario+1)+'-'+setting+suffix+weight+limit+'.csv');
+  downloadCSV(rows,'drive-'+(scenario+1)+'-'+setting+suffix+weight+limit+(manual()?'-manual':'')+'.csv');
 };
+$('savePlan').onclick = () => $('download').click();
 // Terminal yaw is the integral of curvature over distance. Compute it
 // directly to compare the whole grid without storing 432 sampled paths.
 function summaryFor(s,b,run) {
@@ -853,7 +1095,7 @@ function drawCatalog() {
     button.setAttribute('aria-label','查看'+data.scenes[i].name+'，偏差 '+data.biases[b]+'°，第 '+data.delays[d]+' 秒发现');
     button.onclick = () => {
       pause();
-      scenario=i;bias=b;delay=d;limited=true;frame=last;phase=bestPhase();
+      scenario=i;bias=b;delay=d;limited=true;editing=false;frame=last;phase=bestPhase();
       update();
       $('changeOptions').lastElementChild.focus({preventScroll:true});
       $('display').scrollIntoView({block:'start'});
