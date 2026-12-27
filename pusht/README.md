@@ -19,6 +19,30 @@ julia --project=. scripts/report.jl
 
 报告默认读取 `runs/evaluation.json` 和同目录的轨迹。若没有自己的评测，会使用仓库内的 [50 条 Julia 轨迹](results/trajectories.zip)、[去噪过程](results/denoising.json)和[上游对照](results/python.json)。这些轨迹由策略独立闭环运行产生，没有事后修正物体位姿。
 
+## 逐种子对照与覆盖率复算
+
+以下命令在 `pusht/` 目录运行，只需要 Python 3.10 或更高版本的标准库。第一条打印逐回合结果，第二条另带完整的 Julia 轨迹。
+
+```sh
+python3 ../examples/policy_audit.py --pusht-pairs
+python3 ../examples/policy_audit.py --pusht-pairs --json > pusht-pairs.json
+```
+
+在浏览器打开[逐回合对照页](../docs/pusht_viewer.html)，载入 `pusht-pairs.json`。顶部计数按达标结果筛选，点击种子可查看同一初态下的两个回合。默认按绝对分差降序排列。拖动滑杆或点击曲线查看某一步，点「首个峰值」回到最高覆盖率首次出现的位置。「保存独立网页」打包全部 50 对记录，重新打开时恢复默认排序和视图。
+
+| 种子 | 观察方法 | 结果 |
+| --- | --- | --- |
+| 100039 | 查看默认首行 | Julia 得分 0.9737163，Python 得分 0.9999704，双方均未达标。分差 −0.026254161，绝对值为全组最大。 |
+| 100030 | 筛选「双方未达标」，按「距 95% 最近」排序 | Julia 第 236 步达到 94.7004%，仍差约 0.2996 个百分点。 |
+| 100003 | 筛选「双方达标」，按「Julia 步数」排序 | Julia 在第 50 步首次超过 95%，当步终止。 |
+| 100043 | 搜索种子后点击「首个峰值」 | 全程覆盖率为零，首次峰值记为第 1 步。 |
+
+[审计脚本](../examples/policy_audit.py)按种子配对 [Julia 评测](results/evaluation.json)和 [Python 摘要](results/python.json)，核对[汇总结果](results/comparison.json)。两边同时达标 14 回合，同时未达标 36 回合，另两种情况均为 0。两边在每个种子上步数相同，接触过程仍可能不同。
+
+- 对[存档轨迹](results/trajectories.zip)，从位姿独立计算世界坐标中的矩形交面积，逐步与记录的覆盖率核对，绝对误差上限为 `1e-12`。13,420 步中实测最大误差约为 `4.55e-15`。以核对过的覆盖率原值检查严格阈值、首次达标终止、最高覆盖率和得分，避免重新计算引入的舍入误差改变临界判定。恰等于 95% 时得分为 1，仍未达标。
+- 报告格式为 `pusht-pairs/v1`。每项 `pairs` 记录的 `score_delta`、`step_delta` 均按 Julia 减 Python 计算。`julia.peak_step` 从 1 开始计数。第 `t` 步执行 `targets[t-1]` 后，对应 `poses[t]` 和 `overlaps[t-1]`。`poses[0]` 是初态，不计入得分。
+- Python 只公布每回合的种子、步数、得分和达标标记，故 `python_frames` 为 `false`。脚本检查这些值的范围和相互约束，不能复算 Python 的逐步覆盖率或定位两条轨迹从哪一步开始分离。几何复算不运行接触模拟，也不验证模型产生了记录中的动作。需要验证动作与位姿的关系时可运行下文的 `compare.jl`。
+
 ## 复跑模型
 
 在 Linux x86_64 上验证。源码安装需要 C 编译器，读取演示还需要系统库 `libblosc.so.1`（Debian 软件包 `libblosc1`）。下载器按 SHA‑256 校验约 138 MiB 的原始检查点、Pymunk 源码和可选的 30 MiB 演示文件。已带资源的 Linux 压缩包可直接运行测试。更换系统后可以重新编译物理库。

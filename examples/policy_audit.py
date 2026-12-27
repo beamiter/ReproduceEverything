@@ -75,32 +75,89 @@ def playground(directory):
                 final_success=final, max_network_error=max(errors))
 
 
-def pusht(directory):
+def tee(x, y, angle):
+    """World-space corners of two disjoint rectangles, in counterclockwise order."""
+    c, s = math.cos(angle), math.sin(angle)
+    for w, lo, hi in ((60, 0, 30), (15, 30, 120)):
+        yield [(x+c*u-s*v, y+s*u+c*v) for u, v in ((-w, lo), (w, lo), (w, hi), (-w, hi))]
+
+
+PUSHT_GOAL = tuple(tee(256, 256, math.pi/4))
+
+
+def intersection_area(points, rectangle):
+    # Clip against the four directed edges of the target in world coordinates.
+    for (x, y), (u, v) in zip(rectangle, rectangle[1:] + rectangle[:1]):
+        if not points:
+            return 0.
+        a, b = points[-1]
+        prev = (u-x)*(b-y) - (v-y)*(a-x)
+        clipped = []
+        for p, q in points:
+            side = (u-x)*(q-y) - (v-y)*(p-x)
+            if (side < 0) != (prev < 0):
+                t = prev / (prev-side)
+                clipped.append((a+t*(p-a), b+t*(q-b)))
+            if side >= 0:
+                clipped.append((p, q))
+            a, b, prev = p, q, side
+        points = clipped
+    return abs(sum(a*q-b*p for (a, b), (p, q) in zip(points, points[1:]+points[:1]))) / 2
+
+
+def pusht_overlap(x, y, angle):
+    area = sum(intersection_area(part, target) for part in tee(x, y, angle) for target in PUSHT_GOAL)
+    return min(1., area/6300)
+
+
+def pusht_pair(trace, row, ref, seed):
+    label = f"PushT {seed}"
+    values = trace["overlaps"]
+    n = len(values)
+    require(isinstance(values, list) and 0 < n <= 300 and
+            len(trace["poses"]) == n+1 and len(trace["targets"]) == n, label)
+    for key, width in (("poses", 5), ("targets", 2)):
+        require(all(isinstance(v, list) and len(v) == width and
+                    all(type(x) in (int, float) and math.isfinite(x) for x in v) for v in trace[key]),
+                f"{label} invalid {key}")
+    require(all(type(v) in (int, float) and 0 <= v <= 1 for v in values)
+            and all(v <= 0.95 for v in values[:-1]) and (n == 300 or values[-1] > 0.95),
+            f"{label} coverage or termination")
+    # Pose zero precedes the first action and is never included in the score.
+    max_error = 0.
+    for step, (pose, overlap) in enumerate(zip(trace["poses"][1:], values), 1):
+        error = abs(pusht_overlap(*pose[2:])-overlap)
+        require(error <= 1e-12, f"{label} step {step} overlap differs from pose")
+        max_error = max(max_error, error)
+    best = max(values)
+    score = min(1., best/0.95)
+    for source in (row, trace):
+        check(source, label, seed=seed, steps=n, score=score, best=best, success=best > 0.95)
+    steps, value, success = ref["steps"], ref["score"], ref["success"]
+    # The archived upstream run has summary rows only. A score of 1 can also
+    # mean exactly 95% overlap at the horizon, so the reverse implication fails.
+    require(type(steps) is int and 1 <= steps <= 300 and type(success) is bool and
+            type(value) in (float, int) and 0 <= value <= 1 and
+            (value == 1 if success else steps == 300), f"{label} invalid Python summary")
+    return dict(seed=seed, score_delta=row["score"]-value, step_delta=n-steps,
+                julia=dict(steps=n, score=row["score"], success=row["success"], best=best,
+                           peak_step=values.index(best)+1, max_overlap_error=max_error,
+                           poses=trace["poses"], targets=trace["targets"], overlaps=values),
+                python=dict(steps=steps, score=value, success=success))
+
+
+def pusht(directory, *, pairs=False):
     summary = read(directory/"evaluation.json")
     seeds = range(100000, 100050)
     julia = indexed(summary["episodes"], seeds, "PushT Julia")
     python = indexed(read(directory/"python.json"), seeds, "PushT Python")
     with ZipFile(directory/"trajectories.zip") as archive:
         require(sorted(archive.namelist()) == [f"{seed}.json" for seed in seeds], "PushT archive entries")
-        for seed, row in julia.items():
-            trace = json.loads(archive.read(f"{seed}.json"))
-            values = trace["overlaps"]
-            n = len(values)
-            label = f"PushT {seed}"
-            require(0 < n <= 300 and len(trace["poses"]) == n+1 and len(trace["targets"]) == n, label)
-            for key, width in (("poses", 5), ("targets", 2)):
-                require(all(len(v) == width and all(map(math.isfinite, v)) for v in trace[key]),
-                        f"{label} invalid {key}")
-            require(all(0 <= v <= 1 for v in values) and all(v <= 0.95 for v in values[:-1])
-                    and (n == 300 or values[-1] > 0.95), f"{label} coverage or termination")
-            best = max(values)
-            for source in (row, trace):
-                check(source, label, seed=seed, steps=n, score=min(1., best/0.95), best=best,
-                      success=values[-1] > 0.95)
+        episodes = [pusht_pair(json.loads(archive.read(f"{s}.json")), julia[s], python[s], s) for s in seeds]
     mean = fmean(r["score"] for r in julia.values())
     successes = sum(r["success"] for r in julia.values())
     check(summary, "PushT", count=len(seeds), success=successes, mean_score=mean, max_steps=300)
-    gaps = [abs(julia[s]["score"] - python[s]["score"]) for s in seeds]
+    gaps = [abs(e["score_delta"]) for e in episodes]
     metrics = dict(n=len(seeds), verified_steps=sum(r["steps"] for r in julia.values()),
                    julia_success=successes, julia_mean=mean,
                    python_success=sum(r["success"] for r in python.values()),
@@ -108,7 +165,30 @@ def pusht(directory):
                    mean_absolute_difference=fmean(gaps), max_absolute_difference=max(gaps),
                    different_outcomes=[s for s in seeds if julia[s]["success"] != python[s]["success"]])
     check(read(directory/"comparison.json"), "PushT comparison", **metrics)
-    return metrics
+    if not pairs:
+        return metrics
+    outcomes = dict(both=0, julia_only=0, python_only=0, neither=0)
+    classes = {(True, True): "both", (True, False): "julia_only",
+               (False, True): "python_only", (False, False): "neither"}
+    for episode in episodes:
+        outcome = classes[episode["julia"]["success"], episode["python"]["success"]]
+        episode["outcome"] = outcome
+        outcomes[outcome] += 1
+    return dict(schema="pusht-pairs/v1", python_frames=False, metrics=metrics, outcomes=outcomes,
+                max_overlap_error=max(e["julia"]["max_overlap_error"] for e in episodes),
+                pairs=episodes)
+
+
+def print_pusht(result):
+    totals = result["outcomes"]
+    print("Julia overlaps checked from poses. Python summaries only. Deltas = Julia - Python.")
+    print(f"Both succeeded {totals['both']}, Julia only {totals['julia_only']}, "
+          f"Python only {totals['python_only']}, neither {totals['neither']}")
+    print("Seed    Julia      Python     Score delta   J/P steps   J peak@step    Outcome")
+    for e in result["pairs"]:
+        j, p = e["julia"], e["python"]
+        print(f"{e['seed']}  {j['score']:.7f}  {p['score']:.7f}  {e['score_delta']:+.9f}   "
+              f"{j['steps']:3}/{p['steps']:3}     {j['best']:8.4%}@{j['peak_step']:3}   {e['outcome']}")
 
 
 def handoff_frames(raw, label):
@@ -217,14 +297,18 @@ def audit():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print machine-readable metrics")
+    parser.add_argument("--pusht-pairs", action="store_true",
+                        help="only audit PushT, include paired results and Julia traces in JSON")
     args = parser.parse_args()
     try:
-        result = audit()
+        result = pusht(ROOT/"pusht/results", pairs=True) if args.pusht_pairs else audit()
     except (ValueError, OSError, KeyError, TypeError, IndexError, OverflowError, BadZipFile, struct.error) as error:
         parser.error(str(error))
     if args.json:
         print(json.dumps(result, indent=2, allow_nan=False))
         return
+    if args.pusht_pairs:
+        return print_pusht(result)
     p, t, a, w = (result[k] for k in ("playground", "pusht", "act", "tdmpc2"))
     print("Checked archived results offline")
     print(f"Playground    upright {p['upright']}/{p['locomotion_runs']}   hand reached "

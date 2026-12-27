@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PushT · 逐回合对照</title>
+<style>
+:root {
+  --bg:#f2f4f0; --ink:#193330; --sub:#566e69; --line:#d9e2dc;
+  --sea:#087461; --leaf:#c8ef9b; --orange:#c55920; --light:#e5f5ee;
+  font:14px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  color:var(--ink); background:var(--bg);
+}
+* {box-sizing:border-box}
+body {max-width:1350px; margin:auto; padding:24px clamp(12px,3vw,46px) 28px}
+header,.row,nav {display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+header,.spread {justify-content:space-between}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(23px,3vw,32px); letter-spacing:-1px; font-weight:680}
+h2 {font-size:16px; font-weight:650}
+small,.muted,footer {font-size:12px; color:var(--sub)}
+button,select,input {font:inherit; color:inherit; accent-color:var(--sea); min-width:0}
+button,select,input[type=search] {
+  background:white; border:1px solid #becdc7; padding:7px 11px; border-radius:8px; cursor:pointer;
+}
+input[type=search] {flex:1;cursor:text}
+button:hover:not(:disabled),select:hover {border-color:var(--sea); box-shadow:0 0 0 1px var(--sea)}
+button:disabled {opacity:.5;cursor:default}
+button.main {background:var(--sea); color:white; border-color:var(--sea)}
+[hidden] {display:none!important}
+#status {margin:8px 0 14px; font-size:13px; overflow-wrap:anywhere}
+.error {color:#a23d11}
+#intro,article {background:white; border:1px solid var(--line); border-radius:16px; min-width:0}
+#intro {padding:26px; line-height:1.8}
+pre {background:#183833;color:#d6f4ce;border-radius:9px;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+#counts {background:#163e37; color:white; border-radius:16px; display:grid;
+         grid-template-columns:1.5fr repeat(4,1fr); padding:12px; gap:8px; margin-bottom:16px}
+#counts button,#counts div {border:none; background:transparent; text-align:left; padding:8px 15px}
+#counts button {border-left:1px solid #42645d;border-radius:7px}
+#counts button[aria-pressed=true] {background:var(--leaf);color:#12362c}
+#counts button:hover {box-shadow:0 0 0 1px var(--leaf)}
+#counts b {display:block;font-size:26px;font-weight:600}
+#counts div b {color:var(--leaf)}
+#layout {display:grid;grid-template-columns: minmax(280px,29%) 1fr;gap:16px}
+article {padding:18px}
+#browser {display:flex;flex-direction:column;gap:12px}
+#records {height:486px;overflow:auto;scrollbar-width:thin; margin:0 -6px;padding:0 6px}
+#records button {display:grid; grid-template-columns:1fr auto; width:100%; text-align:left; padding:10px;
+  border:none; border-bottom:1px solid var(--line); border-radius:8px; gap:3px}
+#records button[aria-pressed=true] {background:var(--light); box-shadow:inset 3px 0 var(--sea)}
+#records i {background:var(--line);height:4px;border-radius:5px;align-self:center}
+#records em {display:block;height:100%;border-radius:5px;background:var(--orange)}
+.mono {font-family:ui-monospace,monospace}
+#badge {font-size:12px;background:var(--light);padding:3px 9px;border-radius:6px}
+#detail h2 {font-size:20px}
+#inspection {display:grid;grid-template-columns:1.1fr 1fr;gap:21px; margin-top:14px; align-items:center}
+#inspection>div {min-width:0}
+#board {display:block;width:100%; max-width:365px; margin:auto; border-radius:12px;background:#f4f7f4}
+.legend {display:flex; gap:8px; justify-content:center; flex-wrap:wrap; font-size:12px; margin-top:8px}
+.legend span:before {content:"";display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--swatch);margin-right:4px}
+table {width:100%;border-collapse:collapse;margin-top:10px}
+th,td {font-weight:500;border-bottom:1px solid var(--line); padding:8px 1px;text-align:right}
+th:first-child,td:first-child {text-align:left}
+th {color:var(--sub);font-size:12px}
+#delta {font:600 clamp(21px,2vw,29px) ui-monospace,monospace; letter-spacing:-.06em;color:var(--orange)}
+#frameData {margin-top:15px; padding:12px 14px; background:var(--light);border-radius:10px}
+#frameData strong {font-size:22px;color:var(--sea)}
+#frameData p {font-size:13px; margin-top:3px}
+#timeline {width:100%;height:92px;display:block;cursor:crosshair;background:#f5f8f5; border-radius:8px; margin-top:14px}
+#step {width:100%;margin:4px 0; cursor:pointer}
+#controls button {font-size:13px; padding:6px 10px}
+#controls output {margin-left:auto}
+#empty {align-self:center;text-align:center;padding:56px 8px}
+footer {margin-top:15px;line-height:1.9}
+@media(max-width:1000px) {
+  body {padding:16px 12px} article {padding:12px} #layout {grid-template-columns:266px 1fr;gap:10px}
+  #inspection {gap:12px} table {font-size:13px}
+}
+@media(max-width:860px) {
+  #layout {display:flex;flex-direction:column-reverse}
+  #records {height:280px}
+  #counts {gap:4px} #counts button,#counts div {padding:5px 8px}
+}
+@media(max-width:585px) {
+  #counts {grid-template-columns:1fr 1fr;padding:8px; margin-bottom:10px}
+  #counts div {grid-column:1/-1}
+  #counts b {display:inline;float:right;font-size:18px}
+  #counts button {line-height:28px} #inspection {display:block}
+  #board {max-width:264px} #delta {font-size:20px}
+  .legend {margin-bottom:12px} #frameData {margin-top:10px} th,td {padding:5px 1px}
+  #controls {gap:5px} #controls button {padding:6px} #controls output {font-size:12px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>PushT <span style="color:var(--sea)">/</span> 逐回合对照</h1>
+  <nav>
+    <button id="open" class="main">打开配对 JSON</button>
+    <input id="file" type="file" accept=".json" hidden>
+    <button id="save" disabled>保存独立网页</button>
+  </nav>
+</header>
+<p id="status" role="status">用同一批种子对照 Julia 和 Python 的独立闭环结果。</p>
+<section id="intro">
+  <h2>从归档轨迹生成配对报告</h2>
+  <p>在仓库根目录运行以下命令，然后打开生成的 pusht-pairs.json。</p>
+  <pre>python3 examples/policy_audit.py --pusht-pairs --json &gt; pusht-pairs.json</pre>
+  <p>只需要 Python 标准库。数据在本地处理，保存的网页包含整份报告，可离线分享。</p>
+</section>
+<main id="app" hidden>
+  <section id="counts" aria-label="按两边的达标结果筛选，再次点击清除">
+    <div>达标判定不同<b id="different"></b></div>
+    <button data-filter="both">双方达标<b></b></button>
+    <button data-filter="neither">双方未达标<b></b></button>
+    <button data-filter="julia_only">仅 Julia 达标<b></b></button>
+    <button data-filter="python_only">仅 Python 达标<b></b></button>
+  </section>
+  <div id="layout">
+    <article id="browser">
+      <div class="row spread"><h2>配对种子 <small id="total"></small></h2><button id="reset">显示全部</button></div>
+      <div class="row">
+        <input type="search" id="query" placeholder="查找种子" aria-label="查找种子">
+        <select id="sort" aria-label="排序">
+          <option value="gap">绝对分差 ↓</option>
+          <option value="seed">种子编号 ↑</option>
+          <option value="peak">距 95% 最近</option>
+          <option value="speed">Julia 步数 ↑</option>
+        </select>
+      </div>
+      <small>橙条为绝对分差，相对全体最大值缩放</small>
+      <div id="records"></div>
+    </article>
+    <article id="detail">
+      <div class="row spread">
+        <div class="row"><h2 id="seed"></h2><span id="badge"></span></div>
+        <div class="row"><button id="prev">上一回合</button><button id="next">下一回合</button></div>
+      </div>
+      <div id="inspection">
+        <div>
+          <svg id="board" viewBox="0 0 512 512" role="img" aria-label="Julia 物体与推杆位姿">
+            <defs>
+              <path id="tee" d="M-60 0H60V30H15V120H-15V30H-60Z"/>
+              <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.45" fill="#d3dfd7"/>
+              </pattern>
+            </defs>
+            <rect width="512" height="512" fill="url(#grid)"/>
+            <rect x="5" y="5" width="501" height="501" rx="13" stroke="#b8cac2" stroke-width="4" fill="none"/>
+            <use href="#tee" transform="translate(256 256) rotate(45)" fill="#b2de70" stroke="#699932" stroke-width="2"/>
+            <polyline id="trail" fill="none" stroke="#da7134" stroke-width="3" opacity=".55"/>
+            <use id="block" href="#tee" fill="#098675" fill-opacity=".78" stroke="#085d52" stroke-width="2"/>
+            <circle id="pusher" r="15" fill="#e17435" stroke="white" stroke-width="3"/>
+            <path id="target" d="M-9 0H9 M0 -9V9" stroke="#4b3525" stroke-width="3"/>
+          </svg>
+          <div class="legend"><span style="--swatch:#098675">物体</span><span style="--swatch:#b2de70">目标区</span>
+            <span style="--swatch:#e17435">推杆</span> ＋ 指令位置</div>
+        </div>
+        <div>
+          <div class="row spread"><small>分差 · Julia − Python</small><b id="delta"></b></div>
+          <table>
+            <thead><tr><th>回合</th><th>Julia</th><th>Python</th></tr></thead>
+            <tbody id="scores"></tbody>
+          </table>
+          <p class="muted" style="margin-top:8px">Python 仅有回合摘要。位姿、指令和覆盖率曲线均来自 Julia。</p>
+          <div id="frameData">
+            <div class="row spread"><b>当前覆盖率</b><strong id="overlap"></strong></div>
+            <p id="best"></p>
+            <p id="margin"></p>
+          </div>
+        </div>
+      </div>
+      <canvas id="timeline" aria-label="Julia 覆盖率曲线，虚线为 95%"></canvas>
+      <input type="range" id="step" min="0" aria-label="Julia 控制步">
+      <div id="controls" class="row">
+        <button id="play" class="main">播放</button><button id="start">初态</button>
+        <button id="peak">首个峰值</button><button id="last">末步</button>
+        <output id="progress" for="step"></output>
+      </div>
+    </article>
+    <article id="empty" hidden>没有符合筛选条件的回合。<button id="clear">显示全部</button></article>
+  </div>
+</main>
+<footer>
+  <p>首次覆盖率严格超过 95% 才达标，最多运行 300 步。得分为最高覆盖率除以 0.95，上限为 1。初态不计分。</p>
+  <p>点击上方计数筛选，再次点击取消。图中虚线标注达标阈值，点击曲线可跳至任意控制步。</p>
+  <p>此页展示命令行报告。源数据复核需重新运行审计脚本，位姿的几何核对无法替代物理重放。</p>
+</footer>
+<script type="application/json" id="data"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const buttons = Array.from(document.querySelectorAll('[data-filter]'));
+const labels = Object.fromEntries(buttons.map(b=>[b.dataset.filter,b.firstChild.textContent]));
+const pct = value => (value*100).toFixed(4)+'%';
+const signed = value => (value>0?'+':'')+value.toFixed(9);
+let report, selected, visible, filter='', timer, revision=0;
+
+function validate(data) {
+  function check(value, label) { if (!value) throw Error(label); }
+  const fraction = x=>Number.isFinite(x) && x>=0 && x<=1;
+  const near = (x,y)=>Number.isFinite(x) && Math.abs(x-y)<=1e-12;
+  const table = (rows,n,w)=>Array.isArray(rows) && rows.length===n &&
+    rows.every(row=>Array.isArray(row) && row.length===w && row.every(Number.isFinite));
+  check(data?.schema==='pusht-pairs/v1' && data.python_frames===false &&
+        Array.isArray(data.pairs) && data.pairs.length===50, '需要完整的 pusht-pairs/v1 报告。');
+  const counts = {both:0,neither:0,julia_only:0,python_only:0};
+  let steps=0, gap=0, maxGap=0, maxError=0, sumJ=0, sumP=0;
+  const disagreements=[];
+  for (const [index,e] of data.pairs.entries()) {
+    const j=e.julia, p=e.python, msg='种子 '+(100000+index)+' 的配对数据无效。';
+    check(e.seed===100000+index,msg);
+    for (const row of [j,p]) {
+      check(typeof row.success==='boolean' && fraction(row.score) && Number.isInteger(row.steps)
+        && row.steps>=1 && row.steps<=300 && (row.success?row.score===1:row.steps===300),msg);
+    }
+    check(table(j.poses,j.steps+1,5) && table(j.targets,j.steps,2) && Array.isArray(j.overlaps)
+      && j.overlaps.length===j.steps && j.overlaps.every(fraction)
+      && j.overlaps.slice(0,-1).every(x=>x<=.95),msg);
+    check(j.best===Math.max(...j.overlaps) && j.success===(j.best>.95)
+      && j.peak_step===j.overlaps.indexOf(j.best)+1 && near(j.score,Math.min(1,j.best/.95))
+      && fraction(j.max_overlap_error) && j.max_overlap_error<=1e-12,msg);
+    const group=j.success?(p.success?'both':'julia_only'):(p.success?'python_only':'neither');
+    check(group===e.outcome && near(e.score_delta,j.score-p.score) && e.step_delta===j.steps-p.steps,msg);
+    counts[group]++;
+    if (j.success!==p.success) disagreements.push(e.seed);
+    steps+=j.steps;
+    sumJ+=j.score;
+    sumP+=p.score;
+    gap+=Math.abs(e.score_delta);
+    maxGap=Math.max(maxGap,Math.abs(e.score_delta));
+    maxError=Math.max(maxError,j.max_overlap_error);
+  }
+  const m=data.metrics;
+  check(Object.keys(counts).every(k=>counts[k]===data.outcomes[k])
+    && m.n===50 && steps===m.verified_steps && near(gap/50,m.mean_absolute_difference)
+    && near(maxGap,m.max_absolute_difference) && data.max_overlap_error===maxError
+    && m.julia_success===counts.both+counts.julia_only && m.python_success===counts.both+counts.python_only
+    && near(sumJ/50,m.julia_mean) && near(sumP/50,m.python_mean)
+    && JSON.stringify(disagreements)===JSON.stringify(m.different_outcomes),'汇总与逐回合数据不一致。');
+  // Rebuild only fields checked above. Extra metadata from local files stays local.
+  const pairs=data.pairs.map(e=>{
+    const {seed,outcome,score_delta,step_delta}=e;
+    const {steps,score,success,best,peak_step,max_overlap_error,poses,targets,overlaps}=e.julia;
+    return {seed,outcome,score_delta,step_delta,
+      julia:{steps,score,success,best,peak_step,max_overlap_error,poses,targets,overlaps},
+      python:{steps:e.python.steps,score:e.python.score,success:e.python.success}};
+  });
+  const {n,verified_steps,julia_success,julia_mean,python_success,python_mean,
+         mean_absolute_difference,max_absolute_difference,different_outcomes}=m;
+  return {schema:data.schema,python_frames:false,max_overlap_error:maxError,outcomes:counts,pairs,
+    metrics:{n,verified_steps,julia_success,julia_mean,python_success,python_mean,
+             mean_absolute_difference,max_absolute_difference,different_outcomes}};
+}
+
+function pause() {
+  clearInterval(timer);
+  timer=null;
+  $('play').textContent='播放';
+}
+
+function chart() {
+  if (!selected) return;
+  const canvas=$('timeline'), w=canvas.clientWidth, h=canvas.clientHeight;
+  const ratio=window.devicePixelRatio||1;
+  canvas.width=w*ratio;
+  canvas.height=h*ratio;
+  const ctx=canvas.getContext('2d'), j=selected.julia, step=+$('step').value;
+  ctx.scale(ratio,ratio);
+  const x=t=>3+(w-6)*t/j.steps, y=value=>h-6-(h-20)*value;
+  ctx.strokeStyle='#cb7630';
+  ctx.setLineDash([5,4]);
+  ctx.beginPath();ctx.moveTo(0,y(.95));ctx.lineTo(w,y(.95));ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='#944118';ctx.fillText('95%',4,12);
+  ctx.beginPath();
+  j.overlaps.forEach((value,i)=>ctx.lineTo(x(i+1),y(value)));
+  ctx.strokeStyle='#087461';ctx.lineWidth=2;ctx.stroke();
+  ctx.lineTo(x(j.steps),h);ctx.lineTo(x(1),h);ctx.closePath();
+  ctx.fillStyle='#12937122';ctx.fill();
+  ctx.beginPath();ctx.moveTo(x(step),0);ctx.lineTo(x(step),h);
+  ctx.strokeStyle='#173e36';ctx.lineWidth=1;ctx.stroke();
+  if (step) {
+    ctx.beginPath();ctx.arc(x(step),y(j.overlaps[step-1]),4,0,Math.PI*2);
+    ctx.fillStyle='#c55920';ctx.fill();
+  }
+}
+
+function frame(t) {
+  const j=selected.julia, [a,b,x,y,r]=j.poses[t];
+  $('step').value=t;
+  $('block').setAttribute('transform','translate('+x+' '+y+') rotate('+r*180/Math.PI+')');
+  $('pusher').setAttribute('cx',a);
+  $('pusher').setAttribute('cy',b);
+  $('trail').setAttribute('points',j.poses.slice(0,t+1).map(v=>v[0]+','+v[1]).join(' '));
+  $('target').style.display=t?'':'none';
+  if (t) $('target').setAttribute('transform','translate('+j.targets[t-1].join(' ')+')');
+  $('overlap').textContent=t?pct(j.overlaps[t-1]):'初态';
+  $('progress').textContent=t+' / '+j.steps+' 步 · '+(t/10).toFixed(1)+' s';
+  chart();
+}
+
+function choose(e) {
+  pause();
+  selected=e;
+  $('detail').hidden=!e;
+  $('empty').hidden=!!e;
+  if (!e) return;
+  const index=visible.indexOf(e);
+  $('prev').disabled=index===0;
+  $('next').disabled=index===visible.length-1;
+  for (const [i,b] of Array.from($('records').children).entries()) {
+    b.setAttribute('aria-pressed',i===index);
+    if (i===index) {
+      const parent=$('records'), pos=b.getBoundingClientRect().top-parent.getBoundingClientRect().top;
+      if (pos<0 || pos+b.offsetHeight>parent.clientHeight) parent.scrollTop+=pos;
+    }
+  }
+  const j=e.julia;
+  $('seed').textContent='种子 '+e.seed;
+  $('badge').textContent=labels[e.outcome];
+  $('delta').textContent=signed(e.score_delta);
+  $('scores').replaceChildren();
+  for (const [name,value] of [['得分',v=>v.score.toFixed(7)],['步数',v=>v.steps],['达标',v=>v.success?'是':'否']]) {
+    const row=$('scores').insertRow();
+    for (const text of [name,value(j),value(e.python)]) row.insertCell().textContent=text;
+  }
+  $('best').textContent='最高 '+pct(j.best)+' · 首次在第 '+j.peak_step+' 步';
+  $('margin').textContent=(j.success?'超过':'距离')+'阈值 '+(Math.abs(j.best-.95)*100).toFixed(4)+' 个百分点';
+  $('step').max=j.steps;
+  frame(j.peak_step);
+}
+
+function list() {
+  const key={gap:e=>-Math.abs(e.score_delta),seed:e=>e.seed,peak:e=>Math.abs(.95-e.julia.best),
+             speed:e=>e.julia.steps}[$('sort').value];
+  visible=report.pairs.filter(e=>(!filter||filter===e.outcome) && String(e.seed).includes($('query').value.trim()));
+  visible.sort((a,b)=>key(a)-key(b)||a.seed-b.seed);
+  for (const button of buttons) button.setAttribute('aria-pressed',filter===button.dataset.filter);
+  $('total').textContent=visible.length+' / '+report.pairs.length;
+  $('records').replaceChildren();
+  for (const e of visible) {
+    const button=document.createElement('button');
+    for (const text of [e.seed,signed(e.score_delta)]) {
+      const node=document.createElement('b');
+      node.className='mono';node.textContent=text;button.append(node);
+    }
+    const note=document.createElement('small'), bar=document.createElement('i'), fill=document.createElement('em');
+    note.textContent=labels[e.outcome];
+    fill.style.width=100*Math.abs(e.score_delta)/(report.metrics.max_absolute_difference||1)+'%';
+    bar.append(fill);button.append(note,bar);
+    button.onclick=()=>{
+      choose(e);
+      if (matchMedia('(max-width:860px)').matches) $('detail').scrollIntoView();
+    };
+    $('records').append(button);
+  }
+  choose(visible[0]);
+}
+
+function reset() {
+  filter='';
+  $('query').value='';
+  list();
+}
+
+function display(raw) {
+  const parsed=validate(JSON.parse(raw));
+  report=parsed;
+  $('intro').hidden=true;
+  $('app').hidden=false;
+  $('save').disabled=false;
+  $('status').className='';
+  const m=report.metrics;
+  $('status').textContent='50 组同种子配对   ·   Julia 共 '+m.verified_steps.toLocaleString('en-US')+
+    ' 步   ·   平均绝对分差 '+m.mean_absolute_difference.toFixed(7)+'   ·   最大覆盖率复算误差 '+
+    report.max_overlap_error.toExponential(2);
+  $('different').textContent=m.different_outcomes.length+' / '+m.n;
+  for (const b of buttons) b.querySelector('b').textContent=report.outcomes[b.dataset.filter];
+  $('sort').value='gap';
+  reset();
+}
+
+function failed(error) {
+  $('status').className='error';
+  $('status').textContent='未载入。'+(error.constructor===Error?error.message:'请检查文件格式。')+
+    (report?' 当前展示和保存的仍是上次成功载入的报告。':'');
+}
+
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async event=>{
+  const file=event.target.files[0];
+  if (!file) return;
+  const id=++revision;
+  event.target.value='';
+  try {
+    if (file.size>8*1024*1024) throw Error('请使用 8 MiB 以内的配对报告。');
+    const raw=await file.text();
+    if (id===revision) display(raw);
+  } catch (error) { if (id===revision) failed(error); }
+};
+$('save').onclick=()=>{
+  const copy=document.documentElement.cloneNode(true);
+  copy.querySelector('#data').textContent=JSON.stringify(report).replace(/</g,'\\u003c');
+  copy.querySelector('#records').replaceChildren();
+  const blob=new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='pusht-pairs.html';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+for (const b of buttons) b.onclick=()=>{filter=filter===b.dataset.filter?'':b.dataset.filter;list();};
+$('query').oninput=list;
+$('sort').onchange=list;
+$('reset').onclick=$('clear').onclick=reset;
+$('prev').onclick=()=>choose(visible[visible.indexOf(selected)-1]);
+$('next').onclick=()=>choose(visible[visible.indexOf(selected)+1]);
+$('step').oninput=()=>{pause();frame(+$('step').value);};
+$('timeline').onclick=event=>{
+  pause();
+  const r=$('timeline').getBoundingClientRect();
+  const pos=Math.min(1,Math.max(0,(event.clientX-r.left-3)/(r.width-6)));
+  frame(Math.round(pos*selected.julia.steps));
+};
+$('peak').onclick=()=>{pause();frame(selected.julia.peak_step);};
+$('start').onclick=()=>{pause();frame(0);};
+$('last').onclick=()=>{pause();frame(selected.julia.steps);};
+$('play').onclick=()=>{
+  if (timer) return pause();
+  const last=selected.julia.steps;
+  if (+$('step').value===last) frame(0);
+  $('play').textContent='暂停';
+  timer=setInterval(()=>{
+    frame(+$('step').value+1);
+    if (+$('step').value===last) pause();
+  },100);
+};
+window.addEventListener('resize',chart);
+const packed=$('data').textContent;
+if (packed) {
+  try { display(packed); } catch (error) { failed(error); }
+}
+</script>
+</body>
+</html>

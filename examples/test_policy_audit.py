@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -62,6 +63,82 @@ class PolicyAudit(unittest.TestCase):
         with self.mutated("evaluation.json", lambda d: d["episodes"][0].update(score=1.0)), \
                 self.assertRaisesRegex(ValueError, "100000 / score"):
             policy.pusht(policy.ROOT/"pusht/results")
+
+    def test_pusht_pairs_from_any_directory(self):
+        run = subprocess.run([sys.executable, policy.__file__, "--pusht-pairs", "--json"],
+                             cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["schema"], "pusht-pairs/v1")
+        self.assertIs(report["python_frames"], False)
+        self.assertEqual(report["outcomes"], dict(both=14, neither=36, julia_only=0, python_only=0))
+        self.assertLess(report["max_overlap_error"], 1e-12)
+        pairs = report["pairs"]
+        self.assertEqual([e["seed"] for e in pairs], list(range(100000, 100050)))
+        self.assertEqual(sum(len(e["julia"]["overlaps"]) for e in pairs), 13420)
+        self.assertTrue(all(set(e["python"]) == {"steps", "success", "score"} for e in pairs))
+        self.assertTrue(all(e["step_delta"] == 0 for e in pairs))
+        worst = max(pairs, key=lambda e: abs(e["score_delta"]))
+        self.assertEqual(worst["seed"], 100039)
+        self.assertAlmostEqual(worst["score_delta"], -.026254160781079894)
+        self.assertEqual(pairs[30]["julia"]["peak_step"], 236)
+        self.assertEqual(pairs[43]["julia"]["peak_step"], 1)  # ties use the earliest frame
+
+    def test_pusht_geometry_and_strict_threshold(self):
+        pi = math.pi
+        self.assertAlmostEqual(policy.pusht_overlap(256, 256, pi/4), 1.)
+        self.assertEqual(policy.pusht_overlap(0, 0, 0), 0.)
+        # Translation along the local x axis loses 2.625 * 120 square units.
+        shift = 2.625 / math.sqrt(2)
+        pose = [0, 0, 256+shift, 256+shift, pi/4]
+        self.assertAlmostEqual(policy.pusht_overlap(*pose[2:]), .95)
+        row = dict(seed=2, steps=300, best=.95, score=1., success=False)
+        trace = dict(row, poses=[[0, 0, 256, 256, pi/4]] + [pose]*300,
+                     targets=[[0, 0]]*300, overlaps=[.95]*300)
+        ref = dict(steps=300, success=False, score=1.)
+        pair = policy.pusht_pair(trace, row, ref, 2)
+        self.assertFalse(pair["julia"]["success"])
+        self.assertEqual(pair["julia"]["peak_step"], 1)
+        trace["overlaps"][0] = .951
+        with self.assertRaisesRegex(ValueError, "termination"):
+            policy.pusht_pair(trace, row, ref, 2)
+
+    def test_pusht_detects_tampering_outside_peak(self):
+        directory = policy.ROOT/"pusht/results"
+        with policy.ZipFile(directory/"trajectories.zip") as archive:
+            trace = json.loads(archive.read("100003.json"))
+        ref = policy.read(directory/"python.json")[3]
+        for key, value, error in (("poses", [0]*5, "step 49"), ("overlaps", .1, "step 49"),
+                                  ("targets", [False, 0], "targets"), ("overlaps", False, "coverage")):
+            changed = deepcopy(trace)
+            changed[key][-2] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
+                policy.pusht_pair(changed, trace, ref, 100003)
+
+    def test_pusht_python_summary_bounds(self):
+        for field, value in (("score", True), ("score", float("nan")), ("score", 1.1),
+                             ("steps", 299), ("steps", 300.), ("success", True), ("success", 0)):
+            with self.subTest(field=field), self.mutated("python.json", lambda d: d[0].update({field: value})), \
+                    self.assertRaisesRegex(ValueError, "100000 invalid Python"):
+                policy.pusht(policy.ROOT/"pusht/results")
+
+    def test_pusht_disagreements_paired_by_seed(self):
+        directory = policy.ROOT/"pusht/results"
+        refs = policy.read(directory/"python.json")
+        refs[0].update(steps=22, score=1., success=True)
+        refs[3].update(steps=300, score=1., success=False)
+        summary = policy.read(directory/"comparison.json")
+        increase = 1. - .9463665680364836
+        summary["python_mean"] += increase / 50
+        summary["mean_absolute_difference"] += increase / 50
+        summary["max_absolute_difference"] = 1. - .9452868694226725
+        summary["different_outcomes"] = [100000, 100003]
+        with patch.object(policy, "read", side_effect=[policy.read(directory/"evaluation.json"),
+                                                      refs[::-1], summary]):
+            report = policy.pusht(directory, pairs=True)
+        self.assertEqual(report["outcomes"], dict(both=13, neither=35, julia_only=1, python_only=1))
+        self.assertEqual(report["pairs"][0]["outcome"], "python_only")
+        self.assertEqual(report["pairs"][0]["step_delta"], 278)
+        self.assertEqual(report["pairs"][3]["outcome"], "julia_only")
 
     def test_act_reward_and_last_hold_are_separate(self):
         for field, value in (("first_success", 1), ("hold_steps", 300), ("total", 0)):
