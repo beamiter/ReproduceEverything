@@ -2166,3 +2166,14 @@ targeted suites passed 914 checks with verified inputs and logs. The
      removed the replay worker after update 128 while the learner and both
      actors stayed alive. All [128 subsequent updates](evidence/rl-apex/restore.txt)
      matched the uninterrupted run, including losses and TD errors.
+
+## Batch BZ — checking replay across Julia sessions
+
+404. The [restart experiment](examples/apex_restart.jl) runs two independent
+     Julia sessions in sequence. After 14 insertions into five slots, the
+     [second session](examples/test_apex_restart.jl) checks that the old keys
+     are rejected and compares 32 batches with the uninterrupted reference.
+405. A second checkpoint captures the ring while another task draws batches.
+     The [test](examples/RL_APEX.md#跨会话核对抽样) uses the saved sample count to
+     identify the expected next batch. The [run log](evidence/rl-apex/restart.txt)
+     records the comparison.

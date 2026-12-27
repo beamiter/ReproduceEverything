@@ -1,0 +1,7 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/apex_restart.jl
+checkpoint (pid = 2, size = 5, capacity = 5, inserted = 14, sampled = 10, updated = 10, stale = 5)
+same_rrid=true old_key_rejected=true
+identical_batches=32/32 (pid = 2, size = 5, capacity = 5, inserted = 14, sampled = 170, updated = 170, stale = 5)
+concurrent_snapshot_completed=2 next_batch_identical=true
