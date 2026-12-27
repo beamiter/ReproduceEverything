@@ -10,9 +10,11 @@
 julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 ```
 
-[车辆轨迹实验室](examples/DRIVE_LAB.md)把纵向规划、自行车模型和自适应积分放在同一条 40 m 路线上。选择三种弯道，比较五档积分步长或六档转向偏差，拖动时间轴并导出 CSV。以连续转弯为例，前轮转角持续向左偏 1°，行驶 40 m 后，后轴中心就会偏离原始终点 4.93 m。切换到「转向偏差」可查看解析轨迹和一阶预测之间的差距。
+[车辆轨迹实验室](examples/DRIVE_LAB.md)把纵向规划、自行车模型和自适应积分放在同一条 40 m 路线上。可在三种弯道里比较五档积分步长和六档转向偏差，拖动时间轴并导出 CSV。
 
-[![车辆轨迹实验室，比较原始路线、偏转路线和一阶预测](examples/drive_bias.png)](examples/DRIVE_LAB.md)
+前轮持续向左偏 1°，只允许改一秒的指令，哪一秒最有效？切换到「单段纠偏」，比较八个时段。连续转弯时，在 1–2 秒额外向右修正 5.73°，终点误差从 4.928 m 降至 0.230 m。切换到发卡弯，同样偏差下效果最好的时段变成了 3–4 秒。[计算方法和适用范围](examples/DRIVE_LAB.md#只能修正一秒时哪一秒更有效)
+
+[![车辆轨迹实验室，单段纠偏前后的路线与终点误差](examples/drive_trim.png)](examples/DRIVE_LAB.md)
 
 | 想复现的内容 | 入口 |
 | --- | --- |
@@ -115,6 +117,7 @@ CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运�
 | 如果在循环中反复执行 | 可复用的接口 | 每次调用后需要保留的内容 |
 | --- | --- | --- |
 | 强化学习经验回放 | [`sample_batch!`](rl/OPTIMIZATION_REPORT.md#复用回放采样数组) 支持均匀、累积分布和索引树采样 | 下一批会覆盖输出数组。跨批保留的槽位、样本和权重需自行复制 |
+| 多段车辆轨迹求导 | [`bicycle_rollout_pullback!`](core/README.md#哪段转向最影响终点) 一次反传求终端目标对每段转角、速度和时长的梯度 | 每次覆盖输出向量。10,000 段 Float64 指令的[预热基准](benchmarks/bicycle_pullback.jl)中，复用输出时新增堆分配为 0 B |
 | 车辆轨迹重规划 | [`search_path(...; workspace=ws)`](astar/OPTIMIZATION_REPORT.md#连续重规划中的工作区复用) | 返回路径有独立存储。并行搜索各用一个工作区 |
 | 双足策略逐步推理 | [`ScratchWalk.Controller`](tdmpc2/SCRATCH.md#推理基准) 支持残差 PPO 和 TD-MPC2 | 每个环境单独保存控制器和动作向量。新回合从第 0 步开始 |
 
@@ -126,6 +129,15 @@ CI 缓存 Julia depot 与 pip 依赖，同一分支的新推送会取消旧运�
 python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce-portable
 python3 scripts/check_report.py --current --require-profile portable /tmp/reproduce-portable
 python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
+```
+
+[按 Git 改动选择回归](docs/OFFLINE_REGRESSION.md#按-git-改动选择回归)可以只跑涉及的套件。下面比较当前分支与 `origin/master` 的共同祖先，包括工作区内的改动。若只关心尚未提交的修改，可改用 `base=$(git rev-parse HEAD)`。第一条 Python 命令列出待测项，只有列表非空时才需要执行后两条。
+
+```sh
+base=$(git merge-base origin/master HEAD)
+python3 scripts/check_all.py --changed-since "$base" --profile portable --list
+python3 scripts/check_all.py --changed-since "$base" --profile portable --jobs 2 --output ../changed
+python3 scripts/check_report.py --require-changed-since "$base" --changed-profile portable ../changed
 ```
 
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
@@ -180,6 +192,8 @@ julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
 [整个训练会话的恢复示例](examples/RL_APEX.md#恢复整个训练会话)在第 112 次更新后保存两个网络、优化器动量、待交付的采集批次和回放池。新会话可直接续训，也可交换两个采集进程的分工，逐次对照余下的 144 次更新。
 
 [自动续训实验](examples/RL_APEX.md#学习进程退出后自动续训)让学习进程在第 149 次更新后退出。监督脚本从第 128 次更新的断点重启，核对重算的 21 次更新，并生成可与连续训练逐字节比较的日志。
+
+监督脚本本身退出后，可在同机相同环境下用 `python3 scripts/apex_supervisor.py RUN_DIR --resume` 继续尚未完成的实验。将 `RUN_DIR` 换成自己创建且带有 `run.json` 的可信私有目录。[恢复条件与实测](examples/RL_APEX.md#监督进程中断后继续训练)
 
 ### 多进程 R2D2 记忆实验
 

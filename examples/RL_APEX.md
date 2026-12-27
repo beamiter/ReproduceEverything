@@ -202,3 +202,49 @@ cmp "$run/baseline/result.log" "$run/paused/result.log"
 - Linux 下，监督进程被强制结束后，[守护进程](../scripts/r2d2_guard.py)会清理当前学习进程和工作进程。如果提示 `run directory is in use`，请等旧进程退出后再恢复。
 - [运行记录](../scripts/apex_run.py)保存实验代码、JuliaFunRL 源文件、项目清单的联合摘要以及平台信息。已结算的尝试还保存日志和新增断点的摘要。监督进程意外退出时，末次尝试可能尚未结算。此时先核对所有完整行与已发布断点的边界，丢弃未写完的末行。Julia 加载时另行检查断点格式、版本和内容摘要。
 - 摘要只能帮助发现数据变化。请勿加载他人提供的断点或把运行目录开放给其他用户写入。遇到日志分歧、断点缺失或版本变化时，请保留原目录用于排查。
+
+### 在 Linux 上中断监督脚本
+
+沿用上面的 `run` 变量和连续训练结果。下面的观察程序只向它自己启动的监督进程发送 `SIGKILL`。守护进程在清理期间持有目录锁。观察程序取得并释放该锁后，再启动一次监督脚本。
+
+```sh
+python3 - "$run" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(sys.argv[1])
+job = root / "interrupted"
+if job.exists():
+    raise SystemExit("choose a new directory")
+command = [sys.executable, "scripts/apex_supervisor.py", job]
+with subprocess.Popen(command) as supervisor:
+    while not (job / "checkpoint-8.jls").exists():
+        if supervisor.poll() is not None:
+            raise SystemExit("supervisor exited before checkpoint 8")
+        time.sleep(0.001)
+    supervisor.kill()
+    if supervisor.wait() != -9:
+        raise SystemExit("interruption was not observed")
+
+fd = os.open(job, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+finally:
+    os.close(fd)
+subprocess.run([*command, "--resume"], check=True)
+subprocess.run(["cmp", root / "baseline/result.log", job / "result.log"], check=True)
+PY
+```
+
+从观察到断点到监督进程退出之间，学习进程可能已经写出更多更新。以日志中的完整行和实际发布的断点为准。
+
+[同机实测记录](../evidence/rl-apex/supervisor-resume.txt)使用 Julia 1.12.6、Flux 0.16.10，Julia 与 OpenBLAS 均为单线程。两次都从新启动的监督进程恢复。最终日志与本次连续训练和[仓库归档](../evidence/rl-apex/updates.txt)逐字节一致。
+
+| 中断情况 | 首次尝试的完整更新数 | 恢复起点 | 核对的重复更新 | 与连续训练一致的日志行 |
+| --- | ---: | ---: | ---: | ---: |
+| 监督进程收到 SIGKILL | 128 | 129 | 0 | 258/258 |
+| 学习进程在更新 149 后退出，自动重试上限为 0 | 149 | 129 | 21 | 258/258 |

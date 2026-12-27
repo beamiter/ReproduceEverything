@@ -2203,3 +2203,42 @@ targeted suites passed 914 checks with verified inputs and logs. The
      [payout experiment](examples/RL_APEX.md#学习进程退出后自动续训) stops the
      learner after update 149 and compares the [recovered trace](evidence/rl-apex/updates.txt)
      with the [uninterrupted run](evidence/rl-apex/supervised.txt).
+
+## Batch CC — terminal gradients and steering corrections
+
+412. [Bicycle pullbacks](core/src/vehicle.jl) propagate gradients from the last
+     pose to every steering, speed and duration command. The [benchmark](benchmarks/bicycle_pullback.jl)
+     checks 10,000 steps against saved Jacobians and measures allocation with
+     and without a reusable output buffer.
+413. The [drive lab](examples/DRIVE_LAB.md#只能修正一秒时哪一秒更有效) tests a
+     bounded steering adjustment during each of eight one-second intervals.
+     In the continuous turns with a +1° bias, changing just the second
+     interval reduces endpoint error from 4.928 m to 0.230 m.
+414. The [offline browser check](examples/check_drive_lab.py) integrates
+     all 144 corrected drives independently. Across three modes it checks
+     56,817 rows from 177 CSV downloads.
+
+## Batch CD — choosing and checking regression coverage
+
+415. The [suite selector](scripts/check_changes.py) compares a local Git
+     revision to the working tree and includes both ends of renames. It
+     combines project commands with known cross-module dependencies.
+416. The [report checker](scripts/check_report.py) recomputes the affected
+     suites from the current checkout and still verifies the entire input
+     snapshot and test logs. The [viewer](docs/regression_viewer.html) can
+     show the changed inputs, filter affected suites and flag omissions.
+
+## Batch CE — resuming an interrupted Ape-X supervisor
+
+417. The [run history](scripts/apex_run.py) tracks the checkpoint interval,
+     learner inputs, attempt boundaries and digests for settled logs and
+     checkpoints. A new supervisor preserves earlier logs and rechecks each
+     repeated update, including work beyond the last complete checkpoint.
+418. In the [Linux recovery experiment](examples/RL_APEX.md#在-linux-上中断监督脚本),
+     the supervisor received SIGKILL after checkpoint 8 appeared. A separate
+     invocation resumed the learner at update 129. The final 258 lines were
+     byte-identical to both a fresh run and the [archived trace](evidence/rl-apex/updates.txt).
+419. With automatic retries disabled, a separate invocation repeated
+     updates 129 through 149 and matched all 21 digests. The
+     [verification record](evidence/rl-apex/supervisor-resume.txt) covers both
+     interruptions and compares the final trace to uninterrupted training.
