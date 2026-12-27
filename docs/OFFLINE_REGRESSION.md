@@ -409,6 +409,39 @@ python3 scripts/check_report.py --current /tmp/juliafun-portable /tmp/juliafun-r
   `--timeout` 或 `--jobs`，请重新指定。工具忽略旧报告中记录的命令与
   绝对日志路径，按套件名称读取同目录下的普通日志文件，拒绝符号链接。
 
+### 核对复跑结果与累计用时
+
+如果整片重跑后全部通过，可以用 `--attempts` 查看之前哪些套件失败或超时，
+以及重跑已通过项花了多少时间。将原始报告目录按从旧到新的顺序传入，各自保留
+`summary.json` 和日志。顺序由调用者指定，工具无法确认两次执行之间的因果关系。
+
+```sh
+first=/tmp/juliafun-portable
+again=/tmp/juliafun-retry
+python3 scripts/check_report.py --verify --attempts "$first" "$again"
+python3 scripts/check_report.py --verify --attempts --json "$first" "$again" > attempts.json
+```
+
+在[离线查看器](regression_viewer.html)打开 `attempts.json`，展开“重复选择”，点击套件即可查看每次状态、耗时、输入摘要前缀、并发上限与日志核验结果。
+
+- `attempts.suites` 只列被选择多次的套件。`events` 按来源编号排列。
+  各次输入稳定、日志匹配且耗时有效，才参与诊断。输入摘要、日志摘要和秒数均相同的记录只计一次。
+  首条有效记录标为 `first`，后续有效记录标为 `repeat`。未启动或仍在运行、未核验、缺耗时、
+  重复副本分别标为 `pending`、`unverified`、`untimed`、`duplicate`。
+- 只有最后一条选择是有效复跑时才比较结果。相同输入下曾失败或超时、最后通过标为
+  `recovered`。仅在其他输入下有失败或超时记录则标为 `passed_after_change`。
+  无此类失败且相同输入下已有通过记录为 `passed_again`。相同输入下曾通过、最后失败或超时为
+  `new_failure`。其他变化标为 `other`，无法比较时为 `insufficient`。
+  这些标签描述运行器记录的结果，不能据此认定故障原因或修复效果。
+- `repeat_count` 与 `repeat_seconds` 累计所有有效复跑的次数和套件秒数。
+  `after_pass_count` 与 `after_pass_seconds` 只累计上一次有效记录为同输入通过的那些复跑。
+  例如一次九套的整片重跑合计 681.81 套件秒，其中七套上次已通过，合计 392.95 套件秒。
+  并发执行的时间可能重叠，不能把累计值当作墙钟时间或预期能节省的时间。
+- 诊断与验收独立。`--verify`、`--current`、断言总数和退出码仍按最后保留的结果核算。
+  旧日志缺失会显示在诊断中。复跑通过后仍应核查旧失败记录。若使用 `--baseline`，
+  对照报告独立处理，不参与复跑计数。重复片号不能满足 `--require-shards`，
+  请另外用最终选定的每片一份报告核验分片。
+
 ## 怎么选校验方式
 
 | 用途 | 命令选项 | 退出成功的附加条件 |

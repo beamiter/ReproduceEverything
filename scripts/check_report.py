@@ -115,8 +115,80 @@ def compare_times(report, baseline):
     report['timing']['comparison'] = dict(baseline=baseline, suites=pairs)
 
 
-def summarize(directories, *, current=False, refresh=False, sample=False, holdout=False):
+def attempt_outcome(events):
+    """Describe the retained result, without diagnosing the cause of a failure."""
+    last = events[-1]
+    if last['kind'] != 'repeat':
+        return 'insufficient'
+    earlier = [e for e in events[:-1] if e['kind'] in ('first', 'repeat')]
+    same = {e['status'] for e in earlier if e['input_sha256'] == last['input_sha256']}
+    failures = {'failed', 'timeout'}
+    if last['status'] == 'passed':
+        if same & failures:
+            return 'recovered'
+        if any(e['status'] in failures for e in earlier):
+            return 'passed_after_change'
+        if 'passed' in same:
+            return 'passed_again'
+    elif last['status'] in failures and 'passed' in same:
+        return 'new_failure'
+    return 'other'
+
+
+def attempt_history(histories, inputs):
+    """Audit superseded selections separately from verification and assertion totals."""
+    states = [input_status(record) for record in inputs]
+    suites = {}
+    for name, rows in histories.items():
+        if len(rows) < 2:
+            continue
+        seen, events = {}, []
+        previous = None
+        for row in rows:
+            index = row['source'] - 1
+            log = row.get('log_status') or runner.log_status(pathlib.Path(row['log']), row)
+            event = {k: row[k] for k in ('source', 'status', 'seconds', 'jobs') if k in row}
+            event.update(input_status=states[index], log_status=log)
+            events.append(event)
+            if states[index] == 'stable':
+                event['input_sha256'] = inputs[index]['sha256']
+            if log == 'verified':
+                event['log_sha256'] = row['log_sha256']
+            if row['status'] in ('not_run', 'running', 'start_error'):
+                event['kind'] = 'pending'
+            elif states[index] != 'stable' or log != 'verified':
+                event['kind'] = 'unverified'
+            elif 'seconds' not in event:
+                event['kind'] = 'untimed'
+            else:
+                # Use the same measurement identity as --sample-from, even
+                # when the caller supplies copies from different directories.
+                key = (event['input_sha256'], event['log_sha256'], event['seconds'])
+                if key in seen:
+                    event.update(kind='duplicate', duplicate_of=seen[key])
+                else:
+                    event['kind'] = 'repeat' if seen else 'first'
+                    if previous:
+                        event['after_pass'] = (previous['status'] == 'passed' and
+                                               previous['input_sha256'] == event['input_sha256'])
+                    previous = event
+                    seen[key] = row['source']
+        suites[name] = dict(events=events, outcome=attempt_outcome(events))
+
+    repeats = [e for s in suites.values() for e in s['events'] if e['kind'] == 'repeat']
+    def total(entries):
+        try:
+            return float(sum(Fraction(e['seconds']) for e in entries))
+        except OverflowError:
+            return None
+    after_pass = [e for e in repeats if e['after_pass']]
+    return dict(suites=suites, repeat_count=len(repeats), repeat_seconds=total(repeats),
+                after_pass_count=len(after_pass), after_pass_seconds=total(after_pass))
+
+
+def summarize(directories, *, current=False, refresh=False, sample=False, holdout=False, attempts=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
+    histories = {}
     resumable = set()
     shards = []
     for directory in directories:
@@ -147,6 +219,8 @@ def summarize(directories, *, current=False, refresh=False, sample=False, holdou
             newest[name] = runner.archived_result(path, name, row)
             newest[name]['source'] = len(sources)
             add_duration(newest[name], row, report)
+            if attempts:
+                histories.setdefault(name, []).append(newest[name])
             if name == 'full_e2e' and row and 'e2e_settings' in report:
                 settings = report['e2e_settings']
                 if (not isinstance(settings, dict) or settings.get('optimization') not in ('default', '-O0')
@@ -190,6 +264,8 @@ def summarize(directories, *, current=False, refresh=False, sample=False, holdou
                    key=lambda r: r['seconds'], reverse=True)
     combined['timing'] = dict(slowest=[r['suite'] for r in timed],
                               unavailable=[name for name, r in newest.items() if 'seconds' not in r])
+    if attempts:
+        combined['attempts'] = attempt_history(histories, inputs)
     return combined
 
 
@@ -363,12 +439,29 @@ def print_table(report, order=None):
         print('Count unavailable for ' + ', '.join(counts['unavailable']))
     if counts['other']:
         print('Outside assertion totals ' + ', '.join(counts['other']))
+    if 'attempts' in report:
+        history = report['attempts']
+        print(f"Repeated selections: {len(history['suites'])} suites, {history['repeat_count']} "
+              f"verified repeats, {duration(history['repeat_seconds'])}s summed suite time (may overlap).")
+        print(f"After a verified pass on the same inputs: {history['after_pass_count']} repeats, "
+              f"{duration(history['after_pass_seconds'])}s.")
+        print('In supplied order. Only first/repeat events inform outcomes. '
+              'Recovery requires the same input digest. Final results alone determine acceptance.')
+        for name, data in history['suites'].items():
+            print(f"  {name}: {data['outcome']}")
+            for e in data['events']:
+                origin = e.get('input_sha256', e['input_status'])[:12]
+                kind = f"duplicate of [{e['duplicate_of']}]" if 'duplicate_of' in e else e['kind']
+                print(f"    [{e['source']}] {e['status']} {duration(e.get('seconds'))}s "
+                      f"jobs={e.get('jobs','-')} inputs={origin} log={e['log_status']} {kind}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reports', nargs='+', help='output directories or summary.json files, oldest first')
     parser.add_argument('--json', action='store_true', help='write the combined report to stdout')
+    parser.add_argument('--attempts', action='store_true',
+                        help='audit repeated selections and their timing without changing acceptance')
     parser.add_argument('--baseline', action='append', metavar='REPORT',
                         help='compare elapsed seconds with a previous run (repeat for shards, oldest first)')
     parser.add_argument('--sort', choices=('slowest', 'delta'),
@@ -400,7 +493,7 @@ def main(argv=None):
             # Compute this from the checkout, never from an archived path list or revision.
             args.current = True
             changes = runner.change_plan(args.require_changed_since, args.changed_profile)
-        report = summarize(args.reports, current=args.current)
+        report = summarize(args.reports, current=args.current, attempts=args.attempts)
         if args.baseline:
             compare_times(report, summarize(args.baseline))
     except (OSError, ValueError) as error:

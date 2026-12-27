@@ -170,6 +170,85 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(merged['timing']['slowest'], ['one', 'two'])
         self.assertNotIn('seconds', merged['results'][-1])
 
+    def test_attempts_audit_recovery_without_altering_verification_or_baseline(self):
+        first = self.timed('first', {'core': 13, 'inventory': 3, 'drive_lab': 8}, jobs=2)
+        second = self.timed('second', {'core': 9, 'inventory': 6})
+        third = self.timed('third', {'core': 10})
+        path = first / 'summary.json'
+        raw = json.loads(path.read_text())
+        raw['results'][0].update(status='failed', exit=1)
+        path.write_text(json.dumps(raw))
+        args = ('--verify', '--baseline', first, first, second, third)
+        merged = self.read('--attempts', *args)
+        audit = merged.pop('attempts')
+        self.assertEqual(merged, self.read(*args))
+        self.assertEqual(merged['test_counts']['passed'], 94)
+        self.assertEqual((audit['repeat_count'], audit['repeat_seconds']), (3, 25))
+        self.assertEqual((audit['after_pass_count'], audit['after_pass_seconds']), (2, 16))
+        self.assertEqual(set(audit['suites']), {'core', 'inventory'})
+        core = audit['suites']['core']
+        self.assertEqual(core['outcome'], 'recovered')
+        self.assertEqual([e['jobs'] for e in core['events']], [2, 1, 1])
+        self.assertEqual([e['kind'] for e in core['events']], ['first', 'repeat', 'repeat'])
+        self.assertEqual(audit['suites']['inventory']['outcome'], 'passed_again')
+        text = subprocess.check_output([sys.executable, str(REPORT), '--attempts', *args], text=True)
+        self.assertIn('core: recovered', text)
+        self.assertIn('2 repeats, 16.00s', text)
+
+    def test_attempts_distinguish_changed_inputs_and_new_failure(self):
+        first = self.timed('first', {'core': 3})
+        failed = self.timed('timeout', {'core': 15})
+        revised = self.timed('revised', {'core': 4}, revision='two')
+        path = failed / 'summary.json'
+        raw = json.loads(path.read_text())
+        raw['results'][0].update(status='timeout', exit=None)
+        path.write_text(json.dumps(raw))
+        result = self.read('--attempts', '--verify', first, failed, code=1)
+        self.assertEqual(result['attempts']['suites']['core']['outcome'], 'new_failure')
+        self.assertEqual(result['attempts']['after_pass_seconds'], 15)
+        changed = self.read('--attempts', '--verify', failed, revised)
+        self.assertEqual(changed['attempts']['suites']['core']['outcome'], 'passed_after_change')
+        self.assertEqual(changed['attempts']['after_pass_count'], 0)
+        self.assertEqual(changed['verification']['inputs'], 'matched')
+        self.assertEqual(self.read('--attempts', failed, first)['attempts']['suites']['core']['outcome'],
+                         'recovered')
+
+    def test_attempts_exclude_copies_unverified_timing_and_not_run(self):
+        first = self.timed('first', {'core': 3, 'inventory': 1})
+        copied = self.timed('copy', {'core': 3, 'inventory': 1})
+        untimed = self.timed('untimed', {'core': None})
+        altered = self.timed('altered', {'core': 40})
+        (altered / 'core.log').write_text('modified')
+        last = self.timed('last', {'core': 2})
+        result = self.read('--attempts', '--verify', first, copied, untimed, altered, last)
+        audit = result['attempts']
+        events = audit['suites']['core']['events']
+        self.assertEqual([e['kind'] for e in events],
+                         ['first', 'duplicate', 'untimed', 'unverified', 'repeat'])
+        self.assertEqual(events[1]['duplicate_of'], 1)
+        self.assertEqual(events[3]['log_status'], 'changed')
+        self.assertEqual((audit['repeat_count'], audit['repeat_seconds']), (1, 2))
+        self.assertEqual(audit['suites']['inventory']['outcome'], 'insufficient')
+        pending = self.root / 'pending'
+        save_fixture(pending, [], complete=False, selected=['core'])
+        result = self.read('--attempts', first, pending, code=1)
+        self.assertEqual(result['status'], 'incomplete')
+        self.assertEqual(result['attempts']['suites']['core']['events'][-1]['kind'], 'pending')
+        self.assertEqual(result['attempts']['repeat_count'], 0)
+
+    def test_attempts_exclude_unstable_inputs_and_handle_overflow(self):
+        changed = self.timed('changed', {'core': 25})
+        path = changed / 'summary.json'
+        raw = json.loads(path.read_text())
+        raw['inputs']['final_sha256'] = 'f'*64
+        path.write_text(json.dumps(raw))
+        reports = [self.timed(f'r{i}', {'core': t}) for i,t in enumerate((3, 1e308, 1.1e308))]
+        audit = self.read('--attempts', '--verify', changed, *reports)['attempts']
+        self.assertEqual(audit['suites']['core']['events'][0]['input_status'], 'changed')
+        self.assertEqual(audit['repeat_count'], 2)
+        self.assertIsNone(audit['repeat_seconds'])
+        self.assertIsNone(audit['after_pass_seconds'])
+
     def test_replacement_timeouts_and_incomplete_measurements(self):
         previous = self.timed('old', {'first': 2, 'second': 4, 'third': 5})
         recent = self.timed('new', {'first': 9, 'second': 1})

@@ -45,6 +45,9 @@ strong{font-size:clamp(26px,3vw,36px);display:block;line-height:1.45;letter-spac
 #impactFiles{max-height:14em;overflow:auto;margin:10px 0 0}
 #showAffected{color:var(--green);font-size:13px;padding:4px 9px;margin-top:10px}
 #timing{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#attemptList{display:grid;gap:6px;margin-top:10px}
+#attemptList button{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;text-align:left;font-size:14px}
+#attemptList span:first-child{overflow-wrap:anywhere;font-weight:600}
 #slowest{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
 #slowest button{font-size:14px;padding:8px 10px;display:flex;gap:8px;justify-content:space-between;text-align:left;
   background:linear-gradient(to right,#e3f1ed var(--width),white var(--width))}
@@ -123,6 +126,13 @@ footer{padding:4px 0 14px}
         <pre id="impactFiles" tabindex="0" aria-label="改动的回归输入"></pre>
         <button id="showAffected">只看受影响的套件</button>
       </details>
+      <details id="attempts" hidden>
+        <summary id="attemptTitle"></summary>
+        <p id="attemptStats"></p>
+        <p class="muted">按传入顺序核对。只累计输入稳定、日志已核验、计时有效且去重后的第二次及后续记录，时间可能重叠。恢复表示相同输入下曾失败或超时，最后通过。验收仍只看各套件最后一次选择。</p>
+        <p id="attemptNote"></p>
+        <div id="attemptList"></div>
+      </details>
       <div id="difference" hidden>
         <div class="tools"><b id="deltaTitle"></b><button id="clear">移除对照</button></div>
         <p id="deltaText"></p>
@@ -172,6 +182,14 @@ const labels = new Map(Object.entries({
   unavailable:'不可用', matched:'一致', different:'有差异', mixed:'来源不一致', stable:'稳定'
 }));
 const label = key => labels.get(key) || key;
+const outcomes = new Map(Object.entries({
+  recovered:'同输入恢复', passed_after_change:'输入变化后通过', passed_again:'同输入重复通过',
+  new_failure:'同输入通过后失败或超时', insufficient:'记录不足', other:'其他变化'
+}));
+const kinds = new Map(Object.entries({
+  first:'首条有效记录', repeat:'复跑', duplicate:'重复副本',
+  unverified:'未核验', untimed:'无有效计时', pending:'未启动或未结束'
+}));
 const number = n => n.toLocaleString('zh-CN');
 const node = (type, text, cls='') => {
   const el = document.createElement(type);
@@ -233,6 +251,27 @@ function showTimes() {
     return btn;
   }));
 }
+function showAttempts(history) {
+  $('attempts').hidden = !history;
+  $('attempts').open = false;
+  $('attemptList').replaceChildren();
+  if (!history) return;
+  const suites = Object.entries(history.suites);
+  const recovered = suites.filter(([,s]) => s.outcome === 'recovered').length;
+  const skipped = suites.reduce((n,[,s]) => n+s.events.filter(e => !['first','repeat'].includes(e.kind)).length,0);
+  $('attemptTitle').textContent = '重复选择 ' + suites.length + ' 个套件 · 同输入恢复 ' + recovered + ' 个';
+  $('attemptStats').textContent = history.repeat_count + ' 次复跑累计 ' + seconds(history.repeat_seconds) +
+    '。其中上次有效记录为同输入通过的有 ' + history.after_pass_count + ' 次，累计 ' +
+    seconds(history.after_pass_seconds) + '。';
+  $('attemptNote').textContent = (skipped ? skipped + ' 条记录未计入。' : '') +
+    (suites.length ? '点击套件查看每次结果、来源与耗时。' : '');
+  for (const [name,data] of suites) {
+    const btn = node('button','');
+    btn.append(node('span',name), node('span',outcomes.get(data.outcome) + ' · ' + data.events.length + ' 条'));
+    btn.onclick = () => locate(name);
+    $('attemptList').append(btn);
+  }
+}
 function compare(d, name) {
   if (d) validate(d);
   baseline = d;
@@ -292,6 +331,59 @@ function validImpact(plan, results, unselected) {
   return plan.complete === (missing.length === 0) && missing.length === plan.missing.length &&
     missing.every(s => plan.missing.includes(s) && unselected.includes(s));
 }
+function validAttempts(d) {
+  const h = d.attempts;
+  if (!h?.suites || typeof h.suites !== 'object' || Array.isArray(h.suites)) return false;
+  const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const totals = [0,0], counts = [0,0];
+  for (const [name,group] of Object.entries(h.suites)) {
+    const r = d.results.find(row => row.suite === name);
+    if (!r || !outcomes.has(group?.outcome) || !Array.isArray(group.events) || group.events.length < 2) return false;
+    const seen = new Map();
+    let source = 0, previous;
+    for (const e of group.events) {
+      if (!kinds.has(e?.kind) || typeof e.status !== 'string' ||
+          !Number.isInteger(e.source) || e.source <= source || e.source > d.sources.length ||
+          typeof e.input_status !== 'string' || typeof e.log_status !== 'string' ||
+          (e.seconds !== undefined && !(Number.isFinite(e.seconds) && e.seconds > 0)) ||
+          (e.jobs !== undefined && !(Number.isSafeInteger(e.jobs) && e.jobs > 0)) ||
+          (e.input_status === 'stable' ? !validDigest(e.input_sha256) : e.input_sha256 !== undefined) ||
+          (e.log_status === 'verified' ? !validDigest(e.log_sha256) : e.log_sha256 !== undefined)) return false;
+      source = e.source;
+      const key = [e.input_sha256,e.log_sha256,e.seconds].join('|');
+      const kind = ['running','not_run','start_error'].includes(e.status) ? 'pending'
+        : e.input_status !== 'stable' || e.log_status !== 'verified' ? 'unverified'
+        : !e.seconds ? 'untimed' : seen.has(key) ? 'duplicate' : seen.size ? 'repeat' : 'first';
+      if (kind !== e.kind || (kind === 'duplicate' && e.duplicate_of !== seen.get(key))) return false;
+      if (kind === 'repeat') {
+        const after = previous.status === 'passed' && previous.input_sha256 === e.input_sha256;
+        if (e.after_pass !== after) return false;
+        totals[0] += e.seconds; counts[0]++;
+        if (after) { totals[1] += e.seconds; counts[1]++; }
+      }
+      if (kind === 'first' || kind === 'repeat') {
+        seen.set(key,source);
+        previous = e;
+      }
+    }
+    const last = group.events.at(-1);
+    if (['source','status','log_status','seconds','jobs'].some(k => last[k] !== r[k]) ||
+        (last.log_status === 'verified' && last.log_sha256 !== r.log_sha256) ||
+        (last.input_status === 'stable' && last.input_sha256 !==
+          d.verification.sources.find(s => s.source === r.source)?.sha256)) return false;
+    const earlier = group.events.slice(0,-1).filter(e => ['first','repeat'].includes(e.kind));
+    const same = earlier.filter(e => e.input_sha256 === last.input_sha256);
+    const failed = e => ['failed','timeout'].includes(e.status);
+    const passed = same.some(e => e.status === 'passed');
+    const outcome = last.kind !== 'repeat' ? 'insufficient' : last.status === 'passed'
+      ? (same.some(failed) ? 'recovered' : earlier.some(failed) ? 'passed_after_change' : passed ? 'passed_again' : 'other')
+      : failed(last) && passed ? 'new_failure' : 'other';
+    if (outcome !== group.outcome) return false;
+  }
+  return [h.repeat_count,h.after_pass_count].every((v,i) => v === counts[i]) &&
+    [h.repeat_seconds,h.after_pass_seconds].every((v,i) => !Number.isFinite(totals[i]) ? v === null :
+      Number.isFinite(v) && v >= 0 && Math.abs(v-totals[i]) <= totals[i]*Number.EPSILON*counts[i]);
+}
 function validate(d) {
   const t = d?.test_counts, c = d?.coverage, v = d?.verification;
   const validCounts = obj => ['passed','broken','expected_failures','skipped'].every(
@@ -314,7 +406,8 @@ function validate(d) {
         (r.python_version === undefined || typeof r.python_version === 'string') &&
         typeof r.log_status === 'string' && (!r.test_counts || validCounts(r.test_counts)) && Number.isInteger(r.source) && r.source > 0 &&
         r.source <= d.sources.length) || !c.missing.every(name => typeof name === 'string') ||
-      (c.changes !== undefined && !validImpact(c.changes,d.results,c.missing)))
+      (c.changes !== undefined && !validImpact(c.changes,d.results,c.missing)) ||
+      (d.attempts !== undefined && !validAttempts(d)))
     throw Error('请选择 check_report.py --json 生成的汇总文件。原始 summary.json 需要先汇总。');
 }
 const hasIssue = r => r.status !== 'passed' || r.log_status !== 'verified' ||
@@ -371,6 +464,7 @@ function render(d, name) {
   report = d;
   maximum = d.results.reduce((value,r) => Math.max(value,r.test_counts?.passed || 0),1);
   showTimes();
+  showAttempts(d.attempts);
   compare(null);
   $('meta').replaceChildren(meta);
   $('origin').textContent = name;
@@ -449,6 +543,17 @@ function draw(first) {
         (r.e2e_settings.isolated ? '，独立进程。' : '，复用进程。')));
       if (n != null) detail.append(node('p','broken ' + r.test_counts.broken + ' · 跳过 ' +
         r.test_counts.skipped + ' · 预期失败 ' + r.test_counts.expected_failures));
+      const history = report.attempts?.suites;
+      if (history && Object.hasOwn(history,r.suite)) {
+        const group = history[r.suite];
+        detail.append(node('b',outcomes.get(group.outcome) + ' · 按来源顺序'));
+        for (const e of group.events) {
+          const kind = e.kind === 'duplicate' ? '重复来源 [' + e.duplicate_of + ']' : kinds.get(e.kind);
+          detail.append(node('p','[' + e.source + '] ' + label(e.status) + ' · ' + seconds(e.seconds) +
+            ' · 并发 ' + (e.jobs ?? '未知') + ' · 输入 ' + (e.input_sha256?.slice(0,12) || label(e.input_status)) +
+            ' · 日志' + label(e.log_status) + ' · ' + kind));
+        }
+      }
     }
     if (baseline) {
       const before = ref ? label(ref.status) + ' · 日志' + label(ref.log_status) +
