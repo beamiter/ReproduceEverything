@@ -130,6 +130,47 @@ python3 scripts/check_report.py --current --require-profile portable --require-s
 用户 depot，最多同时运行两个套件。最后一个作业下载两份报告，按同一提交校验
 源码、日志和分片覆盖。报告保留 14 天。
 
+### 预估各分片的耗时
+
+[分片规划工具](../scripts/check_shards.py) 一次列出轮转（`round_robin`）与按历史耗时均衡（`balanced`）
+两套方案，复用运行器的分配规则，只读取报告。以下第一条命令模拟上面工作流的两片、每片两个并发。
+第二条把四个套件分成三片，每片串行，保存两套方案。
+
+```sh
+history=/tmp/juliafun-portable
+python3 scripts/check_shards.py --profile portable --count 2 --jobs 2 --balance-from "$history"
+python3 scripts/check_shards.py --only core,drive_lab,runner,inventory --count 3 \
+    --balance-from "$history" --json > plan.json
+```
+
+- `--count` 是分片总数，`--jobs` 是每片的并发上限，默认 1。选择范围与 `check_all.py` 相同。省略选择参数会检查整个矩阵的历史覆盖。也可用 `--changed-since REV` 配合可选的 `--profile`，或单独用 `--retry-from REPORT` 规划待补测的套件。没有待测项时返回空计划。
+- 两套方案都用 `--balance-from` 指定的一份原始报告估算耗时。历史结果必须覆盖全部所选套件且这些套件都已通过、计时有效。只有 `summary.json` 也可做初步规划，日志或输入无法核验时会提醒，JSON 中 `history.verified` 为 `false`。
+- `plans` 中每套方案的 `shards` 按编号列出套件和秒数。`sum_seconds` 是各套件用时之和。`estimated_seconds` 模拟按矩阵顺序启动套件，每当有并发名额空出就启动下一项，取最后一项的完成时刻。
+- 若各片同时开始，最慢一片的估计用时 `peak_seconds` 决定何时能汇总。`imbalance_percent` 是最慢一片比各片平均估计用时多出的百分比。均衡分配按套件用时之和计算，并发时仍可能比轮转更慢。选方案时优先比较 `peak_seconds`。
+
+### 用本次记录核对计划
+
+沿用上面的两片配置。各 CI 作业分别执行其中一条运行命令，待两份报告到齐再执行最后一条。
+若选轮转，去掉两条 **运行命令** 的 `--balance-from "$history"`，规划和核对仍需同一份历史记录。
+
+```sh
+python3 scripts/check_all.py --profile portable --shard 1/2 --jobs 2 --balance-from "$history" --output /tmp/ci-1
+python3 scripts/check_all.py --profile portable --shard 2/2 --jobs 2 --balance-from "$history" --output /tmp/ci-2
+python3 scripts/check_shards.py --profile portable --count 2 --jobs 2 --balance-from "$history" \
+    --actual /tmp/ci-1 /tmp/ci-2 --current
+```
+
+`--actual` 自动识别分配方式，要求原始报告每片各一份、套件顺序和分片总数匹配、实际并发设置与
+`--jobs` 相同。均衡分片还要求分配时用的历史秒数逐项一致。所有分片必须完成、通过且回归输入一致。
+`--current` 进一步核对本次分片与当前检出。两次的所选套件都须满足[计时对照条件](#如何判断两次计时能否对照)。
+缺片、证据异常或无法配对时命令报错退出，可用 `check_report.py` 逐项排查。
+
+工具保持原分片和套件顺序，换入本次各套件的计时，重新估算各片用时。正差值表示比计划更慢。
+加 `--json` 后，`actual.shards[].delta_seconds` 给出每片的差值，`actual.peak_delta_seconds` 给出两次最大值之差，
+`actual.measurements` 按套件列出本次计时、差值及输入、并发、断言数等对照提示。
+计划与回放都未计入排队、环境准备和调度开销。机器负载与并发度也会影响套件用时。
+CI 的实际墙钟时长请以作业计时为准。
+
 ## 准备完整矩阵
 
 在可联网的 Linux 环境下，使用 Julia 1.12.6 和已有的 Python 虚拟环境。

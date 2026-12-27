@@ -164,6 +164,11 @@ def summarize(directories, *, current=False):
             dict(s, index=1) == dict(shards[0], index=1) for s in shards)
         combined['shards'] = dict(count=count, indices=indices, consistent=consistent,
                                   complete=consistent and indices == list(range(1, count+1)))
+        if consistent:
+            # Retain the validated assignment inputs for replay against a forecast.
+            combined['shards']['suites'] = shards[0]['suites']
+            if 'seconds' in shards[0]:
+                combined['shards']['seconds'] = shards[0]['seconds']
     # Read the local copies next to summary.json. Its absolute log paths
     # may refer to an earlier directory, e.g. after archiving a run.
     runner.add_test_counts(combined)
