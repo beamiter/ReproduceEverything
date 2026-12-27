@@ -5,6 +5,7 @@ include("r2d2_resume.jl")
 length(ARGS) == 1 || error("expected the path of your saved cue checkpoint")
 @testset "R2D2 learner checkpoint after seven batches" begin
     (; learner, snapshot) = load_cue_checkpoint(only(ARGS))
+    @test_throws ErrorException load_cue_checkpoint(only(ARGS); expected_batch=5)
     @test learner.steps == 560 && learner.updates == 70
     @test learner.counts == [2, 5] && learner.versions == [60, 50]
     @test length(learner.buffer) == learner.sequences == 112

@@ -1,0 +1,63 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+Linux CPU, seed 933, recorded actor order
+reference=stream.txt lines=4-27
+reference_sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+No interruption, interval 6
+attempt=1 start_batch=0 crash_after=0
+attempt=1 complete batches=20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Learner exit 86 after batch 8, interval 5
+attempt=1 start_batch=0 crash_after=8
+attempt=1 exit=86 checkpoint=5 resume_at=6
+attempt=2 start_batch=5 crash_after=0
+attempt=2 complete batches=20
+raw_lines=9+18 discarded_rows=3
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+External SIGKILL after batch 7 appeared in the log, interval 5
+attempt=1 start_batch=0 crash_after=0
+attempt=1 exit=-9 checkpoint=5 resume_at=6
+attempt=2 start_batch=5 crash_after=0
+attempt=2 complete batches=20
+raw_lines=8+18 discarded_rows=2
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Linux process monitor excerpts, elapsed seconds
+148.28 checkpoint 5 published
+148.45 SIGKILL to learner only
+148.75 supervisor adopted [10260, 10262] reaped before attempt-2.log True
+148.75 first two workers fully reaped 0.302
+148.79 verified resumed command 10773
+
+Exit 86 run, attempt-1.log
+network_seed=933 replay_seed=934
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=2 batch=2 policy_version=0 lag_updates=10 mean_return=0.6250
+arrival=3 actor=1 batch=1 policy_version=0 lag_updates=20 mean_return=0.8750
+arrival=4 actor=2 batch=3 policy_version=10 lag_updates=20 mean_return=0.5000
+arrival=5 actor=2 batch=4 policy_version=30 lag_updates=10 mean_return=0.6250
+arrival=6 actor=2 batch=5 policy_version=40 lag_updates=10 mean_return=1.1250
+arrival=7 actor=1 batch=2 policy_version=20 lag_updates=40 mean_return=1.5000
+arrival=8 actor=2 batch=6 policy_version=50 lag_updates=20 mean_return=0.6250
+
+Exit 86 run, attempt-2.log
+arrival=6 actor=2 batch=5 policy_version=40 lag_updates=10 mean_return=1.1250
+arrival=7 actor=1 batch=2 policy_version=20 lag_updates=40 mean_return=1.5000
+arrival=8 actor=2 batch=6 policy_version=50 lag_updates=20 mean_return=0.6250
+arrival=9 actor=1 batch=3 policy_version=60 lag_updates=20 mean_return=1.5000
+arrival=10 actor=2 batch=7 policy_version=70 lag_updates=20 mean_return=1.0000
+arrival=11 actor=1 batch=4 policy_version=80 lag_updates=20 mean_return=1.1250
+arrival=12 actor=2 batch=8 policy_version=90 lag_updates=20 mean_return=0.7500
+arrival=13 actor=1 batch=5 policy_version=100 lag_updates=20 mean_return=1.3750
+arrival=14 actor=2 batch=9 policy_version=110 lag_updates=20 mean_return=0.5000
+arrival=15 actor=1 batch=6 policy_version=120 lag_updates=20 mean_return=1.1250
+arrival=16 actor=2 batch=10 policy_version=130 lag_updates=20 mean_return=0.7500
+arrival=17 actor=1 batch=7 policy_version=140 lag_updates=20 mean_return=1.3750
+arrival=18 actor=1 batch=8 policy_version=160 lag_updates=10 mean_return=1.5000
+arrival=19 actor=1 batch=9 policy_version=170 lag_updates=10 mean_return=1.5000
+arrival=20 actor=1 batch=10 policy_version=180 lag_updates=10 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239

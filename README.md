@@ -173,6 +173,8 @@ julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 
 [备用进程接管实验](examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)中途移除一个工作进程，恢复后的 24 条序列与无中断对照逐项一致。[断点续训实验](examples/RL_R2D2_STREAM.md#学习进程退出后如何续训)在第 70 次更新后退出，由新的 Julia 进程完成剩余 130 次更新。合并日志与连续训练逐字节一致。
 
+[学习进程自动重启](examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)每 5 批保存一次断点。第 8 批结束时退出，监督脚本会从第 6 批重新训练。每次尝试保留独立日志，最终日志中每批只出现一次。
+
 ### 延迟奖励、探索和离线策略迭代
 
 [五步决策实验](examples/RL_DELAYED_CHOICE.md)先让 R-MAX 从零收集 4,720 次交互，再把同一批记录交给 LSPI 和三个风险水平的 Expectile Q-learning。确定的 0.225 分与延迟抽奖之间，LSPI 选择继续，τ = 0.2 的策略选择立即领取。实验附解析解与逐项对照。

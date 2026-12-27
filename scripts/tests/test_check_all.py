@@ -150,6 +150,8 @@ class RunnerTests(RunnerFixture):
         self.assertTrue(set(parent) >= set(keys))
 
     def test_stability_inputs_include_policies_and_reference(self):
+        self.assertTrue(runner._source_file('evidence/rl-r2d2/stream.txt', 'stream.txt'))
+        self.assertFalse(runner._source_file('results/stream.txt', 'stream.txt'))
         for mode in ('native', 'controlled'):
             for name in ('summary.csv', 'policy.csv'):
                 self.assertTrue(runner._source_file(f'evidence/gridworld-stability/{mode}/{name}', name))

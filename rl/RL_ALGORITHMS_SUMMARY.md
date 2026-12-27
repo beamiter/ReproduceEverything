@@ -105,6 +105,7 @@
   - [独立采集与顺序重放](../examples/RL_R2D2_STREAM.md)用 `start_recurrent_stream` 和 `next_recurrent_batch!` 按单个进程交付序列，支持 `max_lag` 和 `arrival_order`。
   - [备用进程接管](../examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)用 `spare_pids` 指定替补。工作进程退出后，备用进程按原策略和随机种子重采中断批次。
   - [学习进程断点续训](../examples/RL_R2D2_STREAM.md#学习进程退出后如何续训)通过 `snapshot_recurrent_stream` 暂存待交付批次，用 `resume_recurrent_stream` 在新的工作进程上继续采集。
+  - [学习进程自动重启](../examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)按间隔写入断点，在学习进程被强制终止后限次重启，并检查恢复前后的批次和策略版本。
 
 - [**循环 Double DQN**](recurrent_dqn.jl) 采用 R2D2 的序列回放方法。`RecurrentQNetwork` 默认使用 GRU。在线网络和目标网络分别用前缀预热，学习区间使用多步目标。
   - `recurrent_dqn_replay_update!` 按整段抽样，按段加权训练，用绝对 TD 误差的最大值和均值更新优先级。同批片段须等长，每段限于一个回合。调用者负责同步目标网络。
@@ -258,7 +259,7 @@
 ### 一、分布式训练
 
 - **Ape-X DQN** 的多进程采集和分布式优先经验回放。
-- **R2D2** 的跨机器故障恢复、进程卡死检测与学习进程自动重启。当前支持单机工作进程接管和从已保存的断点手动恢复训练。
+- **R2D2** 的跨机器故障恢复、进程卡死检测和监督进程自身的恢复。当前支持单机工作进程接管和学习进程从断点重启。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
 

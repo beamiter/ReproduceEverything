@@ -1,7 +1,7 @@
 # julia -O0 --startup-file=no --project=rl examples/r2d2_stream.jl [--replay]
 include("r2d2.jl")
 
-function train_streaming_cue_recall(pids, seed, arrival_order; stop_after=nothing)
+function train_streaming_cue_recall(pids, seed, arrival_order; stop_after=nothing, after_batch=nothing)
     @printf("network_seed=%d replay_seed=%d\n", seed, seed + 1)
     model = RecurrentQNetwork(4, 12, 2; rng=MersenneTwister(seed))
     target = deepcopy(model)
@@ -17,10 +17,10 @@ function train_streaming_cue_recall(pids, seed, arrival_order; stop_after=nothin
     stream = start_recurrent_stream(model, cue_environment, pids;
         epsilons=[0.2, 0.8], episodes_per_batch=16, batches_per_actor=10,
         sequence_length=5, seed=1, policy_version=updates, arrival_order)
-    train_streaming_batches(pids, stream, state; stop_after)
+    train_streaming_batches(pids, stream, state; stop_after, after_batch)
 end
 
-function train_streaming_batches(pids, stream, state; stop_after=nothing)
+function train_streaming_batches(pids, stream, state; stop_after=nothing, after_batch=nothing)
     (; model, target, opt, buffer, config, counts, versions, steps,
        sequences, updates, arrival_order, owners) = state
     try
@@ -55,10 +55,14 @@ function train_streaming_batches(pids, stream, state; stop_after=nothing)
                 updates += 1
             end
             hard_update!(target, model)
-            if arrival == stop_after
-                # Store the updated counters alongside the in-place learner state.
+            if !isnothing(after_batch) || arrival == stop_after
+                # The learner owns mutable objects. A callback that needs a
+                # persistent copy must save it before the next batch runs.
                 learner = merge(state, (; steps, sequences, updates))
-                return (; learner, snapshot=snapshot_recurrent_stream(stream))
+                isnothing(after_batch) || after_batch(arrival, learner, stream)
+                if arrival == stop_after
+                    return (; learner, snapshot=snapshot_recurrent_stream(stream))
+                end
             end
         end
     finally

@@ -204,6 +204,7 @@ _INPUT_FIXTURES = frozenset(('ankle/VALIDATION.json', 'docs/NOTEBOOKS.md', 'moti
                              'evidence/gridworld-refresh/guard-counts.csv',
                              'evidence/gridworld-refresh/selection.csv.gz',
                              'evidence/gridworld-refresh/selection-counts.csv',
+                             'evidence/rl-r2d2/stream.txt',
                              'evidence/gridworld-replay/dsw-native.csv',
                              'evidence/gridworld-replay/dsw-controlled.csv')) | frozenset(
     f'evidence/gridworld-stability/{mode}/{name}.csv'

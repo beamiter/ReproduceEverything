@@ -2045,3 +2045,13 @@ targeted suites passed 914 checks with verified inputs and logs. The
      updates and restores the networks, optimizer and prioritized replay
      for the remaining 130. [Checkpoint tests](examples/test_r2d2_resume.jl)
      check pending batches, subsequent sampling and damaged files.
+
+## Batch BQ — restarting the local R2D2 learner
+
+380. The [learner](examples/r2d2_supervised.jl) periodically saves a checkpoint
+     after flushing its batch log. The [supervisor](scripts/r2d2_supervisor.py)
+     restarts from the latest published batch and keeps each attempt's output.
+381. [Restart tests](scripts/tests/test_r2d2_supervisor.py) cover repeated exits,
+     interrupted logs, retry limits and cleanup of detached workers on Linux.
+     The [cue experiment](examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)
+     distinguishes repeated computations from updates retained in the model.
