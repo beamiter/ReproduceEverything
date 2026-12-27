@@ -51,7 +51,7 @@ def check_predictions(test, rows):
 
 
 class DriveLabCheck(unittest.TestCase):
-    def check_correction(self, page, reader, choice, phase, delayed=False):
+    def check_correction(self, page, reader, choice, phase, delayed=False, lookahead=0):
         setting = 'delay_s' if delayed else 'trim_start_s'
         other = 'calibrated_' if delayed else 'biased_'
         columns = ['scene', 'bias_deg', 't_s', 'distance_m', 'speed_m_s', 'acceleration_m_s2',
@@ -59,7 +59,10 @@ class DriveLabCheck(unittest.TestCase):
         fields = ('x_m', 'y_m', 'heading_rad')
         for prefix in ('', other, 'corrected_'):
             columns.extend(prefix + k for k in fields)
-        self.assertEqual(reader.fieldnames, columns + [other+'error_m', 'error_m'])
+        columns += [other+'error_m', 'error_m']
+        if lookahead:
+            columns.append('lookahead_m')
+        self.assertEqual(reader.fieldnames, columns)
         rows = list(reader)
         self.assertEqual(len(rows), 321)
         trims = [float(rows[40*i]['trim_rad']) for i in range(8)]
@@ -84,6 +87,8 @@ class DriveLabCheck(unittest.TestCase):
             self.assertEqual(float(row['t_s']), i/40)
             self.assertEqual(float(row['bias_deg']), choice)
             self.assertEqual(int(row[setting]), phase)
+            if lookahead:
+                self.assertEqual(float(row['lookahead_m']), lookahead)
             self.assertEqual(float(row['trim_rad']), trims[min(i // 40, 7)])
             for prefix, path in (('', baseline), (other, comparison), ('corrected_', corrected)):
                 self.assertLess(math.dist(path[i], [float(row[prefix + k]) for k in fields]), 1e-10)
@@ -92,14 +97,33 @@ class DriveLabCheck(unittest.TestCase):
             errors.append(math.dist(baseline[i][:2], corrected[i][:2]))
             self.assertAlmostEqual(float(row['error_m']), errors[i], delta=1e-10)
         if delayed:
+            goal = page.locator('#goals button[aria-pressed=true]')
             self.assertLess(sum(x*x for x in errors), sum(x*x for x in before))
             for key, distances in (('#before', before), ('#after', errors)):
                 rms = math.sqrt(sum(x*x for x in distances[1:])/320)
                 self.assertAlmostEqual(float(page.locator(key).text_content().split()[0]),
                                        rms, delta=.000501)
+            self.assertEqual(goal.locator('.position').inner_text(), f'{rms:.3f} m')
             for key, path in (('#yawBefore', comparison), ('#yawAfter', corrected)):
                 turn = math.remainder(path[-1][2] - baseline[-1][2], math.tau)
-                self.assertEqual(page.locator(key).inner_text(), f'{abs(math.degrees(turn)):.2f}°')
+                degrees = abs(math.degrees(turn))
+                label = '<0.01°' if 0 < degrees < .005 else f'{degrees:.2f}°'
+                self.assertEqual(page.locator(key).inner_text(), label)
+            self.assertEqual(goal.locator('.heading').inner_text(), label)
+            if lookahead:
+                # Exporting from the angular chart must still preserve metre-valued CSV errors.
+                yaw = [abs(math.degrees(math.remainder(a[2]-b[2], math.tau)))
+                       for a, b in zip(corrected, baseline)]
+                self.assertEqual(page.locator('#errorUnit').inner_text(), '°')
+                self.assertAlmostEqual(float(page.locator('#peak').inner_text()), max(yaw), delta=.00501)
+                value = page.locator('#error').inner_text()
+                if value == '<0.01':
+                    self.assertLess(yaw[160], .005)
+                else:
+                    self.assertAlmostEqual(float(value), yaw[160], delta=.00501)
+                self.assertTrue(page.locator('#otherCurve').get_attribute('d'))
+                page.locator('#chartMetric button').first.click()
+                self.assertEqual(page.locator('#errorUnit').inner_text(), 'm')
             for i, label in enumerate(page.locator('#schedule b').all_text_contents()):
                 if i < phase:
                     self.assertEqual(label, '未发现')
@@ -110,7 +134,7 @@ class DriveLabCheck(unittest.TestCase):
             self.assertAlmostEqual(float(label.text_content()), errors[-1], delta=.000501)
         self.assertAlmostEqual(float(page.locator('#peak').text_content()), max(errors), delta=.00501)
         self.assertAlmostEqual(float(page.locator('#error').text_content()), errors[160], delta=.00501)
-        return errors[-1]
+        return (rms, degrees) if delayed else errors[-1]
 
     def check_csv(self, page, reader, steering, choice):
         columns = ['scene', 'bias_deg' if steering else 'step_s', 't_s', 'distance_m',
@@ -143,12 +167,24 @@ class DriveLabCheck(unittest.TestCase):
 
     def check_page(self, filename, output):
         errors, requests = [], []
+        filenames = set()
         with sync_playwright() as playwright:
             browser = playwright.firefox.launch()
             page = browser.new_page(offline=True)
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda req: requests.append(req.url))
             page.goto(filename.resolve().as_uri())
+            def download_csv():
+                with page.expect_download() as event:
+                    page.locator('#download').click()
+                download = event.value
+                name = download.suggested_filename
+                self.assertNotIn(name, filenames)
+                filenames.add(name)
+                if output:
+                    download.save_as(output / Path(name).name)
+                return download
+
             for mode, group in enumerate(('periods', 'biases', 'biases', 'biases')):
                 page.locator('#mode button').nth(mode).click()
                 self.assertEqual(page.locator('#yawStats').is_visible(), mode == 3)
@@ -171,34 +207,55 @@ class DriveLabCheck(unittest.TestCase):
                         if mode == 3:
                             self.assertEqual(page.locator('#delays button').count(), 4)
                             self.assertEqual(page.locator('#schedule button').count(), 8)
+                            self.assertEqual(page.locator('#goals button').count(), 3)
                         for phase in range((1, 1, 8, 4)[mode]):
                             if mode == 2:
                                 phases.nth(phase).click()
                             if mode == 3:
                                 page.locator('#delays button').nth(phase).click()
-                            with page.expect_download() as event:
-                                page.locator('#download').click()
-                            download = event.value
+                                for index, distance in enumerate((0, 2.7, 8)):
+                                    page.locator('#goals button').nth(index).click()
+                                    if distance:
+                                        page.locator('#chartMetric button').last.click()
+                                    download = download_csv()
+                                    suffix = f'-lookahead{distance}m' if distance else ''
+                                    name = f'drive-{i+1}-bias{choice:g}deg-delay{phase+1}s{suffix}.csv'
+                                    self.assertEqual(download.suggested_filename, name)
+                                    with download.path().open(encoding='utf-8-sig', newline='') as file:
+                                        rms, yaw = self.check_correction(page, csv.DictReader(file), choice,
+                                                                         phase+1, True, distance)
+                                    if index:
+                                        self.assertLess(yaw, previous_yaw)
+                                        def cost(position, angle):
+                                            return position**2 + (2*distance*math.sin(math.radians(angle)/2))**2
+                                        self.assertLessEqual(cost(rms, yaw), cost(previous_rms, previous_yaw)+1e-10)
+                                    previous_rms, previous_yaw = rms, yaw
+                                continue
+                            download = download_csv()
                             with download.path().open(encoding='utf-8-sig', newline='') as file:
                                 reader = csv.DictReader(file)
-                                if mode == 3:
-                                    self.check_correction(page, reader, choice, phase+1, delayed=True)
-                                elif mode == 2:
+                                if mode == 2:
                                     costs.append(self.check_correction(page, reader, choice, phase))
                                 else:
                                     self.check_csv(page, reader, mode == 1, choice)
-                            if output:
-                                download.save_as(output / Path(download.suggested_filename).name)
                         if mode == 2:
                             self.assertEqual(selected, costs.index(min(costs)))
                             page.locator('#best').click()
                             self.assertEqual(phases.nth(selected).get_attribute('aria-pressed'), 'true')
+            self.assertEqual(len(filenames), 393)
+            page.locator('#headingDemo').click()
+            self.assertEqual(page.locator('#title').inner_text(), '绕行变道')
+            self.assertEqual(page.locator('#time').input_value(), '320')
+            self.assertEqual(page.locator('#yawAfter').inner_text(), '1.74°')
+            self.assertEqual(page.locator('#errorUnit').inner_text(), '°')
             page.locator('#schedule button').nth(6).click()
             self.assertEqual(page.locator('#time').input_value(), '240')
             self.assertEqual(page.locator('#schedule button').nth(6).get_attribute('aria-current'), 'true')
             page.locator('#mode button').first.click()
             self.assertTrue(page.locator('#recoveryPanel').is_hidden())
             self.assertTrue(page.locator('#yawStats').is_hidden())
+            self.assertTrue(page.locator('#chartMetric').is_hidden())
+            self.assertEqual(page.locator('#errorUnit').inner_text(), 'm')
             self.assertTrue(page.locator('#corrections').is_hidden())
             self.assertFalse(page.locator('#activeArc').get_attribute('d'))
             page.locator('#reset').click()
@@ -221,4 +278,4 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 249 downloads and 79,929 rows')
+    print('Drive lab passed with 393 downloads and 126,153 rows')

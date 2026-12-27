@@ -1,6 +1,97 @@
 using Test
 include("drive_lab.jl")
 
+# Measure the heading mismatch by subtracting unit direction vectors. This
+# checks the optimizer's half-angle formula without duplicating it.
+function recovery_metrics(path, reference)
+    rms = sqrt(sum((path[k][1]-reference[k][1])^2 + (path[k][2]-reference[k][2])^2
+                   for k in 2:length(path)) / (length(path)-1))
+    θ, target = last(path)[3], last(reference)[3]
+    chord = hypot(cos(θ)-cos(target), sin(θ)-sin(target))
+    return (; rms, chord)
+end
+
+score(metrics, d) = (metrics.rms^2 + (d * metrics.chord)^2)/2
+
+function check_recovery(tr, scene, data, commands, offset, delay, plans)
+    distances = (0., data.lookaheads...)
+    drive(u) = DriveLab.offset_path(tr, scene.angles + u, offset)
+    metrics(u) = recovery_metrics(drive(u), scene.path)
+    cancel = [i <= delay ? 0. : -offset for i in eachindex(scene.angles)]
+    simple = drive(cancel)
+    baseline = recovery_metrics(simple, scene.path)
+    results = map(run -> metrics(run.trims), plans)
+    # These are empirical trade-offs on the three test routes.
+    @test results[1].chord > results[2].chord > results[3].chord
+    @test results[1].rms <= results[2].rms <= results[3].rms
+    @test results[2].chord < baseline.chord
+    @test results[3].rms < baseline.rms
+
+    for (run, d, result) in zip(plans, distances, results)
+        @test length(run.trims) == length(scene.angles)
+        @test all(iszero, run.trims[1:delay])
+        @test maximum(abs, run.trims) <= deg2rad(6.)
+        @test run.cancel_rms ≈ baseline.rms atol=1e-11
+        @test run.rms ≈ result.rms atol=1e-11
+        @test 0 < run.rms < run.cancel_rms
+        @test 1 <= run.evaluations <= 80
+        @test 0 <= run.projected_gradient < 1e-5
+        trial = DriveLab.track(commands, run.trims, scene.path)
+        gradient = DriveLab.tracking_gradient(trial, scene.path, similar(trial.path),
+                                              similar(commands); lookahead=d)
+        active = delay+1:length(run.trims)
+        projected = clamp.(run.trims .- gradient, -deg2rad(6.), deg2rad(6.))
+        @test run.projected_gradient ≈ maximum(abs, (projected - run.trims)[active]) atol=1e-12
+        prefix = delay*data.hz + 1
+        @test all(collect(trial.path[k]) == simple[k] for k in 1:prefix)
+        if iszero(d)
+            @test length(run.tail) == length(trial.path)-prefix
+            @test all(collect(trial.path[k+prefix]) == p for (k,p) in enumerate(run.tail))
+        else
+            @test !hasproperty(run, :tail)
+        end
+
+        cost = score(result, d)
+        @test DriveLab.tracking_cost(trial, scene.path, d) ≈ cost atol=1e-11
+        @test cost < score(baseline, d)
+        @test all(cost <= score(other, d) + 1e-11 for other in results)
+        # No feasible single-command nudge of 0.1° should lower the
+        # selected cost. Rebuild every trajectory from its steering angles.
+        for i in delay+1:length(run.trims), direction in (-1, 1)
+            candidate = copy(run.trims)
+            candidate[i] += deg2rad(0.1 * direction)
+            abs(candidate[i]) > deg2rad(6.) && continue
+            @test score(metrics(candidate), d) >= cost - 1e-11
+        end
+    end
+
+    # Check eight shared steering derivatives and the terminal metric before
+    # optimization, when the final heading difference is still appreciable.
+    delay == 2 || return
+    trial = DriveLab.track(commands, cancel, scene.path)
+    h = 1e-6
+    perturbed = map(eachindex(cancel)) do i
+        delta = zeros(length(cancel))
+        delta[i] = h
+        drive(cancel + delta), drive(cancel - delta)
+    end
+    nominal = DriveLab.tracking_metric(trial)
+    for d in distances
+        g = DriveLab.tracking_gradient(trial, scene.path, similar(trial.path),
+                                       similar(commands); lookahead=d)
+        row = zeros(length(cancel))
+        for (i, (plus, minus)) in enumerate(perturbed)
+            hi = score(recovery_metrics(plus, scene.path), d)
+            lo = score(recovery_metrics(minus, scene.path), d)
+            @test g[i] ≈ (hi-lo)/(2h) atol=2e-7 rtol=1e-7
+            row[i] = d * (last(plus)[3] - last(minus)[3]) / (2h)
+        end
+        scale = d * cos((last(trial.path)[3]-last(scene.path)[3])/2)
+        H = DriveLab.tracking_metric(trial; heading_scale=scale)
+        @test H - nominal ≈ (1-baseline.chord^2/4) .* (row * row') atol=1e-7 rtol=1e-7
+    end
+end
+
 @testset "Offline drive lab" begin
     data = DriveLab.examples()
     @test length(data.scenes) == 3
@@ -52,50 +143,23 @@ include("drive_lab.jl")
         residuals = Float64[]
         @test length(scene.trims) == length(data.biases)
         @test length(scene.recovery) == length(data.biases)
+        @test length(scene.guided) == length(data.biases)
         @test data.delays == [1,2,3,4]
-        for (degrees, runs) in zip(data.biases, scene.recovery)
+        @test data.lookaheads == [2.7, 8.]
+        # An already aligned path needs only the initial evaluation.
+        aligned = DriveLab.sampled_controls(tr, scene.angles, 0.)
+        for lookahead in (0., data.lookaheads...)
+            clean = DriveLab.recover(aligned, 0., 2, scene.path; lookahead)
+            @test clean.evaluations == 1
+            @test all(iszero, clean.trims)
+        end
+        for (degrees, runs, guided) in zip(data.biases, scene.recovery, scene.guided)
             offset = deg2rad(degrees)
             commands = DriveLab.sampled_controls(tr, scene.angles, offset)
-            @test length(runs) == length(data.delays)
-            for (delay, run) in zip(data.delays, runs)
-                @test length(run.trims) == length(scene.angles)
-                @test all(iszero, run.trims[1:delay])
-                @test maximum(abs, run.trims) <= deg2rad(6.)
-                cancel = [i <= delay ? 0. : -offset for i in eachindex(scene.angles)]
-                simple = DriveLab.offset_path(tr, scene.angles + cancel, offset)
-                actual = DriveLab.offset_path(tr, scene.angles + run.trims, offset)
-                @test actual[1:delay*data.hz+1] == simple[1:delay*data.hz+1]
-                @test length(run.tail) == length(actual)-delay*data.hz-1
-                @test all(isapprox(p,actual[k+delay*data.hz+1]; atol=1e-11)
-                          for (k,p) in enumerate(run.tail))
-                rms(path) = sqrt(sum(hypot((path[k]-scene.path[k])[1:2]...)^2
-                                     for k in 2:length(path)) / (length(path)-1))
-                @test run.cancel_rms ≈ rms(simple) atol=1e-11
-                @test run.rms ≈ rms(actual) atol=1e-11
-                @test 0 < run.rms < run.cancel_rms
-                @test 1 <= run.evaluations <= 80
-                @test 0 <= run.projected_gradient < 1e-5
-                # No feasible single-command nudge of 0.1° should lower
-                # the RMS. Evaluate the arcs independently of the optimizer.
-                for i in delay+1:length(run.trims), direction in (-1, 1)
-                    candidate = copy(run.trims)
-                    candidate[i] += deg2rad(0.1 * direction)
-                    abs(candidate[i]) > deg2rad(6.) && continue
-                    shifted = DriveLab.offset_path(tr, scene.angles + candidate, offset)
-                    @test rms(shifted) >= run.rms - 1e-11
-                end
-            end
-            # Verify the reduction from 320 frame-level derivatives to
-            # eight shared steering commands by independent perturbations.
-            u = runs[2].trims
-            trial = DriveLab.track(commands, u, scene.path)
-            g = DriveLab.tracking_gradient(trial, scene.path, similar(trial.path), similar(commands))
-            for i in eachindex(u)
-                delta = zeros(length(u))
-                delta[i] = h
-                hi = DriveLab.track(commands, u + delta, scene.path).loss
-                lo = DriveLab.track(commands, u - delta, scene.path).loss
-                @test g[i] ≈ (hi-lo)/(2h) atol=2e-7 rtol=1e-7
+            @test length(runs) == length(guided) == length(data.delays)
+            for (delay, run, alternatives) in zip(data.delays, runs, guided)
+                @test length(alternatives) == length(data.lookaheads)
+                check_recovery(tr, scene, data, commands, offset, delay, (run, alternatives...))
             end
         end
         for (degrees, biased, trials) in zip(data.biases, scene.offsets, scene.trims)

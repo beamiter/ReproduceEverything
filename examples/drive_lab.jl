@@ -16,6 +16,7 @@ const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
 const DELAYS = [1, 2, 3, 4] # full seconds before the bias becomes known
 const MAX_TRIM = deg2rad(6.)
 const L = 2.7
+const LOOKAHEADS = [L, 8.] # terminal heading comparison distances in metres
 const START = (0., 0., 0.)
 const PHASES = 8
 
@@ -103,13 +104,23 @@ function track(commands, trims, reference)
     return (;controls, path, loss)
 end
 
-function tracking_gradient(trial, reference, stages, buffer)
+# At equal origins two heading vectors of length d have chord length
+# |2d sin(Δθ/2)|. The position RMS remains a separate physical measurement.
+heading_error(trial, reference) = last(trial.path)[3] - last(reference)[3]
+
+function tracking_cost(trial, reference, lookahead)
+    chord = 2 * lookahead * sin(heading_error(trial, reference)/2)
+    return trial.loss + chord^2/2
+end
+
+function tracking_gradient(trial, reference, stages, buffer; lookahead=0.)
     n = length(trial.controls)
     for k in eachindex(reference)
         x,y,_ = trial.path[k]
         stages[k] = ((x-reference[k][1])/n, (y-reference[k][2])/n, 0.)
     end
-    result = bicycle_rollout_pullback!(buffer, START, trial.controls, (0.,0.,0.); L,
+    terminal = (0., 0., lookahead^2 * sin(heading_error(trial, reference)))
+    result = bicycle_rollout_pullback!(buffer, START, trial.controls, terminal; L,
                                        stage_gradients=stages)
     gradient = zeros(PHASES)
     for (k, g) in enumerate(result.controls)
@@ -120,7 +131,7 @@ end
 
 # Initialize BFGS with the Gauss–Newton matrix of the sampled positions.
 # Each steering angle is held for HZ steps, so J has just eight columns.
-function tracking_metric(trial)
+function tracking_metric(trial; heading_scale=0.)
     n = length(trial.controls)
     J = Matrix{Float64}(undef, 2n, PHASES)
     D = zeros(3, PHASES)
@@ -132,7 +143,13 @@ function tracking_metric(trial)
         @views J[2k-1:2k,:] .= tmp[1:2,:]
         D, tmp = tmp, D
     end
-    return (J' * J) / n
+    H = (J' * J) / n
+    if !iszero(heading_scale)
+        # The terminal residual occurs once, outside the position mean.
+        row = heading_scale .* D[3,:]
+        H .+= row * row'
+    end
+    return H
 end
 
 # Minimize g' * p + p' * H * p / 2 on the remaining steering intervals.
@@ -175,15 +192,16 @@ function bounded_step(H, g, x, active)
     return p
 end
 
-function recover(commands, offset, delay, reference)
+function recover(commands, offset, delay, reference; lookahead=0.)
     trims = [i <= delay ? 0. : -offset for i in 1:PHASES]
     active = delay+1:PHASES
     current = track(commands, trims, reference)
     baseline = current.loss
+    cost = tracking_cost(current, reference, lookahead)
     evaluations = 1
     stages, buffer = similar(current.path), similar(commands)
-    gradient = tracking_gradient(current, reference, stages, buffer)
-    H = tracking_metric(current)
+    gradient = tracking_gradient(current, reference, stages, buffer; lookahead)
+    H = tracking_metric(current; heading_scale=lookahead*cos(heading_error(current, reference)/2))
     local projected_gradient
     while true
         projected_gradient = maximum(abs(trims[i] - clamp(trims[i]-gradient[i], -MAX_TRIM, MAX_TRIM))
@@ -198,11 +216,15 @@ function recover(commands, offset, delay, reference)
             candidate = @. clamp(trims + scale * direction, -MAX_TRIM, MAX_TRIM)
             trial = track(commands, candidate, reference)
             evaluations += 1
-            if trial.loss > current.loss + 1e-4*scale*slope
+            trial_cost = tracking_cost(trial, reference, lookahead)
+            # Keep the original position-only line search. For the combined
+            # cost, roundoff in the two terms can hide a final descent step.
+            roundoff = iszero(lookahead) ? 0. : 64eps(max(1., cost))
+            if trial_cost > cost + 1e-4*scale*slope + roundoff
                 scale *= 0.5
                 continue
             end
-            next = tracking_gradient(trial, reference, stages, buffer)
+            next = tracking_gradient(trial, reference, stages, buffer; lookahead)
             s, y = candidate - trims, next - gradient
             sy = dot(s, y)
             if sy > 1e-15
@@ -210,14 +232,16 @@ function recover(commands, offset, delay, reference)
                 sh = dot(s, h)
                 H .+= (y*y')/sy - (h*h')/sh
             end
-            current, gradient, trims = trial, next, candidate
+            current, gradient, trims, cost = trial, next, candidate, trial_cost
             break
         end
     end
-    # The unobserved prefix is shared with the constant-bias experiment.
+    stats = (;cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss),
+              evaluations, projected_gradient)
+    # Guided runs can be reconstructed from the eight corrections alone.
+    iszero(lookahead) || return (;trims, stats...)
     tail = collect.(current.path[delay*HZ+2:end])
-    return (;trims, tail, cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss),
-            evaluations, projected_gradient)
+    return (;trims, tail, stats...)
 end
 
 function scene(name, tr, angles)
@@ -260,13 +284,17 @@ function scene(name, tr, angles)
     estimates = [euler(tr, angles, dt) for dt in PERIODS]
     offsets = [offset_path(tr, angles, deg2rad(b)) for b in BIASES]
     trims = [corrections(tr, controls, deg2rad(b), last(knots)) for b in BIASES]
-    recovery = map(BIASES) do b
-        offset = deg2rad(b)
-        commands = sampled_controls(tr, angles, offset)
+    biases = deg2rad.(BIASES)
+    samples = [sampled_controls(tr, angles, offset) for offset in biases]
+    recovery = map(samples, biases) do commands, offset
         [recover(commands, offset, delay, path) for delay in DELAYS]
     end
+    guided = map(samples, biases) do commands, offset
+        [[recover(commands, offset, delay, path; lookahead) for lookahead in LOOKAHEADS]
+         for delay in DELAYS]
+    end
     return (;name, angles, path, estimates, max_position, max_heading, calls,
-            sensitivity, offsets, trims, recovery)
+            sensitivity, offsets, trims, recovery, guided)
 end
 
 function examples()
@@ -290,7 +318,7 @@ function examples()
         scene("绕行变道", tr, deg2rad.([0,22,16,-23,-23,16,22,0])),
         scene("发卡弯", tr, [0.,0.,0.,turn,turn,0.,0.,0.]),
     ]
-    return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, delays=DELAYS,
+    return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, delays=DELAYS, lookaheads=LOOKAHEADS,
             profile, metrics, rolling, scenes)
 end
 

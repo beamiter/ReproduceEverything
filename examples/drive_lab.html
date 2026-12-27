@@ -58,6 +58,19 @@ small{font-size:12px}
 #schedule i{display:block;height:100%;border-radius:4px;background:#7952b2}
 #schedule button.early{color:var(--muted);background:#f6f8f9}
 #gain{font-size:13px;margin-top:8px}
+#recoveryPanel .objectiveTitle{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;gap:5px}
+#headingDemo{color:var(--green);font-size:12px;padding:4px 8px}
+#goals button{flex-direction:column;gap:4px;padding:9px 3px}
+#goals b{font-size:14px}
+#goals span{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+#goals button[aria-pressed=true]{border-color:#7952b2;color:#562994;background:#f7f2ff;box-shadow:inset 0 0 0 .5px #7952b2}
+#goals small{font-weight:400}
+@media(max-width:540px){
+  #goals b{font-size:12px}
+  #goals span{display:flex;flex-direction:column;font-size:12px}
+  #goals i{display:none}
+  #goals small{font-size:11px}
+}
 @media(max-width:1050px){
   #phases,#schedule{grid-template-columns:repeat(4,minmax(0,1fr))}
   #corrections,#recoveryPanel{padding:12px}
@@ -117,6 +130,8 @@ aside{padding:22px 23px;display:flex;flex-direction:column;gap:22px}
 #scenes svg{width:54px;height:25px;stroke-width:2.2}
 button[aria-pressed=true]{border-color:var(--green);background:#e3f6f1;color:#006858;box-shadow:inset 0 0 0 .4px var(--green)}
 .chart{border-top:1px solid var(--line);padding-top:20px}
+#chartMetric{margin-bottom:14px}
+#chartMetric button{padding:5px 2px}
 .chart .row{gap:4px;align-items:baseline}
 .chart b{font:600 28px/1.6 ui-monospace,monospace;letter-spacing:-1px}
 #chart{display:block;overflow:visible;width:100%;margin-top:12px;cursor:crosshair;touch-action:pan-y}
@@ -233,6 +248,11 @@ aside{gap:16px}
           <div id="delays" class="choices" role="group" aria-label="发现偏差的时刻"></div>
         </div>
         <div id="schedule" class="choices" role="group" aria-label="各段转角修正量，点击跳转"></div>
+        <div class="row objectiveTitle">
+          <h3>纠偏目标</h3>
+          <button id="headingDemo">载入航向偏差示例</button>
+        </div>
+        <div id="goals" class="choices" role="group" aria-label="按全程位置均方根误差和终点航向误差比较纠偏目标"></div>
         <p id="gain" aria-live="polite"></p>
       </div>
     </section>
@@ -257,13 +277,18 @@ aside{gap:16px}
         </div>
       </div>
       <div class="chart">
+        <div class="choices" id="chartMetric" role="group" aria-label="曲线指标" hidden>
+          <button aria-pressed="true">位置误差</button>
+          <button aria-pressed="false">航向误差</button>
+        </div>
         <div class="row">
-          <div><small>当前位置误差</small><div><b id="error"></b> m</div></div>
-          <div><small>采样最大误差</small><div><b id="peak"></b> m</div></div>
+          <div><small id="currentLabel">当前位置误差</small><div><b id="error"></b> <span id="errorUnit"></span></div></div>
+          <div><small>采样最大误差</small><div><b id="peak"></b> <span id="peakUnit"></span></div></div>
         </div>
         <svg id="chart" viewBox="0 0 284 130" role="img" aria-label="两条轨迹的位置误差随时间变化，单击可跳转">
           <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#ffba55" stop-opacity=".38"/><stop offset="1" stop-color="#ffba55" stop-opacity=".02"/></linearGradient></defs>
           <g id="axes" class="axes"></g>
+          <path id="otherCurve" fill="none" stroke="#718991" stroke-width="1.5" stroke-dasharray="4 3"/>
           <path id="fill" fill="url(#area)"/><path id="curve" fill="none" stroke="#cb7110" stroke-width="2"/>
           <g id="cursor"><path d="M0 0V105" stroke="#4f6772" stroke-dasharray="3 3"/><circle r="4.5" fill="#c26b0a" stroke="white" stroke-width="2"/></g>
         </svg>
@@ -278,7 +303,8 @@ aside{gap:16px}
     <p id="window"></p>
     <p>「转向偏差」给每段前轮转角加上相同的零点偏差。绿色为原始路线，琥珀色为加入偏差后的解析路线，紫色为原始路线加上雅可比矩阵给出的一阶修正。图表中的误差比较前两条路线。预测残差单独比较紫色和琥珀色。</p>
     <p>「单段纠偏」假设出发前已知持续偏差。Julia 反向计算终点坐标对各段转角的导数，分别求使线性预测的终点距离最小的修正量，限制在 ±6° 内，再用圆弧模型复算八个候选。紫色粗线标出唯一修正的时段。图表比较纠偏路线与原始路线，不约束途中偏离或终点航向。</p>
-    <p>「延迟纠偏」在发现偏差前无法修改指令。琥珀色路线从发现时刻起抵消偏差，保留当时的位置和航向。紫色路线从同一位姿出发，逐秒调整余下的转角，目标是降低全程 320 个步末的位置均方根误差。修正量均相对带偏差的转角，限制在 ±6° 内。终点航向误差取车头与原始路线末端方向的最小夹角，不参与优化。实验未约束转向速率，也没有检测碰撞。</p>
+    <p>「延迟纠偏」在发现偏差前无法修改指令。琥珀色路线从发现时刻起抵消偏差，保留当时的位置和航向。紫色路线从同一位姿出发，逐秒调整余下的转角。修正量均相对带偏差的转角，限制在 ±6° 内。实验未约束转向速率，也没有检测碰撞。</p>
+    <p>三个纠偏目标都计算全程 320 个步末的位置均方根误差。选择「兼顾航向」或「侧重航向」还会计入终点朝向。将原始路线与纠偏路线的车头方向从同一点向前延伸 d 米，两条线段末端的距离就是航向代价。优化时将它与位置误差分别平方后相加。d 越大，求解器越重视终点朝向。该距离只用于给方向误差加权，不代表车辆实际续驶。</p>
     <p id="solverInfo" hidden></p>
     <p>每段转角固定，解析法用实际行驶距离计算圆弧。显式欧拉法在每步起点读取速度、转角和航向，步内沿切线推进。车辆图标仅示意朝向，绿色圆点标出后轴中心。位置误差按 40 Hz 采样，步内使用欧拉直线插值。</p>
     <p id="verification"></p>
@@ -288,10 +314,13 @@ aside{gap:16px}
 const data = __JULIAFUN_DRIVE_DATA__;
 const $ = id => document.getElementById(id);
 const last = data.profile.length-1;
-let scenario = 0, step = 1, bias = 4, mode = 'euler', phase = 0, delay = 1, frame = last/2;
-let errors, comparison, overlay, residuals, project, chartY, raf, started;
+let scenario = 0, step = 1, bias = 4, mode = 'euler', phase = 0, delay = 1, goal = 0, frame = last/2;
+let errors, comparison, overlay, residuals, project, chartY, raf, started, alternatives, plotted;
+let yawChart = false;
 const scene = () => data.scenes[scenario];
-const recovery = () => scene().recovery[bias][delay];
+const goals = ['只看位置','兼顾航向','侧重航向'];
+const distances = [0,...data.lookaheads];
+const recovery = () => goal ? scene().guided[bias][delay][goal-1] : scene().recovery[bias][delay];
 const candidates = () => scene().trims[bias];
 const prediction = degrees => scene().path.map((p,i) =>
   p.map((value,k) => value + (degrees*Math.PI/180)*scene().sensitivity[i][k]));
@@ -327,21 +356,48 @@ function showMetric(label, before, error, first, second) {
     $(key+'Bar').style.width = (100*value/Math.max(before,error,1e-12))+'%';
   }
 }
+// The guided trials only store one steering correction per second. Rebuild
+// exact circular arcs from the shared prefix and the travelled distance.
+function guidedPath(prefix, trims) {
+  const path = prefix.slice();
+  const offset = data.biases[bias]*Math.PI/180;
+  for (let i=prefix.length-1; i<last; i++) {
+    const [x,y,h] = path[i];
+    const ds = data.profile[i+1][0]-data.profile[i][0];
+    const turn = ds*Math.tan(angleAt(i)+offset+trims[Math.floor(i/data.hz)])/data.wheelbase;
+    const half = turn/2;
+    const chord = half ? ds*Math.sin(half)/half : ds;
+    path.push([x+chord*Math.cos(h+half),y+chord*Math.sin(h+half),h+turn]);
+  }
+  return path;
+}
+function yawError(pose,i) {
+  const delta = pose[2]-scene().path[i][2];
+  return Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))*180/Math.PI;
+}
+const finalYaw = path => yawError(path[last],last);
+const degreesText = value => value>0 && value<0.005 ? '<0.01°' : value.toFixed(2)+'°';
 function showRecovery() {
-  const run = recovery();
+  const run = recovery(), base = scene().recovery[bias][delay];
   const prefix = scene().offsets[bias].slice(0,data.delays[delay]*data.hz+1);
   comparison = continuePath(prefix,scene().path);
-  overlay = prefix.concat(run.tail);
-  showMetric('全程位置均方根误差',run.cancel_rms,run.rms,'只校准','沿途优化');
-  const yawError = path => {
-    const delta = path[last][2]-scene().path[last][2];
-    return Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))*180/Math.PI;
-  };
-  const before = yawError(comparison), after = yawError(overlay);
-  $('yawBefore').textContent = before.toFixed(2)+'°';
-  $('yawAfter').textContent = after.toFixed(2)+'°';
+  const guided = scene().guided[bias][delay];
+  alternatives = [prefix.concat(base.tail),...guided.map(r=>guidedPath(prefix,r.trims))];
+  overlay = alternatives[goal];
+  [base,...guided].forEach((r,i) => {
+    const button = $('goals').children[i];
+    const position = r.rms.toFixed(3)+' m', yaw = degreesText(finalYaw(alternatives[i]));
+    button.querySelector('.position').textContent = position;
+    button.querySelector('.heading').textContent = yaw;
+    button.setAttribute('aria-label',goals[i]+'，全程位置均方根误差 '+position+'，终点航向误差 '+yaw);
+    button.setAttribute('aria-pressed',i===goal);
+  });
+  showMetric('全程位置均方根误差',run.cancel_rms,run.rms,'只校准',goals[goal]);
+  const before = finalYaw(comparison), after = finalYaw(overlay);
+  $('yawBefore').textContent = degreesText(before);
+  $('yawAfter').textContent = degreesText(after);
   $('yawStats').classList.toggle('worse',after>before);
-  $('yawNote').textContent = after>before ? '沿途位置更准，但终点航向偏差增大。' : '只校准 → 沿途优化';
+  $('yawNote').textContent = after>before ? '与只校准相比，终点航向偏差增大。' : '只校准 → '+goals[goal];
   $('solverInfo').textContent = '本组共评估 '+run.evaluations+' 条轨迹，含只校准的起始方案。'+
     '最终投影梯度的最大绝对值为 '+run.projected_gradient.toExponential(2)+'。该指标衡量当前解在转角限制下的一阶最优性，不能保证全局最优。';
   Array.from($('schedule').children).forEach((button,i) => {
@@ -355,8 +411,11 @@ function showRecovery() {
     bar.style.width = Math.abs(degrees)/12*100+'%';
     bar.style.marginLeft = 50+Math.min(0,degrees)/12*100+'%';
   });
-  $('gain').textContent = '点击时段查看转角修正量。全程均方根误差较只校准降低 '+
-    (100*(1-run.rms/run.cancel_rms)).toFixed(1)+'%。';
+  const change = 100*(run.rms/run.cancel_rms-1);
+  $('gain').textContent = goal ?
+    '与只看位置相比，位置均方根误差从 '+base.rms.toFixed(3)+' m 变为 '+run.rms.toFixed(3)+
+    ' m，终点航向误差从 '+degreesText(finalYaw(alternatives[0]))+' 变为 '+degreesText(after)+'。' :
+    '与只校准相比，全程位置均方根误差'+(change>0?'增大':'降低')+Math.abs(change).toFixed(1)+'%。';
 }
 function showCorrection() {
   const {trim,error} = candidates()[phase];
@@ -383,7 +442,7 @@ function projection(paths,width,height,padding) {
 function drawMap(trials) {
   const s = scene();
   // Use identical bounds at every step size so changing step doesn't zoom.
-  const paths = mode === 'euler' ? s.estimates : mode === 'recovery' ? [comparison,overlay] :
+  const paths = mode === 'euler' ? s.estimates : mode === 'recovery' ? [comparison,...alternatives] :
     [...s.offsets,...(mode === 'trim' ? trials : data.biases.map(prediction))];
   const {transform, scale} = projection([s.path,...paths],760,380,57);
   project = transform;
@@ -407,11 +466,23 @@ function drawMap(trials) {
   }).join('');
 }
 function drawChart() {
-  const peak = Math.max(...errors);
+  const delayed = mode==='recovery', angular = delayed && yawChart;
+  $('chartMetric').hidden = !delayed;
+  $('currentLabel').textContent = angular ? '当前航向误差' : '当前位置误差';
+  $('errorUnit').textContent = $('peakUnit').textContent = angular ? '°' : 'm';
+  $('chart').setAttribute('aria-label',(angular?'航向':'位置')+'误差随时间变化，单击可跳转');
+  // CSV and the position objective always use distances, whatever the chart shows.
+  plotted = angular ? overlay.map(yawError) : errors;
+  const other = delayed && goal ? alternatives[0].map(angular ? yawError :
+    (p,i) => positionError(p,scene().path[i])) : [];
+  const peak = Math.max(...plotted);
   $('peak').textContent = peak.toFixed(2);
-  const scale = Math.ceil(peak*(peak<1 ? 10 : 1))/(peak<1 ? 10 : 1);
-  chartY = i => 105 - 98*errors[i]/scale;
-  const path = points(errors.map((_,i) => [chartX(i),chartY(i)]));
+  const top = Math.max(peak,...other,1e-6);
+  const scale = top<1 ? Math.ceil(top*10)/10 : Math.ceil(top);
+  const y = value => 105 - 98*value/scale;
+  chartY = i => y(plotted[i]);
+  $('otherCurve').setAttribute('d',points(other.map((v,i)=>[chartX(i),y(v)])));
+  const path = points(plotted.map((_,i) => [chartX(i),chartY(i)]));
   $('curve').setAttribute('d',path);
   $('fill').setAttribute('d',path+'V105H26Z');
   $('axes').innerHTML = [0,.5,1].map(f => {
@@ -421,8 +492,8 @@ function drawChart() {
   }).join('') + [0,2,4,6,8].map(t =>
     '<text text-anchor="middle" x="'+chartX(t*data.hz)+'" y="124">'+t+' s</text>').join('');
   if (mode === 'recovery') {
-    $('note').textContent = '曲线显示优化后的沿途误差。前 '+data.delays[delay]+
-      ' 秒无法纠偏，之后每秒可修正一次，正值向左，负值向右。';
+    $('note').textContent = (goal ? '灰色虚线是只看位置的结果。' : '')+
+      '紫线表示所选方案的'+(angular?'航向':'位置')+'误差。点击曲线查看对应时刻。';
     return;
   }
   if (mode === 'trim') {
@@ -466,7 +537,8 @@ function show(i) {
       button.setAttribute('aria-current',k===active));
   }
   $('steer').textContent = (angleAt(i)*180/Math.PI).toFixed(1);
-  $('error').textContent = errors[i].toFixed(2);
+  $('error').textContent = mode==='recovery' && yawChart && plotted[i]>0 && plotted[i]<0.005 ?
+    '<0.01' : plotted[i].toFixed(2);
   $('time').value = i;
   $('time').setAttribute('aria-valuetext',(i/data.hz)+' 秒');
   $('time').style.setProperty('--progress',i/last*100+'%');
@@ -490,7 +562,7 @@ function update() {
   $('yawStats').hidden = $('solverInfo').hidden = !delayed;
   $('endpoints').hidden = !correcting;
   $('prediction').hidden = !steering;
-  $('prediction').textContent = delayed ? '沿途优化' : correcting ? '纠偏路线' : '一阶预测';
+  $('prediction').textContent = delayed ? goals[goal] : correcting ? '纠偏路线' : '一阶预测';
   $('baseline').textContent = steering ? '原始路线' : '解析轨迹';
   $('compare').textContent = delayed ? '只校准' : steering ? '偏转路线' : '欧拉法';
   $('map').setAttribute('aria-label',delayed ? '绿色为原始路线，琥珀色为仅校准转角，紫色为沿途优化' : correcting ?
@@ -546,6 +618,15 @@ $('chart').onclick = e => {
   pause();
   show(Math.round(last*Math.max(0,Math.min(1,(pt.x-26)/251))));
 };
+function chooseChart(angular) {
+  yawChart = angular;
+  Array.from($('chartMetric').children).forEach((button,i) =>
+    button.setAttribute('aria-pressed',i===Number(angular)));
+  drawChart();
+  show(frame);
+}
+$('chartMetric').firstElementChild.onclick = () => chooseChart(false);
+$('chartMetric').lastElementChild.onclick = () => chooseChart(true);
 data.scenes.forEach((s,i) => {
   const button = document.createElement('button');
   const path = points(s.path.map(projection([s.path],54,25,2).transform));
@@ -577,6 +658,20 @@ data.delays.forEach((seconds,i) => {
   button.onclick = () => {delay=i;update()};
   $('delays').append(button);
 });
+goals.forEach((name,i) => {
+  const button = document.createElement('button');
+  button.innerHTML = '<b>'+name+'</b><small>d = '+distances[i]+' m</small>'+
+    '<span><span class="position"></span><i aria-hidden="true"> · </i><span class="heading"></span></span>';
+  button.onclick = () => {goal=i;update()};
+  $('goals').append(button);
+});
+$('headingDemo').onclick = () => {
+  pause();
+  scenario=1;bias=data.biases.indexOf(-1);delay=data.delays.indexOf(4);
+  phase=bestPhase();goal=1;frame=last;
+  update();
+  chooseChart(true);
+};
 scene().angles.forEach((_,i) => {
   const button = document.createElement('button');
   button.innerHTML = '<b></b><span><i></i></span><small>'+i+'–'+(i+1)+' s</small>';
@@ -603,10 +698,13 @@ function correctionRows() {
   return rows;
 }
 function recoveryRows() {
-  const rows = ['scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,delay_s,trim_rad,x_m,y_m,heading_rad,calibrated_x_m,calibrated_y_m,calibrated_heading_rad,corrected_x_m,corrected_y_m,corrected_heading_rad,calibrated_error_m,error_m'];
+  // Preserve the original schema and filenames for the position-only run.
+  const header = 'scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_rad,delay_s,trim_rad,x_m,y_m,heading_rad,calibrated_x_m,calibrated_y_m,calibrated_heading_rad,corrected_x_m,corrected_y_m,corrected_heading_rad,calibrated_error_m,error_m';
+  const rows = [header+(goal?',lookahead_m':'')];
   data.profile.forEach((v,i) => rows.push([scene().name,data.biases[bias],i/data.hz,...v,
     angleAt(i),data.delays[delay],recovery().trims[Math.floor(Math.min(i,last-1)/data.hz)],
-    ...scene().path[i],...comparison[i],...overlay[i],positionError(comparison[i],scene().path[i]),errors[i]].join(',')));
+    ...scene().path[i],...comparison[i],...overlay[i],positionError(comparison[i],scene().path[i]),errors[i],
+    ...(goal?[distances[goal]]:[])].join(',')));
   return rows;
 }
 function eulerRows() {
@@ -621,7 +719,8 @@ $('download').onclick = () => {
   link.href=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const setting = mode === 'euler' ? data.periods[step]+'s' : 'bias'+data.biases[bias]+'deg';
   const suffix = mode === 'trim' ? '-trim'+phase+'s' : mode === 'recovery' ? '-delay'+data.delays[delay]+'s' : '';
-  link.download='drive-'+(scenario+1)+'-'+setting+suffix+'.csv';
+  const weight = mode==='recovery' && goal ? '-lookahead'+distances[goal]+'m' : '';
+  link.download='drive-'+(scenario+1)+'-'+setting+suffix+weight+'.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),1000);
 };
