@@ -247,6 +247,61 @@ class PolicyAudit(unittest.TestCase):
             with self.mutated("rise.json", change), self.assertRaisesRegex(ValueError, "TD rise"):
                 policy.walker(policy.ROOT/"tdmpc2/results/scratch")
 
+    def test_walker_pairs_cli_and_split_counts(self):
+        run = subprocess.run([sys.executable, policy.__file__, "--walker-pairs", "--min-speed", "1.25", "--json"],
+                             cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["schema"], "walker-pairs/v1")
+        self.assertEqual(result["min_speed_m_s"], 1.25)
+        self.assertEqual(result["selected_updates"], 500)
+        self.assertEqual([r["seed"] for r in result["pairs"]], list(policy.scratch.SPLITS["both"]))
+        for split, count, reversals, gap in (("primary", 11, [3, 515], -3.2687359382201464),
+                                             ("fresh", 41, [610, 652, 653, 682], -3.6220243796185114)):
+            summary = result["splits"][split]
+            n = len(policy.scratch.SPLITS[split])
+            self.assertEqual(summary["reversal_seeds"], reversals)
+            self.assertEqual(summary["faster_td"], 0)
+            self.assertAlmostEqual(summary["mean_score_delta"], gap)
+            self.assertEqual((summary["both"], summary["ppo_only"], summary["td_only"], summary["neither"]),
+                             (count, n-count, 0, 0))
+            for row in [p for p in result["pairs"] if p["split"] == split]:
+                self.assertEqual(row["reversal"], row["seed"] in reversals)
+                self.assertEqual(row["score_delta"], row["td"]["score"] - row["ppo"]["score"])
+                self.assertLess(row["speed_delta_m_s"], 0)
+                self.assertTrue(row["ppo"]["walk_success"] and row["td"]["walk_success"])
+
+    def test_walker_pairs_align_by_seed(self):
+        directory = policy.ROOT/"tdmpc2/results/scratch"
+        baseline = policy.walker(directory, pairs=True)
+        def shuffle(data):
+            if "td" in data["groups"]:
+                data["episodes"].reverse()
+        with self.mutated("fresh.json", shuffle):
+            self.assertEqual(policy.walker(directory, pairs=True), baseline)
+        for split in ("primary", "fresh"):
+            self.assertEqual(baseline["splits"][split]["both"], len(policy.scratch.SPLITS[split]))
+
+    def test_walker_pair_thresholds_and_exact_ties(self):
+        row = dict.fromkeys(policy.WALKER_FIELDS, 0)
+        row.update(walk_success=True, score=903., speed_m_s=1.25, tail_speed_m_s=1.25)
+        samples = [policy.walker_pair("fresh", 601+i, row, other) for i, other in enumerate((
+            dict(row), dict(row, speed_m_s=1.18, score=904.), dict(row, tail_speed_m_s=1.24),
+            dict(row, walk_success=False), dict(row, speed_m_s=1.26, score=902.)))]
+        summary = policy.walker_comparison(samples, 1.25)
+        self.assertEqual(summary["reversal_seeds"], [602, 605])
+        self.assertEqual((summary["both"], summary["ppo_only"]), (2, 3))
+        self.assertEqual(summary["median_score_delta"], 0)
+        self.assertEqual(policy.walker_comparison(samples, math.nextafter(1.25, 2))["neither"], 5)
+
+    def test_walker_rejects_invalid_limits_and_fields(self):
+        for value in (.49, math.inf, math.nan, True):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "minimum speed"):
+                policy.walker(Path("missing"), pairs=True, min_speed=value)
+        for field, value in (("tail_speed_m_s", True), ("score", 1001), ("lead_changes", 53.5)):
+            with self.mutated("primary.json", lambda d: d["episodes"][0].update({field:value})), \
+                    self.assertRaisesRegex(ValueError, "invalid walker metrics"):
+                policy.walker(policy.ROOT/"tdmpc2/results/scratch", pairs=True)
+
     def test_walker_checks_each_episode_before_summary(self):
         data = policy.read(policy.ROOT/"tdmpc2/results/scratch/td/primary.json")
         for field, value in (("falls", 1), ("tail_lead_changes", 0), ("tail_speed_m_s", -1),

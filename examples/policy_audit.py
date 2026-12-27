@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
-from statistics import fmean
+from statistics import fmean, median
 import struct
 import sys
 from zipfile import BadZipFile, ZipFile
@@ -358,10 +358,56 @@ def selection(directory):
     return data["selected"]
 
 
+WALKER_FIELDS = ("score", "distance_m", "speed_m_s", "tail_speed_m_s", "stable_fraction",
+                 "tail_stable_fraction", "lead_changes", "tail_lead_changes", "falls",
+                 "final_height_m", "final_vertical", "walk_success")
+
+
+def walker_pair(split, seed, ppo, td):
+    """Compare two archived evaluations. Positive differences favor TD on that metric."""
+    score = td["score"] - ppo["score"]
+    speed = td["speed_m_s"] - ppo["speed_m_s"]
+    return dict(split=split, seed=seed, ppo={k: ppo[k] for k in WALKER_FIELDS},
+                td={k: td[k] for k in WALKER_FIELDS}, score_delta=score, speed_delta_m_s=speed,
+                reversal=(score < 0 < speed or speed < 0 < score))
+
+
+def walker_comparison(pairs, min_speed):
+    """Only tighten the speed floor. All other published walking criteria still apply."""
+    def passes(row):
+        return row["walk_success"] and min(row["speed_m_s"], row["tail_speed_m_s"]) >= min_speed
+
+    flags = [(passes(p["ppo"]), passes(p["td"])) for p in pairs]
+    scores = [p["score_delta"] for p in pairs]
+    speeds = [p["speed_delta_m_s"] for p in pairs]
+    return dict(episodes=len(pairs), mean_score_delta=fmean(scores), median_score_delta=median(scores),
+                mean_speed_delta_m_s=fmean(speeds), median_speed_delta_m_s=median(speeds),
+                higher_td_score=sum(x > 0 for x in scores), faster_td=sum(x > 0 for x in speeds),
+                reversal_seeds=[p["seed"] for p in pairs if p["reversal"]],
+                both=flags.count((True, True)), ppo_only=flags.count((True, False)),
+                td_only=flags.count((False, True)), neither=flags.count((False, False)))
+
+
+def print_walker_comparison(report):
+    print("Paired physical initial states. One training run per policy. Deltas = TD minus PPO.")
+    print("Walking success with a minimum speed of", report["min_speed_m_s"], "m/s in both windows")
+    print("split       n   both   PPO only   TD only   neither    mean score gap   mean speed gap (m/s)")
+    for split, row in report["splits"].items():
+        print(f"{split:8} {row['episodes']:4} {row['both']:6} {row['ppo_only']:10} "
+              f"{row['td_only']:9} {row['neither']:9} {row['mean_score_delta']:17.4f} "
+              f"{row['mean_speed_delta_m_s']:22.4f}")
+    for split, row in report["splits"].items():
+        print(f"{split} opposite score and speed rankings:", *row["reversal_seeds"] or ["none"])
+
+
 def walker_group(rows, summary, seeds, label):
     indexed(rows, seeds, label)
     for row in rows:
         require(all(math.isfinite(x) for x in row.values() if type(x) is float)
+                and all(type(row[k]) in (int, float) for k in WALKER_FIELDS if k != "walk_success")
+                and all(type(row[k]) is int and 0 <= row[k] < n for k, n in (
+                    ("lead_changes", walking.STEPS-walking.WARMUP), ("tail_lead_changes", walking.TAIL)))
+                and 0 <= row["score"] <= 1000 + 1e-8
                 and 0 <= row["stable_fraction"] <= 1 and 0 <= row["tail_stable_fraction"] <= 1
                 and type(row["falls"]) is int and row["falls"] >= 0,
                 f"{label} seed {row['seed']} invalid walker metrics")
@@ -380,7 +426,9 @@ def walker_group(rows, summary, seeds, label):
     return {k: stats[k] for k in ("episodes", "falls", "walk_successes", "mean_score", "mean_speed_m_s")}
 
 
-def walker(directory):
+def walker(directory, *, pairs=False, min_speed=walking.SPEED):
+    require(type(min_speed) in (float, int) and math.isfinite(min_speed) and min_speed >= walking.SPEED,
+            f"minimum speed must be finite and at least {walking.SPEED} m/s")
     checkpoints = {k: (directory/f"{k}.walk").read_bytes() for k in ("initial", "trained")}
     digests = {k: sha256(data).hexdigest() for k, data in checkpoints.items()}
     # The TD deployment copies four rise options from the trained WALKJL01 policy.
@@ -389,8 +437,10 @@ def walker(directory):
     header = b"WALKJL01" + struct.pack("<66d", *(x for option in rise for x in option))
     require(checkpoints["trained"].startswith(header), "TD rise parameters differ from trained.walk")
     output = {"selected_updates": selection(directory/"td")}
+    comparisons, episodes = {}, []
     for split in ("primary", "fresh"):
         output[split] = {}
+        policies = {}
         for td in (False, True):
             path = (directory/"td" if td else directory)/f"{split}.json"
             data = read(path)
@@ -406,6 +456,16 @@ def walker(directory):
             for name, summary in data["groups"].items():
                 rows = [r for r in data["episodes"] if r["group"] == name]
                 output[split][name] = walker_group(rows, summary, scratch.SPLITS[split], f"{split} {name}")
+                if pairs and name != "initial":
+                    policies[name] = {r["seed"]: r for r in rows}
+        if pairs:
+            matched = [walker_pair(split, seed, policies["trained"][seed], policies["td"][seed])
+                       for seed in scratch.SPLITS[split]]
+            episodes.extend(matched)
+            comparisons[split] = walker_comparison(matched, min_speed)
+    if pairs:
+        return dict(schema="walker-pairs/v1", selected_updates=output["selected_updates"],
+                    min_speed_m_s=min_speed, splits=comparisons, pairs=episodes)
     return output
 
 
@@ -422,12 +482,21 @@ def main():
                         help="only audit PushT, include paired results and Julia traces in JSON")
     modes.add_argument("--act-pairs", nargs="?", const=ACT_EVENTS, type=Path, metavar="EVENTS",
                        help="check disturbed ACT pairs against the archived trajectories and a replay reference")
+    modes.add_argument("--walker-pairs", action="store_true",
+                       help="compare residual PPO and transferred TD-MPC2 by Walker evaluation seed")
+    parser.add_argument("--min-speed", type=float, metavar="M/S",
+                        help="tighten both Walker speed thresholds to at least 0.5 m/s")
     parser.add_argument("--deadline", type=int, help="ACT decision cutoff for the text summary (1 to 300)")
     args = parser.parse_args()
+    if args.min_speed is not None and not args.walker_pairs:
+        parser.error("--min-speed requires --walker-pairs")
     if args.deadline is not None and (not args.act_pairs or args.json or not 1 <= args.deadline <= 300):
         parser.error("--deadline requires --act-pairs in text mode and a step from 1 to 300")
     try:
-        if args.act_pairs:
+        if args.walker_pairs:
+            result = walker(ROOT/"tdmpc2/results/scratch", pairs=True,
+                            min_speed=walking.SPEED if args.min_speed is None else args.min_speed)
+        elif args.act_pairs:
             result = read(args.act_pairs)
             reference = read(ACT_EVENTS) if args.act_pairs != ACT_EVENTS else None
             recovery(result, ROOT/"act/results/recovery", reference=reference)
@@ -438,6 +507,8 @@ def main():
     if args.json:
         print(json.dumps(result, indent=2, allow_nan=False))
         return
+    if args.walker_pairs:
+        return print_walker_comparison(result)
     if args.pusht_pairs:
         return print_pusht(result)
     if args.act_pairs:

@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walker · 速度与得分</title>
+<style>
+:root{--ink:#173141;--muted:#526b78;--line:#d8e3e6;--green:#007668;--orange:#a54919;--blue:#3d60aa;
+  color:var(--ink);background:#f3f6f6;font:15px/1.55 system-ui,"Noto Sans CJK SC","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1200px;margin:auto;padding:28px 24px 54px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3vw,32px);line-height:1.35;letter-spacing:-.04em}
+h2{font-size:18px}
+p,summary{color:var(--muted);font-size:14px}
+small{font-size:13px;color:var(--muted)}
+code{overflow-wrap:anywhere}
+[hidden]{display:none!important}
+.line,.controls,header,.legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header{margin-bottom:12px}
+header b{color:var(--green);font-size:13px;letter-spacing:.06em}
+button,select,input,.upload{font:inherit;font-size:14px;padding:7px 11px;color:inherit;background:white;border-radius:8px;
+  border:1px solid #bdd0d7;max-width:100%;cursor:pointer}
+button:hover:not(:disabled),select:hover{border-color:var(--green);background:#eef9f6}
+button:disabled{opacity:.42;cursor:auto}
+:focus-visible,.upload:focus-within{outline:3px solid #e6a436;outline-offset:2px}
+.upload{position:relative;overflow:hidden;background:var(--green);color:white;border-color:var(--green)}
+.upload input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.card{margin-top:15px;padding:18px 20px;background:white;border:1px solid var(--line);border-radius:14px;min-width:0}
+#start code{display:block;padding:12px;margin:12px 0;background:#edf5f3}
+#problem{margin:12px 0;padding:10px;background:#fff0e1;color:#973708;border-radius:6px}
+.controls,.legend{justify-content:flex-start;font-size:14px}
+.controls strong{margin-left:auto;font-size:13px;color:var(--muted)}
+.controls label{font-weight:600}
+#floor{width:104px;cursor:text}
+button[aria-pressed=true]{color:var(--green);background:#ddf3ee;border-color:#87bfb6}
+.presets{gap:5px}
+.presets button{padding:6px 10px}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0 12px}
+.summary div{padding-left:13px;border-left:3px solid #b4d9d5}
+.summary div:first-child{border-color:#e39f6e}
+.summary b{display:block;font-size:25px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+#opposite,.warm{color:var(--orange)}
+#threshold{font-weight:650;color:var(--green)}
+.notice{border-radius:8px;padding:9px 12px;background:#eff6f5;color:#244753}
+.grid{display:grid;grid-template-columns:minmax(0,1.43fr) minmax(349px,1fr);gap:15px}
+#plot{width:100%;display:block;overflow:visible;margin:12px 0 6px}
+#plot text{fill:#536d78;font:14px system-ui,sans-serif}
+#plot circle{cursor:pointer;stroke:white;stroke-width:1.3px}
+#plot circle:hover{stroke:#11333a;stroke-width:2px}
+.legend{gap:12px;color:var(--muted);font-size:13px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}
+#detail h2{color:var(--green)}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;white-space:nowrap}
+td,th{padding:7px;border-bottom:1px solid #e3ebed}
+th{color:var(--muted);font-size:13px;font-weight:600}
+tr>*:first-child{text-align:left}
+#detail th:first-child,#detail td:first-child{padding-left:0}
+#detail td{padding-block:5px}
+#detail table{margin:10px 0}
+#detail td:last-child,#detail th:last-child{font-weight:650;color:var(--green)}
+#detail td:nth-child(2),#detail th:nth-child(2){color:var(--blue);font-weight:650}
+#detail p{margin-top:10px}
+.scroll{overflow:auto;max-height:390px;margin-top:10px}
+#pairs{border-collapse:separate;border-spacing:0}
+#pairs th{position:sticky;top:0;z-index:1;background:#edf3f5}
+#pairs tr>*:first-child{position:sticky;left:0;background:white}
+#pairs th:first-child{z-index:2;background:#edf3f5}
+#pairs tbody tr{cursor:pointer}
+#pairs tr.active td{background:#e0f3ee}
+#pairs tbody tr:hover td{background:#edf5fa}
+#pairs button{padding:3px 9px;font-size:13px}
+details{margin-top:16px}
+summary{cursor:pointer;font-weight:bold}
+details p{margin-top:9px}
+@media(max-width:890px){
+ .grid{grid-template-columns:minmax(0,1fr)}
+ .summary{grid-template-columns:repeat(2,1fr)}
+ .controls strong{margin-left:0}
+}
+@media(max-width:550px){
+ body{padding:17px 11px 36px}
+ .card{padding:13px 12px}
+ .summary b{font-size:20px}
+ #passes{font-size:16px}
+ .summary{gap:10px}
+ .summary div{padding-left:8px}
+ .summary small{font-size:12px}
+ #detail td,#detail th{padding:5px 2px;font-size:12px}
+ .controls{gap:8px}
+ #plot text{font-size:20px}
+ .presets button{padding:6px 8px}
+}
+</style>
+<header>
+  <div><b>双足步行　/　Walker</b><h1>走得更快，得分就更高吗？</h1></div>
+  <div class="line"><label class="upload">打开配对 JSON<input type="file" id="file" accept=".json,application/json" aria-label="打开配对 JSON"></label>
+  <button id="save" hidden>保存离线副本</button></div>
+</header>
+<p>同一评测种子下，对照残差 PPO 与迁移后的 TD-MPC2。下文差值均为 TD 减 PPO。每个策略只有一组训练结果，种子区分物理初态。</p>
+<p id="problem" role="alert" hidden></p>
+<section id="start" class="card">
+  <h2>从 120 对归档回合开始</h2>
+  <p>在仓库根目录运行以下命令，再打开生成的 JSON。只需 Python 标准库。</p>
+  <code>python3 examples/policy_audit.py --walker-pairs --json &gt; walker-pairs.json</code>
+  <p>原 20 个初态与新 100 个初态分开统计。页面在浏览器本地处理数据。保存离线副本后，可直接打开并继续筛选。</p>
+</section>
+<main hidden>
+<section class="card">
+  <form class="controls" id="limits">
+    <label>初态组　<select id="split"><option value="primary">原 20 个</option><option value="fresh" selected>新 100 个</option></select></label>
+    <label>最低净速　<input id="floor" type="number" min="0.5" step="any" required value="0.5"> 米/秒</label>
+    <button>应用</button>
+    <div class="line presets" id="presets">
+      <button type="button" value="0.5">原判据</button><button type="button" value="1.2">1.20</button>
+      <button type="button" value="1.25">1.25</button><button type="button" value="1.3">1.30</button>
+    </div>
+    <strong id="policy"></strong>
+  </form>
+  <div class="summary">
+    <div><small>得分与速度排名相反</small><b id="opposite"></b></div>
+    <div><small>平均得分差</small><b id="scoreGap"></b></div>
+    <div><small>平均净速差（米/秒）</small><b id="speedGap"></b></div>
+    <div><small>通过回合数</small><b id="passes"></b></div>
+  </div>
+  <p class="notice" aria-live="polite"><span id="threshold"></span>　<span id="counts"></span></p>
+  <p style="margin-top:8px">原走稳判据要求起身后 22 秒和末 5 秒的净速都至少 0.5 米/秒。提高下限只做探索性筛查，其余判据不变。得分和排名使用原始记录。</p>
+</section>
+<div class="grid">
+  <section class="card">
+    <div class="line"><h2>整组初态 · 得分差与净速差</h2><button id="focusReversal">只看排名相反</button></div>
+    <div class="legend"><span><i style="background:#b74f15"></i>排名相反</span><span><i style="background:#3d7891"></i>其余初态</span><span>空心圈为当前选择</span></div>
+    <svg xmlns="http://www.w3.org/2000/svg" id="plot" role="img" viewBox="0 0 570 322"></svg>
+    <p id="reading"></p>
+  </section>
+  <section class="card" id="detail">
+    <div class="line"><h2>同初态对照</h2><label>种子　<select id="seed"></select></label></div>
+    <div id="selected">
+      <table><thead><tr><th>指标</th><th>PPO</th><th>TD</th></tr></thead><tbody id="metrics"></tbody></table>
+      <p class="notice" id="comparison"></p>
+      <p id="reason"></p>
+    </div>
+    <p id="empty" hidden>没有符合筛选条件的初态。切换列表筛选或重设净速下限。</p>
+  </section>
+</div>
+<section class="card" id="results">
+  <div class="line">
+    <h2 id="shown"></h2>
+    <div class="line"><label>筛选　<select id="filter">
+      <option value="all">全部配对</option><option value="reversal">排名相反</option>
+      <option value="both">双方通过</option><option value="ppo_only">仅 PPO 通过</option>
+      <option value="td_only">仅 TD 通过</option><option value="neither">双方未通过</option>
+    </select></label>
+    <label>排序　<select id="sort"><option value="seed">种子编号</option><option value="gain">得分差从高到低</option>
+    <option value="loss">得分差从低到高</option><option value="speed">净速差从低到高</option></select></label>
+    <button id="csv">导出筛选结果 CSV</button></div>
+  </div>
+  <small>筛选只影响列表和可选种子。上方计数按整个初态组统计。净速指起身后的 22 秒净前进速度，单位为米/秒。</small>
+  <div class="scroll" tabindex="0" aria-label="逐种子比较，窄屏可横向滚动">
+  <table id="pairs"><thead><tr><th>种子</th><th>PPO 得分</th><th>TD 得分</th><th>得分差</th><th>PPO 净速</th><th>TD 净速</th><th>净速差</th><th>排名相反</th><th>通过情况</th></tr></thead><tbody id="list"></tbody></table>
+  </div>
+  <details><summary>数据来源、判据及限制</summary>
+    <p>原初态种子为 1–5、501–515，新初态为 601–700。使用同一组和编号配对。TD 选模用的 101–116 不计入。原任务得分包含起身期，净速取第 60 到 500 次决策间的位移除以 22 秒。两项差值符号严格相反才计作排名相反，平局不算。图表值经舍入，计算及导出使用原始精度。</p>
+    <p>走稳要求零倒地、末帧稳定。起身后及末 5 秒分别要求稳定比例至少 95%、平均每秒至少一次前脚交换和最低净速。前脚交换来自足部位置，不能代替接触事件。</p>
+    <p>这里只读逐回合指标。页面核对配对、速度、走稳标签与汇总，不能重建起始姿态、动作或逐帧奖励。原始记录未提供两种控制器的完整逐帧轨迹。请用命令行从归档重新核验。结果限于这些仿真初态，无法推算其他训练重复或实机表现。</p>
+  </details>
+</section>
+</main>
+<script id="snapshot" type="application/json"></script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const original=document.documentElement.cloneNode(true)
+const categories={both:'双方通过',ppo_only:'仅 PPO 通过',td_only:'仅 TD 通过',neither:'双方未通过'}
+const fields=['score','distance_m','speed_m_s','tail_speed_m_s','stable_fraction','tail_stable_fraction',
+ 'lead_changes','tail_lead_changes','falls','final_height_m','final_vertical','walk_success']
+const splits={primary:[1,2,3,4,5,...Array.from({length:15},(_,i)=>501+i)],fresh:Array.from({length:100},(_,i)=>601+i)}
+const speed=p=>Math.min(p.speed_m_s,p.tail_speed_m_s)
+const pass=(p,v)=>p.walk_success&&speed(p)>=v
+const sign=(x,d)=>x.toFixed(d).replace(/^-/,'−').replace(/^(?=\d)/,x>0?'+':'')
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length
+function median(a){
+  const b=a.slice().sort((x,y)=>x-y)
+  return (b[b.length/2]+b[b.length/2-1])/2
+}
+function outcome(p,v){
+  return pass(p.ppo,v)?(pass(p.td,v)?'both':'ppo_only'):(pass(p.td,v)?'td_only':'neither')
+}
+function tally(group,v){
+  const counts={both:0,ppo_only:0,td_only:0,neither:0}
+  for(const p of group)counts[outcome(p,v)]++
+  return counts
+}
+function assert(ok){if(!ok)throw Error('数据格式、逐回合判定或配对汇总不一致。')}
+function keys(obj,names){
+  assert(obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===names.length&&names.every(k=>Object.hasOwn(obj,k)))
+}
+function near(a,b){return Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-12*Math.max(1,Math.abs(b))}
+function verifyPolicy(p){
+  keys(p,fields)
+  assert(fields.slice(0,-1).every(k=>Number.isFinite(p[k])))
+  assert(p.score>=0&&p.score<=1000+1e-8&&near(p.distance_m/22,p.speed_m_s))
+  assert([p.stable_fraction,p.tail_stable_fraction].every(v=>v>=0&&v<=1))
+  assert([p.falls,p.lead_changes,p.tail_lead_changes].every(v=>Number.isInteger(v)&&v>=0))
+  assert(p.lead_changes<440&&p.tail_lead_changes<100)
+  const ok=p.falls===0&&p.final_height_m>=1&&p.final_vertical>=.75&&p.stable_fraction>=.95&&
+    p.tail_stable_fraction>=.95&&p.lead_changes>=22&&p.tail_lead_changes>=5&&speed(p)>=.5
+  assert(ok===p.walk_success)
+}
+function verify(d){
+  keys(d,['schema','selected_updates','min_speed_m_s','splits','pairs'])
+  assert(d.schema==='walker-pairs/v1'&&[500,1000].includes(d.selected_updates))
+  assert(Number.isFinite(d.min_speed_m_s)&&d.min_speed_m_s>=.5&&Array.isArray(d.pairs)&&d.pairs.length===120)
+  keys(d.splits,Object.keys(splits))
+  const seen=new Set()
+  for(const p of d.pairs){
+    keys(p,['split','seed','ppo','td','score_delta','speed_delta_m_s','reversal'])
+    assert(typeof p.split==='string'&&Object.hasOwn(splits,p.split)&&splits[p.split].includes(p.seed)&&!seen.has(p.seed))
+    seen.add(p.seed)
+    verifyPolicy(p.ppo);verifyPolicy(p.td)
+    const x=p.td.speed_m_s-p.ppo.speed_m_s, y=p.td.score-p.ppo.score
+    assert(Number.isFinite(x)&&p.score_delta===y&&p.speed_delta_m_s===x)
+    assert(p.reversal===((x<0&&y>0)||(x>0&&y<0)))
+  }
+  d.pairs.sort((a,b)=>a.seed-b.seed)
+  for(const split of Object.keys(splits)){
+    const a=d.pairs.filter(p=>p.split===split), summary=d.splits[split]
+    const scores=a.map(p=>p.score_delta), speeds=a.map(p=>p.speed_delta_m_s)
+    const stats={episodes:a.length,higher_td_score:scores.filter(x=>x>0).length,
+      faster_td:speeds.filter(x=>x>0).length,...tally(a,d.min_speed_m_s)}
+    const averages={mean_score_delta:mean(scores),median_score_delta:median(scores),
+      mean_speed_delta_m_s:mean(speeds),median_speed_delta_m_s:median(speeds)}
+    keys(summary,[...Object.keys(stats),...Object.keys(averages),'reversal_seeds'])
+    for(const [k,v] of Object.entries(stats))assert(summary[k]===v)
+    for(const [k,v] of Object.entries(averages))assert(near(summary[k],v))
+    assert(JSON.stringify(summary.reversal_seeds)===JSON.stringify(a.filter(p=>p.reversal).map(p=>p.seed)))
+  }
+}
+let report,limit,visible=[]
+function plot(group,selected){
+  const svg=$('plot')
+  svg.replaceChildren()
+  function add(tag,attrs,text){
+    const el=document.createElementNS(svg.namespaceURI,tag)
+    for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
+    if(text!==undefined)el.textContent=text
+    svg.append(el)
+    return el
+  }
+  const xValues=group.map(p=>p.speed_delta_m_s),yValues=group.map(p=>p.score_delta)
+  const xmin=Math.floor(Math.min(...xValues)*100)/100-.004
+  const xmax=Math.ceil(Math.max(...xValues)*100)/100+.004
+  const ymin=Math.min(0,...yValues)-1,ymax=Math.max(0,...yValues)+1.5
+  const x=v=>53+491*(v-xmin)/(xmax-xmin),y=v=>265-242*(v-ymin)/(ymax-ymin)
+  const line=(x1,y1,x2,y2,stroke)=>add('line',{x1,y1,x2,y2,stroke})
+  const label=(x,y,t,a='middle')=>add('text',{x,y,'text-anchor':a},t)
+  label(4,16,'得分差','start')
+  label(300,318,'起身后净速差（米/秒）')
+  for(let i=0;i<=4;i++){
+    const v=xmin+i*(xmax-xmin)/4
+    line(x(v),27,x(v),265,'#dce5e9')
+    label(x(v),289,v.toFixed(3))
+  }
+  const step=Math.max(1,Math.ceil((ymax-ymin)/5))
+  for(let i=Math.ceil(ymin/step);i<=Math.floor(ymax/step);i++){
+    const v=i*step
+    label(40,y(v)+5,v,'end')
+    line(53,y(v),544,y(v),i?'#dce5e9':'#536d78')
+  }
+  if(xmin<=0&&xmax>=0)line(x(0),27,x(0),265,'#536d78')
+  const enabled=new Set(visible)
+  const layer=p=>Number(enabled.has(p))*2+Number(p.reversal)
+  for(const p of group.slice().sort((a,b)=>layer(a)-layer(b))){
+    const circle=add('circle',{cx:x(p.speed_delta_m_s),cy:y(p.score_delta),r:p.reversal?6.5:5,
+      fill:p.reversal?'#b74f15':'#3d7891',opacity:enabled.has(p) ? .88 : .15})
+    const title=document.createElementNS(svg.namespaceURI,'title')
+    title.textContent='种子 '+p.seed+' · 得分差 '+sign(p.score_delta,3)+' · 净速差 '+sign(p.speed_delta_m_s,4)
+    circle.append(title)
+    if(enabled.has(p))circle.onclick=()=>choose(p.seed)
+    else circle.style.pointerEvents='none'
+  }
+  if(selected)add('circle',{cx:x(selected.speed_delta_m_s),cy:y(selected.score_delta),r:10,
+    fill:'none',style:'stroke:#173141;stroke-width:2;pointer-events:none'})
+  svg.setAttribute('aria-label','净速差与得分差散点图。可从右侧种子选择器查看具体数值。')
+}
+function showDetails(p){
+  $('selected').hidden=!p
+  $('empty').hidden=!!p
+  if(!p)return
+  const a=p.ppo,b=p.td,body=$('metrics')
+  body.replaceChildren()
+  const details=[
+    ['原任务得分',r=>r.score.toFixed(3)],['起身后净速',r=>r.speed_m_s.toFixed(4)],
+    ['末 5 秒净速',r=>r.tail_speed_m_s.toFixed(4)],['前进距离（米）',r=>r.distance_m.toFixed(2)],
+    ['稳定比例 · 22s / 5s',r=>(100*r.stable_fraction).toFixed(1)+' / '+(100*r.tail_stable_fraction).toFixed(1)+'%'],
+    ['前脚交换 · 22s / 5s',r=>r.lead_changes+' / '+r.tail_lead_changes],
+    ['原判据走稳',r=>r.walk_success?'是':'否'],['当前筛查',r=>pass(r,limit)?'通过':'未过']
+  ]
+  for(const [name,read] of details){
+    const tr=body.insertRow()
+    for(const value of [name,read(a),read(b)])tr.insertCell().textContent=value
+  }
+  $('comparison').textContent='得分差 '+sign(p.score_delta,3)+'，净速差 '+sign(p.speed_delta_m_s,4)+' 米/秒。'+
+    (p.reversal?'净速更低的一方得分更高。':'')
+  $('reason').textContent=[['PPO',a],['TD',b]].map(([name,r])=>{
+    if(!r.walk_success)return name+' 未满足原判据'
+    const which=r.speed_m_s<r.tail_speed_m_s?'起身后':r.speed_m_s>r.tail_speed_m_s?'末 5 秒':'两个窗口'
+    return name+' 的门槛上限为 '+speed(r)+' 米/秒（'+which+'）'
+  }).join('，')+'。'
+}
+const sorters={
+  seed:(a,b)=>a.seed-b.seed, gain:(a,b)=>b.score_delta-a.score_delta,
+  loss:(a,b)=>a.score_delta-b.score_delta, speed:(a,b)=>a.speed_delta_m_s-b.speed_delta_m_s
+}
+function choose(seed){
+  $('seed').value=String(seed)
+  const point=visible.find(p=>p.seed===seed)
+  showDetails(point)
+  plot(report.pairs.filter(p=>p.split===$('split').value),point)
+  for(const row of $('list').rows){
+    const on=Number(row.dataset.seed)===seed
+    row.classList.toggle('active',on)
+    row.querySelector('button').setAttribute('aria-pressed',on)
+  }
+}
+function render(seed=Number($('seed').value)){
+  const split=$('split').value, filter=$('filter').value
+  const group=report.pairs.filter(p=>p.split===split)
+  const stats=report.splits[split],count=tally(group,limit)
+  $('policy').textContent='TD 检查点 · '+report.selected_updates+' 次更新'
+  $('opposite').textContent=stats.reversal_seeds.length+' / '+group.length
+  $('scoreGap').textContent=sign(stats.mean_score_delta,3)
+  $('speedGap').textContent=sign(stats.mean_speed_delta_m_s,4)
+  $('passes').textContent='PPO '+(count.both+count.ppo_only)+' · TD '+(count.both+count.td_only)
+  $('threshold').textContent='两段净速均 ≥ '+limit+' 米/秒'+(limit===.5?' · 原判据':' · 探索性筛查')
+  $('counts').textContent=Object.keys(categories).map(k=>categories[k]+' '+count[k]).join('　')
+  $('reading').textContent='TD 得分更高 '+stats.higher_td_score+' 对，净速更高 '+stats.faster_td+' 对。'+
+    '得分差中位数 '+sign(stats.median_score_delta,3)+'，净速差中位数 '+sign(stats.median_speed_delta_m_s,4)+' 米/秒。点亮色圆点查看初态，重叠时可按种子选择。'
+  $('focusReversal').textContent=filter==='reversal'?'显示全部配对':'只看排名相反'
+  for(const b of $('presets').children)b.setAttribute('aria-pressed',Number(b.value)===limit)
+  visible=group.filter(p=>filter==='all'||(filter==='reversal'?p.reversal:outcome(p,limit)===filter))
+  visible.sort(sorters[$('sort').value])
+  $('shown').textContent='逐种子记录 · '+visible.length+' / '+group.length
+  $('seed').replaceChildren(...visible.map(p=>new Option(p.seed,p.seed)))
+  document.querySelector('.scroll').scrollTop=0
+  $('csv').disabled=$('seed').disabled=!visible.length
+  $('list').replaceChildren()
+  for(const p of visible){
+    const tr=$('list').insertRow()
+    tr.dataset.seed=p.seed
+    const b=document.createElement('button')
+    b.textContent=p.seed
+    tr.insertCell().append(b)
+    for(const text of [p.ppo.score.toFixed(2),p.td.score.toFixed(2),sign(p.score_delta,3),
+      p.ppo.speed_m_s.toFixed(4),p.td.speed_m_s.toFixed(4),sign(p.speed_delta_m_s,4),
+      p.reversal?'是':'否',categories[outcome(p,limit)]])tr.insertCell().textContent=text
+    if(p.reversal)tr.cells[7].className='warm'
+    tr.onclick=()=>{choose(p.seed);$('detail').scrollIntoView({block:'nearest'})}
+  }
+  choose(visible.find(p=>p.seed===seed)?.seed ?? visible.find(p=>p.reversal)?.seed ?? visible[0]?.seed)
+}
+function apply(v){
+  limit=v
+  $('floor').setCustomValidity('')
+  $('floor').value=v
+  render()
+}
+$('floor').oninput=e=>e.target.setCustomValidity('')
+$('limits').onsubmit=e=>{
+  e.preventDefault()
+  // Some number controls round valueAsNumber to 15 significant digits.
+  // Parse the typed decimal directly so equality with a stored speed is preserved.
+  const field=$('floor'),v=Number(field.value)
+  if(!Number.isFinite(v)||v<.5){
+    field.setCustomValidity('请输入不小于 0.5 的有限净速。')
+    field.reportValidity()
+    return
+  }
+  apply(v)
+}
+for(const b of $('presets').children)b.onclick=()=>apply(Number(b.value))
+$('focusReversal').onclick=()=>{
+  $('filter').value=$('filter').value==='reversal'?'all':'reversal'
+  render()
+}
+for(const id of ['split','filter','sort'])$(id).onchange=()=>render()
+$('seed').onchange=()=>choose(Number($('seed').value))
+function download(name,text,type){
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([text],{type:type+';charset=utf-8'}))
+  link.download=name
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+}
+$('csv').onclick=()=>{
+  const columns=['split','seed','min_speed_m_s','score_delta','speed_delta_m_s','reversal','ppo_pass','td_pass','outcome']
+  for(const m of ['ppo','td'])for(const key of fields)columns.push(m+'_'+key)
+  const lines=[columns.join(',')]
+  for(const p of visible){
+    const row=[p.split,p.seed,limit,p.score_delta,p.speed_delta_m_s,+p.reversal,+pass(p.ppo,limit),+pass(p.td,limit),outcome(p,limit)]
+    for(const r of [p.ppo,p.td])for(const key of fields)row.push(+r[key])
+    lines.push(row.join(','))
+  }
+  download(['walker',$('split').value,$('filter').value,limit].join('-')+'.csv',lines.join('\r\n')+'\r\n','text/csv')
+}
+$('save').onclick=()=>{
+  const clone=original.cloneNode(true)
+  const view={limit,seed:Number($('seed').value),split:$('split').value,filter:$('filter').value,sort:$('sort').value}
+  clone.querySelector('#snapshot').textContent=JSON.stringify({report,view}).replaceAll('<','\\u003c')
+  download('walker-pairs.html','<!doctype html>\n'+clone.outerHTML,'text/html')
+}
+function load(d,view={}){
+  verify(d)
+  report=d
+  limit=Number.isFinite(view.limit)&&view.limit>=.5?view.limit:report.min_speed_m_s
+  $('floor').setCustomValidity('')
+  $('floor').value=limit
+  for(const [id,fallback] of [['split','fresh'],['filter','all'],['sort','seed']]){
+    $(id).value=Array.from($(id).options).some(o=>o.value===view[id])?view[id]:fallback
+  }
+  render(view.seed??0)
+  $('problem').hidden=$('start').hidden=true
+  $('save').hidden=document.querySelector('main').hidden=false
+}
+function error(){
+  $('problem').textContent='无法读取配对报告。请使用 --walker-pairs --json 生成的完整文件。'+
+    (report?'仍显示上次成功载入的结果，导出和保存也使用该结果。':'')
+  $('problem').hidden=false
+}
+$('file').onchange=async e=>{
+  const f=e.target.files[0]
+  e.target.value=''
+  if(!f)return
+  try{
+    assert(f.size<=2**20)
+    load(JSON.parse(await f.text()))
+  }catch(err){error()}
+}
+if($('snapshot').textContent.trim()){
+  try{
+    const saved=JSON.parse($('snapshot').textContent)
+    load(saved.report,saved.view)
+  }catch(err){error()}
+}
+</script>
+</html>
