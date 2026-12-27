@@ -30,6 +30,40 @@ using .JuliaFunAStar
                                            optimal=true,lookahead=1)
 end
 
+@testset "Travel within overlapping position envelopes" begin
+    # With |v₀|=12 and |a|≤2 the car must move at least 32 m in four
+    # seconds. The position intervals already overlap after three steps.
+    for direction in (-1., 1.)
+        lim = SearchLimits(t_step=.5,t_max=4.,s_min=-100.,s_max=100.,
+                           v_min=-20.,v_max=20.,v_cruise=12.,a_min=-2.,a_max=2.,
+                           a_num=3,t_weight=0.)
+        start = Node(0,0,12direction,0,0)
+        goal = Node(4,32direction,4direction,0,0)
+        lower = JuliaFunAStar._lookahead_priority(start,goal,lim,GoalHorizon,0.,0.,8)
+        @test 32 - 1e-12 <= lower <= 32
+        exact = search_path(start,goal;lim,optimal=true)
+        guided = search_path(start,goal;lim,optimal=true,lookahead=8)
+        @test exact.found && guided.found
+        @test lower <= guided.g_cost == exact.g_cost
+    end
+
+    # A positive speed need not produce a representable displacement.
+    # At this scale the additions of both 1 and ±0.125 round away.
+    x = Node(0.,1e16,1.,0.,0.)
+    goal = Node(4.,1e16,1.,0.,0.)
+    lim = SearchLimits(t_step=1.,t_max=4.,s_min=1e16-32.,s_max=1e16+32.,
+                       v_max=3.,v_cruise=1.,a_min=-.25,a_max=.25,a_num=3,t_weight=0.)
+    @test JuliaFunAStar._lookahead_priority(x,goal,lim,GoalHorizon,0.,0.,4) == 0.
+    @test search_path(x,goal;lim,optimal=true,lookahead=4).g_cost == 0.
+
+    # The optimistic upper endpoint overflows in layer two. The legal
+    # zero-acceleration branch still moves one metre per second.
+    lim = SearchLimits(t_step=1.,t_max=2.,v_max=1e308,v_cruise=1.,
+                       a_min=-1e308,a_max=1e308,a_num=3)
+    x,goal = Node(0,0,1,0,0), Node(2,2,1,0,0)
+    @test search_path(x,goal;lim,optimal=true,lookahead=2).g_cost == 6.
+end
+
 @testset "Guided path cost, traffic and nonbinary clocks" begin
     for mode in (GoalHorizon,GoalDistance,GoalExact), depth in (1,2,8)
         step = .3

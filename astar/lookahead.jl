@@ -33,8 +33,24 @@ function _lookahead_priority(node::Node{T}, goal, lim, mode, t_tol, cost, depth)
         if mode == GoalExact && round(next_t/dt) > round(goal.t/dt)
             return nothing
         end
-        left = lo + vlo*dt + lower_step
-        right = hi + vhi*dt + upper_step
+        drift_lo, drift_hi = vlo*dt, vhi*dt
+        mid_lo, mid_hi = lo+drift_lo, hi+drift_hi
+        left, right = mid_lo+lower_step, mid_hi+upper_step
+        # Each real edge uses the *same* starting position twice:
+        # (s + v*dt + acceleration_step) - s. Even overlapping position
+        # boxes can therefore require substantial travel. Allow one ulp
+        # for each rounded position addition, before clipping the box.
+        travel = zero(T)
+        if T === Float64 && !iszero(lim.s_weight)
+            scale = max(abs(mid_lo), abs(mid_hi), abs(left), abs(right))
+            if isfinite(scale)
+                slack = 2eps(scale)
+                # Round the drift allowance outwards. The final addition
+                # rounds monotonically with the actual signed displacement.
+                travel = max(prevfloat(drift_lo-slack) + lower_step,
+                             prevfloat(-drift_hi-slack) - upper_step)
+            end
+        end
         # An overflow of an envelope endpoint need not affect all actual
         # states. Widen the offending bound instead of discarding the box.
         left = isfinite(left) ? max(left,lim.s_min) : lim.s_min
@@ -42,9 +58,9 @@ function _lookahead_priority(node::Node{T}, goal, lim, mode, t_tol, cost, depth)
         right < left && return nothing
         vlo = clamp(vlo + lim.a_min*dt, lim.v_min, lim.v_max)
         vhi = clamp(vhi + lim.a_max*dt, lim.v_min, lim.v_max)
-        # Lower-bound the displacement by the distance between consecutive
-        # position intervals. Add edge by edge in the same order as g_cost.
-        distance = max(zero(T), left-hi, lo-right)
+        # Keep the interval separation as a second bound in either
+        # direction. Add edge by edge in the same order as g_cost.
+        distance = max(zero(T), left-hi, lo-right, travel)
         spatial = iszero(lim.s_weight) ? zero(T) : lim.s_weight*distance
         cost += lim.t_weight*(next_t-t) + spatial
         t, lo, hi = next_t, left, right
