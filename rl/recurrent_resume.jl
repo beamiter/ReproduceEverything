@@ -97,7 +97,7 @@ function resume_recurrent_stream(snapshot::_RecurrentStreamSnapshot,make_env,
     _check_recurrent_workers(pids)
     _check_recurrent_schedule(snapshot)
     actors = [(;pid=Int(pid),settings=snapshot.settings[i]) for (i,pid) in enumerate(pids)]
-    stream = _empty_recurrent_stream(make_env,actors,spare_pids,snapshot.batches,
+    stream = _empty_actor_stream(make_env,actors,spare_pids,snapshot.batches,
         snapshot.episodes,snapshot.seed,snapshot.width,copy(snapshot.order),snapshot.version,
         actor_timeout)
     return _queue_recurrent_events!(stream,deepcopy(snapshot.events))

@@ -14,7 +14,7 @@ end
 
 # Run on a worker. The only network sent over the wire is the current
 # behavior policy. The target, optimizer and replay never leave the learner.
-function _recurrent_rollouts(model,make_env,index,seed,episodes,settings)
+function _actor_rollouts(model::RecurrentQNetwork,make_env,index,seed,episodes,settings)
     rng = MersenneTwister(seed)
     reset,step = make_env(index)
     items = RecurrentSequence[]
@@ -56,16 +56,20 @@ function _check_recurrent_workers(pids)
         throw(ArgumentError("expected distinct, active worker IDs"))
 end
 
-function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+function _actor_settings(pids,epsilons,seed;kwargs...)
     _check_recurrent_workers(pids)
     Base.require_one_based_indexing(epsilons)
     length(epsilons) == length(pids) ||
         throw(DimensionMismatch("provide one epsilon per worker"))
-    n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)
     probabilities = map(_actor_epsilon,epsilons)
     seed isa Bool && throw(ArgumentError("expected an integer seed"))
-    return [(;pid=Int(pid),settings=(;sequence_length=n,stride=gap,max_steps=limit,
-                                     epsilon=probabilities[i])) for (i,pid) in enumerate(pids)]
+    return [(;pid=Int(pid),settings=(;kwargs...,epsilon=probabilities[i]))
+            for (i,pid) in enumerate(pids)]
+end
+
+function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+    n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)
+    return _actor_settings(pids,epsilons,seed;sequence_length=n,stride=gap,max_steps=limit)
 end
 
 function _replace_recurrent_worker!(actors,spares,i,err)
@@ -95,7 +99,7 @@ function _dispatch_recurrent(actors,spares,online,make_env,i,seed,episodes)
     while true
         actor = actors[i]
         try
-            return Distributed.remotecall(_recurrent_rollouts,actor.pid,online,make_env,
+            return Distributed.remotecall(_actor_rollouts,actor.pid,online,make_env,
                                           i,seed,episodes,actor.settings)
         catch err
             _replace_recurrent_worker!(actors,spares,i,err) || rethrow()
