@@ -331,3 +331,5 @@ python3 scripts/r2d2_handoff.py verify "$work/source/cue.zip" "$work/restored" -
 | `training_sha256` | 本次完整训练日志的 SHA-256 |
 
 [本地实测记录](../evidence/rl-r2d2/handoff.txt)来自同机独立检出。[命令行测试](../scripts/tests/test_r2d2_handoff.py)还覆盖了错误摘要、错误退出码、恢复批号和浮点差异。
+
+[GitHub Actions 工作流](../.github/workflows/r2d2-transfer.yml)在相关代码推送到 `master` 时自动运行，也可在 `master` 上手动启动。两个任务分别使用独立的 Ubuntu 24.04 运行器。第一个任务上传合成实验的 ZIP，通过任务输出传递摘要。第二个任务只下载本次运行的 ZIP，并把比对结果写入运行摘要。ZIP 保留一天，过期后需重跑整个工作流。

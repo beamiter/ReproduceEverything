@@ -2112,3 +2112,7 @@ targeted suites passed 914 checks with verified inputs and logs. The
      The receiving process checks the committed prefix, resumed batches and
      analytical action values. [Tests](scripts/tests/test_r2d2_handoff.py)
      cover incorrect interruptions, altered results and rounding differences.
+391. The [transfer workflow](.github/workflows/r2d2-transfer.yml) runs the
+     two commands on separate GitHub-hosted runners. The first job uploads
+     only the synthetic checkpoint archive and passes its digest as a job
+     output. The second publishes the comparison in the run summary.

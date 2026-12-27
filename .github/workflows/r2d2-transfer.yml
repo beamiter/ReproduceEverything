@@ -1,0 +1,100 @@
+name: R2D2 checkpoint transfer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/r2d2-transfer.yml
+      - scripts/check_all.py
+      - scripts/r2d2_*.py
+      - scripts/tests/test_r2d2_*.py
+      - examples/r2d2*.jl
+      - evidence/rl-r2d2/stream.txt
+      - rl/recurrent_*.jl
+      - rl/rl_final.jl
+      - rl/Project.toml
+      - rl/Manifest-v1.12.toml
+      - shared/returns.jl
+      - shared/policy_terms.jl
+      - shared/categorical_projection.jl
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r2d2-transfer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.prepare.outputs.sha256 }}
+      attempt: ${{ steps.prepare.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1.12.6'
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          delete-old-caches: 'false'
+      - name: Instantiate the pinned RL environment
+        run: |
+          julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+          git diff --exit-code -- rl/Project.toml rl/Manifest-v1.12.toml
+      - name: Interrupt synthetic training after batch 13
+        id: prepare
+        run: |
+          digest=$(python3 scripts/r2d2_handoff.py prepare "$RUNNER_TEMP/source")
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Show a failed learner's diagnostics
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP/source/run/attempt-1.err" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cue-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source/cue.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only accept this run's synthetic checkpoint, including on a verify-only retry.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cue-${{ github.run_id }}-${{ needs.prepare.outputs.attempt }}
+          path: ${{ runner.temp }}/input
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1.12.6'
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          delete-old-caches: 'false'
+      - name: Instantiate the pinned RL environment
+        run: |
+          julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+          git diff --exit-code -- rl/Project.toml rl/Manifest-v1.12.toml
+      - name: Verify the archive and resume from batch 11
+        env:
+          EXPECTED_SHA256: ${{ needs.prepare.outputs.sha256 }}
+        shell: bash
+        run: |
+          python3 scripts/r2d2_handoff.py verify "$RUNNER_TEMP/input/cue.zip" \
+            "$RUNNER_TEMP/restored" --sha256 "$EXPECTED_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Show a failed learner's diagnostics
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP/restored/attempt-2.err" || true
