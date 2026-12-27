@@ -2123,3 +2123,20 @@ targeted suites passed 914 checks with verified inputs and logs. The
 393. Both jobs at commit `b1867af` completed on GitHub-hosted runners.
      The [receiving job](evidence/rl-r2d2/handoff.txt) resumed at batch 11
      and matched all 24 lines of the reference log.
+
+## Batch BW — Ape-X DQN with distributed actors
+
+394. The [feedforward actor](rl/apex_actor.jl) builds one n-step transition
+     per decision and estimates initial replay priorities from the dispatched
+     online and target networks. [Actor tests](rl/test_apex_actor.jl) check
+     the final, shorter windows for both terminal and time-limited episodes.
+395. [Ape-X](rl/apex.jl) shares the bounded delivery queue with R2D2. A single
+     learner owns replay and uses importance weights for the gradient, then
+     refreshes priorities using unweighted residuals. [Worker tests](rl/test_apex_workers.jl)
+     check network snapshots, stale batches and a hand-computed update.
+396. The [three-step payout experiment](examples/RL_APEX.md) checks how
+     discounting changes the preferred first action. All [ten runs](evidence/rl-apex/results.txt)
+     chose the analytical optimum across five seeds and two discounts.
+397. [Live collection and replay](evidence/rl-apex/live.txt) reproduced
+     all 16 batch reports and all ten action values from a recorded
+     delivery order with fresh networks and an empty replay buffer.

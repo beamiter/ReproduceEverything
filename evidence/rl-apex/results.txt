@@ -1,0 +1,13 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
+seed=941 discount=0.5 delayed_eps_0.1=5/128 delayed_eps_0.8=46/128 max_lag=48 Q_now=0.5000001 Q_later=0.2499990 greedy=1 max_error=7.8082085e-06
+seed=941 discount=0.9 delayed_eps_0.1=89/128 delayed_eps_0.8=62/128 max_lag=48 Q_now=0.5000001 Q_later=0.8099998 greedy=2 max_error=2.8848648e-06
+seed=942 discount=0.5 delayed_eps_0.1=19/128 delayed_eps_0.8=53/128 max_lag=48 Q_now=0.5000000 Q_later=0.2499999 greedy=1 max_error=7.7486038e-07
+seed=942 discount=0.9 delayed_eps_0.1=105/128 delayed_eps_0.8=72/128 max_lag=48 Q_now=0.4999999 Q_later=0.8099998 greedy=2 max_error=1.248784e-06
+seed=943 discount=0.5 delayed_eps_0.1=16/128 delayed_eps_0.8=55/128 max_lag=48 Q_now=0.5000000 Q_later=0.2499999 greedy=1 max_error=4.2021275e-06
+seed=943 discount=0.9 delayed_eps_0.1=101/128 delayed_eps_0.8=77/128 max_lag=48 Q_now=0.4999998 Q_later=0.8099998 greedy=2 max_error=2.6860282e-06
+seed=944 discount=0.5 delayed_eps_0.1=19/128 delayed_eps_0.8=59/128 max_lag=48 Q_now=0.5000001 Q_later=0.2499999 greedy=1 max_error=4.0531158e-06
+seed=944 discount=0.9 delayed_eps_0.1=104/128 delayed_eps_0.8=74/128 max_lag=48 Q_now=0.5000010 Q_later=0.8099998 greedy=2 max_error=9.5367432e-07
+seed=945 discount=0.5 delayed_eps_0.1=6/128 delayed_eps_0.8=50/128 max_lag=48 Q_now=0.5000001 Q_later=0.2499992 greedy=1 max_error=1.0728836e-05
+seed=945 discount=0.9 delayed_eps_0.1=103/128 delayed_eps_0.8=65/128 max_lag=48 Q_now=0.5000002 Q_later=0.8099998 greedy=2 max_error=2.6464462e-06

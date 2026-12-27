@@ -158,6 +158,17 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 
 在仓库中打开 [离线报告查看器](docs/regression_viewer.html)，可载入 `check_report.py --json` 生成的汇总，按名称筛选套件、查看日志核验状态，或[对照两次测试](docs/OFFLINE_REGRESSION.md#浏览和对照两次结果)。当前报告和对照报告可以一起保存为单个 HTML 文件。
 
+### 多进程 Ape-X DQN 延迟奖励实验
+
+[三步选择实验](examples/RL_APEX.md)让两个 Julia 进程以不同探索率收集经验，共用一个优先回放池。立即拿 0.5 分，还是等两步拿 1 分？折扣系数为 0.5 时，五个种子全部选立即领取。改成 0.9 后，五个都改选等待。[十组实测](evidence/rl-apex/results.txt)中，全部动作价值与解析解的最大绝对误差低于 0.000011。
+
+```sh
+julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
+julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
+```
+
+加上 `--live` 可让进程按实际完成顺序交付，再用记录的顺序从零复训，对照 16 份采集报告和 10 个动作价值。
+
 ### 多进程 R2D2 记忆实验
 
 [多进程 R2D2 实验](examples/RL_R2D2.md)让两个 Julia 工作进程用不同的探索率玩同一个记忆游戏。第一步看线索，第三步才作答。每轮开始时，主进程把最新的 GRU 发给两个进程，收齐轨迹后按序列优先级训练。[五个种子的同步训练结果](evidence/rl-r2d2/results.txt)一致，保留线索时两题都答对，遮住线索时只能答对一题。四个动作价值与解析解的最大绝对误差低于 0.0062。

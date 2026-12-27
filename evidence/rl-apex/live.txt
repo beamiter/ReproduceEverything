@@ -1,0 +1,7 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl --live
+seed=941 discount=0.9 delayed_eps_0.1=89/128 delayed_eps_0.8=62/128 max_lag=32 Q_now=0.5000001 Q_later=0.8099998 greedy=2 max_error=3.9577484e-06
+arrival_order=[2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1]
+seed=941 discount=0.9 delayed_eps_0.1=89/128 delayed_eps_0.8=62/128 max_lag=32 Q_now=0.5000001 Q_later=0.8099998 greedy=2 max_error=3.9577484e-06
+identical_batch_reports=16/16 identical_Q=10/10

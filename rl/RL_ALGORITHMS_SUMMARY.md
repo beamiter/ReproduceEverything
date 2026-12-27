@@ -100,6 +100,10 @@
   - `RainbowNetwork` 在每个原子上分离价值和优势，使用因子化噪声层。
   - `rainbow_replay_update!` 串联优先回放、Double 动作选择、C51 多步投影和 KL 优先级回写。
 
+- [**Ape-X DQN**](../examples/RL_APEX.md) 用多个 Julia 工作进程采集多步转移，主进程集中维护优先回放池。
+  - [单回合采集](apex_actor.jl)用在线和目标网络快照计算每条转移的初始 TD 误差。
+  - [异步交付与训练](apex.jl)用 `start_apex_stream` 和 `next_apex_batch!` 接收各进程的批次。`apex_replay_update!` 按重要性权重训练，按未加权的更新后误差刷新优先级。
+
 - [**R2D2 多进程采集与训练**](../examples/RL_R2D2.md) 用 [collect_recurrent_round!](recurrent_workers.jl) 按轮分发网络，按进程列表顺序写入优先回放。[单回合采集器](recurrent_actor.jl)保存片段起点的隐藏状态。学习端可用 `rescale_epsilon=0.001` 启用非线性价值变换。
   - [提前采集下一批](../examples/RL_R2D2.md#采集下一轮时训练当前批次)用 `start_recurrent_round` 分发网络，主进程训练后调用 `finish_recurrent_round!` 统一写入回放并核对策略版本。
   - [独立采集与顺序重放](../examples/RL_R2D2_STREAM.md)用 `start_recurrent_stream` 和 `next_recurrent_batch!` 按单个进程交付序列，支持 `max_lag` 和 `arrival_order`。
@@ -263,7 +267,7 @@
 
 ### 一、分布式训练
 
-- **Ape-X DQN** 的多进程采集和分布式优先经验回放。
+- **Ape-X DQN** 的跨主机采集和独立回放服务。当前[双进程实验](../examples/RL_APEX.md)在学习进程中集中维护回放池。
 - **R2D2** 的跨主机自动故障切换和主机掉电恢复。当前可在单机上接管退出或停滞的采集进程，自动重启学习进程，并在独立运行器间离线迁移。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
@@ -310,6 +314,7 @@
 | 已知模型下的策略搜索 | [表格策略梯度、自然梯度与 TRPO](../examples/policy_search.jl) |
 | 适应不同任务 | [表格 MAML、FOMAML 与 Reptile](../examples/meta_policy.jl)、[跨回合记忆 RL²](../examples/rl2.jl) |
 | 根据历史线索选择动作 | [循环 Double DQN 与序列优先回放](../examples/recurrent_dqn.jl)、[多进程 R2D2](../examples/r2d2.jl) |
+| 多个探索策略共用优先回放 | [Ape-X DQN 三步选择实验](../examples/apex_dqn.jl) |
 | 按目标回报选择动作 | [离散 Decision Transformer](../examples/decision_transformer.jl) |
 | 双表更新与优先规划 | [Double Q-Learning 和优先扫描](../examples/gridworld_sweeping.jl) |
 | 从行为日志估计回报 | [IS、WIS、PDIS、WPDIS、DR 与 WDR](../examples/off_policy_evaluation.jl) |
