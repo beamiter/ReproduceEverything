@@ -148,9 +148,36 @@ python3 scripts/check_shards.py --only core,drive_lab,runner,inventory --count 3
 - `plans` 中每套方案的 `shards` 按编号列出套件和秒数。`sum_seconds` 是各套件用时之和。`estimated_seconds` 模拟按矩阵顺序启动套件，每当有并发名额空出就启动下一项，取最后一项的完成时刻。
 - 若各片同时开始，最慢一片的估计用时 `peak_seconds` 决定何时能汇总。`imbalance_percent` 是最慢一片比各片平均估计用时多出的百分比。均衡分配按套件用时之和计算，并发时仍可能比轮转更慢。选方案时优先比较 `peak_seconds`。
 
+### 按资源预算选择分片数
+
+还没决定将回归拆成几片时，用 `--max-count` 代替 `--count`，可选 `--target-seconds` 指定期望的峰值秒数。
+下例假设最多同时运行六片，每片最多并发两个套件。先找预计能在 350 秒内完成的最小分片数，再查看不设目标时的最快方案。
+
+```sh
+history=/tmp/juliafun-portable
+python3 scripts/check_shards.py --profile portable --balance-from "$history" --jobs 2 \
+    --max-count 6 --target-seconds 350 --output-root ../ci-trial
+python3 scripts/check_shards.py --profile portable --balance-from "$history" --jobs 2 \
+    --max-count 6 --json > fastest.json
+```
+
+工具从一片开始枚举到上限，片数不超过所选套件数。每个片数都分别模拟轮转与均衡分配，增加片数有时反而会更慢。
+
+- 若有方案达标，先选片数最少的，再选其中估计峰值最小的方案。按未舍入的估计峰值判断是否达标，等于目标也算达标。文本表格会对秒数取近似值，临界时请查看 JSON 中的 `peak_seconds` 和 `meets_target`。
+- 若未设置目标或所有方案均超出目标，选估计峰值最小的方案，同速时优先用较少的片数。相同片数、相同峰值优先轮转，运行时可以省去历史文件。
+- `budget.candidates` 保存全部候选，`budget.recommendation` 给出推荐方案，`plans` 展开推荐片数下两种策略的分配。目标未达仍正常输出计划，自动化时请检查 `budget.recommendation.meets_target`（达标为 `true`，未达为 `false`，未设置为 `null`）。选择范围为空时 `suites` 为空，省略 `budget`。
+- `budget.bottleneck_shards` 列出最慢的分片。模型下界 `lower_bound_seconds` 取最长单套耗时和历史总耗时除以最大可用并发数两者中的较大值。目标未达时，`budget.constraint` 区分最长单套估计已超过目标（`longest_suite`）、总工作量超过并发容量（`total_work`）和两种分配均未达标（`assignment`）。估算假设各片同时启动，套件耗时保持不变。请为机器负载和调度开销预留时间。
+
+文本末尾会列出可在仓库根目录执行的 POSIX shell 命令。在其他目录调用规划器时，显式传入的相对路径会带上调用目录，默认输出仍为相对仓库根目录的 `../ci-shards`。每个 CI 作业执行一条 `check_all.py` 命令，
+汇集全部输出后再执行最后一条 `check_shards.py` 命令核对。JSON 中对应 `budget.commands` 和
+`budget.verify_command`，各命令使用参数数组。命令用 `--only` 固定本次解析出的套件名，
+即使按 Git 改动或补测记录选取也不会重新计算范围。请保留相同的检出版本和历史报告及其日志。
+`--output-root` 只指定建议命令中的输出位置，默认为 `../ci-shards`。规划过程不执行命令或创建分片目录，
+实际运行前请确认各 `part-I` 目录尚不存在。若 `history.verified` 为 `false`，仍可查看估计，但应先补齐并核验历史记录及其日志，再执行核对命令。
+
 ### 用本次记录核对计划
 
-沿用上面的两片配置。各 CI 作业分别执行其中一条运行命令，待两份报告到齐再执行最后一条。
+沿用[固定两片的配置](#预估各分片的耗时)。各 CI 作业分别执行其中一条运行命令，待两份报告到齐再执行最后一条。
 若选轮转，去掉两条 **运行命令** 的 `--balance-from "$history"`，规划和核对仍需同一份历史记录。
 
 ```sh

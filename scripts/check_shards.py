@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Forecast both check_all.py shard strategies and replay verified suite times."""
+"""Forecast, budget and replay the two check_all.py shard strategies."""
 
 import argparse
 import heapq
 import json
+import math
+import os
+import shlex
 from fractions import Fraction
 
 if __package__:
@@ -76,9 +79,72 @@ def replay(args, result, plans, history):
     return actual
 
 
+def assignments(suites, seconds, count):
+    common = dict(count=count, suites=suites)
+    return dict(round_robin=common, balanced=dict(common, seconds=seconds))
+
+
+def suggested_commands(args, suites, choice):
+    """Freeze dynamic selections. Never copy commands or paths from a report."""
+    def argument_path(value):
+        # Commands are run from the repository root, even when the planner
+        # was called from elsewhere. Preserve the caller's relative paths.
+        if os.getcwd() != os.fspath(runner.ROOT):
+            return os.path.join(os.getcwd(), value)
+        # Keep relative file names starting with '-' out of argparse's options.
+        return os.path.join('.', value) if value.startswith('-') else value
+
+    count = choice['count']
+    common = ['--only', ','.join(suites), '--jobs', str(args.jobs)]
+    history = ['--balance-from', argument_path(args.balance_from)]
+    balanced = history if choice['strategy'] == 'balanced' else []
+    root = argument_path(args.output_root) if args.output_root else '../ci-shards'
+    outputs = [os.path.join(root, f'part-{i}') for i in range(1, count + 1)]
+    commands = [['python3', 'scripts/check_all.py', *common, '--shard', f'{i}/{count}',
+                 *balanced, '--output', path] for i, path in enumerate(outputs, 1)]
+    verify = ['python3', 'scripts/check_shards.py', *common, '--count', str(count),
+              *history, '--actual', *outputs, '--current']
+    return commands, verify
+
+
+def budget(args, suites, seconds):
+    # More shards do not always reduce the peak, especially with --jobs > 1.
+    limit = min(args.max_count, len(suites))
+    candidates = []
+    target = args.target_seconds
+    for count in range(1, limit + 1):
+        for strategy, plan in assignments(suites, seconds, count).items():
+            peak = estimate(plan, seconds, args.jobs)['peak_seconds']
+            candidates.append(dict(count=count, strategy=strategy, peak_seconds=peak,
+                                   meets_target=None if target is None else peak <= target))
+
+    # Stable ties prefer round robin, which needs no historical file at execution.
+    within = [c for c in candidates if c['meets_target']]
+    if within:
+        choice = min(within, key=lambda c: (c['count'], c['peak_seconds']))
+    else:
+        choice = min(candidates, key=lambda c: (c['peak_seconds'], c['count']))
+    longest = max(suites, key=seconds.get)
+    average = sum(map(Fraction, seconds.values())) / (limit * args.jobs)
+    constraint = None
+    if choice['meets_target'] is False:
+        if seconds[longest] > target:
+            constraint = 'longest_suite'
+        elif average > target:
+            constraint = 'total_work'
+        else:
+            constraint = 'assignment'
+    commands, verify = suggested_commands(args, suites, choice)
+    return dict(max_count=args.max_count, target_seconds=target, candidates=candidates,
+                recommendation=choice, constraint=constraint,
+                longest_suite=longest, longest_seconds=seconds[longest],
+                lower_bound_seconds=float(max(Fraction(seconds[longest]), average)),
+                commands=commands, verify_command=verify)
+
+
 def forecast(args):
     suites = selection(args)
-    result = dict(count=args.count, jobs=args.jobs, suites=suites, plans={})
+    result = dict(count=args.count or 0, jobs=args.jobs, suites=suites, plans={})
     if not suites:
         if args.actual:
             raise ValueError('no selected suites for --actual')
@@ -92,14 +158,45 @@ def forecast(args):
                 and all(rows[n]['log_status'] == 'verified'
                         and n not in history['test_counts']['unavailable'] for n in suites))
     result['history'] = dict(jobs=rows[suites[0]].get('jobs'), seconds=seconds, verified=verified)
-    common = dict(count=args.count, suites=suites)
-    plans = dict(round_robin=common, balanced=dict(common, seconds=seconds))
-    # Validate timings before using them in either simulation.
-    runner.shard_names(dict(plans['balanced'], index=1))
+    # Validate timings before simulation, including the first round-robin plan.
+    runner.shard_names(dict(count=args.count or 1, suites=suites, seconds=seconds, index=1))
+    if args.max_count is not None:
+        result['budget'] = budget(args, suites, seconds)
+        result['count'] = result['budget']['recommendation']['count']
+    plans = assignments(suites, seconds, result['count'])
     result['plans'] = {key: estimate(plan, seconds, args.jobs) for key, plan in plans.items()}
+    if 'budget' in result:
+        choice = result['budget']['recommendation']
+        shards = result['plans'][choice['strategy']]['shards']
+        result['budget']['bottleneck_shards'] = [
+            s['index'] for s in shards if s['estimated_seconds'] == choice['peak_seconds']]
     if args.actual:
         result['actual'] = replay(args, result, plans, history)
     return result
+
+
+def print_budget(data):
+    fmt = check_report.duration
+    target = data['target_seconds']
+    print(f"Up to {data['max_count']} shards. Estimated peak in seconds:")
+    print('  Shards    Round robin    Balanced')
+    candidates = data['candidates']
+    for plain, balanced in zip(candidates[::2], candidates[1::2]):
+        print(f"  {plain['count']:6} {fmt(plain['peak_seconds']):>14} {fmt(balanced['peak_seconds']):>11}")
+    choice = data['recommendation']
+    reason = 'Fastest estimate'
+    if target is not None:
+        reason = (f'Target {target:g}s met in model with fewest shards' if choice['meets_target']
+                  else f'Target {target:g}s unreachable in model. Fastest estimate')
+    print(f"{reason}: {choice['count']} x {choice['strategy']}, {fmt(choice['peak_seconds'])}s.")
+    if data['constraint']:
+        reasons = dict(longest_suite='A single suite exceeds the target.',
+                       total_work='Total work exceeds available worker time even with perfect scheduling.',
+                       assignment='Neither strategy reaches the target at any allowed shard count.')
+        print(reasons[data['constraint']])
+    indices = ', '.join(map(str, data['bottleneck_shards']))
+    print(f"Bottleneck shards: {indices}. Longest suite: {data['longest_suite']} "
+          f"({fmt(data['longest_seconds'])}s). Lower bound: {fmt(data['lower_bound_seconds'])}s.")
 
 
 def print_plan(result):
@@ -115,12 +212,20 @@ def print_plan(result):
     if history['jobs'] != result['jobs']:
         print('Historical concurrency differs or is unknown. Suite times may change.')
     print('Estimated seconds from suite times, excluding scheduling overhead. No wall time measured.')
+    if 'budget' in result:
+        print_budget(result['budget'])
     for key, plan in result['plans'].items():
         option = ' (with --balance-from)' if key == 'balanced' else ' (omit --balance-from)'
         print(f"{key}{option}: peak {fmt(plan['peak_seconds'])}s, imbalance {plan['imbalance_percent']:.2f}%")
         for row in plan['shards']:
             print(f"  --shard {row['index']}/{result['count']}  estimate {fmt(row['estimated_seconds'])}s"
                   f"  sum {fmt(row['sum_seconds'])}s  " + ', '.join(row['suites']))
+    if 'budget' in result:
+        print('Run each shard separately from the repository root (POSIX shell):')
+        for command in result['budget']['commands']:
+            print(shlex.join(command))
+        print('Replay after all shards finish:')
+        print(shlex.join(result['budget']['verify_command']))
     if 'actual' in result:
         actual = result['actual']
         print(f"Verified {actual['strategy']} replay: peak {fmt(actual['peak_seconds'])}s "
@@ -140,15 +245,28 @@ def main(argv=None):
     group.add_argument('--profile', choices=runner.PROFILES)
     group.add_argument('--retry-from', metavar='REPORT', help='use the same pending selection as check_all.py')
     parser.add_argument('--changed-since', metavar='REV', help='limit to affected suites, optionally in --profile')
-    parser.add_argument('--count', type=int, required=True, help='number of CI shards')
+    counts = parser.add_mutually_exclusive_group(required=True)
+    counts.add_argument('--count', type=int, help='fixed number of CI shards')
+    counts.add_argument('--max-count', type=int, help='search up to this many shards for the fastest plan')
+    parser.add_argument('--target-seconds', type=float, help='prefer the fewest shards meeting this estimated peak')
+    parser.add_argument('--output-root', help='directory for suggested commands (default: ../ci-shards)')
     parser.add_argument('--jobs', type=runner.positive_jobs, default=1, help='workers per shard (default: 1)')
     parser.add_argument('--balance-from', required=True, metavar='REPORT', help='historical runner report')
     parser.add_argument('--actual', nargs='+', metavar='REPORT', help='replay a complete set of verified shards')
     parser.add_argument('--current', action='store_true', help='require --actual inputs to match this checkout')
     parser.add_argument('--json', action='store_true', help='write the full plan to stdout')
     args = parser.parse_args(argv)
-    if args.count < 1:
+    if args.count is not None and args.count < 1:
         parser.error('--count must be positive')
+    if args.max_count is not None:
+        if args.max_count < 1:
+            parser.error('--max-count must be positive')
+        if args.actual:
+            parser.error('--actual requires a fixed --count')
+    elif args.target_seconds is not None or args.output_root is not None:
+        parser.error('--target-seconds and --output-root require --max-count')
+    if args.target_seconds is not None and not 0 < args.target_seconds < math.inf:
+        parser.error('--target-seconds must be finite and positive')
     if args.changed_since is not None and (args.only is not None or args.retry_from is not None):
         parser.error('--changed-since cannot be used with --only or --retry-from')
     if args.current and not args.actual:

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,97 @@ class ShardTests(unittest.TestCase):
     def test_missing_assertions_prevent_replay(self):
         parts = self.parts(log=b'no counts')
         self.assertIn('missing counts', self.cli(*self.args, '--actual', *parts, code=2))
+
+    def test_budget_prefers_fewest_shards_then_fastest_and_freezes_commands(self):
+        history = self.history.parent.rename(self.root / "prior 'results'")
+        destination = self.root / 'new results & logs'
+        args = ['--only', ONLY, '--max-count', '8', '--target-seconds', '14',
+                '--balance-from', history, '--output-root', destination]
+        report = json.loads(self.cli(*args, '--json'))
+        budget = report['budget']
+        # Both strategies meet the deadline at count 2; count 3 is faster but larger.
+        self.assertEqual(report['count'], 2)
+        self.assertEqual(budget['recommendation'],
+                         dict(count=2, strategy='balanced', peak_seconds=12, meets_target=True))
+        self.assertEqual([row['peak_seconds'] for row in budget['candidates']],
+                         [24, 24, 14, 12, 11, 8, 7, 7, 7, 7, 7, 7])
+        self.assertEqual(budget['bottleneck_shards'], [1, 2])
+        self.assertIsNone(budget['constraint'])
+        commands = budget['commands']
+        self.assertEqual(len(commands), 2)
+        for command, shard in zip(commands, report['plans']['balanced']['shards']):
+            self.assertEqual(command[:4], ['python3', 'scripts/check_all.py', '--only', ','.join(TIMES)])
+            self.assertEqual(command[-1], str(destination / f"part-{shard['index']}"))
+            self.assertEqual(self.cli(*command[2:], '--list', script='check_all.py').splitlines(), shard['suites'])
+        lines = self.cli(*args).splitlines()
+        self.assertEqual([shlex.split(line) for line in lines if line.startswith('python3 ')],
+                         commands + [budget['verify_command']])
+        self.assertFalse(destination.exists())
+
+    def test_relative_paths_from_outside_the_repository(self):
+        budget = json.loads(self.cli('--only', ONLY, '--max-count', '2',
+                                     '--balance-from', 'history', '--output-root', 'new logs',
+                                     '--json'))['budget']
+        self.assertEqual(budget['recommendation']['strategy'], 'balanced')
+        for command in budget['commands'] + [budget['verify_command']]:
+            self.assertEqual(command[command.index('--balance-from') + 1], str(self.root / 'history'))
+        for index, command in enumerate(budget['commands'], 1):
+            destination = str(self.root / 'new logs' / f'part-{index}')
+            self.assertEqual(command[-1], destination)
+            self.assertIn(destination, budget['verify_command'])
+
+    def test_fastest_budget_ties_retry_and_generated_replay(self):
+        args = ['--retry-from', self.history, '--jobs', '2', '--max-count', '5',
+                '--balance-from', self.history, '--output-root', self.root]
+        budget = json.loads(self.cli(*args, '--json'))['budget']
+        self.assertEqual(budget['recommendation'],
+                         dict(count=2, strategy='round_robin', peak_seconds=7, meets_target=None))
+        for command in budget['commands']:
+            self.assertNotIn('--balance-from', command)
+            self.assertNotIn('--retry-from', command)
+        first, second = self.parts(False)
+        for index, path in enumerate([first, second], 1):
+            path.parent.rename(self.root / f'part-{index}')
+        verify = budget['verify_command']
+        self.assertEqual(verify[-1], '--current')
+        # Synthetic inputs do not match this checkout. Replay archived inputs instead.
+        replay = json.loads(self.cli(*verify[2:-1], '--json'))
+        self.assertEqual(replay['actual']['strategy'], 'round_robin')
+        self.assertNotIn('budget', replay)
+
+    def test_unreachable_budget_explains_the_limiting_resource(self):
+        args = ['--only', ONLY, '--balance-from', self.history]
+        for limit, target, factor, lower, fastest in [(2, 11, 'total_work', 12, 12),
+                                                      (4, 6, 'longest_suite', 7, 7)]:
+            options = [*args, '--max-count', str(limit), '--target-seconds', str(target)]
+            budget = json.loads(self.cli(*options, '--json'))['budget']
+            self.assertFalse(budget['recommendation']['meets_target'])
+            self.assertEqual(budget['recommendation']['peak_seconds'], fastest)
+            self.assertEqual(budget['constraint'], factor)
+            self.assertEqual(budget['lower_bound_seconds'], lower)
+            self.assertEqual(budget['longest_suite'], 'embedding')
+            self.assertIn('unreachable in model', self.cli(*options))
+        tied = json.loads(self.cli(*args, '--max-count', '6', '--target-seconds', '7', '--json'))
+        self.assertEqual(tied['budget']['recommendation'],
+                         dict(count=4, strategy='round_robin', peak_seconds=7, meets_target=True))
+
+    def test_indivisible_assignments_can_miss_the_theoretical_lower_bound(self):
+        history = fixture(self.root / 'uneven', dict(zip(TIMES, [1, 1, 1, 5, 5, 5])))
+        result = json.loads(self.cli('--only', ONLY, '--balance-from', history, '--max-count', '2',
+                                     '--target-seconds', '9', '--json'))
+        budget = result['budget']
+        self.assertEqual(budget['lower_bound_seconds'], 9)
+        self.assertEqual(budget['recommendation']['peak_seconds'], 10)
+        self.assertEqual(budget['constraint'], 'assignment')
+
+    def test_reject_ambiguous_or_nonfinite_budgets(self):
+        args = ['--only', ONLY, '--balance-from', self.history]
+        for invalid in (['--count', '1', '--max-count', '2'], ['--max-count', '0'],
+                        ['--count', '1', '--target-seconds', '9'], ['--count', '2', '--output-root', 'parts'],
+                        ['--max-count', '2', '--actual', self.history]):
+            self.cli(*args, *invalid, code=2)
+        for value in ('0', '-1', 'inf', 'nan'):
+            self.cli(*args, '--max-count', '2', '--target-seconds', value, code=2)
 
     def test_invalid_selection_no_bad_or_overflowing_seconds_in_json(self):
         args = self.args
