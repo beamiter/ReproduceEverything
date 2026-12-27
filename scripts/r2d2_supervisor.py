@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the recorded R2D2 cue experiment, restarting a lost or stalled local learner."""
+"""Run the recorded R2D2 cue experiment or resume a trusted local run."""
 
 import argparse
 import math
@@ -12,11 +12,14 @@ import sys
 import time
 
 if __package__:
-    from .check_all import ROOT, stop_process
+    from .check_all import ROOT
+    from .r2d2_guard import guarded_learner
+    from .r2d2_run import BATCHES, latest_checkpoint, publish, read_history, record_attempt, run_directory
 else:
-    from check_all import ROOT, stop_process
+    from check_all import ROOT
+    from r2d2_guard import guarded_learner
+    from r2d2_run import BATCHES, latest_checkpoint, publish, read_history, record_attempt, run_directory
 
-BATCHES = 20
 DEMO_EXIT = 86
 NUMBER = rb'[-+]?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?'
 BATCH_ROW = re.compile(rb'arrival=([0-9]+) actor=([12]) batch=([0-9]+) '
@@ -28,44 +31,14 @@ SUMMARY = (
 )
 
 
-def adopt_workers():
-    # Julia's local workers start their own sessions. On Linux this
-    # standalone CLI can take ownership if the learner dies before rmprocs.
-    if sys.platform != 'linux' or __name__ != '__main__':
-        return False
-    import ctypes
-    pr_set_child_subreaper = 36
-    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
-        raise OSError(ctypes.get_errno(), 'could not enable orphan worker cleanup')
-    return True
-
-
-def reap_workers():
-    """Reap only children of this single-attempt supervisor after its learner exits."""
-    start = time.monotonic()
-    while True:
-        try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid:
-            continue
-        elapsed = time.monotonic() - start
-        if elapsed > 5:
-            raise RuntimeError('worker cleanup timed out, refusing to start another learner')
-        # Some kernels lack /proc/self/task/*/children. waitid verifies
-        # parentage in the kernel. WNOWAIT reserves the child's PID until
-        # this single-threaded parent reaps it on the next pass.
-        for name in os.listdir('/proc'):
-            if not name.isdecimal():
-                continue
-            try:
-                child = int(name)
-                if os.waitid(os.P_PID, child, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-                    os.kill(child, signal.SIGTERM if elapsed < 1 else signal.SIGKILL)
-            except (ChildProcessError, ProcessLookupError):
-                continue
-        time.sleep(0.05)
+def completed_batches(path, start):
+    # At most twenty records. Ignore a partial final write until its
+    # newline arrives. Use the same validation when recovering an old run.
+    data = path.read_bytes()
+    expected = b''.join(f'{i}\n'.encode() for i in range(start + 1, BATCHES + 1))
+    if not expected.startswith(data):
+        raise ValueError(f'inconsistent batch progress in {path}')
+    return start + data.count(b'\n')
 
 
 class BatchWatchdog:
@@ -75,16 +48,12 @@ class BatchWatchdog:
         self.path = directory / f'attempt-{attempt}.progress'
         self.path.touch(exist_ok=False)
         self.start = self.completed = start
-        self.expected = b''.join(f'{i}\n'.encode() for i in range(start + 1, BATCHES + 1))
         self.stall_timeout = stall_timeout
         self.deadline = time.monotonic() + startup_timeout
 
     def observe(self):
-        # At most twenty records. A partial final write is permissible,
-        # but never extends the deadline until its newline is visible.
-        data = self.path.read_bytes()
-        completed = self.start + data.count(b'\n')
-        if not self.expected.startswith(data) or completed < self.completed:
+        completed = completed_batches(self.path, self.start)
+        if completed < self.completed:
             raise ValueError(f'inconsistent batch progress in {self.path}')
         if completed > self.completed:
             self.completed = completed
@@ -95,14 +64,12 @@ class BatchWatchdog:
         return min(0.25, self.stall_timeout, self.deadline - time.monotonic())
 
 
-def run_attempt(command, directory, attempt, cancelled, adopted, watchdog):
+def run_attempt(command, directory, attempt, cancelled, lock_fd, watchdog):
     """Keep partial output for diagnosis, separate from the completed run."""
     env = dict(os.environ, JULIA_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
     with (directory / f'attempt-{attempt}.log').open('xb') as out, \
             (directory / f'attempt-{attempt}.err').open('xb') as err:
-        child = subprocess.Popen(command, stdout=out, stderr=err, env=env,
-                                 start_new_session=(os.name == 'posix'))
-        try:
+        with guarded_learner(command, out, err, env, lock_fd) as child:
             while not cancelled():
                 delay = watchdog.wait_seconds() if watchdog else 0.25
                 if delay <= 0:
@@ -117,10 +84,6 @@ def run_attempt(command, directory, attempt, cancelled, adopted, watchdog):
                 except subprocess.TimeoutExpired:
                     pass
             raise KeyboardInterrupt
-        finally:
-            stop_process(child)
-            if adopted:
-                reap_workers()
 
 
 def collect_rows(path, committed, start, end):
@@ -160,18 +123,42 @@ def collect_rows(path, committed, start, end):
     return rows
 
 
-def supervise(args, cancelled):
-    adopted = adopt_workers()
-    directory = args.directory.absolute()
-    # Never discover or deserialize checkpoints from a previous invocation.
-    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
-    command = [args.julia, '-O0', '--startup-file=no', f'--project={ROOT / "rl"}',
-               str(ROOT / 'examples/r2d2_supervised.jl'), str(directory), str(args.interval)]
+def restore(directory, interval):
+    interval, attempts, saved = read_history(directory, interval)
     rows = []
-    start = 0
-    for attempt in range(1, args.max_restarts + 2):
+    for number, item in enumerate(attempts, 1):
+        start = item['start']
+        end = attempts[number]['start'] if number < len(attempts) else saved
+        # A supervisor can die after reserving a number but before opening
+        # the logs. Such an attempt cannot have advanced the checkpoint.
+        progress = directory / f'attempt-{number}.progress'
+        if item['watchdog'] and (end > start or progress.exists()):
+            if completed_batches(progress, start) < end:
+                raise ValueError(f'checkpoint ahead of reported progress in {progress}')
+        rows = collect_rows(directory / f'attempt-{number}.log', rows, start, end)
+    print(f'resume attempts={len(attempts)} checkpoint={saved} resume_at={saved + 1}',
+          file=sys.stderr, flush=True)
+    return interval, attempts, saved, rows
+
+
+def supervise(args, cancelled):
+    directory = args.directory.absolute()
+    with run_directory(directory, args.resume) as lock_fd:
+        run_training(args, cancelled, directory, lock_fd)
+
+
+def run_training(args, cancelled, directory, lock_fd):
+    if args.resume:
+        interval, attempts, start, rows = restore(directory, args.interval)
+    else:
+        interval, attempts, start, rows = args.interval or 5, [], 0, []
+    command = [args.julia, '-O0', '--startup-file=no', f'--project={ROOT / "rl"}',
+               str(ROOT / 'examples/r2d2_supervised.jl'), str(directory), str(interval)]
+    for retry in range(args.max_restarts + 1):
         if cancelled():
             raise KeyboardInterrupt
+        record_attempt(directory, interval, attempts, start, args.stall_timeout is not None)
+        attempt = len(attempts)
         crash = args.crash_after if attempt == 1 and args.crash_after else 0
         print(f'attempt={attempt} start_batch={start} crash_after={crash}', file=sys.stderr, flush=True)
         launch = command + [str(start), str(crash)]
@@ -180,7 +167,7 @@ def supervise(args, cancelled):
             watchdog = BatchWatchdog(directory, attempt, start, args.startup_timeout, args.stall_timeout)
             stall = args.stall_after if attempt == 1 and args.stall_after else 0
             launch.extend([str(attempt), str(stall)])
-        code = run_attempt(launch, directory, attempt, cancelled, adopted, watchdog)
+        code = run_attempt(launch, directory, attempt, cancelled, lock_fd, watchdog)
         if cancelled():
             raise KeyboardInterrupt
         path = directory / f'attempt-{attempt}.log'
@@ -191,9 +178,7 @@ def supervise(args, cancelled):
         if code == 0:
             rows = collect_rows(path, rows, start, BATCHES)
             data = b''.join(rows)
-            tmp = directory / 'training.tmp'
-            tmp.write_bytes(data)
-            tmp.replace(directory / 'training.log')
+            publish(directory / 'training.log', data)
             sys.stdout.buffer.write(data)
             print(f'attempt={attempt} complete batches={BATCHES}', file=sys.stderr)
             return
@@ -202,12 +187,11 @@ def supervise(args, cancelled):
         if code not in (None, DEMO_EXIT) and not (os.name == 'posix' and code == -signal.SIGKILL):
             raise RuntimeError(f'learner exit {code}, see {path.with_suffix(".err")}')
         reason = 'timeout' if code is None else code
-        if attempt > args.max_restarts:
+        if retry == args.max_restarts:
             raise RuntimeError(f'restart limit reached after learner exit {reason}, see {path}')
         # A killed learner may already have printed part of a later batch.
         # The Julia writer flushes its log before publishing a whole file.
-        saved = max((i for i in range(args.interval, BATCHES, args.interval)
-                     if (directory / f'checkpoint-{i}.jls').is_file()), default=0)
+        saved = latest_checkpoint(directory, interval)
         if saved < start:
             raise RuntimeError('last committed checkpoint disappeared')
         if watchdog and saved > watchdog.completed:
@@ -220,10 +204,14 @@ def supervise(args, cancelled):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path, help='new directory for checkpoints and logs')
+    parser.add_argument('directory', type=Path, help='private directory for checkpoints and logs')
     parser.add_argument('--julia', default=os.environ.get('JULIA', 'julia'))
-    parser.add_argument('--interval', type=int, default=5, help='save every N batches (default 5)')
-    parser.add_argument('--max-restarts', type=int, default=2)
+    parser.add_argument('--resume', action='store_true',
+                        help='continue an unfinished run in your own trusted directory (POSIX)')
+    parser.add_argument('--interval', type=int,
+                        help='save every N batches (default 5, inherited on resume)')
+    parser.add_argument('--max-restarts', type=int, default=2,
+                        help='automatic retries in this invocation (default 2)')
     parser.add_argument('--stall-timeout', type=float, metavar='SECONDS',
                         help='restart after this long without a completed batch (disabled by default)')
     parser.add_argument('--startup-timeout', type=float, metavar='SECONDS',
@@ -233,7 +221,9 @@ def main():
     demo.add_argument('--stall-after', type=int,
                       help='stall once after batch N (requires --stall-timeout below 3600s)')
     args = parser.parse_args()
-    if not 1 <= args.interval < BATCHES or args.max_restarts < 0:
+    if args.resume and (args.crash_after is not None or args.stall_after is not None):
+        parser.error('resume cannot inject a crash or stall')
+    if (args.interval is not None and not 1 <= args.interval < BATCHES) or args.max_restarts < 0:
         parser.error('interval must be 1..19 and max-restarts must be nonnegative')
     if args.crash_after is not None and not 1 <= args.crash_after < BATCHES:
         parser.error('crash-after must be 1..19')

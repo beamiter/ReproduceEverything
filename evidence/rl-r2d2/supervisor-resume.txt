@@ -1,0 +1,73 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+Linux, recorded actor order, network seed 933, replay seed 934
+Reference from lines 4-27 of stream.txt
+SHA-256 dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Automatic restarts disabled, separate invocations, interval 6
+python3 scripts/r2d2_supervisor.py RUN --interval 6 --crash-after 8 --max-restarts 0
+attempt=1 start_batch=0 crash_after=8
+R2D2 supervisor stopped: restart limit reached after learner exit 86, see RUN/attempt-1.log
+python3 scripts/r2d2_supervisor.py RUN --resume --max-restarts 0
+resume attempts=1 checkpoint=6 resume_at=7
+attempt=2 start_batch=6 crash_after=0
+attempt=2 complete batches=20
+attempt-1.log, attempt-1.err and checkpoint-6.jls unchanged after resume
+run.json {"format": "r2d2-cue-run-v1", "interval": 6, "attempts": [{"start": 0, "watchdog": false}, {"start": 6, "watchdog": false}]}
+attempt-1.log lines=9 retained_batches=1..6 discarded_batches=7..8
+attempt-2.log lines=17 retained_batches=7..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+External SIGKILL to supervisor only, interval 5
+python3 scripts/r2d2_supervisor.py RUN --stall-timeout 90 --startup-timeout 360 --interval 5 --stall-after 8
+attempt=1 start_batch=0 crash_after=0
+python3 scripts/r2d2_supervisor.py RUN --stall-timeout 90 --startup-timeout 360 --resume
+resume attempts=1 checkpoint=5 resume_at=6
+attempt=2 start_batch=5 crash_after=0
+attempt=2 complete batches=20
+
+Linux process monitor excerpts, elapsed seconds
+0.210 verified learner 14289 attempt 1 start 0
+19.137 verified workers [14437, 14439] sessions [14437, 14439]
+86.090 checkpoint 5 published, progress 1..8 65956 bytes
+86.248 busy exit 1 stderr R2D2 supervisor stopped: run directory is in use
+86.430 verified independent cleanup guard 14287
+86.430 sent SIGKILL to root supervisor only 14285
+86.431 directory remains locked while guard cleans up
+87.288 reaped adopted child 14287 exit 0
+87.358 old supervisor, learner and workers gone before resume, elapsed 0.928 s
+87.706 verified learner 14725 attempt 2 start 5
+125.848 verified workers [14891, 14893] sessions [14891, 14893]
+236.982 resumed supervisor exited 0, learner and both workers gone
+236.985 first attempt files and checkpoint 5 unchanged
+236.985 progress 1..8 then 6..20, discarded batches 6..8 from attempt 1
+237.118 complete exit 1 stderr R2D2 supervisor stopped: training.log already exists, refusing to resume
+run.json {"format": "r2d2-cue-run-v1", "interval": 5, "attempts": [{"start": 0, "watchdog": true}, {"start": 5, "watchdog": true}]}
+attempt-1.log lines=9 retained_batches=1..5 discarded_batches=6..8
+attempt-2.log lines=18 retained_batches=6..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Linux process monitor excerpts, elapsed seconds (repeat)
+0.330 verified learner 15116 attempt 1 start 0
+22.638 verified workers [15133, 15136] sessions [15133, 15136]
+108.327 checkpoint 5 published, progress 1..8 65844 bytes
+108.452 busy exit 1 stderr R2D2 supervisor stopped: run directory is in use
+108.600 verified independent cleanup guard 15115
+108.601 sent SIGKILL to root supervisor only 15114
+108.602 directory remains locked while guard cleans up
+109.452 reaped adopted child 15115 exit 0
+109.460 old supervisor, learner and workers gone before resume, elapsed 0.859 s
+109.707 verified learner 15752 attempt 2 start 5
+132.028 verified workers [15781, 15783] sessions [15781, 15783]
+204.255 resumed supervisor exited 0, learner and both workers gone
+204.257 first attempt files and checkpoint 5 unchanged
+204.257 progress 1..8 then 6..20, discarded batches 6..8 from attempt 1
+204.351 complete exit 1 stderr R2D2 supervisor stopped: training.log already exists, refusing to resume
+run.json {"format": "r2d2-cue-run-v1", "interval": 5, "attempts": [{"start": 0, "watchdog": true}, {"start": 5, "watchdog": true}]}
+attempt-1.log lines=9 retained_batches=1..5 discarded_batches=6..8
+attempt-2.log lines=18 retained_batches=6..20
+training.log lines=24 bytes=1811 sha256=dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868
+
+Final report shared by all runs
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239

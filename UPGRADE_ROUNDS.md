@@ -2079,3 +2079,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
      The [failover example](examples/r2d2_failover.jl) lets the original
      worker finish after a spare takes over and compares all 24 sequences
      with [uninterrupted collection](evidence/rl-r2d2/failover.txt).
+
+## Batch BT — reopening interrupted R2D2 runs
+
+386. The [supervisor](scripts/r2d2_supervisor.py) can reopen an unfinished
+     private run with `--resume`. The [attempt history](scripts/r2d2_run.py)
+     preserves checkpoint intervals and log boundaries across invocations.
+     [Recovery tests](scripts/tests/test_r2d2_supervisor_resume.py) cover
+     multiple interruptions, partial writes and inconsistent records.
+387. A [Linux guard](scripts/r2d2_guard.py) holds the directory lock while
+     cleaning up the learner and detached workers after supervisor loss.
+     The [process test](scripts/tests/test_r2d2_guard.py) verifies that a
+     competing invocation cannot start during cleanup. The [Julia runs](evidence/rl-r2d2/supervisor-resume.txt)
+     compare the restored logs with uninterrupted training.
