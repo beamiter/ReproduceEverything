@@ -16,6 +16,7 @@ else:
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'apex_compare.py'
+ARCHIVE = SCRIPT.parents[1] / 'evidence/rl-apex'
 
 
 def joined(lines):
@@ -147,16 +148,100 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(result['first_conflict']['row'], row)
             self.assertIsNone(result['first_conflict']['update'])
 
+    def test_archived_reviews_against_published_trace(self):
+        names = ('stall', 'boundary', 'stall-prefix', 'boundary-prefix')
+        files = [ARCHIVE / 'review' / (name + '.json') for name in names]
+        trace = ARCHIVE / 'updates.txt'
+        result = self.cli(*files, '--reference', trace, '--pairs')
+        digest = '348532ef56f3e9110e9ad1d92ffde97a6d54ac018fbad1d2b40c32e4dc0cea29'
+        self.assertEqual(result['reference'], dict(sha256=digest, matching_rows=258))
+        self.assertEqual(result['coverage']['common_prefix_updates'], 128)
+        self.assertEqual(result['coverage']['cross_checked_updates'], 256)
+        self.assertEqual(result['complete_records'], 2)
+        self.assertEqual([r['trace_sha256'] for r in result['records']], [digest, digest, None, None])
+        self.assertEqual([r['observed_rows'] for r in result['records']], [258, 258, 149, 128])
+        self.assertEqual([r['replayed_updates'] for r in result['records']], [21, 64, 0, 0])
+        self.assertEqual([r['resume_at'] for r in result['records']], [None, None, 129, 65])
+        self.assertEqual(len(result['pairs']), 10)
+        self.assertEqual(sum(p['status'] == 'complete' for p in result['pairs']), 3)
+        for pair in result['pairs']:
+            self.assertEqual(pair['matching_rows'], pair['overlap_rows'])
+        self.assertEqual(result['later_conflicts'], [])
+        for full, prefix in zip(files[:2], files[2:]):
+            first = json.loads(full.read_bytes())['review']['attempts'][0]
+            self.assertEqual(json.loads(prefix.read_bytes())['review']['attempts'], [first])
+
+    def test_independent_pairs_and_distinct_later_diagnostics(self):
+        a = self.bundle('a', 128, finish=True)
+        b = self.bundle('b', 149, changes={48: 'update=48 sha256=' + 'a' * 64})
+        c = self.bundle('c', 141, finish=True, changes={101: 'update=101 sha256=' + 'c' * 64})
+        d = self.bundle('d', 96)
+        options = (a, b, c, d, '--reference', self.reference)
+        plain = self.cli(*options, ok=False)
+        self.assertNotIn('pairs', plain)
+        result = self.cli(*options, '--pairs', ok=False)
+        self.assertEqual(result['coverage'], plain['coverage'])
+        self.assertEqual(result['first_conflict']['update'], 48)
+        self.assertEqual(result['coverage']['cross_checked_updates'], 47)
+        pairs = {(p['left'], p['right']): p for p in result['pairs']}
+        self.assertEqual(pairs[1, 'reference']['status'], 'complete')
+        self.assertEqual(pairs[1, 'reference']['matching_rows'], 258)
+        self.assertEqual(pairs[1, 2]['matching_updates'], 47)
+        self.assertEqual(pairs[1, 3], dict(left=1, right=3, status='conflict', overlap_rows=258,
+                                          matching_rows=100, matching_updates=100, first_conflict_row=101))
+        self.assertEqual(pairs[3, 'reference']['first_conflict_row'], 101)
+        self.assertEqual(pairs[3, 4]['status'], 'prefix')
+        self.assertEqual(pairs[3, 4]['matching_rows'], 96)
+        later, = result['later_conflicts']
+        self.assertEqual(later['row'], 101)
+        self.assertEqual(later['fields'], [dict(name='sha256', values=[f'{101:064x}', 'c' * 64], deltas=None)])
+        self.assertEqual([g['records'] for g in later['groups']], [[1, 2], [3]])
+
+    def test_exact_payout_fields_and_final_digest(self):
+        changed = self.rows[-2].replace('89/128', '87/128').replace('0.5 ', '0.50000000000000001 ')
+        changed = changed.replace('0.81 ', '0.810 ').replace('max_error=0.0', 'max_error=1e-23')
+        a = self.bundle('a', 149, finish=True, changes={257: changed})
+        b = self.bundle('b', 128, finish=True, changes={258: self.rows[-1].replace('bb', 'cc')})
+        result = self.cli(a, b, '--pairs', '--reference', self.reference, ok=False)
+        conflict = result['first_conflict']
+        self.assertEqual(conflict['baseline_group'], 2)
+        self.assertEqual(conflict['fields'], [
+            dict(name='delayed_eps_0.1', values=['87/128', '89/128'], deltas=['-2/128', '0/128']),
+            dict(name='Q_now', values=['0.50000000000000001', '0.5'], deltas=['1E-17', '0']),
+            dict(name='Q_later', values=['0.810', '0.81'], deltas=['0', '0']),
+            dict(name='max_error', values=['1e-23', '0.0'], deltas=['1E-23', '0'])])
+        later, = result['later_conflicts']
+        self.assertEqual(later['kind'], 'completion')
+        self.assertEqual(later['fields'], [dict(name='sha256', values=['b' * 64, 'c' * 64], deltas=None)])
+        self.assertEqual([p['matching_rows'] for p in result['pairs']], [256, 256, 257])
+        reverse = self.cli(a, b, '--pairs', ok=False)['first_conflict']
+        self.assertEqual(reverse['baseline_group'], 1)
+        self.assertEqual(reverse['fields'][1]['deltas'], ['0', '-1E-17'])
+
+    def test_pairs_handle_missing_and_unpublished_reports(self):
+        a = self.bundle('a', 149, finish=True)
+        b = self.bundle('b', 257)
+        c = self.bundle('c', 258)
+        result = self.cli(a, b, c, '--pairs')
+        self.assertEqual([p['matching_rows'] for p in result['pairs']], [257, 258, 257])
+        self.assertTrue(all(p['status'] == 'prefix' for p in result['pairs']))
+        result = self.cli(a, self.bundle('empty', 0), b, '--pairs', ok=False)
+        self.assertEqual(result['status'], 'insufficient')
+        self.assertEqual([p['status'] for p in result['pairs']], ['insufficient', 'prefix', 'insufficient'])
+        self.assertEqual([p['matching_updates'] for p in result['pairs']], [0, 256, 0])
+
     def test_plain_report_locates_the_first_conflict(self):
         a = self.bundle('a', 128)
         b = self.bundle('b', 149, changes={96: 'update=96 sha256=' + 'c' * 64})
-        process = subprocess.run([sys.executable, SCRIPT, a, b, '--reference', self.reference],
+        process = subprocess.run([sys.executable, SCRIPT, a, b, '--reference', self.reference, '--pairs'],
                                  cwd=self.root, text=True, capture_output=True, timeout=10)
         self.assertEqual(process.returncode, 1)
         self.assertIn('first_conflict=update row=96', process.stdout)
         self.assertIn('records=[1] reference=True', process.stdout)
         self.assertIn('records=[2] reference=False', process.stdout)
         self.assertIn('common_prefix_updates=95', process.stdout)
+        self.assertIn('pair=1,reference status=prefix matching_rows=128/128', process.stdout)
+        self.assertIn('sha256=' + 'c' * 64, process.stdout)
         self.assertIn('trace row 96', process.stderr)
 
     def test_invalid_input_and_duplicates_never_count_as_distinct_records(self):

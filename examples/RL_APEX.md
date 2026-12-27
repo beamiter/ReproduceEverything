@@ -270,7 +270,7 @@ python3 scripts/apex_compare.py stall-review.json boundary-review.json --require
 review=evidence/rl-apex/review
 python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
     "$review/stall-prefix.json" "$review/boundary-prefix.json" \
-    --reference evidence/rl-apex/updates.txt --json > comparison.json
+    --reference evidence/rl-apex/updates.txt --pairs --json > comparison.json
 ```
 
 用浏览器打开本地的[更新覆盖图](../docs/apex_viewer.html)，点击“打开比对报告”并选择 `comparison.json`。拖动滑块或输入编号查看覆盖该次更新的审阅包，选中区间可跳到起点。若发生分歧，页面会列出首处分歧对应的包和参考日志分组。可用“保存离线副本”把图表和比对数据合并为一个 HTML 文件。页面只在本机展示命令行结果，不能代替原始日志校验。
@@ -287,6 +287,30 @@ python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
 - `records` 列出每包状态、文件摘要、演练中断位置、重算次数及完成时的 `trace_sha256`。默认允许混合或仅有中断记录，此时 `status=partial`。需确认每份包都有已发布结果时加 `--require-complete`。即使已看到 256 次更新，仍可能尚未发布。
 - 出现分歧时，`first_conflict` 按内容将涉及的包分组，标注参考日志所在组。更新分歧给出 `update` 编号，末两行分歧以 `payout` 或 `completion` 标记。即使最短记录已经结束，仍继续比较其余记录。例如在第三份包的副本里改动更新 141 并重算包内摘要后，脚本定位到第 141 次更新，第一、二份与参考日志相同，第三份不同，第四份已结束。
 - 验收看退出码和 JSON 的 `ok`。重复文件、损坏、分歧、没有共同更新或未满足完整性要求时均返回 1。脚本按整文件摘要拒绝重复输入，包括改名后的副本。不同文件可能来自同次训练，例如表中的中断副本。覆盖数不能证明有多少次独立实验，也不能确认来源或断点可恢复性。
+
+### 逐对核对中断与分歧
+
+一份记录提前中断或出现分歧后，其他包之间仍可能有更长的一致前缀。上面的 `--pairs` 会分别比较每一对包，也会逐包对照可选的参考日志。四份包和一份参考日志共有 10 对。在[覆盖图](../docs/apex_viewer.html)的“两两核对”中选择一份记录，再点击另一份即可查看。只需要全局结果时可省略 `--pairs`，避免输出随包数平方增长。
+
+| 实测配对 | 一致行数 / 共同可见行数 | `pairs[].status` | 说明 |
+| --- | ---: | --- | --- |
+| 1 与 2 | 258 / 258 | `complete` | 两份结果均已发布，含两行最终报告 |
+| 1 与 3 | 149 / 149 | `prefix` | 第三份在更新 149 中断 |
+| 3 与 4 | 128 / 128 | `prefix` | 共同记录到更新 128 |
+| 2 与参考日志 | 258 / 258 | `complete` | 第二份与归档逐行一致 |
+
+JSON 中每对的 `left`、`right` 使用包编号，参考日志标为 `"reference"`。`overlap_rows` 为双方都有的行数，`matching_rows` 只计首次分歧前连续匹配的行，`matching_updates` 排除两行最终报告。只要有一方未发布结果，即使所有行都相同也只记为 `prefix`。无共同更新为 `insufficient`，出现分歧为 `conflict`。这些配对不改变全局退出码，也不能通过一份较短的前缀推断两份长记录一致。
+
+发生分歧时，按 `first_conflict_row` 查找全局 `first_conflict` 或 `later_conflicts` 中的同一行。每个诊断按本行内容分组，`fields` 仅列出有区别的字段。`values` 和 `deltas` 与 `groups` 顺序一致。`baseline_group` 从 1 编号，有参考日志时采用它所在的组，否则取首个仍有该行的包所在组。
+
+- 更新和完成报告给出原日志中的 `sha256`。它与整行的 `line_sha256` 含义不同。仅凭摘要无法定位具体网络权重或损失值的变化。
+- 收益报告保留原始数值字符串。延迟选择次数保留分母 128，Q 值和最大误差按十进制计算本组减对照组的差。若无法精确表示差值则返回 `null`。数值相同而文本不同仍按字节判定分歧。
+
+合成示例中，第三份记录在更新 141 出现分歧，第一份和第二份仍有 256 次一致更新。两者首次分歧在第 257 行，第二份的 `delayed_eps_0.1` 从 `89/128` 变为 `87/128`，`Q_now` 从 `0.5000003` 变为 `0.5000004`，相对参考日志分别差 `-2/128` 和 `1E-7`。仓库里的四份实测包仍保持原值。可运行以下命令检查归档记录与合成边界用例。
+
+```sh
+python3 -m unittest discover -s scripts/tests -p test_apex_compare.py
+```
 
 ## 监督进程中断后继续训练
 

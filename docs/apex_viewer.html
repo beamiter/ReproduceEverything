@@ -15,7 +15,7 @@ main,.top{width:min(1040px,92%);margin:auto}
 .flex{justify-content:space-between}
 .brand{color:#bce7cc;font-size:14px;font-weight:650;letter-spacing:.04em}
 h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,34px);margin-top:10px;line-height:1.3}h2{font-size:18px}
-button,input{border:1px solid #b9cdca;border-radius:7px;padding:9px 14px;background:white;font:inherit;color:inherit}
+button,input,select{border:1px solid #b9cdca;border-radius:7px;padding:9px 14px;background:white;font:inherit;color:inherit}
 button,summary,input[type=range]{cursor:pointer}
 button:hover,summary:hover{filter:brightness(.94)}
 :focus-visible{outline:3px solid #df9212;outline-offset:3px}
@@ -68,6 +68,22 @@ details{border-top:1px solid var(--edge);margin-top:12px;padding-top:10px;overfl
 summary{font-size:14px;font-weight:600}
 summary span{display:inline-block;margin-right:22px}
 details code{margin-top:6px}
+#focus{padding:5px 10px;margin-left:8px}
+#pairList{margin:14px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px}
+#pairList button{padding:10px 12px;text-align:left;line-height:1.65}
+#pairList b{font-size:14px}
+#pairList button[aria-pressed=true]{background:#edf6f3;border-color:var(--common)}
+#pairList .issue{color:var(--red)}
+#pairList button[aria-pressed=true].issue{background:#fff3eb;border-color:var(--red)}
+#pairInfo{font-size:14px;overflow-wrap:anywhere}
+#pairInfo code{font-size:13px}
+.metrics{margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:8px}
+.metrics>div{padding:10px 12px;background:white;border-radius:6px;border:1px solid var(--edge);min-width:0}
+.metrics b{font-size:14px;display:block;margin-bottom:6px}
+.metrics code{margin-top:3px;color:var(--ink)}
+.metrics code span{color:#91411d}
+.metrics summary{font-weight:400;font-size:12px;color:var(--soft)}
+.metrics details{padding-top:5px;margin-top:6px}
 @media(max-width:680px){
   header{padding:18px 0}.top{gap:16px}.tools button{font-size:14px;padding:8px 13px}
   main{padding-top:14px}section,aside{padding:15px;margin-bottom:12px}
@@ -96,7 +112,7 @@ details code{margin-top:6px}
   <pre>review=evidence/rl-apex/review
 python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
     "$review/stall-prefix.json" "$review/boundary-prefix.json" \
-    --reference evidence/rl-apex/updates.txt --json &gt; comparison.json</pre>
+    --reference evidence/rl-apex/updates.txt --pairs --json &gt; comparison.json</pre>
   <p class="muted">没有参考日志时省略 --reference 和路径。报告在本机打开，保存的 HTML 只带比对数据，不含原文件名或目录。</p>
  </section>
  <div id="report" hidden>
@@ -121,6 +137,12 @@ python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
    </div>
    <div id="inspect" class="flex"><label>更新<input id="number" aria-label="更新编号" type="number" min="1" max="256">/ 256</label><span id="sources" aria-live="polite"></span></div>
    <div id="ranges" class="choose" aria-label="按覆盖区间定位"></div>
+  </section>
+  <section id="pairs" hidden>
+   <div class="flex"><h2>两两核对</h2><label>选择记录<select id="focus"></select></label></div>
+   <p class="muted">每对从第 1 行独立比较。选中下方记录，查看一致的行数与各自的首次分歧。</p>
+   <div id="pairList"></div>
+   <div id="pairInfo" aria-live="polite"></div>
   </section>
   <section>
    <div class="flex"><h2>审阅包详情</h2><span class="muted">展开查看 SHA-256 摘要</span></div>
@@ -148,6 +170,68 @@ const check = valid => { if (!valid) throw Error('invalid'); };
 const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
 let current, request = 0;
 
+const metricNames = ['delayed_eps_0.1','delayed_eps_0.8','Q_now','Q_later','max_error'];
+function readMetrics(f, groups) {
+  if (f.fields === undefined && f.baseline_group === undefined) return {}; // Earlier reports.
+  const baseline_group = groups.findIndex(g => g.reference) + 1 || 1;
+  check(f.baseline_group === baseline_group && Array.isArray(f.fields) && f.fields.length);
+  const names = f.kind === 'payout' ? metricNames : ['sha256'];
+  const fields = f.fields.map(({name, values, deltas}) => {
+    check(names.includes(name) && Array.isArray(values) && values.length === groups.length && new Set(values).size > 1);
+    if (name === 'sha256') {
+      check(deltas === null && values.every(digest));
+    } else {
+      const count = name.startsWith('delayed_');
+      const decimal = x => typeof x === 'string' && /^[+-]?(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?$/.test(x);
+      const fraction = x => typeof x === 'string' && /^-?[0-9]+\/128$/.test(x);
+      const valid = count ? fraction : decimal;
+      check(values.every(valid) && Array.isArray(deltas) && deltas.length === groups.length);
+      check(deltas.every(d => d === null || valid(d)));
+    }
+    return {name,values,deltas};
+  });
+  check(new Set(fields.map(field => field.name)).size === fields.length);
+  return {baseline_group,fields};
+}
+
+// Cross-check pair indices, overlaps and first differences against the row groups.
+function readPairs(data, rows, conflict, readConflict) {
+  if (data.pairs === undefined && data.later_conflicts === undefined) return {};
+  check(Array.isArray(data.pairs) && Array.isArray(data.later_conflicts));
+  check(rows.every(a => a.observed_rows !== undefined));
+  const later_conflicts = data.later_conflicts.map(readConflict);
+  const differences = conflict ? [conflict, ...later_conflicts] : [];
+  check(conflict || !later_conflicts.length);
+  const groupAt = differences.map((f,i) => {
+    check(f.fields && (!i || f.row > differences[i-1].row));
+    const ids = new Map();
+    f.groups.forEach((g,j) => {
+      for (const id of g.records) ids.set(id,j);
+      if (g.reference) ids.set('reference',j);
+    });
+    return {row:f.row, ids};
+  });
+  const sources = rows.slice(), pairs = [], found = new Set();
+  if (data.reference) sources.push({index:'reference',observed_rows:258,status:'complete'});
+  check(data.pairs.length === sources.length * (sources.length-1) / 2);
+  for (let i=0; i<sources.length; i++) for (let j=i+1; j<sources.length; j++) {
+    const a = sources[i], b = sources[j], left = a.index, right = b.index;
+    const overlap_rows = Math.min(a.observed_rows, b.observed_rows);
+    const diff = groupAt.find(d => d.row <= overlap_rows && d.ids.get(left) !== d.ids.get(right));
+    const first_conflict_row = diff?.row ?? null;
+    if (diff) found.add(diff.row);
+    const matching_rows = diff ? diff.row - 1 : overlap_rows;
+    const matching_updates = Math.min(256, matching_rows);
+    const status = diff ? 'conflict' : !overlap_rows ? 'insufficient'
+      : a.status === 'complete' && b.status === 'complete' ? 'complete' : 'prefix';
+    const pair = {left,right,status,overlap_rows,matching_rows,matching_updates,first_conflict_row};
+    check(Object.entries(pair).every(([key,value]) => data.pairs[pairs.length][key] === value));
+    pairs.push(pair);
+  }
+  check(found.size === differences.length);
+  return {pairs,later_conflicts};
+}
+
 // Project only digests, numbers and fixed labels. Never copy input names, errors or unknown fields.
 function read(data) {
   const {status, trace_only, records, complete_records, coverage:c, first_conflict:f, reference:r, ok} = data;
@@ -158,7 +242,10 @@ function read(data) {
     check((interruption === null || number(interruption, 1, 255)) && number(replayed_updates, 0, attempts * 256));
     check(status === 'complete' ? observed_updates === 256 && resume_at === null && digest(trace_sha256)
           : status === 'interrupted' && trace_sha256 === null && number(resume_at, 1, Math.min(241, observed_updates + 1)));
-    return {index, bundle_sha256, status, attempts, interruption, observed_updates, resume_at, replayed_updates, trace_sha256};
+    const observed_rows = a.observed_rows;
+    if (observed_rows !== undefined)
+      check(number(observed_rows, status === 'complete' ? 258 : observed_updates, observed_updates === 256 ? 258 : observed_updates));
+    return {index, bundle_sha256, status, attempts, interruption, observed_updates, observed_rows, resume_at, replayed_updates, trace_sha256};
   });
   check(new Set(rows.map(a => a.bundle_sha256)).size === rows.length);
   check(complete_records === rows.filter(a => a.status === 'complete').length);
@@ -175,8 +262,7 @@ function read(data) {
     first = last + 1;
   }
   check(Array.isArray(c.ranges) && c.ranges.length === ranges.length && c.total_updates === 256 && c.covered_updates === covered);
-  let conflict = null;
-  if (f !== null) {
+  function readConflict(f) {
     const {kind, update, row} = f;
     check(number(row, 1, covered === 256 ? 258 : covered) && update === (row <= 256 ? row : null));
     check(kind === (row <= 256 ? 'update' : row === 257 ? 'payout' : 'completion') && f.groups.length >= 2);
@@ -189,8 +275,11 @@ function read(data) {
     check(new Set(ids).size === ids.length && new Set(groups.map(g => g.line_sha256)).size === groups.length);
     check(row <= 256 ? same(ids, idsAt(row)) : ids.every(id => rows[id-1].observed_updates === 256));
     check(groups.filter(g => g.reference).length === Number(r !== null));
-    conflict = {kind, update, row, groups};
+    if (rows.every(a => a.observed_rows !== undefined))
+      check(same(ids,rows.filter(a => a.observed_rows >= row).map(a => a.index)));
+    return {kind, update, row, groups, ...readMetrics(f,groups)};
   }
+  const conflict = f === null ? null : readConflict(f);
   const limit = conflict ? conflict.row - 1 : 256;
   const {common_prefix_updates, common_prefix_sha256, cross_checked_updates} = c;
   check(digest(common_prefix_sha256) && common_prefix_updates === Math.min(lengths[0], limit));
@@ -203,6 +292,7 @@ function read(data) {
           : number(r.matching_rows, complete_records ? 258 : covered, covered === 256 ? 258 : covered));
   }
   return {status, trace_only, records:rows, complete_records, ok, first_conflict:conflict,
+    ...readPairs(data,rows,conflict,readConflict),
     reference:r === null ? null : {sha256:r.sha256, matching_rows:r.matching_rows},
     coverage:{common_prefix_updates, common_prefix_sha256, cross_checked_updates, ranges,
               covered_updates:covered, total_updates:256}};
@@ -214,12 +304,62 @@ function select(n) {
   $('matrix').style.setProperty('--cursor', (n-.5)/256*100 + '%');
   const {coverage:c, first_conflict:f} = current;
   const span = c.ranges.find(s => n >= s.first && n <= s.last);
-  const desc = !span ? '无记录' : f?.update === n ? '首次分歧' : f?.update && n > f.update ? '分歧之后，未核对'
+  const desc = !span ? '无记录' : f?.update === n ? '首次分歧' : f?.update && n > f.update ? '已超出全局一致范围'
     : n <= c.common_prefix_updates ? '全部包一致' : n <= c.cross_checked_updates ? '多包一致' : '仅一包覆盖';
   $('sources').textContent = span ? labels(span.records) + ' · ' + desc : desc;
   for (const [i, button] of [...$('ranges').children].entries())
     button.setAttribute('aria-pressed', String(c.ranges[i] === span));
 }
+const sourceName = id => id === 'reference' ? '参考日志' : '#' + id;
+const locationName = f => f.update ? '更新 ' + f.update : f.row === 257 ? '收益报告' : '完成报告';
+function showValues(panel, f) {
+  const grid = node('div','','metrics');
+  f.groups.forEach((g,i) => {
+    const box = node('div');
+    const name = [labels(g.records), g.reference ? '参考日志' : ''].filter(Boolean).join(' 与 ');
+    const base = i + 1 === f.baseline_group;
+    box.append(node('b', name + (base ? ' · 对照' : '')));
+    for (const field of f.fields || []) {
+      const value = node('code', field.name + ' = ' + field.values[i]);
+      if (field.deltas && !base)
+        value.append(node('span','   Δ ' + (field.deltas[i] ?? '无法精确表示')));
+      box.append(value);
+    }
+    const extra = node('details');
+    extra.append(node('summary','查看整行摘要'),node('code',g.line_sha256));
+    box.append(extra);
+    grid.append(box);
+  });
+  panel.append(grid);
+}
+function showPairs() {
+  const focus = $('focus').value, list = $('pairList'), info = $('pairInfo');
+  list.replaceChildren();
+  const names = {complete:'完整一致',prefix:'前缀一致',insufficient:'无共同记录',conflict:'分歧'};
+  for (const p of current.pairs) {
+    if (![String(p.left), String(p.right)].includes(focus)) continue;
+    const other = String(p.left) === focus ? p.right : p.left;
+    const button = node('button','',p.status === 'conflict' ? 'issue' : '');
+    const title = node('div','','flex');
+    title.append(node('b',sourceName(other)),node('b',names[p.status]));
+    button.append(title,node('small','一致 ' + p.matching_rows + ' / ' + p.overlap_rows + ' 行'));
+    button.onclick = () => {
+      for (const el of list.children) el.setAttribute('aria-pressed',String(el === button));
+      const label = sourceName(p.left)+' 与 '+sourceName(p.right);
+      const detail = p.status === 'prefix' ? '。至少一份未发布结果。' : '。';
+      info.replaceChildren(node('p',label+' 一致的更新有 '+p.matching_updates+' 次'+detail));
+      if (p.first_conflict_row) {
+        const diff = [current.first_conflict,...current.later_conflicts].find(f => f.row === p.first_conflict_row);
+        info.append(node('b','该对首次分歧 · '+locationName(diff)+'（第 '+diff.row+' 行）'));
+        info.append(node('p','以下按本行内容分组，差值相对标记的对照组。','muted'));
+        showValues(info,diff);
+      }
+    };
+    list.append(button);
+  }
+  (list.querySelector('.issue') || list.firstChild).click();
+}
+$('focus').onchange = showPairs;
 function draw(data) {
   const {records, coverage:c, reference:r, first_conflict:f, ok, status} = data;
   $('report').hidden = $('save').hidden = false;
@@ -235,14 +375,18 @@ function draw(data) {
   for (const id of ['warning','tracks','ranges','records','hashes']) $(id).replaceChildren();
   $('warning').hidden = !f;
   if (f) {
-    const kind = f.update ? '更新 ' + f.update : f.row === 257 ? '收益报告' : '完成报告';
-    $('warning').append(node('b', '首次分歧 · ' + kind + '（第 ' + f.row + ' 行）'));
-    for (const g of f.groups) {
-      const details = node('details');
-      details.append(node('summary', [labels(g.records), g.reference ? '参考日志' : ''].filter(Boolean).join(' 与 ')),
-                     node('code', '行摘要 ' + g.line_sha256));
-      $('warning').append(details);
-    }
+    $('warning').append(node('b', '首次分歧 · ' + locationName(f) + '（第 ' + f.row + ' 行）'));
+    $('warning').append(node('p', data.pairs
+      ? '全局一致计数到此行前为止。下方“两两核对”仍会分别比较每一对记录。'
+      : '全局一致计数到此行前为止。生成报告时加 --pairs 可逐对核对。'));
+    showValues($('warning'),f);
+  }
+  $('pairs').hidden = !data.pairs;
+  if (data.pairs) {
+    const ids = records.map(a => a.index);
+    if (r) ids.push('reference');
+    $('focus').replaceChildren(...ids.map(id => new Option(sourceName(id),id)));
+    showPairs();
   }
   $('after').hidden = !f?.update;
   $('matrix').style.setProperty('--conflict', f?.update ? (f.update-.5)/256*100+'%' : '-10px');
