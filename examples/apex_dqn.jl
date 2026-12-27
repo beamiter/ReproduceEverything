@@ -32,62 +32,87 @@ function payout_environment(_actor)
     return reset, step
 end
 
-function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
-                           replay=nothing, on_update=nothing, after_batch=nothing)
+const PAYOUT_BATCHES = 16
+const PAYOUT_EPISODES = 16
+const PAYOUT_CAPACITY = 3 * PAYOUT_EPISODES * PAYOUT_BATCHES
+
+# Keep the stream, replay handle and worker connections out of learner state.
+Base.@kwdef mutable struct PayoutLearner{M,O}
+    seed::Int
+    discount::Float64
+    order::Union{Nothing,Vector{Int}}
+    model::M
+    target::M
+    optimizer::O
+    config::DQNConfig
+    updates::Int = 0
+    steps::Int = 0
+    max_lag::Int = 0
+    counts::Vector{Int} = zeros(Int, 2)
+    versions::Vector{Int} = zeros(Int, 2)
+    delayed::Vector{Int} = zeros(Int, 2)
+    owners::Vector{Int} = zeros(Int, 2)
+    reports::Vector{NamedTuple} = NamedTuple[]
+end
+
+function new_apex_payout(seed, discount, order; rule=Descent(0.8f0))
     # One-hot features with a linear head give each state-action pair
     # its own parameter. Neither the network nor replay knows the payouts.
     model = Dense(5 => 2; bias=false, init=Flux.glorot_uniform(MersenneTwister(seed)))
-    target = deepcopy(model)
-    optimizer = Flux.setup(Descent(0.8f0), model)
-    config = DQNConfig(; discount)
-    episodes, updates_per_batch = 16, 16
-    batches = 8 * length(pids)
-    capacity = 3 * episodes * batches
-    if isnothing(replay)
-        replay = IndexedReplayBuffer{Transition{Vector{Float32}}}(capacity; rng=MersenneTwister(seed + 1))
-    end
-    stream = start_apex_stream(model, target, payout_environment, pids;
-        epsilons=[0.1, 0.8], batches_per_actor=8, episodes_per_batch=episodes,
-        max_steps=3, n_steps=2, config, seed=seed + 2, arrival_order=order)
-    updates = steps = max_lag = 0
-    versions, counts, delayed = zeros(Int, 2), zeros(Int, 2), zeros(Int, 2)
-    reports = NamedTuple[]
-    try
-        for arrival in 1:batches
-            result = next_apex_batch!(replay, stream, model, target; policy_version=updates)
-            push!(reports, result)
-            (; actor, stats) = result
-            @assert isnothing(order) || actor == order[arrival]
-            counts[actor] += 1
-            @assert stats.pid == pids[actor]
-            @assert result.batch == counts[actor] && result.policy_version == versions[actor]
-            @assert result.accepted && result.lag_updates == updates - versions[actor]
-            @assert stats.terminated == stats.episodes == episodes && stats.steps == 3 * episodes
-            steps += stats.steps
-            @assert length(replay) == steps
-            # An undiscounted episode pays either 0.5 or 1.
-            delayed[actor] += Int(2 * stats.return_sum - episodes)
-            versions[actor] = updates
-            max_lag = max(max_lag, result.lag_updates)
+    return PayoutLearner(; seed, discount, order=deepcopy(order), model, target=deepcopy(model),
+                         optimizer=Flux.setup(rule, model), config=DQNConfig(; discount))
+end
 
-            # Any further request from this actor is already in flight.
-            # Only the learner mutates replay during the updates.
-            for _ in 1:updates_per_batch
-                batch = apex_replay_update!(model, target, optimizer, replay; batch_size=32, config)
-                @assert isfinite(batch.loss)
-                updates += 1
-                isnothing(on_update) || on_update(updates, batch)
-                updates % 32 == 0 && hard_update!(target, model)
-            end
-            # A replay replacement here sees every priority write in the
-            # batch. The learner and in-flight actor requests stay alive.
-            isnothing(after_batch) || (replay = after_batch(updates))
+function start_payout_stream(learner, pids)
+    (; model, target, config, seed, order) = learner
+    stream = start_apex_stream(model, target, payout_environment, pids;
+        epsilons=[0.1, 0.8], batches_per_actor=PAYOUT_BATCHES ÷ 2,
+        episodes_per_batch=PAYOUT_EPISODES, max_steps=3, n_steps=2,
+        config, seed=seed + 2, arrival_order=order)
+    learner.owners .= pids
+    return stream
+end
+
+# The caller owns both services. Pause only after a complete batch, when
+# all priority writes and any target synchronization have finished.
+function train_payout_batches!(learner, pids, stream, replay; stop_after=PAYOUT_BATCHES,
+                               on_update=nothing, after_batch=nothing)
+    (; model, target, optimizer, config, order, counts, versions, delayed, owners, reports) = learner
+    length(reports) <= stop_after <= PAYOUT_BATCHES || error("invalid payout batch limit")
+    for arrival in length(reports)+1:stop_after
+        result = next_apex_batch!(replay, stream, model, target; policy_version=learner.updates)
+        push!(reports, result)
+        (; actor, stats) = result
+        @assert isnothing(order) || actor == order[arrival]
+        counts[actor] += 1
+        # A pending result keeps its original worker ID across a restart.
+        @assert stats.pid == owners[actor]
+        owners[actor] = pids[actor]
+        @assert result.batch == counts[actor] && result.policy_version == versions[actor]
+        @assert result.accepted && result.lag_updates == learner.updates - versions[actor]
+        @assert stats.terminated == stats.episodes == PAYOUT_EPISODES && stats.steps == 3 * PAYOUT_EPISODES
+        learner.steps += stats.steps
+        @assert length(replay) == learner.steps
+        # An undiscounted episode pays either 0.5 or 1.
+        delayed[actor] += Int(2 * stats.return_sum - PAYOUT_EPISODES)
+        versions[actor] = learner.updates
+        learner.max_lag = max(learner.max_lag, result.lag_updates)
+
+        # Any further request from this actor is already in flight.
+        # Only the learner mutates replay during the updates.
+        for _ in 1:16
+            batch = apex_replay_update!(model, target, optimizer, replay; batch_size=32, config)
+            @assert isfinite(batch.loss)
+            learner.updates += 1
+            isnothing(on_update) || on_update(learner.updates, batch)
+            learner.updates % 32 == 0 && hard_update!(target, model)
         end
-        @assert isnothing(next_apex_batch!(replay, stream, model, target; policy_version=updates))
-    finally
-        close(stream)
+        isnothing(after_batch) || (replay = after_batch(learner.updates))
     end
-    @assert counts == [8, 8] && steps == capacity && updates == 256
+    stop_after == PAYOUT_BATCHES || return nothing
+    (; seed, discount, max_lag, updates, steps) = learner
+    @assert isnothing(next_apex_batch!(replay, stream, model, target; policy_version=updates))
+    @assert counts == [8, 8] && steps == PAYOUT_CAPACITY && updates == 256
     values = model(stack(payout_observation(i) for i in 1:5))
     truth = [0.5 0 discount 0 1; discount^2 0 discount 0 1]
     max_error = maximum(abs, values .- truth)
@@ -98,6 +123,20 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
             values[1, 1], values[2, 1], choice, max_error)
     @assert choice == argmax(truth[:, 1]) && max_error < 0.02
     return (; reports, delayed, values)
+end
+
+function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
+                           replay=nothing, on_update=nothing, after_batch=nothing)
+    learner = new_apex_payout(seed, discount, order)
+    if isnothing(replay)
+        replay = IndexedReplayBuffer{Transition{Vector{Float32}}}(PAYOUT_CAPACITY; rng=MersenneTwister(seed + 1))
+    end
+    stream = start_payout_stream(learner, pids)
+    try
+        return train_payout_batches!(learner, pids, stream, replay; on_update, after_batch)
+    finally
+        close(stream)
+    end
 end
 
 function replace_apex_replay!(active, owner, spare, updates)

@@ -2177,3 +2177,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
      The [test](examples/RL_APEX.md#跨会话核对抽样) uses the saved sample count to
      identify the expected next batch. The [run log](evidence/rl-apex/restart.txt)
      records the comparison.
+
+## Batch CA — restarting the full Ape-X training session
+
+406. [Actor snapshots](rl/apex.jl) retain the pending transitions, TD errors,
+     policy versions and delivery schedule. Each restored stream owns its
+     pending batches and can dispatch later requests to different workers.
+407. [Training checkpoints](rl/apex_restore.jl) store the learner, actor queue
+     and remote replay together. [Tests](rl/test_apex_resume.jl) compare the
+     next momentum update and reject stale keys and damaged files.
+408. The [payout experiment](examples/RL_APEX.md#恢复整个训练会话) stops after
+     update 112 with two undelivered batches and a target last synchronized
+     at update 96. The [verification run](evidence/rl-apex/training.txt)
+     compares updates 113 through 256 against a fresh uninterrupted run.
