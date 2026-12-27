@@ -113,12 +113,22 @@ def compare_times(report, baseline):
     report['timing']['comparison'] = dict(baseline=baseline, suites=pairs)
 
 
-def summarize(directories, *, current=False):
+def summarize(directories, *, current=False, refresh=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     resumable = set()
     shards = []
     for directory in directories:
         path, report, rows = load_report(directory)
+        if refresh:
+            # A refresh is one batch, not an ordered retry chain. Do not
+            # let a duplicate selection hide failed or out-of-date evidence.
+            if not report['complete'] or report.get('status', 'passed') != 'passed':
+                raise ValueError(f'--refresh-from needs a completed passing report: {path}')
+            overlap = sorted(set(newest).intersection(report['selected']))
+            if overlap:
+                raise ValueError('duplicate --refresh-from suites: ' + ', '.join(overlap))
+            if 'shard' in report and shards and dict(report['shard'], index=1) != dict(shards[0], index=1):
+                raise ValueError('--refresh-from shards disagree on the assignment plan')
         sources.append(str(path))
         inputs.append(report.get('inputs'))
         if 'shard' in report:
@@ -177,6 +187,53 @@ def summarize(directories, *, current=False):
     combined['timing'] = dict(slowest=[r['suite'] for r in timed],
                               unavailable=[name for name, r in newest.items() if 'seconds' not in r])
     return combined
+
+
+def shard_history(suites, balance_from, refresh_from=()):
+    """Build a timing-only selection without merging evidence across revisions."""
+    baseline = summarize([balance_from])
+    rows = {r['suite']: r for r in baseline['results']}
+    if not baseline['complete'] or any(rows.get(n, {}).get('status') != 'passed' for n in suites):
+        raise ValueError('--balance-from needs a completed report with each selected suite passing')
+    seconds = {n: rows[n].get('seconds') for n in suites}
+    # Validate the whole baseline, including entries that may be refreshed.
+    runner.shard_names(dict(count=1, suites=suites, seconds=seconds, index=1))
+    verified = (baseline['verification']['inputs'] == 'matched'
+                and all(rows[n]['log_status'] == 'verified'
+                        and n not in baseline['test_counts']['unavailable'] for n in suites))
+    history = dict(jobs=rows[suites[0]].get('jobs'), seconds=seconds, verified=verified)
+    if not refresh_from:
+        return history, baseline, None
+    if not verified or history['jobs'] is None:
+        raise ValueError('--refresh-from requires verified baseline inputs, logs, counts and concurrency')
+    fresh = summarize(refresh_from, refresh=True)
+    if fresh['status'] != 'passed' or not fresh['verification']['verified']:
+        raise ValueError('--refresh-from requires passing suites, matching stable inputs and verified logs')
+    if fresh['test_counts']['unavailable']:
+        raise ValueError('--refresh-from has missing counts: ' + ', '.join(fresh['test_counts']['unavailable']))
+    latest = {row['suite']: row for row in fresh['results']}
+    for name, row in latest.items():
+        if 'seconds' not in row or 'jobs' not in row:
+            raise ValueError(f'--refresh-from has invalid duration or concurrency for {name}')
+    compare_times(fresh, baseline)
+    updates = {}
+    for name in suites:
+        if name in latest:
+            row = latest[name]
+            pair = fresh['timing']['comparison']['suites'][name]
+            updates[name] = dict(pair, source=row['source'], jobs=row['jobs'],
+                                 prior_seconds=seconds[name], seconds=row['seconds'])
+            seconds[name] = row['seconds']
+    if not updates:
+        raise ValueError('--refresh-from does not cover any selected suite')
+    history['refresh'] = dict(baseline=baseline['sources'][0], baseline_jobs=history['jobs'],
+                              baseline_input_sha256=baseline['verification']['sources'][0]['sha256'],
+                              input_sha256=fresh['verification']['sources'][0]['sha256'],
+                              sources=fresh['sources'], updates=updates,
+                              ignored=sorted(set(latest) - set(suites)))
+    jobs = {latest.get(n, rows[n])['jobs'] for n in suites}
+    history['jobs'] = jobs.pop() if len(jobs) == 1 else None
+    return history, baseline, fresh
 
 
 def duration(value, *, signed=False):

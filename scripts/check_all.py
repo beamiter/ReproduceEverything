@@ -367,7 +367,7 @@ def shard_names(shard):
     return [name for name in suites if name in selected]
 
 
-def shard_commands(rows, spec, balance_from):
+def shard_commands(rows, spec, balance_from, refresh_from=()):
     if not re.fullmatch(r'[1-9][0-9]*/[1-9][0-9]*', spec):
         raise ValueError('--shard must be INDEX/COUNT, e.g. 1/3')
     index, count = map(int, spec.split('/'))
@@ -378,7 +378,16 @@ def shard_commands(rows, spec, balance_from):
         return [], None
     suites = [name for name, _ in rows]
     shard = dict(index=index, count=count, suites=suites)
-    if balance_from is not None:
+    if refresh_from:
+        if balance_from is None:
+            raise ValueError('--refresh-from requires --balance-from')
+        if __package__:
+            from . import check_report
+        else:
+            import check_report
+        history, _, _ = check_report.shard_history(suites, balance_from, refresh_from)
+        shard['seconds'] = history['seconds']
+    elif balance_from is not None:
         _, prior, results = load_report(balance_from)
         if not prior['complete'] or any(results.get(name, {}).get('status') != 'passed'
                                         for name in suites):
@@ -938,6 +947,8 @@ def main(argv=None):
                         help='run one share of the selection, numbered from 1 (default: round robin)')
     parser.add_argument('--balance-from', metavar='REPORT',
                         help='balance --shard using prior successful suite durations from a runner report')
+    parser.add_argument('--refresh-from', metavar='REPORT', action='append',
+                        help='update --balance-from with verified partial timings (repeat for shards)')
     parser.add_argument('--timeout', type=positive_seconds,
                         help='override every suite limit in seconds (default 900, full_e2e 2400)')
     parser.add_argument('--jobs', type=positive_jobs, default=1,
@@ -952,6 +963,8 @@ def main(argv=None):
         parser.error('--changed-since cannot be used with --only or --retry-from')
     if args.balance_from is not None and args.shard is None:
         parser.error('--balance-from requires --shard')
+    if args.refresh_from and args.balance_from is None:
+        parser.error('--refresh-from requires --balance-from')
     try:
         if args.retry_from is not None:
             selected = retry_commands(rows, args.retry_from)
@@ -962,7 +975,7 @@ def main(argv=None):
             only = ','.join(PROFILES[args.profile]) if args.profile else args.only
             selected = select_commands(rows, only)
         if args.shard is not None:
-            selected, shard = shard_commands(selected, args.shard, args.balance_from)
+            selected, shard = shard_commands(selected, args.shard, args.balance_from, args.refresh_from)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.list:

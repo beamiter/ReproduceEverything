@@ -240,6 +240,92 @@ class ShardTests(unittest.TestCase):
         for value in ('0', '-1', 'inf', 'nan'):
             self.cli(*args, '--max-count', '2', '--target-seconds', value, code=2)
 
+    def test_two_partial_refresh_shards_change_budget_commands_and_replay(self):
+        selection = dict(suites=['core', 'astar', 'embedding'], count=3)
+        settings = dict(source=b'new', jobs=1, log=TOTALS.replace(b'passed=3', b'passed=4'))
+        first = fixture(self.root / 'part 1', {'core': 9}, shard=dict(selection, index=1), **settings)
+        second = fixture(self.root / 'part 2', {'astar': 8}, shard=dict(selection, index=2), **settings)
+        # A third fresh shard is optional. Its suite keeps the verified baseline time.
+        args = ['--only', ONLY, '--max-count', '3', '--target-seconds', '18', '--output-root', self.root,
+                '--balance-from', self.history, '--refresh-from', 'part 1', '--refresh-from', second]
+        plan = json.loads(self.cli(*args, '--json'))
+        history, budget = plan['history'], plan['budget']
+        times = dict(TIMES, core=9, astar=8)
+        self.assertEqual(history['seconds'], times)
+        self.assertIsNone(history['jobs'])
+        self.assertTrue(history['verified'])
+        updates = history['refresh']['updates']
+        self.assertEqual(history['refresh']['baseline_jobs'], 2)
+        self.assertEqual(history['refresh']['input_sha256'], json.loads(first.read_text())['inputs']['sha256'])
+        self.assertNotEqual(history['refresh']['input_sha256'], history['refresh']['baseline_input_sha256'])
+        self.assertEqual(updates['core'], dict(source=1, jobs=1, prior_seconds=1, seconds=9,
+                                               delta_seconds=8, notes=['inputs', 'counts', 'jobs']))
+        self.assertEqual(updates['astar']['source'], 2)
+        self.assertIn('Updated 2 suite times, kept 4', self.cli(*args))
+        self.assertEqual(budget['recommendation'],
+                         dict(count=2, strategy='balanced', peak_seconds=18, meets_target=True))
+        measured = dict(times, core=10)
+        for i, command in enumerate(budget['commands'], 1):
+            self.assertEqual(command.count('--refresh-from'), 2)
+            self.assertIn(str(first.parent), command)
+            names = self.cli(*command[2:], '--list', script='check_all.py').splitlines()
+            self.assertEqual(names, plan['plans']['balanced']['shards'][i-1]['suites'])
+            shard = dict(count=2, index=i, suites=list(times), seconds=times)
+            fixture(self.root / f'part-{i}', {n: measured[n] for n in names}, shard=shard, **settings)
+        verify = budget['verify_command'][2:-1]  # Synthetic checkout, omit --current.
+        replay = json.loads(self.cli(*verify, '--json'))['actual']
+        self.assertEqual(replay['measurements']['core'], dict(seconds=10, delta_seconds=1, notes=[]))
+        self.assertEqual(replay['measurements']['traj']['notes'], ['inputs', 'counts', 'jobs'])
+        self.assertEqual(replay['peak_delta_seconds'], 1)
+        raw = json.loads(first.read_text())
+        raw['results'][0]['seconds'] = 9.01
+        first.write_text(json.dumps(raw))
+        self.assertIn('historical times', self.cli(*verify, code=2))
+
+    def test_round_robin_refresh_only_needed_for_forecast_and_replay(self):
+        fresh = fixture(self.root / 'fresh', {'core': 2, 'inventory': 99})
+        result = json.loads(self.cli('--only', 'core', '--max-count', '1', '--balance-from', self.history,
+                                     '--refresh-from', fresh, '--json'))
+        self.assertEqual(result['history']['refresh']['ignored'], ['inventory'])
+        self.assertEqual(result['history']['seconds'], {'core': 2})
+        self.assertNotIn('--refresh-from', result['budget']['commands'][0])
+        self.assertIn('--refresh-from', result['budget']['verify_command'])
+
+    def test_refuse_overlaps_mixed_sources_and_conflicting_shard_assignments(self):
+        first = fixture(self.root / 'first', {'core': 1}, shard=dict(count=2, index=1, suites=['core', 'astar']))
+        mixed = fixture(self.root / 'mixed', {'astar': 2}, source=b'other revision')
+        other = fixture(self.root / 'other', {'traj': 3}, shard=dict(count=2, index=2, suites=['core', 'traj']))
+        for path, expected in [(first, 'duplicate'), (mixed, 'stable inputs'), (other, 'disagree')]:
+            message = self.cli(*self.args, '--refresh-from', first, '--refresh-from', path, code=2)
+            self.assertIn(expected, message)
+        outside = fixture(self.root / 'outside', {'inventory': 5})
+        self.assertIn('any selected suite', self.cli(*self.args, '--refresh-from', outside, code=2))
+
+    def test_no_invalid_refresh_can_fall_back_silently(self):
+        fresh = fixture(self.root / 'fresh', {'core': 9})
+        raw = json.loads(fresh.read_text())
+        args = [*self.args, '--refresh-from', fresh]
+        for update, message in [({'complete': False}, 'completed'), ({'jobs': False}, 'concurrency'),
+                                ({'results': [dict(raw['results'][0], seconds=float('nan'))]}, 'duration'),
+                                ({'results': [dict(raw['results'][0], status='failed', exit=1)]}, 'passing'),
+                                ({'inputs': dict(raw['inputs'], final_sha256='1'*64)}, 'stable inputs')]:
+            fresh.write_text(json.dumps(dict(raw, **update)))
+            self.assertIn(message, self.cli(*args, code=2))
+        no_counts = fixture(self.root / 'no-counts', {'core': 1}, log=b'incomplete')
+        self.assertIn('missing counts', self.cli(*self.args, '--refresh-from', no_counts, code=2))
+        fresh.write_text(json.dumps(raw))
+        (fresh.parent / 'core.log').write_bytes(b'changed')
+        self.assertIn('verified logs', self.cli(*args, code=2))
+        output = self.root / 'never'
+        runner = ['--only', ONLY, '--shard', '1/2', '--refresh-from', fresh, '--output', output]
+        self.assertIn('requires --balance-from', self.cli(*runner, script='check_all.py', code=2))
+        failed = self.cli(*runner, '--balance-from', self.history, script='check_all.py', code=2)
+        self.assertIn('verified logs', failed)
+        self.assertFalse(output.exists())
+        (fresh.parent / 'core.log').write_bytes(TOTALS)
+        (self.history.parent / 'core.log').unlink()
+        self.assertIn('verified baseline', self.cli(*args, code=2))
+
     def test_invalid_selection_no_bad_or_overflowing_seconds_in_json(self):
         args = self.args
         for extra in (['--current'], ['--changed-since', 'HEAD'], ['--jobs', '0'], ['--count', '7']):

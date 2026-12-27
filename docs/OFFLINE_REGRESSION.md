@@ -148,6 +148,29 @@ python3 scripts/check_shards.py --only core,drive_lab,runner,inventory --count 3
 - `plans` 中每套方案的 `shards` 按编号列出套件和秒数。`sum_seconds` 是各套件用时之和。`estimated_seconds` 模拟按矩阵顺序启动套件，每当有并发名额空出就启动下一项，取最后一项的完成时刻。
 - 若各片同时开始，最慢一片的估计用时 `peak_seconds` 决定何时能汇总。`imbalance_percent` 是最慢一片比各片平均估计用时多出的百分比。均衡分配按套件用时之和计算，并发时仍可能比轮转更慢。选方案时优先比较 `peak_seconds`。
 
+### 用近期部分回归更新耗时
+
+如果最近只重跑了几个套件，可以保留覆盖全部所选套件的基准报告，再用 `--refresh-from` 逐份指定近期运行目录或原始 `summary.json`。
+例如 `../recent/part-1` 和 `../recent/part-2` 只覆盖部分便携套件。先规划三片，再用运行器核对第一片的套件列表。
+
+```sh
+history=/tmp/juliafun-portable
+python3 scripts/check_shards.py --profile portable --jobs 2 --count 3 --balance-from "$history" \
+    --refresh-from ../recent/part-1 --refresh-from ../recent/part-2
+python3 scripts/check_all.py --profile portable --jobs 2 --shard 1/3 --balance-from "$history" \
+    --refresh-from ../recent/part-1 --refresh-from ../recent/part-2 --list
+```
+
+- 近期报告覆盖的所选套件直接采用新秒数，其余沿用基准。只更新估计和分配用的时间，所有选中的套件仍须执行。两套方案都用更新后的时间估算，只有均衡策略会据此改变分片。
+- 指定 `--refresh-from` 后，基准中的所选套件和近期报告中的全部套件都须完成并通过，计时和并发设置有效，输入稳定，日志与应有的断言统计可核验。请一并保存原始日志。单独用 `--balance-from` 做初步规划时仍可只提供原始报告。
+- 近期各报告的输入摘要必须相同，可以与基准不同。可以只取其中几片，但所用分片须出自同一分配计划。也可提供未分片的报告。近期各报告之间不允许重复选择同一套件，调换顺序不会改变分配。超出本次选择的套件会列为 `ignored`，全部不相关或数据冲突时命令报错。
+- `--json` 中 `history.seconds` 是实际用于规划的秒数。`history.refresh` 列出基准、更新来源、两批输入摘要和逐套更新 `updates`。每项的 `source` 从 1 开始对应 `sources`，`delta_seconds` 为新值减基准值，`notes` 提示输入、断言数和并发等差异。采用的计时来自多种并发设置时 `history.jobs` 为 `null`，文本显示 `mixed`。工具不会按并发数换算秒数。
+
+也可将第一条命令的 `--count 3` 换成 `--max-count 6 --target-seconds 350`，
+比较更新前后的[分片预算](#按资源预算选择分片数)。生成的均衡运行命令和回放命令会带齐历史参数，轮转运行命令省略两种历史参数。
+手动使用 `--actual` 时，请沿用规划时的基准和更新报告。均衡分片会逐项检查实际分配所用的秒数，
+各套件的计时差和对照提示按最终采用的来源计算。评估预测准确度时，应使用另一次运行的结果。
+
 ### 按资源预算选择分片数
 
 还没决定将回归拆成几片时，用 `--max-count` 代替 `--count`，可选 `--target-seconds` 指定期望的峰值秒数。
@@ -197,6 +220,17 @@ python3 scripts/check_shards.py --profile portable --count 2 --jobs 2 --balance-
 `actual.measurements` 按套件列出本次计时、差值及输入、并发、断言数等对照提示。
 计划与回放都未计入排队、环境准备和调度开销。机器负载与并发度也会影响套件用时。
 CI 的实际墙钟时长请以作业计时为准。
+
+### 离线查看分片计划
+
+在浏览器中打开[分片计划查看器](shard_viewer.html)，点「打开 JSON」，选择
+`check_shards.py --json` 生成的文件，例如[预算示例](#按资源预算选择分片数)中的 `fastest.json`。
+固定片数的计划和带 `--actual` 的回放也能打开。请使用规划工具的 JSON，运行器的 `summary.json`
+和 `check_report.py` 的汇总格式不同。
+
+- 点「轮转」或「按耗时均衡」切换分配策略。条形图使用相同的时间刻度。默认选中最慢的一片，点其他分片可依次查看套件及用时。回放数据只在原执行策略下显示，橙色条表示按实测套件时间重建的用时。
+- 预算表以边框标出推荐方案，目标无法达到时会说明原因。指定过 `--refresh-from` 时，「历史耗时更新」逐项列出基准值、更新值和差值，来源编号对应命令行的更新顺序。
+- 点「保存离线副本」可将查看器和当前计划存为一个 HTML 文件。副本保留套件名、用时和展示所需的设置，省略运行命令、本地路径与源码摘要。页面不联网，也不会执行报告中的命令。需复跑或核验证据时请保留原始 JSON、报告目录和日志。
 
 ## 准备完整矩阵
 

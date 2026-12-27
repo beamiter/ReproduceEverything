@@ -45,7 +45,7 @@ def estimate(plan, seconds, jobs):
     return dict(shards=shards, peak_seconds=float(peak), imbalance_percent=float(imbalance))
 
 
-def replay(args, result, plans, history):
+def replay(args, result, plans, baseline, fresh):
     report = check_report.summarize(args.actual, current=args.current)
     shards = report.get('shards', {})
     if not shards.get('complete'):
@@ -56,8 +56,14 @@ def replay(args, result, plans, history):
         raise ValueError('--actual does not match the planned selection, shard count or historical times')
     if report['status'] != 'passed' or not report['verification']['verified']:
         raise ValueError('--actual needs completed, passing shards with matching inputs and verified logs')
-    check_report.compare_times(report, history)
+    check_report.compare_times(report, baseline)
     pairs = report['timing']['comparison']['suites']
+    if fresh is not None:
+        # Compare each updated suite with its own source's settings and counts.
+        check_report.compare_times(report, fresh)
+        refreshed = report['timing']['comparison']['suites']
+        for name in result['history']['refresh']['updates']:
+            pairs[name] = refreshed[name]
     times = {}
     for row in report['results']:
         name = row['suite']
@@ -97,6 +103,8 @@ def suggested_commands(args, suites, choice):
     count = choice['count']
     common = ['--only', ','.join(suites), '--jobs', str(args.jobs)]
     history = ['--balance-from', argument_path(args.balance_from)]
+    for source in args.refresh_from or ():
+        history.extend(['--refresh-from', argument_path(source)])
     balanced = history if choice['strategy'] == 'balanced' else []
     root = argument_path(args.output_root) if args.output_root else '../ci-shards'
     outputs = [os.path.join(root, f'part-{i}') for i in range(1, count + 1)]
@@ -149,17 +157,9 @@ def forecast(args):
         if args.actual:
             raise ValueError('no selected suites for --actual')
         return result
-    history = check_report.summarize([args.balance_from])
-    rows = {r['suite']: r for r in history['results']}
-    if not history['complete'] or any(rows.get(n, {}).get('status') != 'passed' for n in suites):
-        raise ValueError('--balance-from needs a completed report with each selected suite passing')
-    seconds = {n: rows[n].get('seconds') for n in suites}
-    verified = (history['verification']['inputs'] == 'matched'
-                and all(rows[n]['log_status'] == 'verified'
-                        and n not in history['test_counts']['unavailable'] for n in suites))
-    result['history'] = dict(jobs=rows[suites[0]].get('jobs'), seconds=seconds, verified=verified)
-    # Validate timings before simulation, including the first round-robin plan.
-    runner.shard_names(dict(count=args.count or 1, suites=suites, seconds=seconds, index=1))
+    history, baseline, fresh = check_report.shard_history(suites, args.balance_from, args.refresh_from)
+    result['history'] = history
+    seconds = history['seconds']
     if args.max_count is not None:
         result['budget'] = budget(args, suites, seconds)
         result['count'] = result['budget']['recommendation']['count']
@@ -171,7 +171,7 @@ def forecast(args):
         result['budget']['bottleneck_shards'] = [
             s['index'] for s in shards if s['estimated_seconds'] == choice['peak_seconds']]
     if args.actual:
-        result['actual'] = replay(args, result, plans, history)
+        result['actual'] = replay(args, result, plans, baseline, fresh)
     return result
 
 
@@ -205,8 +205,22 @@ def print_plan(result):
         return
     fmt = check_report.duration
     history = result['history']
+    historical_jobs = history['jobs'] or ('mixed' if 'refresh' in history else 'unknown')
     print(f"Suites: {len(result['suites'])}. Shards: {result['count']}. Jobs/shard: {result['jobs']}. "
-          f"Historical jobs: {history['jobs'] or 'unknown'}.")
+          f"Historical jobs: {historical_jobs}.")
+    if 'refresh' in history:
+        refresh = history['refresh']
+        print(f"Baseline: {refresh['baseline']!r} (jobs {refresh['baseline_jobs']})")
+        for i, source in enumerate(refresh['sources'], 1):
+            print(f"Refresh [{i}]: {source!r}")
+        updates = refresh['updates']
+        print(f"Updated {len(updates)} suite times, kept {len(result['suites']) - len(updates)} from baseline.")
+        for name, row in updates.items():
+            notes = ', '.join(row['notes']) or 'none'
+            print(f"  [{row['source']}] {name}: {fmt(row['prior_seconds'])}s -> {fmt(row['seconds'])}s "
+                  f"({fmt(row['delta_seconds'], signed=True)}s), jobs {row['jobs']}, differences: {notes}")
+        if refresh['ignored']:
+            print('Outside selection: ' + ', '.join(refresh['ignored']))
     if not history['verified']:
         print('Historical evidence incomplete or unverified. Use for planning only.')
     if history['jobs'] != result['jobs']:
@@ -215,7 +229,8 @@ def print_plan(result):
     if 'budget' in result:
         print_budget(result['budget'])
     for key, plan in result['plans'].items():
-        option = ' (with --balance-from)' if key == 'balanced' else ' (omit --balance-from)'
+        flags = '--balance-from and --refresh-from' if 'refresh' in history else '--balance-from'
+        option = f' (with {flags})' if key == 'balanced' else f' (omit {flags})'
         print(f"{key}{option}: peak {fmt(plan['peak_seconds'])}s, imbalance {plan['imbalance_percent']:.2f}%")
         for row in plan['shards']:
             print(f"  --shard {row['index']}/{result['count']}  estimate {fmt(row['estimated_seconds'])}s"
@@ -252,6 +267,8 @@ def main(argv=None):
     parser.add_argument('--output-root', help='directory for suggested commands (default: ../ci-shards)')
     parser.add_argument('--jobs', type=runner.positive_jobs, default=1, help='workers per shard (default: 1)')
     parser.add_argument('--balance-from', required=True, metavar='REPORT', help='historical runner report')
+    parser.add_argument('--refresh-from', metavar='REPORT', action='append',
+                        help='update --balance-from with verified partial timings (repeat for shards)')
     parser.add_argument('--actual', nargs='+', metavar='REPORT', help='replay a complete set of verified shards')
     parser.add_argument('--current', action='store_true', help='require --actual inputs to match this checkout')
     parser.add_argument('--json', action='store_true', help='write the full plan to stdout')
