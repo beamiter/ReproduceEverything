@@ -70,6 +70,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 
 [![方块移动后两种控制方式的实测回放](act/results/recovery/preview.png)](act/RECOVERY.md)
 
+如果在第 270 步就停止观察，只看首帧的策略有 11 个回合得过 4 分，重新观察的策略还没有。再过一步，重新观察的 50 个回合全部得 4 分。到第 287 步，才全部满足连续 10 步左手独持。[离线对照页](docs/act_recovery.html)可打开[物理回放事件](act/test/recovery_events.json)，按初态、位移方向和截止步复核。[判据与复跑命令](act/RECOVERY.md#得过-4-分方块就交稳了吗)
+
 [PushT.jl](pusht/README.md) 在 Julia 中直接加载 Diffusion Policy 的官方 Transformer 权重，用两帧关键点预测推杆动作。可离线查看 100 步去噪、50 个测试初态的闭环回放和 206 段演示的物理复核结果。
 
 用 [PushT 逐种子对照](pusht/README.md#逐种子对照与覆盖率复算)复算 Julia 轨迹中 13,420 步的覆盖率，再与 Python 的回合摘要配对。双方均有 14 回合达标。打开[离线查看器](docs/pusht_viewer.html)定位最大分差或查看某一步距离达标还有多远。
@@ -95,6 +97,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 ```sh
 python3 examples/robotics_lab.py robotics.html
 ```
+
+打开[判据复核](examples/ROBOTICS_LAB.md)，选择起点 A。把横向偏移上限从 50 厘米收紧到 25 厘米，原策略和制动后等待的通过数从 13 比 11 变为 6 比 8。可导出 120 对原始回合的重新评分和阈值扫描表。
 
 <details>
 <summary>查看实验室截图</summary>
@@ -163,6 +167,8 @@ python3 scripts/check_all.py --profile portable --jobs 2 --output /tmp/reproduce
 python3 scripts/check_report.py --current --require-profile portable /tmp/reproduce-portable
 python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
 ```
+
+如果同一套件跑过多次，使用 `python3 scripts/check_report.py --verify --attempts first retry` [核对每次结果与累计用时](docs/OFFLINE_REGRESSION.md#核对复跑结果与累计用时)。将两个目录换为实际报告路径，按先后顺序传入。附加 `--json` 后可把输出交给[离线报告页](docs/regression_viewer.html)。
 
 [按 Git 改动选择回归](docs/OFFLINE_REGRESSION.md#按-git-改动选择回归)可以只跑涉及的套件。下面比较当前分支与 `origin/master` 的共同祖先，包括工作区内的改动。若只关心尚未提交的修改，可改用 `base=$(git rev-parse HEAD)`。第一条 Python 命令列出待测项，只有列表非空时才需要执行后两条。
 
@@ -390,6 +396,8 @@ python3 examples/export_gridworld_budget.py evidence/gridworld-transfer gridworl
 ```
 
 [![同一起点的图筛选和零步预算路径对比](evidence/gridworld-budget/budget.png)](examples/GRIDWORLD_BUDGET.md)
+
+[六图达标分析](examples/GRIDWORLD_BUDGET.md#六张地图同时达标要训练多久)比较同一编号的种子在六张独立训练地图上的表现。分段学习率和优先回放下，最新模型在基础更新 1,100 次时首次有 12 个种子同时达标，此后仍会退步。图筛选从 900 次起的各个记录点都保持 12/12。
 
 ### Batch AT 跨地图选点与模型恢复
 

@@ -2504,3 +2504,48 @@ targeted suites passed 914 checks with verified inputs and logs. The
      with four inputs and eight generated tokens each allocated
      4,751,992 bytes versus 63,878,008 with the earlier sampler. Both
      runs used the same one-layer Transformer and 16,384-token vocabulary.
+
+## Batch DC — possession after a displaced grasp
+
+467. [Physics replay](act/validation/check_recovery.py) records every
+     score and left-only grip transition across 50 paired ACT trials.
+     The [event reference](act/test/recovery_events.json) has 1,045 changes
+     for 30,000 steps. The [offline audit](examples/policy_audit.py)
+     checks their timing against archived controls, rewards and poses.
+468. Use the [deadline viewer](docs/act_recovery.html) to inspect the
+     difference between touching the goal and keeping the cube. With
+     a second observation, all 50 episodes reached score 4 at step 271
+     and completed a ten-step independent left grip at step 287.
+
+## Batch DD — comparing restart criteria on matched trials
+
+469. The [robotics lab](examples/ROBOTICS_LAB.md) rescores 120 matched
+     pairs under two adjustable displacement limits. At starting point A,
+     the original policy led by 13 to 11 under a 50 cm lateral threshold.
+     Tightening it to 25 cm reversed the order to 6 versus 8.
+470. Threshold sweeps and per-episode CSV files preserve the fixed
+     progress and speed requirements, as well as incomplete trials.
+
+## Batch DE — simultaneous success on six GridWorld layouts
+
+471. The [budget study](examples/GRIDWORLD_BUDGET.md#六张地图同时达标要训练多久)
+     aligns 19 scaled training budgets across six independently trained
+     layouts. It compares first success with success at all remaining
+     recorded checkpoints, a retrospective measure.
+472. Follow a failing seed in the heat map to its route. With prioritized
+     replay and the stepped learning rate, all 12 latest models first
+     passed jointly at a base budget of 1,100. Only eight of those seeds
+     stayed perfect through every later measurement.
+473. [Change selection](scripts/check_changes.py) recognizes the five
+     optional GridWorld browser checks and retains full coverage for
+     unfamiliar viewer scripts.
+
+## Batch DF — interpreting repeated regression runs
+
+474. [Report history](docs/OFFLINE_REGRESSION.md#核对复跑结果与累计用时)
+     distinguishes recovery on the same inputs from passing after an
+     input change. Earlier attempts stay separate from acceptance counts.
+475. The [viewer](docs/regression_viewer.html) shows earlier log status,
+     input identity and elapsed time. In a nine-suite replay, seven jobs
+     that previously passed accounted for 392.95 of 681.81 cumulative
+     suite-seconds. Concurrent jobs can overlap.
