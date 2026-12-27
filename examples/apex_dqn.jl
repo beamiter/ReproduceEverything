@@ -1,4 +1,4 @@
-# julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl [--live | --remote]
+# julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl [--live | --remote | --restore]
 using Distributed, Flux, Printf, Random
 include(joinpath(@__DIR__, "..", "rl", "rl_final.jl"))
 using .JuliaFunRL
@@ -33,7 +33,7 @@ function payout_environment(_actor)
 end
 
 function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
-                           replay=nothing, on_update=nothing)
+                           replay=nothing, on_update=nothing, after_batch=nothing)
     # One-hot features with a linear head give each state-action pair
     # its own parameter. Neither the network nor replay knows the payouts.
     model = Dense(5 => 2; bias=false, init=Flux.glorot_uniform(MersenneTwister(seed)))
@@ -79,6 +79,9 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
                 isnothing(on_update) || on_update(updates, batch)
                 updates % 32 == 0 && hard_update!(target, model)
             end
+            # A replay replacement here sees every priority write in the
+            # batch. The learner and in-flight actor requests stay alive.
+            isnothing(after_batch) || (replay = after_batch(updates))
         end
         @assert isnothing(next_apex_batch!(replay, stream, model, target; policy_version=updates))
     finally
@@ -97,7 +100,25 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
     return (; reports, delayed, values)
 end
 
-function compare_apex_replay(pids, owner)
+function replace_apex_replay!(active, owner, spare, updates)
+    before = apex_replay_stats(active[])
+    @assert before.pid == owner && before.size == before.inserted == 384
+    @assert before.sampled == before.updated == updates * 32 && before.stale == 0
+    mktempdir() do dir
+        path = joinpath(dir, "replay.jls")
+        save_apex_replay(path, active[])
+        rmprocs(owner; waitfor=30)
+        @assert owner ∉ workers()
+        close(active[])
+        active[] = load_apex_replay(path, spare)
+    end
+    after = apex_replay_stats(active[])
+    @assert after == merge(before, (; pid=spare))
+    @printf("checkpoint_update=%d removed=%d restored=%d size=%d sampled=%d updated=%d resume_at=%d\n",
+            updates, owner, spare, after.size, after.sampled, after.updated, updates + 1)
+end
+
+function compare_apex_replay(pids, owner; spare=nothing)
     seed, discount = 941, 0.9
     # Store the local trace only in this comparison. Check each remote
     # update immediately so a divergence identifies its first step.
@@ -106,38 +127,53 @@ function compare_apex_replay(pids, owner)
     baseline = train_apex_payout(pids, seed, discount;
         on_update=(_, batch) -> push!(trace, batch))
     @assert length(trace) == 256
+    checkpoint = 128
+    checked = Ref(0)
     function check_update(n, batch)
+        @assert n == checked[] + 1
         for field in (:indices, :weights, :loss, :errors)
             @assert isequal(getproperty(batch, field), getproperty(trace[n], field)) "update $n differs in $field"
         end
         @assert batch.updated == length(batch.indices) == 32 && batch.stale == 0
+        checked[] = n
     end
 
-    replay = start_apex_replay(owner, 768; seed=seed + 1)
+    active = Ref(start_apex_replay(owner, 768; seed=seed + 1))
+    function after_batch(updates)
+        if updates == checkpoint && !isnothing(spare)
+            replace_apex_replay!(active, owner, spare, updates)
+        end
+        return active[]
+    end
     try
         println("replay=remote")
-        result = train_apex_payout(pids, seed, discount; replay, on_update=check_update)
-        @assert isequal(baseline, result)
-        stats = apex_replay_stats(replay)
-        @assert stats.pid == owner && owner ∉ pids
+        result = train_apex_payout(pids, seed, discount; replay=active[], on_update=check_update,
+                                   after_batch)
+        @assert checked[] == length(trace) && isequal(baseline, result)
+        stats = apex_replay_stats(active[])
+        @assert stats.pid == something(spare, owner) && stats.pid ∉ pids
         @assert stats.size == stats.capacity == stats.inserted == 768
         @assert stats.sampled == stats.updated == 256 * 32 && stats.stale == 0
         @printf("owner=%d size=%d inserted=%d sampled=%d updated=%d stale=%d\n",
                 stats.pid, stats.size, stats.inserted, stats.sampled, stats.updated, stats.stale)
         println("identical_updates=256/256 identical_batch_reports=16/16 identical_Q=10/10")
+        if !isnothing(spare)
+            @printf("identical_resumed_updates=%d/%d\n", checked[] - checkpoint, length(trace) - checkpoint)
+        end
     finally
-        close(replay)
+        close(active[])
     end
 end
 
-function run_apex(; live=false, remote=false)
-    live && remote && error("choose either --live or --remote")
+function run_apex(; live=false, remote=false, restore=false)
+    count((live, remote, restore)) <= 1 || error("choose one Ape-X mode")
     project = dirname(Base.active_project())
-    pids = addprocs(remote ? 3 : 2; exeflags=`--project=$project --startup-file=no -O0`)
+    nworkers = restore ? 4 : remote ? 3 : 2
+    pids = addprocs(nworkers; exeflags=`--project=$project --startup-file=no -O0`)
     try
         @everywhere pids include($(@__FILE__))
-        if remote
-            compare_apex_replay(pids[1:2], pids[3])
+        if remote || restore
+            compare_apex_replay(pids[1:2], pids[3]; spare=restore ? pids[4] : nothing)
         elseif live
             # Rebuild both networks and replay from scratch. Only the order
             # of the original deliveries is passed into the second run.
@@ -153,12 +189,12 @@ function run_apex(; live=false, remote=false)
             end
         end
     finally
-        rmprocs(pids)
+        rmprocs(intersect(pids, workers()))
     end
 end
 
 if myid() == 1 && abspath(PROGRAM_FILE) == (@__FILE__)
-    isempty(ARGS) || ARGS == ["--live"] || ARGS == ["--remote"] ||
-        error("usage: apex_dqn.jl [--live | --remote]")
-    run_apex(; live=ARGS == ["--live"], remote=ARGS == ["--remote"])
+    isempty(ARGS) || ARGS in (["--live"], ["--remote"], ["--restore"]) ||
+        error("usage: apex_dqn.jl [--live | --remote | --restore]")
+    run_apex(; live=ARGS == ["--live"], remote=ARGS == ["--remote"], restore=ARGS == ["--restore"])
 end

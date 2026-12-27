@@ -2153,3 +2153,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
      matched all 256 updates against a local ring. The [run log](evidence/rl-apex/replay.txt)
      records 768 insertions, 8,192 sampled positions and ten matching action
      values.
+
+## Batch BY — restoring an Ape-X replay worker
+
+401. [Replay checkpoints](rl/apex_restore.jl) preserve physical slots,
+     priorities, sampling state and counters. The replacement worker rebuilds
+     the priority tree in linear time and rejects the previous worker's keys.
+402. [Restore tests](rl/test_apex_restore.jl) compare draws and weights after
+     a ring wraps, check the next overwrite and reject damaged files and
+     invalid priorities.
+403. The [replacement experiment](examples/RL_APEX.md#从断点更换回放进程)
+     removed the replay worker after update 128 while the learner and both
+     actors stayed alive. All [128 subsequent updates](evidence/rl-apex/restore.txt)
+     matched the uninterrupted run, including losses and TD errors.

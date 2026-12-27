@@ -167,9 +167,13 @@ julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
 julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
 ```
 
-加上 `--live` 可让进程按实际完成顺序交付，再用记录的顺序从零复训，对照 16 份采集报告和 10 个动作价值。
+以下三种模式可任选一种，在命令末尾加上对应参数。
 
-加上 [`--remote`](examples/RL_APEX.md#让独立进程维护回放池) 可让第三个工作进程维护优先回放池。[同机对照](evidence/rl-apex/replay.txt)中，256 次更新的采样槽位、权重、损失和 TD 误差都与主进程维护回放池时一致。学习期间若槽位被新经验覆盖，服务会跳过旧经验的优先级写回。
+`--live` 让进程按实际完成顺序交付，再用记录的顺序从零复训，对照 16 份采集报告和 10 个动作价值。
+
+[`--remote`](examples/RL_APEX.md#让独立进程维护回放池) 让第三个工作进程维护优先回放池。[同机对照](evidence/rl-apex/replay.txt)中，256 次更新的采样槽位、权重、损失和 TD 误差都与主进程维护回放池时一致。学习期间若槽位被新经验覆盖，服务会跳过旧经验的优先级写回。
+
+[`--restore`](examples/RL_APEX.md#从断点更换回放进程) 在第 128 次更新后保存回放池，移除原回放进程并让备用进程接手。[恢复后的 128 次更新](evidence/rl-apex/restore.txt)与连续训练逐次一致。学习进程和两个采集进程在此期间保持运行。
 
 ### 多进程 R2D2 记忆实验
 

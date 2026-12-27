@@ -104,6 +104,7 @@
   - [单回合采集](apex_actor.jl)用在线和目标网络快照计算每条转移的初始 TD 误差。
   - [异步交付与训练](apex.jl)用 `start_apex_stream` 和 `next_apex_batch!` 接收各进程的批次。`apex_replay_update!` 按重要性权重训练，按未加权的更新后误差刷新优先级。
   - [独立回放服务](apex_replay.jl)用 `start_apex_replay` 在指定工作进程创建索引树和采样器。按写入编号检查槽位，防止迟到的误差改写新经验的优先级。[本地与独立回放对照](../examples/RL_APEX.md#让独立进程维护回放池)逐次核对抽样和学习结果。
+  - [回放断点](apex_restore.jl)用 `save_apex_replay` 和 `load_apex_replay` 在更新之间更换回放进程。[同机演练](../examples/RL_APEX.md#从断点更换回放进程)核对恢复后的 128 次更新。
 
 - [**R2D2 多进程采集与训练**](../examples/RL_R2D2.md) 用 [collect_recurrent_round!](recurrent_workers.jl) 按轮分发网络，按进程列表顺序写入优先回放。[单回合采集器](recurrent_actor.jl)保存片段起点的隐藏状态。学习端可用 `rescale_epsilon=0.001` 启用非线性价值变换。
   - [提前采集下一批](../examples/RL_R2D2.md#采集下一轮时训练当前批次)用 `start_recurrent_round` 分发网络，主进程训练后调用 `finish_recurrent_round!` 统一写入回放并核对策略版本。
@@ -268,7 +269,7 @@
 
 ### 一、分布式训练
 
-- **Ape-X DQN** 的跨主机采集和回放服务故障恢复。当前[独立回放实验](../examples/RL_APEX.md#让独立进程维护回放池)使用同机工作进程和内存回放池。
+- **Ape-X DQN** 的跨主机采集、意外中断后的自动接管和完整训练恢复。当前[回放断点演练](../examples/RL_APEX.md#从断点更换回放进程)保留运行中的学习端和采集端。
 - **R2D2** 的跨主机自动故障切换和主机掉电恢复。当前可在单机上接管退出或停滞的采集进程，自动重启学习进程，并在独立运行器间离线迁移。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
