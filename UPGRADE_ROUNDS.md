@@ -2549,3 +2549,41 @@ targeted suites passed 914 checks with verified inputs and logs. The
      input identity and elapsed time. In a nine-suite replay, seven jobs
      that previously passed accounted for 392.95 of 681.81 cumulative
      suite-seconds. Concurrent jobs can overlap.
+
+## Batch DG — ACT gradients and interrupted training
+
+476. [Compare every trainable component](act/GRADIENTS.md) of the Julia
+     and PyTorch gradients on three chunks. The largest whole-gradient
+     relative L2 error was 7.933e-5 across the three cases.
+477. [AdamW](act/src/full_training.jl) checks the parameter set and both
+     moments before writing. Two uninterrupted epochs and a restart after
+     the first epoch produced identical weights and optimizer arrays on a
+     one-demonstration run.
+
+## Batch DH — separating the decoder from its readout
+
+478. [Freeze the random features](act/TRAINING.md#冻结随机特征只拟合读出层)
+     and fit the residual readout on 196 demonstrations. This supervised
+     step fits 95.8% of the model parameters and reached 20 of 20 final holds.
+479. [Follow five checkpoints](act/TRAINING.md#逐个检查点对照) across
+     200 simulated episodes. Before the readout fit, validation error
+     improved from epoch 40 to 120 while final holds fell from 19 to 17.
+     The offline report pairs each seed and exports the two height traces.
+
+## Batch DI — Walker speed and task score
+
+480. [Pair the evaluation seeds](tdmpc2/SCRATCH.md#走得更快得分就更高吗)
+     for residual PPO and transferred TD-MPC2. PPO was faster in both
+     windows on all 120 starts. TD-MPC2 scored higher on six.
+481. The [Walker viewer](docs/walker_viewer.html) can raise both speed
+     thresholds, inspect each reversal and export the filtered pairs
+     while retaining the original walking labels.
+
+## Batch DJ — selecting suites for a retry
+
+482. [Plan a retry](docs/OFFLINE_REGRESSION.md#从多份报告生成补跑命令)
+     using the newest result per suite. The plan accounts for missing
+     coverage and stale inputs, and includes a command to verify the union.
+483. Request a second pass after recovery on the same inputs. A two-suite
+     exercise with a deliberate timeout selected only the affected suite
+     and cleared the recommendation after its second independent pass.

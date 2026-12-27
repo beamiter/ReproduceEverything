@@ -64,9 +64,13 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 
 [TDMPC2.jl](tdmpc2/README.md) 已加入[无官方权重、无仿真前瞻的双足从零训练](tdmpc2/SCRATCH.md)。CMA-ES 起身搭配残差 PPO 或自训数据迁移出的 TD-MPC2 策略，两者各在 120 个测试初态上走稳。还提供[紧凑 TD-MPC2 训练和前瞻对照](tdmpc2/TRAINING.md)、14 个官方模型的 Julia 推理和 12 个 DMControl 任务的[逐回合回报](tdmpc2/results/returns.csv)。
 
+[Walker 初态对照](tdmpc2/SCRATCH.md#走得更快得分就更高吗)把两种策略的原任务得分、起身后净速和末 5 秒净速放在一起。120 对初态中，残差 PPO 的两项净速都更高，但有 6 对的原任务得分更低。用 `python3 examples/policy_audit.py --walker-pairs --json > walker.json` 导出，在[离线页](docs/walker_viewer.html)选择文件，逐个查看这些初态。
+
 [![双足跑动、猎豹跑动、机械臂到达和双连杆摆起](tdmpc2/results/preview.png)](tdmpc2/README.md)
 
 [BimanualACT.jl](act/README.md) 用 Julia [从零训练双臂交接策略](act/TRAINING.md)。紧凑 ACT 在 100 个标准初态下全部完成交接并由左手稳握。[抓取前方块移动 3 厘米](act/RECOVERY.md)时，同一套权重只看首帧有 11/50 次达标，重新观察后有 50/50 次达标。项目还提供原尺寸 ACT 的训练、独立权重导出和闭环评测。
+
+紧凑 ACT 的交接能力有多少来自读出层？在[五个训练阶段](act/TRAINING.md#逐个检查点对照)对照 20 个相同初态，固定随机特征、只用 196 条示范拟合读出层也达到了 20/20 末段独持。该层占模型参数的 95.8%。[原尺寸 ACT](act/GRADIENTS.md)另用三组固定输入对照 PyTorch，每组检查 51,613,582 个梯度分量。
 
 [![方块移动后两种控制方式的实测回放](act/results/recovery/preview.png)](act/RECOVERY.md)
 
@@ -169,6 +173,8 @@ python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
 ```
 
 如果同一套件跑过多次，使用 `python3 scripts/check_report.py --verify --attempts first retry` [核对每次结果与累计用时](docs/OFFLINE_REGRESSION.md#核对复跑结果与累计用时)。将两个目录换为实际报告路径，按先后顺序传入。附加 `--json` 后可把输出交给[离线报告页](docs/regression_viewer.html)。
+
+要从多份报告中找出还需补测的套件，运行 `python3 scripts/check_report.py --plan-retry repair first retry`。[补跑计划](docs/OFFLINE_REGRESSION.md#从多份报告生成补跑命令)会逐套检查源码、日志和计数，给出重跑与合并核验命令。加 `--confirm-recovered` 可为同一输入下失败后仅通过一次的套件安排再次确认。
 
 [按 Git 改动选择回归](docs/OFFLINE_REGRESSION.md#按-git-改动选择回归)可以只跑涉及的套件。下面比较当前分支与 `origin/master` 的共同祖先，包括工作区内的改动。若只关心尚未提交的修改，可改用 `base=$(git rev-parse HEAD)`。第一条 Python 命令列出待测项，只有列表非空时才需要执行后两条。
 
