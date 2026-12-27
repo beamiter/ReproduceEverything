@@ -21,7 +21,8 @@ training.
 
 Use `top_k` with a positive temperature to bound the work after scoring.
 Both `greedy_decode` and `greedy_decode_batch` use the same [sampler](sampling.jl).
-For example, these two inputs use independent random streams.
+Start Julia at the repository root with `julia --startup-file=no --project=dl`.
+The two inputs below use independent random streams.
 
 ```julia
 include("dl/transformer_final.jl")
@@ -44,8 +45,9 @@ Float32 random number, even with a single candidate. The projection and
 the scan for the maximum still cover the full vocabulary.
 
 The compact path needs O(k) auxiliary memory and O(V log(k + 1)) worst-case
-time for vocabulary size V and cutoff k. A larger cutoff or `top_k=0` uses
-the full distribution. Temperature zero keeps greedy argmax. Floating-point
+time for vocabulary size V and cutoff k. Larger cutoffs use vocabulary-sized
+buffers. Every positive k below V still limits the candidate count. Set
+`top_k=0` to disable this filter. Temperature zero keeps greedy argmax. Floating-point
 summation order and exponential evaluation can affect decisions at probability
 boundaries. In a comparison with `4e98efd`, 9,072 draws from ordinary,
 tied and masked logits matched. This sample does not imply bitwise agreement.
