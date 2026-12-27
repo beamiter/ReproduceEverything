@@ -2361,3 +2361,38 @@ targeted suites passed 914 checks with verified inputs and logs. The
      preserve the selected suites and worker count. Each shard writes to a
      separate directory. A final command compares the completed run with
      the plan using the same historical report.
+
+## Batch CP — editing and replaying steering corrections
+
+442. The [offline drive lab](examples/DRIVE_LAB.md#手动调节和回放)
+     keeps separate edits for each of 432 plans. Changing one correction
+     can move later commands to keep adjacent changes within 3°. One
+     undo restores the whole adjustment.
+443. The [Julia replay command](examples/replay_drive.jl) reconstructs
+     all 321 samples from the route and commands. In the [sample](evidence/drive-lab/manual.csv),
+     reducing the first correction from 3° to 2° reduces terminal heading
+     error from 5.81° to 2.61° but increases RMS position error from
+     1.077 m to 1.233 m. Both the browser and Julia check the trajectory
+     before accepting an imported plan.
+
+## Batch CQ — comparing the coverage of Ape-X training logs
+
+444. The [comparison command](scripts/apex_compare.py) checks each bundle,
+     rejects duplicate files and groups the records at the first differing
+     update or final report. It counts repeated observations within a
+     single bundle only once.
+445. The [four sample bundles](evidence/rl-apex/review) share 128 updates.
+     The [coverage viewer](docs/apex_viewer.html) shows which records
+     continue through updates 149 and 256. Two examples are interrupted
+     copies of the other two runs.
+
+## Batch CR — updating CI estimates from partial results
+
+446. A [timing refresh](docs/OFFLINE_REGRESSION.md#用近期部分回归更新耗时)
+     replaces the estimated durations of selected suites after verifying
+     their recent reports and logs. Each updated entry records its source,
+     earlier duration and changes in test conditions.
+447. The [shard viewer](docs/shard_viewer.html) compares assignments.
+     In a 33-suite forecast using two workers per shard, replacing four
+     historical durations changed the recommendation for a 350-second
+     target from three balanced shards to four.

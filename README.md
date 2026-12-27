@@ -20,7 +20,13 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 保持「兼顾航向」，选择「每次最多 3°」。相邻两秒的转角修正量最多相差 3°，首次修正从零算起。这个例子里，最大变化从 7.53° 降至 3.00°，终点航向误差升至 5.81°。展开[场景比较表](examples/DRIVE_LAB.md#每次最多改变三度会怎样)，可按误差增幅排序、回放任一组，或一次导出 432 个方案的指标。
 
-[![绕行变道的逐秒转角修正与航向误差，紫线为限幅方案，灰色虚线为不限变化的方案](examples/drive_smooth.png)](examples/DRIVE_LAB.md#每次最多改变三度会怎样)
+试着改一个指令。在同一场景点击「手动调节」，将第一段修正从 +3° 调到 +2°。终点航向误差降至 2.61°，位置均方根误差却从 1.077 m 升至 1.233 m。可以[导入示例 CSV](evidence/drive-lab/manual.csv)继续调节，也可以让 [Julia 逐帧复算](examples/DRIVE_LAB.md#手动调节和回放)并与自动方案对照。
+
+```sh
+julia --startup-file=no --project=core examples/replay_drive.jl evidence/drive-lab/manual.csv
+```
+
+[![绕行变道中对照手动与自动方案。紫色轨迹表示手动方案，琥珀色虚线表示自动方案](examples/drive_edit.png)](examples/DRIVE_LAB.md#手动调节和回放)
 
 | 想复现的内容 | 入口 |
 | --- | --- |
@@ -152,6 +158,8 @@ python3 scripts/check_report.py --require-changed-since "$base" --changed-profil
 
 将 `--count 3` 换成 `--max-count 6 --target-seconds 350`，可[按资源预算选择分片数](docs/OFFLINE_REGRESSION.md#按资源预算选择分片数)。规划器列出预计能在 350 秒内完成的最少分片及运行命令。如果目标无法达到，它会说明原因并列出估计最快的方案。
 
+最近只重跑了几个套件？可为每份近期报告加一个 [`--refresh-from`](docs/OFFLINE_REGRESSION.md#用近期部分回归更新耗时)。规划器核验报告和日志后更新这些套件的耗时，其他套件沿用基准。加 `--json` 保存结果，再用[离线分片查看器](docs/shard_viewer.html)比较两种分配方式。
+
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
 ```sh
@@ -212,6 +220,15 @@ julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
 要[离线复核训练记录](examples/RL_APEX.md#离线复核训练记录)，在进程退出后运行 `python3 scripts/apex_audit.py RUN_DIR --reference evidence/rl-apex/updates.txt --require-complete`。去掉 `--require-complete` 还能检查中断进度和预计恢复位置。复核只需 Python 标准库，不会加载模型。
 
 如需[在另一台机器复核更新记录](examples/RL_APEX.md#在另一台机器复核更新记录)，可加 `--export review.json`。接收方运行 `python3 scripts/apex_audit.py --bundle review.json --reference evidence/rl-apex/updates.txt` 即可核对更新顺序、重算部分与参考日志。审阅包不含模型或断点，无法用来续训。
+
+仓库附有两份完整记录和两份中断副本。下面的命令会[交叉比对四份审阅包](examples/RL_APEX.md#交叉比对多份审阅包)，把结果保存为可在[离线覆盖图](docs/apex_viewer.html)中打开的 JSON。四份记录共同匹配前 128 次更新，全部 256 次更新都有至少两份记录可核对。
+
+```sh
+review=evidence/rl-apex/review
+python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
+    "$review/stall-prefix.json" "$review/boundary-prefix.json" \
+    --reference evidence/rl-apex/updates.txt --json > comparison.json
+```
 
 ### 多进程 R2D2 记忆实验
 
