@@ -2104,3 +2104,11 @@ targeted suites passed 914 checks with verified inputs and logs. The
      interruptions and preserve attempt numbers. The [Julia experiment](evidence/rl-r2d2/transfer.txt)
      moves a run between separate checkouts on one Linux host and compares
      its final output with uninterrupted training.
+
+## Batch BV — verifying an R2D2 transfer on a fresh runner
+
+390. The [handoff commands](scripts/r2d2_handoff.py) produce a synthetic
+     checkpoint and verify the downloaded bytes against a separate digest.
+     The receiving process checks the committed prefix, resumed batches and
+     analytical action values. [Tests](scripts/tests/test_r2d2_handoff.py)
+     cover incorrect interruptions, altered results and rounding differences.

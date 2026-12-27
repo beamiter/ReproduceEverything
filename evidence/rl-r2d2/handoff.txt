@@ -1,0 +1,26 @@
+Julia 1.12.6, Flux 0.16.10, Linux x86_64 CPU, one Julia and one OpenBLAS thread
+Local rehearsal using two independent checkouts on the same host
+Reference from lines 4-27 of stream.txt
+
+Source checkout
+python3 scripts/r2d2_handoff.py prepare SOURCE
+4673d7c4377250cbb9221e0abcd691397e94a8a040c2b439a11599c98e17191d
+attempt=1 start_batch=0 crash_after=13
+R2D2 supervisor stopped: restart limit reached after learner exit 86, see SOURCE/run/attempt-1.log
+cue.zip bytes=159873 checkpoints=5,10
+attempt-1.log original_rows=14 retained_rows=11 last_completed=13 last_saved=10
+
+Destination checkout after moving the original directory away
+Wrong SHA-256, exit 1, no destination created
+R2D2 handoff stopped: archive SHA-256 differs from the supplied digest
+
+python3 scripts/r2d2_handoff.py verify DOWNLOAD/cue.zip RESTORED --sha256 "$digest"
+resume attempts=1 checkpoint=10 resume_at=11
+attempt=2 start_batch=10 crash_after=0
+attempt=2 complete batches=20
+{"checkpoint": 10, "resume_at": 11, "byte_identical": true, "training_sha256": "dc438067993a4aaf79f4d93f0d6b6441fc5d57d52c6574636ed5357e967d2868", "max_q_error": 0.001073423856455591, "max_q_delta_vs_reference": 0.0}
+attempt-2.log rows=13 batches=11..20
+training.log rows=24 bytes=1811
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239

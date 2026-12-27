@@ -149,6 +149,19 @@ class TransferTests(unittest.TestCase):
             os.close(fd)
         self.transfer('export')
 
+    def test_import_checks_the_separate_digest_before_creating_a_run(self):
+        self.supervise(self.source, stop=8)
+        self.transfer('export')
+        digest = hashlib.sha256(self.bundle.read_bytes()).hexdigest()
+        command = [sys.executable, TRANSFER, 'import', self.bundle, self.target, '--sha256']
+        bad = subprocess.run([*command, '0' * 64], capture_output=True, timeout=10)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn(b'SHA-256', bad.stderr)
+        self.assertFalse(self.target.exists())
+        good = subprocess.run([*command, digest.upper()], capture_output=True, timeout=10)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertTrue((self.target / 'checkpoint-5.jls').is_file())
+
     def test_mismatched_identity_and_legacy_runs_cannot_move(self):
         self.supervise(self.source, stop=8)
         path = self.source / 'run.json'

@@ -76,10 +76,10 @@ def export_run(directory, archive):
     return saved
 
 
-def import_run(archive, directory):
+def import_run(archive, directory, *, expected_sha256=None):
     if os.path.lexists(directory):
         raise FileExistsError(f'destination already exists: {directory}')
-    files = read_archive(archive)
+    files = read_archive(archive, expected_sha256=expected_sha256)
     # Validate a private copy with the same checks used on export. Reject
     # extra rows or files even if the supplied checksums match.
     with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
@@ -112,12 +112,13 @@ def main():
     load = commands.add_parser('import', help='validate a trusted ZIP and create a new private run')
     load.add_argument('archive', type=Path)
     load.add_argument('directory', type=Path)
+    load.add_argument('--sha256', help='check the ZIP against a separately obtained SHA-256 digest')
     args = parser.parse_args()
     try:
         if args.action == 'export':
             saved = export_run(args.directory, args.archive)
         else:
-            saved = import_run(args.archive, args.directory)
+            saved = import_run(args.archive, args.directory, expected_sha256=args.sha256)
     except (ValueError, RuntimeError, OSError) as exc:
         print(f'R2D2 transfer stopped: {exc}', file=sys.stderr)
         return 1

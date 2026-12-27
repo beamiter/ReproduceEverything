@@ -4,6 +4,10 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BV 双端迁移验证
+
+[双端验证](../examples/RL_R2D2_STREAM.md#验证两端的训练结果)固定了中断位置和恢复起点，单独传递 ZIP 摘要。验证端在创建目录前核对收到的字节，检查每批的调度与回报，并重算动作价值相对解析解的误差。[测试](../scripts/tests/test_r2d2_handoff.py)区分了正常的浮点舍入差异、训练结果异常和未按约定中断。
+
 ## Batch BU 离线迁移未完成的训练
 
 [迁移工具](../scripts/r2d2_transfer.py)复用监督脚本的日志核验逻辑，只保留已发布断点覆盖的行。[运行记录](../scripts/r2d2_run.py)新增训练源码、依赖清单和平台标识。导入时先核对[归档](../scripts/r2d2_archive.py)的文件名和摘要，再检查训练记录与断点。旧版 v1 运行仍可在原目录续训。

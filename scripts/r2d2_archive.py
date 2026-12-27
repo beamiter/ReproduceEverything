@@ -1,6 +1,7 @@
 """Bounded ZIP transport for trusted R2D2 run files. No Julia deserialization."""
 
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -70,7 +71,7 @@ def _read_members(archive):
     return files
 
 
-def read_archive(path: Path) -> dict[str, bytes]:
+def read_archive(path: Path, *, expected_sha256=None) -> dict[str, bytes]:
     """Read only permitted, verified members into memory. Never extract paths."""
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError('expected a regular R2D2 archive file')
@@ -79,8 +80,14 @@ def read_archive(path: Path) -> dict[str, bytes]:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
             raise ValueError('expected a bounded regular R2D2 archive file')
-        try:
-            with zipfile.ZipFile(source) as archive:
-                return _read_members(archive)
-        except (zipfile.BadZipFile, EOFError, RuntimeError) as exc:
-            raise ValueError('invalid R2D2 ZIP archive') from exc
+        # Verify and parse the same bytes even if the download path changes.
+        data = source.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError('R2D2 archive too large')
+    if expected_sha256 is not None and sha256(data).hexdigest() != expected_sha256.lower():
+        raise ValueError('archive SHA-256 differs from the supplied digest')
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            return _read_members(archive)
+    except (zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+        raise ValueError('invalid R2D2 ZIP archive') from exc

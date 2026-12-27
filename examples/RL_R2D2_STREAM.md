@@ -292,7 +292,7 @@ python3 scripts/r2d2_supervisor.py "$work/restored" --resume \
 sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/restored/training.log"
 ```
 
-导入与训练分开执行。导入只校验并创建新的私有目录。已有目录不会被覆盖。续训会沿用原尝试编号，从第 11 批开始重算。最后一条命令没有输出即表示与连续训练归档逐字节一致。
+导入与训练分开执行。导入只校验并创建新的私有目录。已有目录不会被覆盖。如果从源端另行取得了 ZIP 的 SHA-256，可在导入命令末尾加上 `--sha256 "$digest"`。脚本会先核对整包摘要，再解析同一份字节。续训会沿用原尝试编号，从第 11 批开始重算。最后一条命令没有输出即表示与连续训练归档逐字节一致。
 
 | 检查阶段 | 检查内容 |
 | --- | --- |
@@ -305,3 +305,29 @@ sed -n '4,27p' evidence/rl-r2d2/stream.txt | diff -u - "$work/restored/training.
 ```sh
 python3 -m unittest scripts.tests.test_r2d2_transfer scripts.tests.test_r2d2_archive
 ```
+
+## 验证两端的训练结果
+
+[双端验证脚本](../scripts/r2d2_handoff.py)将上述演练固定为两条命令。两端都使用 Julia 1.12.6 和仓库的 `rl` 环境。在同一台机器上可直接运行以下命令。
+
+```sh
+work=$(mktemp -d)
+digest=$(python3 scripts/r2d2_handoff.py prepare "$work/source")
+python3 scripts/r2d2_handoff.py verify "$work/source/cue.zip" "$work/restored" --sha256 "$digest"
+```
+
+`prepare` 检查第 13 批已完成、学习进程按约定以 86 退出，并确认最新断点在第 10 批。此处标准错误中的重启次数耗尽是演练预期。验证通过后命令退出码为 0，标准输出仅含 `cue.zip` 的 SHA-256。分开执行时，把这个 ZIP 和通过可信渠道取得的摘要交给目标端。目标端不需要源目录。
+
+`verify` 核对摘要，检查导入的第 1–10 批记录，再从第 11 批训练到第 20 批。前 22 行必须与[种子 933 的归档](../evidence/rl-r2d2/stream.txt)逐字节一致，包括种子、每批的策略版本、回报和最终计数。最后两行按[原实验](r2d2.jl)的解析解检查。保留线索应答对 2/2，遮住线索应答对 1/2，四个动作价值的最大绝对误差须小于 0.12，且与程序报告的误差一致。
+
+命令成功后输出一行 JSON。不同 CPU 上浮点计算可能有差异，验收通过时 `byte_identical` 仍可能为 `false`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `checkpoint`、`resume_at` | 恢复的断点批号和重新开始的批号 |
+| `byte_identical` | 完整 24 行是否与归档逐字节一致 |
+| `max_q_delta_vs_reference` | 四项动作价值与归档相比的最大绝对变化 |
+| `max_q_error` | 四项动作价值与解析解相比的最大绝对误差 |
+| `training_sha256` | 本次完整训练日志的 SHA-256 |
+
+[本地实测记录](../evidence/rl-r2d2/handoff.txt)来自同机独立检出。[命令行测试](../scripts/tests/test_r2d2_handoff.py)还覆盖了错误摘要、错误退出码、恢复批号和浮点差异。
