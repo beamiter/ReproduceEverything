@@ -101,6 +101,7 @@
   - `rainbow_replay_update!` 串联优先回放、Double 动作选择、C51 多步投影和 KL 优先级回写。
 
 - [**R2D2 多进程采集与训练**](../examples/RL_R2D2.md) 用 [collect_recurrent_round!](recurrent_workers.jl) 按轮分发网络，按进程列表顺序写入优先回放。[单回合采集器](recurrent_actor.jl)保存片段起点的隐藏状态。学习端可用 `rescale_epsilon=0.001` 启用非线性价值变换。
+  - [提前采集下一批](../examples/RL_R2D2.md#采集下一轮时训练当前批次)用 `start_recurrent_round` 分发网络，主进程训练后调用 `finish_recurrent_round!` 统一写入回放并核对策略版本。
 
 - [**循环 Double DQN**](recurrent_dqn.jl) 采用 R2D2 的序列回放方法。`RecurrentQNetwork` 默认使用 GRU。在线网络和目标网络分别用前缀预热，学习区间使用多步目标。
   - `recurrent_dqn_replay_update!` 按整段抽样，按段加权训练，用绝对 TD 误差的最大值和均值更新优先级。同批片段须等长，每段限于一个回合。调用者负责同步目标网络。
@@ -254,7 +255,7 @@
 ### 一、分布式训练
 
 - **Ape-X DQN** 的多进程采集和分布式优先经验回放。
-- **R2D2** 的异步采集与学习重叠、跨机器容错。目前的多进程实验按轮同步。
+- **R2D2** 的独立采集进程持续回传和跨机器容错。当前实验允许提前采集一批，仍在批次边界等待全部工作进程。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
 

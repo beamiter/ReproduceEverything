@@ -2005,3 +2005,13 @@ targeted suites passed 914 checks with verified inputs and logs. The
 371. [Value rescaling](rl/recurrent_dqn.jl) converts bootstrap values back to
      return units before adding rewards. The [R2D2 experiment](examples/RL_R2D2.md)
      checks the learned values against analytic returns with two local actors.
+
+## Batch BM — overlapping recurrent collection and learning
+
+372. [Round handles](rl/recurrent_workers.jl) let the learner train while
+     workers collect with the dispatched policy. A round can be committed
+     once or discarded. Worker failures leave replay unchanged.
+373. The [cue experiment](examples/RL_R2D2.md) records the policy version
+     and update lag for each incoming batch. [Worker tests](rl/test_recurrent_workers.jl)
+     hold one actor before its first action while the learner changes weights,
+     then compare both actors' sequences with synchronous collection.

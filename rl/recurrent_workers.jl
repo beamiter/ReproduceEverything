@@ -1,5 +1,16 @@
 import Distributed
-export collect_recurrent_round!
+export collect_recurrent_round!, start_recurrent_round, finish_recurrent_round!
+
+const _RecurrentReplay = Union{IndexedReplayBuffer{RecurrentSequence},
+                               PrioritizedReplayBuffer{RecurrentSequence}}
+
+# Transfer the requests to exactly one consumer, even across Julia tasks.
+# A consumed handle cannot keep the cached rollout arrays alive.
+mutable struct _RecurrentRound
+    const policy_version::Int
+    const hidden_width::Int
+    @atomic requests::Union{Nothing,Vector{Distributed.Future}}
+end
 
 # Run on a worker. The only network sent over the wire is the current
 # behavior policy. The target, optimizer and replay never leave the learner.
@@ -21,30 +32,41 @@ function _recurrent_rollouts(model,make_env,index,seed,episodes,settings)
     return (;items,stats)
 end
 
-"""
-    collect_recurrent_round!(buffer, online, make_env, pids; epsilons, episodes_per_actor,
-                             sequence_length, seed, stride=sequence_length,
-                             max_steps=sequence_length)
+function _check_recurrent_width(buffer,width)
+    # An episode-start item may omit its state. Check the first explicit
+    # state so that a different network width cannot poison a reusable ring.
+    stored = findfirst(s -> !isnothing(s.initial_state),buffer.storage)
+    if !isnothing(stored)
+        length(buffer.storage[stored].initial_state) == width ||
+            throw(DimensionMismatch("replay hidden width does not match the current network"))
+    end
+end
 
-Send the current CPU network to each of the caller's distinct Julia workers.
+"""
+    start_recurrent_round(online, make_env, pids; epsilons, episodes_per_actor,
+                          sequence_length, seed, stride=sequence_length,
+                          max_steps=sequence_length, policy_version=0)
+
+Dispatch a CPU policy to distinct remote Julia workers and return a handle
+without waiting for their episodes. Use ordinary, process-local arrays for
+the network. After this call returns, the learner may update its network and
+train from replay while the workers use the dispatched parameters.
+
 Load JuliaFunRL and the environment definitions on each worker first.
 On worker i, `make_env(i)` receives the 1-based position in `pids` and
 returns the `(reset, step)` callbacks for [`collect_recurrent_episode`](@ref).
 The worker uses `epsilons[i]` and a private random stream derived from
 `seed` and its position. Change the seed each round.
 
-This is a synchronous collection barrier. Leave the model and replay
-untouched during the call. After all actors succeed, append sequences in
-actor order at the buffer's default priority, overwriting old entries at
-capacity. Worker failures leave replay unchanged. Returns `actors` in the
-same order, with process IDs, counts and summed undiscounted returns.
-The caller owns the worker lifetimes and runs learning between rounds.
+Pass the learner's update count as `policy_version` to track policy lag.
+Call [`finish_recurrent_round!`](@ref) to insert the results, or `close`
+to wait for the workers and discard their results. Neither operation stops
+the caller's workers. Both propagate worker failures.
 """
-function collect_recurrent_round!(
-        buffer::Union{IndexedReplayBuffer{RecurrentSequence},PrioritizedReplayBuffer{RecurrentSequence}},
-        online::RecurrentQNetwork,make_env,pids::AbstractVector{<:Integer};
+function start_recurrent_round(online::RecurrentQNetwork,make_env,pids::AbstractVector{<:Integer};
         epsilons::AbstractVector,episodes_per_actor::Integer,sequence_length::Integer,
-        seed::Integer,stride::Integer=sequence_length,max_steps::Integer=sequence_length)
+        seed::Integer,stride::Integer=sequence_length,max_steps::Integer=sequence_length,
+        policy_version::Integer=0)
     Base.require_one_based_indexing(pids,epsilons)
     workers = Distributed.workers()
     !isempty(pids) && allunique(pids) &&
@@ -56,25 +78,71 @@ function collect_recurrent_round!(
     n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)
     probabilities = map(_actor_epsilon,epsilons)
     seed isa Bool && throw(ArgumentError("expected an integer seed"))
-    # An episode-start item may omit its state. Check the first explicit
-    # state so that a different network width cannot poison a reusable ring.
-    stored = findfirst(s -> !isnothing(s.initial_state),buffer.storage)
-    if !isnothing(stored)
-        length(buffer.storage[stored].initial_state) == length(Flux.initialstates(online.cell)) ||
-            throw(DimensionMismatch("replay hidden width does not match the current network"))
-    end
+    !(policy_version isa Bool) && 0 <= policy_version <= typemax(Int) ||
+        throw(ArgumentError("policy_version must be a nonnegative platform integer"))
+    width = length(Flux.initialstates(online.cell))
     seeds = rand(MersenneTwister(seed),UInt64,length(pids))
 
-    # Wait for every outstanding request even if one fails. Only the learner
-    # commits results, in the same order regardless of worker completion time.
-    requests = Task[]
-    @sync for (i,pid) in enumerate(pids)
-        settings = (;sequence_length=n,stride=gap,max_steps=limit,epsilon=probabilities[i])
-        request = @async Distributed.remotecall_fetch(_recurrent_rollouts,Int(pid),
-            online,make_env,i,seeds[i],episodes,settings)
-        push!(requests,request)
+    # remotecall serializes each remote argument before returning a Future.
+    # Dispatch now so learner computation cannot delay the snapshot.
+    requests = Distributed.Future[]
+    try
+        for (i,pid) in enumerate(pids)
+            settings = (;sequence_length=n,stride=gap,max_steps=limit,epsilon=probabilities[i])
+            request = Distributed.remotecall(_recurrent_rollouts,Int(pid),online,make_env,
+                                             i,seeds[i],episodes,settings)
+            push!(requests,request)
+        end
+    catch
+        # A dispatch failure leaves no handle for the caller to close.
+        # Drop our references without blocking on already started callbacks.
+        foreach(finalize,requests)
+        rethrow()
     end
-    results = fetch.(requests)
+    return _RecurrentRound(Int(policy_version),width,requests)
+end
+
+function _join_recurrent_round(round;discard)
+    requests = @atomicswap round.requests = nothing
+    if isnothing(requests)
+        discard && return nothing
+        throw(ArgumentError("recurrent round already consumed"))
+    end
+    # Wait for every worker, including when one fails. Fetch into fixed
+    # positions so that scheduling never determines ring overwrite order.
+    results = discard ? nothing : Vector{Any}(undef,length(requests))
+    try
+        @sync for (i,request) in enumerate(requests)
+            @async if discard
+                wait(request)
+            else
+                results[i] = fetch(request)
+            end
+        end
+    finally
+        # wait (unlike a successful fetch) leaves the rollout on the worker.
+        # Release discarded and failed futures without waiting for local GC.
+        foreach(finalize,requests)
+    end
+    return results
+end
+
+Base.close(round::_RecurrentRound) = _join_recurrent_round(round;discard=true)
+
+"""
+    finish_recurrent_round!(buffer, round)
+
+Join a round and append sequences in actor order using the replay buffer's
+default priority. Finish any pending priority updates before calling this
+function. Only the learner may write to the buffer during the call.
+
+Return `(; actors, policy_version)` with one report per worker. The handle
+is consumed even on failure. Worker errors and incompatible sequence
+dimensions leave the buffer unchanged.
+"""
+function finish_recurrent_round!(buffer::_RecurrentReplay,round::_RecurrentRound)
+    results = _join_recurrent_round(round;discard=false)
+    _check_recurrent_width(buffer,round.hidden_width)
     shape = isempty(buffer) ? nothing : size(first(buffer.storage).observations)
     for result in results, item in result.items
         shape = something(shape,size(item.observations))
@@ -84,5 +152,23 @@ function collect_recurrent_round!(
     for result in results, item in result.items
         push!(buffer,item)
     end
-    return (;actors=[result.stats for result in results])
+    return (;actors=[result.stats for result in results],round.policy_version)
+end
+
+"""
+    collect_recurrent_round!(buffer, online, make_env, pids; epsilons, episodes_per_actor,
+                             sequence_length, seed, stride=sequence_length,
+                             max_steps=sequence_length)
+
+Synchronously collect and append a round. Leave the model and replay
+untouched during the call. Returns `(; actors)` with process IDs, counts
+and summed undiscounted returns in actor order. See [`start_recurrent_round`](@ref)
+for environment callbacks, worker setup and random streams.
+"""
+function collect_recurrent_round!(buffer::_RecurrentReplay,online::RecurrentQNetwork,
+                                  make_env,pids::AbstractVector{<:Integer};kwargs...)
+    _check_recurrent_width(buffer,length(Flux.initialstates(online.cell)))
+    round = start_recurrent_round(online,make_env,pids;kwargs...)
+    result = finish_recurrent_round!(buffer,round)
+    return (;result.actors)
 end

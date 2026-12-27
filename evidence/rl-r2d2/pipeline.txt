@@ -1,0 +1,73 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl -e 'include("examples/r2d2.jl"); run_r2d2(933:937; pipeline=true)'
+network_seed=933 replay_seed=934
+round=1 policy_version=0 lag_updates=0 mean_return_eps_0.2=0.8750 mean_return_eps_0.8=0.5000
+round=2 policy_version=0 lag_updates=20 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.6250
+round=3 policy_version=20 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 policy_version=40 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 policy_version=60 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 policy_version=80 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 policy_version=100 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 policy_version=120 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 policy_version=140 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 policy_version=160 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4055320479796 -0.5964034205282368; -0.5950333755077384 1.404370423846165]
+visible=2/2 masked=1/2 report_Q_max_error=0.0014034205
+network_seed=934 replay_seed=935
+round=1 policy_version=0 lag_updates=0 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 policy_version=0 lag_updates=20 mean_return_eps_0.2=0.5000 mean_return_eps_0.8=0.8750
+round=3 policy_version=20 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 policy_version=40 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 policy_version=60 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 policy_version=80 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 policy_version=100 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 policy_version=120 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 policy_version=140 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 policy_version=160 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4088254806892997 -0.5966159419560908; -0.593085065420849 1.401602857372794]
+visible=2/2 masked=1/2 report_Q_max_error=0.0038254807
+network_seed=935 replay_seed=936
+round=1 policy_version=0 lag_updates=0 mean_return_eps_0.2=0.0000 mean_return_eps_0.8=0.3750
+round=2 policy_version=0 lag_updates=20 mean_return_eps_0.2=-0.3750 mean_return_eps_0.8=0.6250
+round=3 policy_version=20 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 policy_version=40 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 policy_version=60 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 policy_version=80 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 policy_version=100 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 policy_version=120 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 policy_version=140 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 policy_version=160 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4074858582902254 -0.5966343476216641; -0.5936158818997385 1.402688103779945]
+visible=2/2 masked=1/2 report_Q_max_error=0.0024858583
+network_seed=936 replay_seed=937
+round=1 policy_version=0 lag_updates=0 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 policy_version=0 lag_updates=20 mean_return_eps_0.2=0.5000 mean_return_eps_0.8=0.8750
+round=3 policy_version=20 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 policy_version=40 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 policy_version=60 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 policy_version=80 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 policy_version=100 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 policy_version=120 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 policy_version=140 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 policy_version=160 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4046094342307822 -0.5928537191761846; -0.5974208567074223 1.4076429643756836]
+visible=2/2 masked=1/2 report_Q_max_error=0.0026429644
+network_seed=937 replay_seed=938
+round=1 policy_version=0 lag_updates=0 mean_return_eps_0.2=0.6250 mean_return_eps_0.8=0.5000
+round=2 policy_version=0 lag_updates=20 mean_return_eps_0.2=0.5000 mean_return_eps_0.8=0.8750
+round=3 policy_version=20 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=4 policy_version=40 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=5 policy_version=60 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.1250
+round=6 policy_version=80 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.6250
+round=7 policy_version=100 lag_updates=20 mean_return_eps_0.2=1.3750 mean_return_eps_0.8=1.0000
+round=8 policy_version=120 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.7500
+round=9 policy_version=140 lag_updates=20 mean_return_eps_0.2=1.5000 mean_return_eps_0.8=0.5000
+round=10 policy_version=160 lag_updates=20 mean_return_eps_0.2=1.1250 mean_return_eps_0.8=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4085049259962288 -0.5985106276625028; -0.5938947215846709 1.4009334492804735]
+visible=2/2 masked=1/2 report_Q_max_error=0.0040665507

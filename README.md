@@ -160,12 +160,14 @@ python3 scripts/check_report.py /tmp/juliafun-check /tmp/juliafun-targeted --jso
 
 ### 多进程 R2D2 记忆实验
 
-[多进程 R2D2 实验](examples/RL_R2D2.md)让两个 Julia 工作进程用不同的探索率玩同一个记忆游戏。第一步看线索，第三步才作答。每轮开始时，主进程把最新的 GRU 发给两个进程，收齐轨迹后按序列优先级训练。[五个种子的实测结果](evidence/rl-r2d2/results.txt)一致，保留线索时两题都答对，遮住线索时只能答对一题。四个动作价值与解析解的最大绝对误差低于 0.0062。
+[多进程 R2D2 实验](examples/RL_R2D2.md)让两个 Julia 工作进程用不同的探索率玩同一个记忆游戏。第一步看线索，第三步才作答。每轮开始时，主进程把最新的 GRU 发给两个进程，收齐轨迹后按序列优先级训练。[五个种子的同步训练结果](evidence/rl-r2d2/results.txt)一致，保留线索时两题都答对，遮住线索时只能答对一题。四个动作价值与解析解的最大绝对误差低于 0.0062。
 
 ```sh
 julia --startup-file=no --project=rl -e 'using Pkg; Pkg.instantiate()'
 julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 ```
+
+加上 [`--pipeline`](examples/RL_R2D2.md#采集下一轮时训练当前批次)，两个进程会在主进程训练时采集下一批。日志会显示每批使用的策略版本和入库时落后的更新次数。
 
 ### 延迟奖励、探索和离线策略迭代
 

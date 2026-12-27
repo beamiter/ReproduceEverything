@@ -32,6 +32,75 @@ import Distributed
         @test rewards[1:2] != rewards[3:4]
         @test [s.return_sum for s in stats] == vec(sum(reshape(Float64.(rewards),2,2);dims=1))
 
+        @testset "Collection overlaps learner updates with a frozen policy" begin
+            for version in (-1,true)
+                @test_throws ArgumentError start_recurrent_round(model,environment,pids;
+                    opts...,policy_version=version)
+            end
+            # Hold actor 1 before its first action until actor 2 has taken
+            # its last action. Bound both waits in case dispatch regresses
+            # to synchronous collection or a worker fails to start.
+            entered = Distributed.RemoteChannel()
+            completed = Distributed.RemoteChannel()
+            release = Distributed.RemoteChannel()
+            gated = i -> begin
+                initial,transition = environment(i)
+                episodes = Ref(0)
+                observe = rng -> begin
+                    if i == 1 && iszero(episodes[])
+                        put!(entered,nothing)
+                        timedwait(() -> isready(release),60) == :ok || error("actor timed out")
+                    end
+                    initial(rng)
+                end
+                advance = (a,rng) -> begin
+                    outcome = transition(a,rng)
+                    episodes[] += 1
+                    i == 2 && episodes[] == opts.episodes_per_actor && put!(completed,nothing)
+                    outcome
+                end
+                observe,advance
+            end
+            live = deepcopy(model)
+            staged = IndexedReplayBuffer{RecurrentSequence}(8)
+            pending = start_recurrent_round(live,gated,pids;opts...,policy_version=17)
+            attempts = Task[]
+            try
+                live.head.weight .*= -1
+                @test timedwait(() -> isready(entered) && isready(completed),60) == :ok
+                # Three contenders must reject the consumed handle while
+                # the winner is still waiting for actor 1.
+                for _ in 1:4
+                    attempt = @async try
+                        finish_recurrent_round!(staged,pending)
+                    catch err
+                        err isa ArgumentError || rethrow()
+                        nothing
+                    end
+                    push!(attempts,attempt)
+                end
+                @test timedwait(() -> count(istaskdone,attempts) == 3,15) == :ok
+                @test isempty(staged)
+            finally
+                put!(release,nothing)
+            end
+            result = only(filter(!isnothing,fetch.(attempts)))
+            @test result.policy_version == 17
+            @test result.actors == stats
+            @test length(staged) == length(replay)
+            @test all(isequal(getfield(a,f),getfield(b,f))
+                      for (a,b) in zip(staged.storage,replay.storage)
+                      for f in fieldnames(RecurrentSequence))
+            @test_throws ArgumentError finish_recurrent_round!(staged,pending)
+            @test length(staged) == 4 && staged.next_index == 5
+
+            discarded = start_recurrent_round(model,environment,pids;opts...)
+            close(discarded)
+            close(discarded)
+            @test_throws ArgumentError finish_recurrent_round!(staged,discarded)
+            @test length(staged) == 4 && staged.next_index == 5
+        end
+
         # Moving a logical actor to a different process must not change its
         # stream. Both actors must receive the new network this round.
         model.head.weight .*= -1
@@ -67,6 +136,13 @@ import Distributed
         failing = i -> (i == 2 ? error("actor unavailable") : environment(i))
         before = copy(replay.storage)
         @test_throws CompositeException collect_recurrent_round!(replay,model,failing,pids;opts...)
+        failed = start_recurrent_round(model,failing,pids;opts...)
+        @test_throws CompositeException finish_recurrent_round!(replay,failed)
+        @test_throws ArgumentError finish_recurrent_round!(replay,failed)
+        discarded_failure = start_recurrent_round(model,failing,pids;opts...)
+        @test_throws CompositeException close(discarded_failure)
+        close(discarded_failure)
+        @test_throws ArgumentError finish_recurrent_round!(replay,discarded_failure)
         @test replay.storage == before && replay.next_index == 1
 
         # Width changes cannot invalidate stored state, even if the first
@@ -80,6 +156,10 @@ import Distributed
         mixed = IndexedReplayBuffer{RecurrentSequence}(4)
         push!(mixed,RecurrentSequence(ones(1,3),[1,1],[0,1],[false,true]))
         @test_throws DimensionMismatch collect_round!(mixed,pids)
+        incompatible = start_recurrent_round(model,environment,pids;opts...)
+        @test_throws DimensionMismatch finish_recurrent_round!(mixed,incompatible)
+        @test_throws ArgumentError finish_recurrent_round!(replay,incompatible)
+        @test replay.storage == before && replay.next_index == 1
         @test length(mixed) == 1
     finally
         Distributed.rmprocs(pids)
