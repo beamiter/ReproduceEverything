@@ -2140,3 +2140,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
 397. [Live collection and replay](evidence/rl-apex/live.txt) reproduced
      all 16 batch reports and all ten action values from a recorded
      delivery order with fresh networks and an empty replay buffer.
+
+## Batch BX — an independent Ape-X replay worker
+
+398. The [replay service](rl/apex_replay.jl) keeps the indexed priority tree,
+     transitions and sampling RNG on a Julia worker. The learner forwards
+     accepted actor batches and trains locally between replay operations.
+399. [Replay tests](rl/test_apex_replay.jl) cover concurrent sampling and
+     stale priority writes after partial and complete ring overwrites. Keys
+     distinguish two replay pools even when they share a worker and slot.
+400. The [three-worker comparison](examples/RL_APEX.md#让独立进程维护回放池)
+     matched all 256 updates against a local ring. The [run log](evidence/rl-apex/replay.txt)
+     records 768 insertions, 8,192 sampled positions and ten matching action
+     values.

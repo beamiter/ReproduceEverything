@@ -1,4 +1,4 @@
-# julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl [--live]
+# julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl [--live | --remote]
 using Distributed, Flux, Printf, Random
 include(joinpath(@__DIR__, "..", "rl", "rl_final.jl"))
 using .JuliaFunRL
@@ -32,7 +32,8 @@ function payout_environment(_actor)
     return reset, step
 end
 
-function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4))
+function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4),
+                           replay=nothing, on_update=nothing)
     # One-hot features with a linear head give each state-action pair
     # its own parameter. Neither the network nor replay knows the payouts.
     model = Dense(5 => 2; bias=false, init=Flux.glorot_uniform(MersenneTwister(seed)))
@@ -42,7 +43,9 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4))
     episodes, updates_per_batch = 16, 16
     batches = 8 * length(pids)
     capacity = 3 * episodes * batches
-    replay = IndexedReplayBuffer{Transition{Vector{Float32}}}(capacity; rng=MersenneTwister(seed + 1))
+    if isnothing(replay)
+        replay = IndexedReplayBuffer{Transition{Vector{Float32}}}(capacity; rng=MersenneTwister(seed + 1))
+    end
     stream = start_apex_stream(model, target, payout_environment, pids;
         epsilons=[0.1, 0.8], batches_per_actor=8, episodes_per_batch=episodes,
         max_steps=3, n_steps=2, config, seed=seed + 2, arrival_order=order)
@@ -73,6 +76,7 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4))
                 batch = apex_replay_update!(model, target, optimizer, replay; batch_size=32, config)
                 @assert isfinite(batch.loss)
                 updates += 1
+                isnothing(on_update) || on_update(updates, batch)
                 updates % 32 == 0 && hard_update!(target, model)
             end
         end
@@ -93,12 +97,48 @@ function train_apex_payout(pids, seed, discount; order=repeat([2, 2, 1, 1], 4))
     return (; reports, delayed, values)
 end
 
-function run_apex(; live=false)
+function compare_apex_replay(pids, owner)
+    seed, discount = 941, 0.9
+    # Store the local trace only in this comparison. Check each remote
+    # update immediately so a divergence identifies its first step.
+    trace = NamedTuple[]
+    println("replay=local")
+    baseline = train_apex_payout(pids, seed, discount;
+        on_update=(_, batch) -> push!(trace, batch))
+    @assert length(trace) == 256
+    function check_update(n, batch)
+        for field in (:indices, :weights, :loss, :errors)
+            @assert isequal(getproperty(batch, field), getproperty(trace[n], field)) "update $n differs in $field"
+        end
+        @assert batch.updated == length(batch.indices) == 32 && batch.stale == 0
+    end
+
+    replay = start_apex_replay(owner, 768; seed=seed + 1)
+    try
+        println("replay=remote")
+        result = train_apex_payout(pids, seed, discount; replay, on_update=check_update)
+        @assert isequal(baseline, result)
+        stats = apex_replay_stats(replay)
+        @assert stats.pid == owner && owner ∉ pids
+        @assert stats.size == stats.capacity == stats.inserted == 768
+        @assert stats.sampled == stats.updated == 256 * 32 && stats.stale == 0
+        @printf("owner=%d size=%d inserted=%d sampled=%d updated=%d stale=%d\n",
+                stats.pid, stats.size, stats.inserted, stats.sampled, stats.updated, stats.stale)
+        println("identical_updates=256/256 identical_batch_reports=16/16 identical_Q=10/10")
+    finally
+        close(replay)
+    end
+end
+
+function run_apex(; live=false, remote=false)
+    live && remote && error("choose either --live or --remote")
     project = dirname(Base.active_project())
-    pids = addprocs(2; exeflags=`--project=$project --startup-file=no -O0`)
+    pids = addprocs(remote ? 3 : 2; exeflags=`--project=$project --startup-file=no -O0`)
     try
         @everywhere pids include($(@__FILE__))
-        if live
+        if remote
+            compare_apex_replay(pids[1:2], pids[3])
+        elseif live
             # Rebuild both networks and replay from scratch. Only the order
             # of the original deliveries is passed into the second run.
             first_run = train_apex_payout(pids, 941, 0.9; order=nothing)
@@ -118,6 +158,7 @@ function run_apex(; live=false)
 end
 
 if myid() == 1 && abspath(PROGRAM_FILE) == (@__FILE__)
-    isempty(ARGS) || ARGS == ["--live"] || error("only --live is supported")
-    run_apex(; live=!isempty(ARGS))
+    isempty(ARGS) || ARGS == ["--live"] || ARGS == ["--remote"] ||
+        error("usage: apex_dqn.jl [--live | --remote]")
+    run_apex(; live=ARGS == ["--live"], remote=ARGS == ["--remote"])
 end
