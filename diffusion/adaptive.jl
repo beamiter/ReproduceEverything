@@ -37,18 +37,28 @@ function Base.showerror(io::IO, e::FlowIntegrationError)
           ", evaluations=", e.evaluations, ")")
 end
 
-function _flow_slope!(out, field, x, times, t, inplace)
+# Segment zero is the original, continuous field interface.
+function _flow_slope!(out, field, x, times, t, inplace, segment)
     fill!(times, t)
     if inplace
         fill!(out, oftype(t, NaN))
-        field(out, x, times)
+        iszero(segment) ? field(out, x, times) : field(out, x, times, segment)
     else
-        y = field(x, times)
+        y = iszero(segment) ? field(x, times) : field(x, times, segment)
         y isa AbstractMatrix && size(y) == size(x) ||
             throw(DimensionMismatch("field output must match state shape"))
         copyto!(out, y)
     end
     return all(isfinite, out)
+end
+
+function _flow_first_step(t::T, target, initial, piecewise) where T
+    initial === nothing || return T(initial)
+    # A short segment can start just one representable time from its end.
+    # Only the automatic initial guess may be raised to this spacing.
+    smallest = piecewise && t != target ?
+        abs((target > t ? nextfloat(t) : prevfloat(t)) - t) : nextfloat(zero(T))
+    return max(abs(target-t)/T(10), smallest)
 end
 
 # Coefficients in each row sum to c. Writing the stage around the first
@@ -173,7 +183,7 @@ end
 """
     adaptive_integrate_field(field, x0; tspan=(0,1), rtol=1e-5, atol=1e-7,
         initial_step=nothing, max_step=nothing, max_steps=10_000,
-        saveat=(), tstops=(), inplace=false, on_sample=nothing)
+        saveat=(), tstops=(), piecewise=false, inplace=false, on_sample=nothing)
 
 Integrate a CPU batch with the embedded Dormand–Prince 5(4) pair. Each
 column follows the same time grid. Accept a step only if every component
@@ -203,8 +213,18 @@ Use `tstops` to force accepted step boundaries at known times, e.g. the
 edges of a narrow pulse. List them in integration order. Repeated times
 and endpoints are allowed. Distinct times must remain distinct in the
 working precision. Only `saveat` controls the returned sample grid. The
-step budget spans all intervals. The field must be continuous at each
-boundary because the solver reuses the endpoint slope.
+step budget spans all intervals. By default, the field must be continuous
+at each boundary because the solver reuses the endpoint slope.
+
+For a continuous state driven by a field with known jumps, set
+`piecewise=true` and pass `field(x,times,segment)` or, in place,
+`field(out,x,times,segment)`. The distinct interior `tstops` partition
+the time span. Segment 1 is always the earliest interval in physical
+time, including during reverse integration. At a switch both segments
+evaluate at the exact same time, each using its own field. The solver
+restarts the step size in each interval with `initial_step` (default:
+one tenth of that interval, at least one time increment in the direction
+of integration). Samples at a switch see the shared state.
 
 Pass `on_sample(index, time, sample)` to consume samples as they become
 available instead of storing the full history. The callback runs once per
@@ -218,13 +238,14 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
         tspan=(0,1), rtol::_FlowTolerance=1e-5, atol::_FlowTolerance=1e-7,
         initial_step::Union{Nothing,Real}=nothing,
         max_step::Union{Nothing,Real}=nothing, max_steps::Integer=10_000,
-        saveat=(), tstops=(), inplace::Bool=false, on_sample=nothing)
+        saveat=(), tstops=(), piecewise::Bool=false, inplace::Bool=false, on_sample=nothing)
     T = promote_type(Float32, float(eltype(x0)))
     t, goal, times = _flow_sampling(T, tspan, saveat)
     stops = _flow_stops(T, tspan, tstops)
     span = abs(goal-t)
     cap = max_step === nothing ? span : T(max_step)
-    step = initial_step === nothing ? max(span/T(10), nextfloat(zero(T))) : T(initial_step)
+    first_target = piecewise && !isempty(stops) ? first(stops) : goal
+    step = _flow_first_step(t, first_target, initial_step, piecewise)
     (max_step === nothing || isfinite(cap) && cap > 0) &&
         isfinite(step) && step > 0 || throw(ArgumentError("step sizes must be positive and finite"))
     max_steps isa Bool && throw(ArgumentError("max_steps must be an integer count"))
@@ -238,6 +259,11 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
     end
     x = Matrix{T}(x0)
     all(isfinite,x) || throw(ArgumentError("initial state overflow"))
+    tmat = Matrix{T}(undef, 1, size(x,2))
+    if piecewise && t != goal
+        valid = inplace ? applicable(field, x, x, tmat, 1) : applicable(field, x, tmat, 1)
+        valid || throw(ArgumentError("piecewise field must accept a final segment index"))
+    end
     stream = on_sample !== nothing
     stream && !applicable(on_sample, 1, t, x) &&
         throw(ArgumentError("on_sample must accept (index, time, sample)"))
@@ -255,7 +281,7 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
     t == goal && return (; state=x, time=t, times, saved, accepted, rejected, evaluations, max_error_ratio)
 
     # Rejected trials retain k1 and leave x, t, saved and idx untouched.
-    # The final derivative of each accepted trial starts the next one.
+    # The final derivative starts the next trial unless the field switches.
     a, c, e = T.(_DP_A), T.(_DP_C), T.(_DP_E)
     p = isempty(times) ? nothing : T.(_DP_P)
     direction = sign(goal-t)
@@ -267,13 +293,17 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
     k = let state = x
         ntuple(_ -> similar(state), 7)
     end
-    tmat = Matrix{T}(undef, 1, size(x,2))
-    evaluations += 1
-    _flow_slope!(k[1], field, x, tmat, t, inplace) ||
-        throw(FlowIntegrationError(:nonfinite, t, accepted, rejected, evaluations))
+    segment = piecewise ? (direction > 0 ? 1 : length(stops)+1) : 0
+    need_slope = true
     while t != goal
         accepted + rejected < max_steps ||
             throw(FlowIntegrationError(:budget, t, accepted, rejected, evaluations))
+        if need_slope
+            evaluations += 1
+            _flow_slope!(k[1], field, x, tmat, t, inplace, segment) ||
+                throw(FlowIntegrationError(:nonfinite, t, accepted, rejected, evaluations))
+            need_slope = false
+        end
         step = min(step, cap)
         # Compensate repeated additions under a step cap. A trailing
         # rounding residue must not consume an extra entire trial.
@@ -293,7 +323,7 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
             end
             at = row >= 6 ? stop : muladd(c[row], h, t)
             evaluations += 1
-            if !_flow_slope!(k[row], field, trial, tmat, at, inplace)
+            if !_flow_slope!(k[row], field, trial, tmat, at, inplace, segment)
                 finite = false
                 break
             end
@@ -321,6 +351,14 @@ function adaptive_integrate_field(field, x0::AbstractMatrix{<:Real};
                 next_stop += 1
                 target = next_stop <= length(stops) ? stops[next_stop] : goal
                 interval = abs(target-t)
+                if piecewise
+                    # The previous endpoint derivative and error estimate
+                    # belong to the other side of this exact boundary.
+                    segment += direction > 0 ? 1 : -1
+                    need_slope = true
+                    step = _flow_first_step(t, target, initial_step, piecewise)
+                    continue
+                end
             end
         else
             rejected += 1

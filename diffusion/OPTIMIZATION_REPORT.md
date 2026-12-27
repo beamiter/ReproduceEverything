@@ -388,5 +388,44 @@ result = adaptive_integrate_field(field, zeros(1,1);
 此例利用已知的脉冲位置和形状。求解器不会自动定位未给出的脉冲。
 指定时刻必须按积分方向排列，允许重复和区间端点。不同时间在工作精度下
 无法区分时会报错。反向积分使用降序时刻。所有区间共享 `max_steps`
-预算，拒绝的试步也计入。求解器复用边界导数，因此要求向量场在边界
-连续。若导数取值发生跳变，应分段调用求解器并分别指定两侧的向量场。
+预算，拒绝的试步也计入。默认模式复用边界导数，要求向量场在边界连续。
+
+## 已知切换时刻的分段向量场
+
+速度指令在 0.5 秒从 2 跳到 −1，位置保持连续。此时用
+`piecewise=true` 并把切换时刻放入 `tstops`。求解器在完全相同的时刻
+分别用前一段和后一段的指令求导，不需要给时间加减微小偏移。
+
+```julia
+include("diffusion/diffusion_final.jl")
+using .JuliaFunDiffusion
+velocity(y,t,j) = fill((2.,-1.)[j], size(y))
+opts = (;piecewise=true, tstops=(.5,), initial_step=1., rtol=1e-9, atol=1e-12)
+grid = [0., .5, .5, 1.]
+r = adaptive_integrate_field(velocity, zeros(1,1); opts..., saveat=grid)
+back = adaptive_integrate_field(velocity, r.state; opts..., tspan=(1.,0.), saveat=reverse(grid))
+@assert vec(r.saved) == reverse(vec(back.saved)) == [0., 1., 1., .5]
+@assert r.evaluations == back.evaluations == 14
+```
+
+- `field(y,t,j)` 和原地形式 `field!(out,y,t,j)` 的末参数是段号。
+  内部切换时刻去重后，按物理时间从早到晚从 1 编号。逆向时按降序给
+  `tstops`，求解器从最后一段开始。重复时刻和区间端点不增加段号。
+- 每段重新使用 `initial_step`，省略时取该段时长的十分之一，至少跨过沿积分方向的一个浮点时间间隔。
+  各段共享状态、工作数组、误差容差和试步预算。耗尽预算会抛出
+  `FlowIntegrationError`，其 `reason` 为 `:budget`，可检查停留时间与累计计数。
+  若全程有 N 个非空段且所有试步都完成了各级求值，场求值总数为
+  `N + 6*(accepted + rejected)`。
+- `saveat` 和流式回调 `on_sample` 可跨段使用。切换点重复采样返回相同的连续状态。
+  该模式不自动检测跳变，不支持在切换点重置状态。
+
+在 Julia 1.12.6、单线程、`-O1` 下，上例正向接受 2 步、拒绝 0 步，
+4 个采样值与解析解精确一致。手动分两次求解同样只需 14 次场求值。
+把同一跳变写成 `ifelse.(t .< .5, 2., -1.)` 交给默认连续场模式则超出其适用条件，
+实测拒绝 59 步，场求值 787 次，最大采样误差约 `7.34e-9`。
+
+另以 8 × 16 的 Float64 零矩阵为初值，64 个等长段循环使用
+`[1., -2., 3., -4.]`，原地填充导数，`initial_step=1.`，只保留终值。
+手动逐段调用与单次分段积分均求值 448 次，终值均为 −0.5。预热后
+5 次 `@timed` 的最小累计分配量分别为 720,896 和 12,880 字节。
+具体分配量随 Julia 版本与编译选项变化。

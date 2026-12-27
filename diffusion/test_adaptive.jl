@@ -376,3 +376,120 @@ end
     flat = adaptive_integrate_field(fail,x;tspan=(2,2),tstops=(2,2))
     @test flat.evaluations == 0 && flat.time == 2
 end
+
+@testset "Piecewise fields use both sides of the same boundary" begin
+    for T in (Float32, Float64), backward in (false, true)
+        edges = T[0, .25, .625, 1]
+        speeds = T[2, -1, 3]
+        integral(t) = 2min(t,T(.25)) - clamp(t-T(.25),zero(T),T(.375)) +
+                      3max(t-T(.625),zero(T))
+        grid = T[0, .125, .25, .25, .5, .625, .75, 1]
+        if backward
+            reverse!(grid)
+            reverse!(edges)
+        end
+        seen = Tuple{T,Int}[]
+        function velocity!(out, x, t, segment)
+            push!(seen, (first(t), segment))
+            fill!(out, speeds[segment])
+        end
+        # Repeated boundaries and endpoints do not consume segment indices.
+        opts = (;tspan=(first(edges),last(edges)), tstops=repeat(edges;inner=2),
+                piecewise=true, inplace=true, initial_step=1, saveat=grid)
+        initial = fill(integral(first(grid)),1,2)
+        r = @inferred adaptive_integrate_field(velocity!,initial; opts...,max_steps=3)
+        @test r.accepted == 3 && r.rejected == 0 && r.max_error_ratio == 0
+        @test r.evaluations == length(seen) == 21
+        @test last.(seen) == repeat(backward ? [3,2,1] : [1,2,3];inner=7)
+        @test first.(seen[1:7:end]) == edges[1:3]
+        @test first.(seen[6:7:end]) == first.(seen[7:7:end]) == edges[2:4]
+        @test r.saved[1,1,:] == r.saved[1,2,:] == integral.(grid)
+        @test r.state == r.saved[:,:,end]
+        @test all(==(integral(first(grid))),initial)
+
+        # A global budget of two steps stops before the next segment's
+        # first derivative. Only the accepted prefix has been emitted.
+        emitted = T[]
+        capture(i,t,x) = push!(emitted, t)
+        empty!(seen)
+        err = try
+            adaptive_integrate_field(velocity!,initial; opts...,max_steps=2,on_sample=capture)
+        catch ex
+            ex
+        end
+        @test err isa FlowIntegrationError && err.reason == :budget && err.time == edges[3]
+        @test err.accepted == 2 && err.rejected == 0 && err.evaluations == length(seen) == 14
+        @test emitted == filter(t -> backward ? t >= edges[3] : t <= edges[3], grid)
+    end
+end
+
+@testset "Piecewise rejection, dense output and segment restart" begin
+    x = [1. -2.; 0.5 3.]
+    rate(j) = j == 1 ? 3.0 : -5.0
+    field(y,t,j) = rate(j) .* y
+    truth(t) = x .* exp(3min(t,.5) - 5max(t-.5,0.))
+    opts = (;rtol=[1e-9 1e-10], atol=[1e-12,1e-11], max_step=.2)
+    grid = 0.:.025:1.
+    r = adaptive_integrate_field(field,x; opts...,piecewise=true,tstops=(.5,),saveat=grid)
+    @test r.rejected > 0 && r.max_error_ratio <= 1
+    @test r.evaluations == 2 + 6*(r.accepted+r.rejected)
+    @test all(isapprox(r.saved[:,:,i],truth(t);rtol=2e-9) for (i,t) in enumerate(grid))
+    # With default initial steps the same field should produce the same
+    # trajectory and evaluation counts as two independent smooth solves.
+    a = adaptive_integrate_field((y,t)->field(y,t,1),x; opts...,tspan=(0,.5))
+    b = adaptive_integrate_field((y,t)->field(y,t,2),a.state; opts...,tspan=(.5,1))
+    @test r.state == b.state && r.evaluations == a.evaluations + b.evaluations
+    @test r.accepted == a.accepted+b.accepted && r.rejected == a.rejected+b.rejected
+    samples = Matrix{Float64}[]
+    back = adaptive_integrate_field(field,r.state; opts...,piecewise=true,tstops=(.5,),
+        tspan=(1,0),saveat=reverse(grid),on_sample=(i,t,s)->push!(samples,copy(s)))
+    @test isempty(back.saved) && length(samples) == length(grid)
+    @test all(isapprox(s,truth(t);rtol=3e-9) for (s,t) in zip(samples,reverse(grid)))
+
+    err = try
+        adaptive_integrate_field((y,t,j)->j==1 ? zero(y) : fill(Inf,size(y)),x;
+                                 piecewise=true,tstops=[.5],initial_step=1.)
+    catch ex
+        ex
+    end
+    @test err isa FlowIntegrationError && err.reason == :nonfinite && err.time == .5
+    @test err.evaluations == 8 && err.accepted == 1 && err.rejected == 0
+    @test_throws ArgumentError adaptive_integrate_field((y,t)->y,x;piecewise=true,
+        saveat=[0],on_sample=(args...)->error("callback before validation"))
+end
+
+@testset "Piecewise automatic starts at adjacent times" begin
+    for T in (Float32, Float64), backward in (false, true)
+        mid = T(.5)
+        lo, hi = prevfloat(mid), nextfloat(mid)
+        edges = backward ? [hi,mid,lo] : [lo,mid,hi]
+        x = zeros(T,1,1)
+        speed(y,t,j) = fill(T(j),size(y))
+        opts = (;tspan=(first(edges),last(edges)),tstops=(mid,),piecewise=true)
+        r = adaptive_integrate_field(speed,x;opts...,saveat=edges)
+        @test r.accepted == 2 && r.rejected == 0 && r.evaluations == 14
+        @test only(r.state) == (backward ? -1 : 1)*((mid-lo)+2*(hi-mid))
+        # A one-ulp interior segment can also follow a long smooth solve.
+        inner = adaptive_integrate_field(speed,x;piecewise=true,
+            tspan=backward ? (1,0) : (0,1), tstops=backward ? (hi,mid) : (mid,hi))
+        @test inner.time == (backward ? 0 : 1)
+        @test inner.evaluations == 3+6*inner.accepted && inner.rejected == 0
+
+        # Neither an explicit step/cap nor a rejected step may be enlarged.
+        tiny = (mid-lo)/4
+        for control in ((;initial_step=tiny),(;max_step=tiny))
+            err = try
+                adaptive_integrate_field(speed,x;opts...,control...)
+            catch ex
+                ex
+            end
+            @test err isa FlowIntegrationError && err.reason == :stalled && err.time == first(edges)
+        end
+        err = try
+            adaptive_integrate_field((y,t,j)->T.(t .!= first(edges)),x;opts...,rtol=0,atol=eps(T)^2)
+        catch ex
+            ex
+        end
+        @test err isa FlowIntegrationError && err.reason == :stalled && err.rejected == 1
+    end
+end
