@@ -2463,3 +2463,44 @@ targeted suites passed 914 checks with verified inputs and logs. The
      batch CU, the replay peak was 980.24 s. Per-suite medians predicted
      692.44 s on that fixed assignment. The earlier 611.86 s forecast
      used a different assignment optimized for the medians.
+
+## Batch CY — contact duration and sampling phase
+
+460. [Contact windows](traj/contact_windows.jl) enclose the complete set of
+     contact times for a moving point and ball. Taking the union modulo
+     the sampling period gives bounds on the chance of seeing at least
+     one contact for a uniform initial phase.
+461. The [motion lab](examples/MOTION_LAB.md) lets readers shift the
+     sampling grid and export all 930 coverage estimates. In the two-pass
+     example, 0.50402 s of contact gives only a 26.79% detection chance
+     at a one-second interval because the phase windows overlap.
+     The [interval comparison](docs/motion_coverage.html) reads this
+     export to find the longest tested period meeting a detection target.
+
+## Batch CZ — tighter distance bounds in longitudinal planning
+
+462. [A* lookahead](astar/OPTIMIZATION_REPORT.md#位置区间重叠时的最小行驶距离)
+     bounds travel from each shared starting position. Across five
+     fixed tasks expansions fell from 4,553 to 2,428. Costs agreed
+     with uniform-cost search on the same discrete action set.
+
+## Batch DA — integrating through known jumps
+
+463. [Piecewise fields](diffusion/OPTIMIZATION_REPORT.md#已知切换时刻的分段向量场)
+     receive a segment index in chronological order. The two sides of
+     a switch can use different slopes at exactly the same timestamp,
+     including in reverse solves.
+464. The automatic initial step in each segment can advance between
+     adjacent floating-point times. [Checks](diffusion/test_adaptive.jl)
+     also cover explicit step caps, rejections and the shared budget.
+
+## Batch DB — vocabulary filtering with small top-k
+
+465. The [sampler](dl/sampling.jl) keeps a bounded heap for eligible
+     dense CPU inputs, then restores token order for probability filters
+     and the random draw. [Standalone tests](dl/test_sampling.jl) use
+     only the Julia standard library.
+466. A [cached decoding benchmark](dl/OPTIMIZATION_REPORT.md#sampling-with-a-large-vocabulary)
+     with four inputs and eight generated tokens each allocated
+     4,751,992 bytes versus 63,878,008 with the earlier sampler. Both
+     runs used the same one-layer Transformer and 16,384-token vocabulary.

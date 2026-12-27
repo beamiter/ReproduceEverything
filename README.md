@@ -49,6 +49,15 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 | 机器人与流体仿真 | [G1 运控](motion/README.md) · [并联踝](ankle/) · [WaterLily](waterlily/) · [DesktopVisual](desktop_visual/) |
 | 复核和查阅 | [离线回归](docs/OFFLINE_REGRESSION.md) · [Pluto 索引](docs/NOTEBOOKS.md) · [升级记录](UPGRADE_ROUNDS.md) |
 
+## 同一个算例，换一种计算方法
+
+| 想核对的问题 | 可复现的对照 |
+| --- | --- |
+| 每秒采一次，两次交会都可能漏掉吗？ | [轨迹实验室](examples/MOTION_LAB.md#同样每秒测一次什么时候开始)里从零开始能检出两次，推迟半秒会全部漏掉。[接触时段的并集](traj/OPTIMIZATION_REPORT.md#接触时长与周期采样覆盖率)给出随机起点的检出概率 26.79%。 |
+| 速度在指定时刻跳变，积分端点用哪个值？ | [分段向量场](diffusion/OPTIMIZATION_REPORT.md#已知切换时刻的分段向量场)按物理时间编号，切换点两侧分别求导。可反向积分，切换时刻也可以重复采样。 |
+| A* 能少扩展多少个节点？ | [纵向规划](astar/OPTIMIZATION_REPORT.md#位置区间重叠时的最小行驶距离)在五个固定场景里从 4,553 降至 2,428，最优代价与一致代价搜索相同。 |
+| 只从 32 个词元中抽样，需要为整张词表排序吗？ | [Transformer 采样](dl/OPTIMIZATION_REPORT.md#sampling-with-a-large-vocabulary)保留少量候选后再做概率筛选。16,384 词的单层模型中，四个输入各生成八步，缓存解码累计分配从 63.88 MB 降至 4.75 MB。 |
+
 ## 机器人策略复现
 
 在仓库根目录运行 `python3 examples/policy_audit.py`，只用 Python 标准库就能复核四个项目的归档结果。加 `--json` 可导出指标。脚本分别统计灵巧手曾经到达与最终保持目标的次数、PushT 逐回合分数、双臂交接与末段稳握，以及两组双足测试中的跌倒次数和步速。[策略回归说明](docs/OFFLINE_REGRESSION.md#机器人策略回归)列出了数据来源和重跑命令。
