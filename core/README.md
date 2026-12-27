@@ -12,7 +12,7 @@ julia --startup-file=no --project=core -e 'using Pkg; Pkg.test()'
 `using JuliaFun` 导出：
 
 - Geometry：`nearest_segment_index`、`get_line_segments_points`、`revise_id`；真实投影距离选段，保留`[x1,y1,x2,y2,length]`记录。
-- Vehicle：`bicycle_velocity`、`bicycle_step`、`bicycle_step_jacobian`、`bicycle_rollout`、`ellipse_value`、`ellipse_gradient`；弧度制，椭圆内部残差为正。
+- Vehicle 提供 `bicycle_velocity`、`bicycle_step`、`bicycle_step_jacobian`、`bicycle_rollout`、`bicycle_rollout_pullback`、`bicycle_rollout_pullback!`、`ellipse_value`、`ellipse_gradient`。角度用弧度，椭圆内部残差为正。
 - Trajectory：`compensate_global`、`evolve_waypoints`、`rotate_state`、`simplify_setp`、`construct_setp_struct`；非破坏式返回，旋转沿原接口的顺时针约定。
 - Learning：`sinusoidal_time_embedding`；输入`1×batch`，输出`emb_dim×batch`，维数为至少2的偶数。
 
@@ -53,6 +53,37 @@ estimate = collect(next) + B * [0.001, 0, 0]
 ```
 
 直行附近通过级数计算弦长的导数。零速度时仍可计算速度灵敏度，零时长时 `B[:, 3]` 是对应参考点的瞬时速度和车身角速度。每次求导都固定车身尺寸与参考点。
+
+### 哪段转向最影响终点
+
+后轴先后直行两段，每段 2 m。分别给两段的转角增加 0.001 rad，终点横向位移的一阶预测分别为 3 mm 和 1 mm。第一段结束时的航向偏差会在第二段继续产生横移。
+
+```julia
+using JuliaFun
+
+start = (0., 0., 0.)
+commands = [(0., 2., 1.), (0., 2., 1.)]
+g = bicycle_rollout_pullback(start, commands, (0, 1, 0); L=2)
+@assert g.final == (4, 0, 0)
+@assert g.initial == (0, 1, 4)
+@assert first.(g.controls) == [3, 1]
+
+# 复用同一块存储，改求终点 x 坐标对各段指令的梯度
+gx = bicycle_rollout_pullback!(g.controls, start, commands, (1, 0, 0); L=2)
+@assert gx.controls == [(0, 1, 2), (0, 1, 2)]
+```
+
+第三个输入是标量目标对末端 `(x, y, θ)` 的梯度，按推演精度转换。上例的 `(0, 1, 0)` 选取末端 y。若目标为到指定点距离平方的一半，传入 `(x - x_goal, y - y_goal, 0)`。`initial` 是对初始位姿的梯度，`controls[i]` 是对第 i 段转角、速度和时长的梯度。
+
+算法先在输出向量里保存每段起点，再倒序用单步解析导数计算 `B' * λ` 和 `A' * λ`。前者覆盖该段的起点，后者传给上一段。计算量随段数线性增长。`!` 版本复用 `Vector{NTuple{3,T}}`，其中 `T` 为推演的浮点类型。缓冲区长度须等于指令数，不能与任何输入共用存储。需要保留上一轮梯度时先复制它。
+
+运行 `julia --startup-file=no --project=core benchmarks/bicycle_pullback.jl` 可[复核三种写法](../benchmarks/bicycle_pullback.jl)。在 Julia 1.12.6 单线程的一次测试中，10,000 段 Float64 指令的最大梯度绝对差为 7.11 × 10⁻¹⁵。下表是预热后 31 次耗时的中位数和单次新增堆分配量，耗时会随机器和负载变化。
+
+| 计算方式 | 耗时 | 堆分配 |
+| --- | ---: | ---: |
+| 逐段保存 `bicycle_step_jacobian` 矩阵再反传 | 4.89 ms | 6,640,224 B |
+| `bicycle_rollout_pullback` | 2.31 ms | 240,072 B |
+| `bicycle_rollout_pullback!` 复用输出 | 1.48 ms | 0 B |
 
 ### 数值边界
 

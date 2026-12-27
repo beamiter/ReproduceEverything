@@ -1,6 +1,7 @@
 module VehicleHelpers
 
 export bicycle_velocity, bicycle_step, bicycle_step_jacobian, bicycle_rollout
+export bicycle_rollout_pullback, bicycle_rollout_pullback!
 export ellipse_value, ellipse_gradient
 
 _valid_scalar(x) = x isa Real && !(x isa Bool) && isfinite(x)
@@ -146,20 +147,9 @@ function _sinc_derivative(h, sh, ch)
     end
 end
 
-"""
-    bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
-
-Return `(; next, A, B)` for one [`bicycle_step`](@ref), with the same pose
-tuple `next` and two analytic 3×3 Jacobians. Rows are ordered as `(x, y, θ)`.
-Columns of `A` are the initial pose coordinates. Columns of `B` are steering
-angle, signed speed and duration `(δ, v, dt)`. For a fixed time step, use
-`B[:, 1:2]`. At `dt = 0` the last column is the right derivative.
-
-The speed and pose must use the same reference point. Dimensions are fixed
-during differentiation. Non-finite derivatives raise `ArgumentError`.
-"""
-function bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
-    pose, δ, v, dt, ref, L, lr = _step_inputs(state, δ, v, dt, ref, L, lr)
+# Only the third column of A differs from the identity. Keep the four
+# nontrivial columns as tuples so a pullback need not materialize matrices.
+function _step_columns(pose, δ, v, dt, ref, L, lr)
     (; next, d, dx, dy, h, sh, ch, cm, sm, gain, cb) =
         _bicycle_arc(pose, δ, v, dt, ref, L, lr)
 
@@ -183,15 +173,66 @@ function bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
 
     # Varying distance moves the endpoint along its final unit tangent.
     ce, se = cm * ch - sm * sh, sm * ch + cm * sh
-    A = [one(d)  zero(d) -dy
-         zero(d) one(d)   dx
-         zero(d) zero(d)  one(d)]
     T = typeof(d)
-    B = T[dxδ   dt*ce   v*ce
-          dyδ   dt*se   v*se
-          turnδ _scaled_product(dt, gain, L) _scaled_product(v, gain, L)]
-    all(isfinite, B) || throw(ArgumentError("bicycle step Jacobian overflows"))
+    heading = (-dy, dx, one(d))
+    steering = T.((dxδ, dyδ, turnδ))
+    speed = (dt * ce, dt * se, _scaled_product(dt, gain, L))
+    duration = (v * ce, v * se, _scaled_product(v, gain, L))
+    all(isfinite, steering) && all(isfinite, speed) && all(isfinite, duration) ||
+        throw(ArgumentError("bicycle step Jacobian overflows"))
+    return (; next, heading, steering, speed, duration)
+end
+
+"""
+    bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
+
+Return `(; next, A, B)` for one [`bicycle_step`](@ref), with the same pose
+tuple `next` and two analytic 3×3 Jacobians. Rows are ordered as `(x, y, θ)`.
+Columns of `A` are the initial pose coordinates. Columns of `B` are steering
+angle, signed speed and duration `(δ, v, dt)`. For a fixed time step, use
+`B[:, 1:2]`. At `dt = 0` the last column is the right derivative.
+
+The speed and pose must use the same reference point. Dimensions are fixed
+during differentiation. Non-finite derivatives raise `ArgumentError`.
+"""
+function bicycle_step_jacobian(state, δ, v, dt; ref=:rear, L=2.7, lr=1.5)
+    (; next, heading, steering, speed, duration) =
+        _step_columns(_step_inputs(state, δ, v, dt, ref, L, lr)...)
+    z, u = zero(next[1]), one(next[1])
+    A = [u z heading[1]
+         z u heading[2]
+         z z heading[3]]
+    B = [steering[1] speed[1] duration[1]
+         steering[2] speed[2] duration[2]
+         steering[3] speed[3] duration[3]]
     return (; next, A, B)
+end
+
+function _check_overlap(out, input)
+    out isa Vector && input isa AbstractVector && Base.mightalias(out, input) &&
+        throw(ArgumentError("gradient buffer overlaps a rollout input"))
+end
+
+function _rollout_inputs(initial, controls, ref, L, lr, out=nothing)
+    controls isa Union{Tuple,AbstractVector} ||
+        throw(ArgumentError("controls must be a vector or tuple of triples"))
+    S = _pose_type(initial, ref, L, lr)
+    for control in controls
+        # A vector of views can alias the output through its inner vectors.
+        _check_overlap(out, control)
+        S = _control_type(S, _triple(control)...)
+    end
+    T = float(S)
+    return _initial_pose(T, initial, ref, L, lr), T(L), T(lr)
+end
+
+function _rollout_starts!(path, pose::NTuple{3,T}, controls, ref, L, lr) where T
+    for (i, control) in enumerate(controls)
+        path[i] = pose
+        δ, v, dt = T.(_triple(control))
+        pose = _bicycle_arc(pose, δ, v, dt, ref, L, lr).next
+    end
+    return pose
 end
 
 """
@@ -204,23 +245,70 @@ type is promoted across the initial pose, vehicle dimensions and all
 controls before integration. Inputs are unchanged.
 """
 function bicycle_rollout(initial, controls; ref=:rear, L=2.7, lr=1.5)
-    controls isa Union{Tuple,AbstractVector} ||
-        throw(ArgumentError("controls must be a vector or tuple of triples"))
-    S = _pose_type(initial, ref, L, lr)
-    for control in controls
-        S = _control_type(S, _triple(control)...)
-    end
-    T = float(S)
-    pose = _initial_pose(T, initial, ref, L, lr)
-    path = Vector{NTuple{3,T}}(undef, length(controls) + 1)
-    path[1] = pose
-    L, lr = T(L), T(lr)
-    for (i, control) in enumerate(controls)
-        δ, v, dt = T.(_triple(control))
-        pose = _bicycle_arc(pose, δ, v, dt, ref, L, lr).next
-        path[i + 1] = pose
-    end
+    pose, L, lr = _rollout_inputs(initial, controls, ref, L, lr)
+    path = Vector{typeof(pose)}(undef, length(controls) + 1)
+    path[end] = _rollout_starts!(path, pose, controls, ref, L, lr)
     return path
+end
+
+"""
+    bicycle_rollout_pullback(initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+
+Differentiate a scalar function of the last pose of [`bicycle_rollout`](@ref).
+Pass its gradient with respect to the last `(x, y, θ)` as the three finite
+reals in `terminal`. For example, `(0, 1, 0)` selects the final y coordinate.
+The seed is converted to the rollout's floating-point type.
+
+Return `(; final, initial, controls)` with the final pose, the gradient with
+respect to the initial pose and one `(∂δ, ∂v, ∂dt)` gradient per command.
+The duration derivative at zero is one-sided. Vehicle dimensions are fixed.
+The reverse sweep takes linear time and uses only the output for storage.
+"""
+function bicycle_rollout_pullback(initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+    pose, L, lr = _rollout_inputs(initial, controls, ref, L, lr)
+    out = Vector{typeof(pose)}(undef, length(controls))
+    return _rollout_pullback!(out, pose, controls, terminal, ref, L, lr)
+end
+
+"""
+    bicycle_rollout_pullback!(out, initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+
+Like [`bicycle_rollout_pullback`](@ref), reusing a vector of gradient tuples
+as the returned `controls` field. Supply a `Vector{NTuple{3,T}}` of the same
+length as `controls`, where `T` is the rollout's floating-point type. The
+buffer must not overlap the inputs. Its contents are undefined on error.
+"""
+function bicycle_rollout_pullback!(out, initial, controls, terminal; ref=:rear, L=2.7, lr=1.5)
+    _check_overlap(out, initial)
+    _check_overlap(out, controls)
+    _check_overlap(out, terminal)
+    pose, L, lr = _rollout_inputs(initial, controls, ref, L, lr, out)
+    out isa Vector{typeof(pose)} || throw(ArgumentError("expected a vector of $(typeof(pose))"))
+    length(out) == length(controls) || throw(DimensionMismatch("expected one gradient per control"))
+    return _rollout_pullback!(out, pose, controls, terminal, ref, L, lr)
+end
+
+_dot3(a, b) = a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+
+function _rollout_pullback!(out, pose::NTuple{3,T}, controls, terminal, ref, L, lr) where T
+    seed = _triple(terminal)
+    all(_valid_scalar, seed) || throw(ArgumentError("expected a finite terminal gradient"))
+    λ = T.(seed)
+    all(isfinite, λ) || throw(ArgumentError("terminal gradient overflows"))
+
+    # Recompute each arc from its saved start, then replace that pose with
+    # B'λ. Use the local displacement even if absolute positions rounded it away.
+    final = _rollout_starts!(out, pose, controls, ref, L, lr)
+    for i in reverse(eachindex(out))
+        δ, v, dt = T.(_triple(controls[firstindex(controls) + i - 1]))
+        (; heading, steering, speed, duration) = _step_columns(out[i], δ, v, dt, ref, L, lr)
+        grad = (_dot3(steering, λ), _dot3(speed, λ), _dot3(duration, λ))
+        λ = (λ[1], λ[2], _dot3(heading, λ))
+        all(isfinite, grad) && isfinite(λ[3]) ||
+            throw(ArgumentError("bicycle rollout gradient overflows"))
+        out[i] = grad
+    end
+    return (; final, initial=λ, controls=out)
 end
 
 coordinate_difference(x, y) = float(x - y)
