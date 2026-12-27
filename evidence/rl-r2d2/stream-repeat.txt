@@ -1,0 +1,27 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl examples/r2d2_stream.jl
+network_seed=933 replay_seed=934
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=1 batch=1 policy_version=0 lag_updates=10 mean_return=0.8750
+arrival=3 actor=2 batch=2 policy_version=0 lag_updates=20 mean_return=0.6250
+arrival=4 actor=2 batch=3 policy_version=20 lag_updates=10 mean_return=0.5000
+arrival=5 actor=1 batch=2 policy_version=10 lag_updates=30 mean_return=1.5000
+arrival=6 actor=2 batch=4 policy_version=30 lag_updates=20 mean_return=0.6250
+arrival=7 actor=1 batch=3 policy_version=40 lag_updates=20 mean_return=1.5000
+arrival=8 actor=2 batch=5 policy_version=50 lag_updates=20 mean_return=1.1250
+arrival=9 actor=1 batch=4 policy_version=60 lag_updates=20 mean_return=1.1250
+arrival=10 actor=2 batch=6 policy_version=70 lag_updates=20 mean_return=0.6250
+arrival=11 actor=1 batch=5 policy_version=80 lag_updates=20 mean_return=1.3750
+arrival=12 actor=2 batch=7 policy_version=90 lag_updates=20 mean_return=1.0000
+arrival=13 actor=1 batch=6 policy_version=100 lag_updates=20 mean_return=1.1250
+arrival=14 actor=2 batch=8 policy_version=110 lag_updates=20 mean_return=0.7500
+arrival=15 actor=1 batch=7 policy_version=120 lag_updates=20 mean_return=1.3750
+arrival=16 actor=2 batch=9 policy_version=130 lag_updates=20 mean_return=0.5000
+arrival=17 actor=1 batch=8 policy_version=140 lag_updates=20 mean_return=1.5000
+arrival=18 actor=2 batch=10 policy_version=150 lag_updates=20 mean_return=0.7500
+arrival=19 actor=1 batch=9 policy_version=160 lag_updates=20 mean_return=1.5000
+arrival=20 actor=1 batch=10 policy_version=180 lag_updates=10 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4047345646674712 -0.5941304220148009; -0.5951569724185383 1.4054103988353908]
+visible=2/2 masked=1/2 report_Q_max_error=0.00086957799

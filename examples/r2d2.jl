@@ -88,6 +88,10 @@ function train_cue_recall(pids, seed; pipeline=false)
         @assert length(buffer) == sequences
     end
     @assert sequences == 320 && steps == 1600 && updates == 200
+    evaluate_cue_recall(model, pids, steps, sequences, updates)
+end
+
+function evaluate_cue_recall(model, pids, steps, sequences, updates)
     visible = stack(report_values(model, cue) for cue in 1:2)
     masked = stack(report_values(model, cue; mask_cue=true) for cue in 1:2)
     correct(q) = count(cue -> argmax(q[:, cue]) == cue, 1:2)

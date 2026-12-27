@@ -1,0 +1,123 @@
+Julia 1.12.6, Flux 0.16.10, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+
+julia -O0 --startup-file=no --project=rl -e 'include("examples/r2d2_stream.jl"); run_r2d2_stream(933:937)'
+network_seed=933 replay_seed=934
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=2 batch=2 policy_version=0 lag_updates=10 mean_return=0.6250
+arrival=3 actor=1 batch=1 policy_version=0 lag_updates=20 mean_return=0.8750
+arrival=4 actor=2 batch=3 policy_version=10 lag_updates=20 mean_return=0.5000
+arrival=5 actor=2 batch=4 policy_version=30 lag_updates=10 mean_return=0.6250
+arrival=6 actor=2 batch=5 policy_version=40 lag_updates=10 mean_return=1.1250
+arrival=7 actor=1 batch=2 policy_version=20 lag_updates=40 mean_return=1.5000
+arrival=8 actor=2 batch=6 policy_version=50 lag_updates=20 mean_return=0.6250
+arrival=9 actor=1 batch=3 policy_version=60 lag_updates=20 mean_return=1.5000
+arrival=10 actor=2 batch=7 policy_version=70 lag_updates=20 mean_return=1.0000
+arrival=11 actor=1 batch=4 policy_version=80 lag_updates=20 mean_return=1.1250
+arrival=12 actor=2 batch=8 policy_version=90 lag_updates=20 mean_return=0.7500
+arrival=13 actor=1 batch=5 policy_version=100 lag_updates=20 mean_return=1.3750
+arrival=14 actor=2 batch=9 policy_version=110 lag_updates=20 mean_return=0.5000
+arrival=15 actor=1 batch=6 policy_version=120 lag_updates=20 mean_return=1.1250
+arrival=16 actor=2 batch=10 policy_version=130 lag_updates=20 mean_return=0.7500
+arrival=17 actor=1 batch=7 policy_version=140 lag_updates=20 mean_return=1.3750
+arrival=18 actor=1 batch=8 policy_version=160 lag_updates=10 mean_return=1.5000
+arrival=19 actor=1 batch=9 policy_version=170 lag_updates=10 mean_return=1.5000
+arrival=20 actor=1 batch=10 policy_version=180 lag_updates=10 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.404273680526951 -0.594484380626071; -0.595281475229162 1.4060734238564556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0010734239
+network_seed=934 replay_seed=935
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=2 batch=2 policy_version=0 lag_updates=10 mean_return=0.8750
+arrival=3 actor=1 batch=1 policy_version=0 lag_updates=20 mean_return=0.6250
+arrival=4 actor=2 batch=3 policy_version=10 lag_updates=20 mean_return=0.5000
+arrival=5 actor=1 batch=2 policy_version=20 lag_updates=20 mean_return=1.5000
+arrival=6 actor=2 batch=4 policy_version=30 lag_updates=20 mean_return=0.6250
+arrival=7 actor=1 batch=3 policy_version=40 lag_updates=20 mean_return=1.5000
+arrival=8 actor=2 batch=5 policy_version=50 lag_updates=20 mean_return=1.1250
+arrival=9 actor=1 batch=4 policy_version=60 lag_updates=20 mean_return=1.1250
+arrival=10 actor=2 batch=6 policy_version=70 lag_updates=20 mean_return=0.6250
+arrival=11 actor=1 batch=5 policy_version=80 lag_updates=20 mean_return=1.3750
+arrival=12 actor=2 batch=7 policy_version=90 lag_updates=20 mean_return=1.0000
+arrival=13 actor=1 batch=6 policy_version=100 lag_updates=20 mean_return=1.1250
+arrival=14 actor=2 batch=8 policy_version=110 lag_updates=20 mean_return=0.7500
+arrival=15 actor=1 batch=7 policy_version=120 lag_updates=20 mean_return=1.3750
+arrival=16 actor=2 batch=9 policy_version=130 lag_updates=20 mean_return=0.5000
+arrival=17 actor=1 batch=8 policy_version=140 lag_updates=20 mean_return=1.5000
+arrival=18 actor=2 batch=10 policy_version=150 lag_updates=20 mean_return=0.7500
+arrival=19 actor=1 batch=9 policy_version=160 lag_updates=20 mean_return=1.5000
+arrival=20 actor=1 batch=10 policy_version=180 lag_updates=10 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4094255173625574 -0.5979867397744236; -0.5883156572622018 1.4021822881320087]
+visible=2/2 masked=1/2 report_Q_max_error=0.0066843427
+network_seed=935 replay_seed=936
+arrival=1 actor=1 batch=1 policy_version=0 lag_updates=0 mean_return=0.0000
+arrival=2 actor=2 batch=1 policy_version=0 lag_updates=10 mean_return=0.3750
+arrival=3 actor=1 batch=2 policy_version=0 lag_updates=20 mean_return=-0.3750
+arrival=4 actor=2 batch=2 policy_version=10 lag_updates=20 mean_return=0.8750
+arrival=5 actor=1 batch=3 policy_version=20 lag_updates=20 mean_return=1.5000
+arrival=6 actor=2 batch=3 policy_version=30 lag_updates=20 mean_return=0.5000
+arrival=7 actor=1 batch=4 policy_version=40 lag_updates=20 mean_return=1.1250
+arrival=8 actor=2 batch=4 policy_version=50 lag_updates=20 mean_return=0.6250
+arrival=9 actor=1 batch=5 policy_version=60 lag_updates=20 mean_return=1.3750
+arrival=10 actor=2 batch=5 policy_version=70 lag_updates=20 mean_return=1.1250
+arrival=11 actor=1 batch=6 policy_version=80 lag_updates=20 mean_return=1.1250
+arrival=12 actor=2 batch=6 policy_version=90 lag_updates=20 mean_return=0.6250
+arrival=13 actor=1 batch=7 policy_version=100 lag_updates=20 mean_return=1.3750
+arrival=14 actor=2 batch=7 policy_version=110 lag_updates=20 mean_return=1.0000
+arrival=15 actor=1 batch=8 policy_version=120 lag_updates=20 mean_return=1.5000
+arrival=16 actor=2 batch=8 policy_version=130 lag_updates=20 mean_return=0.7500
+arrival=17 actor=1 batch=9 policy_version=140 lag_updates=20 mean_return=1.5000
+arrival=18 actor=2 batch=9 policy_version=150 lag_updates=20 mean_return=0.5000
+arrival=19 actor=1 batch=10 policy_version=160 lag_updates=20 mean_return=1.1250
+arrival=20 actor=2 batch=10 policy_version=170 lag_updates=20 mean_return=0.7500
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4051781680753224 -0.5999320953908976; -0.5905100608738263 1.4020253597626622]
+visible=2/2 masked=1/2 report_Q_max_error=0.0049320954
+network_seed=936 replay_seed=937
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=2 batch=2 policy_version=0 lag_updates=10 mean_return=0.8750
+arrival=3 actor=1 batch=1 policy_version=0 lag_updates=20 mean_return=0.6250
+arrival=4 actor=2 batch=3 policy_version=10 lag_updates=20 mean_return=0.5000
+arrival=5 actor=1 batch=2 policy_version=20 lag_updates=20 mean_return=1.5000
+arrival=6 actor=2 batch=4 policy_version=30 lag_updates=20 mean_return=0.6250
+arrival=7 actor=1 batch=3 policy_version=40 lag_updates=20 mean_return=1.5000
+arrival=8 actor=1 batch=4 policy_version=60 lag_updates=10 mean_return=1.1250
+arrival=9 actor=2 batch=5 policy_version=50 lag_updates=30 mean_return=1.1250
+arrival=10 actor=1 batch=5 policy_version=70 lag_updates=20 mean_return=1.3750
+arrival=11 actor=2 batch=6 policy_version=80 lag_updates=20 mean_return=0.6250
+arrival=12 actor=1 batch=6 policy_version=90 lag_updates=20 mean_return=1.1250
+arrival=13 actor=2 batch=7 policy_version=100 lag_updates=20 mean_return=1.0000
+arrival=14 actor=1 batch=7 policy_version=110 lag_updates=20 mean_return=1.3750
+arrival=15 actor=2 batch=8 policy_version=120 lag_updates=20 mean_return=0.7500
+arrival=16 actor=1 batch=8 policy_version=130 lag_updates=20 mean_return=1.5000
+arrival=17 actor=2 batch=9 policy_version=140 lag_updates=20 mean_return=0.5000
+arrival=18 actor=1 batch=9 policy_version=150 lag_updates=20 mean_return=1.5000
+arrival=19 actor=2 batch=10 policy_version=160 lag_updates=20 mean_return=0.7500
+arrival=20 actor=1 batch=10 policy_version=170 lag_updates=20 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4020760109665518 -0.5930437175219675; -0.5946916691763747 1.4082216456483556]
+visible=2/2 masked=1/2 report_Q_max_error=0.0032216456
+network_seed=937 replay_seed=938
+arrival=1 actor=2 batch=1 policy_version=0 lag_updates=0 mean_return=0.5000
+arrival=2 actor=1 batch=1 policy_version=0 lag_updates=10 mean_return=0.6250
+arrival=3 actor=2 batch=2 policy_version=0 lag_updates=20 mean_return=0.8750
+arrival=4 actor=1 batch=2 policy_version=10 lag_updates=20 mean_return=1.5000
+arrival=5 actor=2 batch=3 policy_version=20 lag_updates=20 mean_return=0.5000
+arrival=6 actor=1 batch=3 policy_version=30 lag_updates=20 mean_return=1.5000
+arrival=7 actor=2 batch=4 policy_version=40 lag_updates=20 mean_return=0.6250
+arrival=8 actor=1 batch=4 policy_version=50 lag_updates=20 mean_return=1.1250
+arrival=9 actor=2 batch=5 policy_version=60 lag_updates=20 mean_return=1.1250
+arrival=10 actor=1 batch=5 policy_version=70 lag_updates=20 mean_return=1.3750
+arrival=11 actor=2 batch=6 policy_version=80 lag_updates=20 mean_return=0.6250
+arrival=12 actor=1 batch=6 policy_version=90 lag_updates=20 mean_return=1.1250
+arrival=13 actor=2 batch=7 policy_version=100 lag_updates=20 mean_return=1.0000
+arrival=14 actor=1 batch=7 policy_version=110 lag_updates=20 mean_return=1.3750
+arrival=15 actor=2 batch=8 policy_version=120 lag_updates=20 mean_return=0.7500
+arrival=16 actor=1 batch=8 policy_version=130 lag_updates=20 mean_return=1.5000
+arrival=17 actor=2 batch=9 policy_version=140 lag_updates=20 mean_return=0.5000
+arrival=18 actor=1 batch=9 policy_version=150 lag_updates=20 mean_return=1.5000
+arrival=19 actor=2 batch=10 policy_version=160 lag_updates=20 mean_return=0.7500
+arrival=20 actor=1 batch=10 policy_version=170 lag_updates=20 mean_return=1.1250
+workers=[2, 3] steps=1600 sequences=320 updates=200
+report_Q_by_cue=[1.4056542531619032 -0.5988895790025368; -0.5912678391936697 1.4031173334868927]
+visible=2/2 masked=1/2 report_Q_max_error=0.003889579

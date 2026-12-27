@@ -169,6 +169,8 @@ julia -O0 --startup-file=no --project=rl examples/r2d2.jl
 
 加上 [`--pipeline`](examples/RL_R2D2.md#采集下一轮时训练当前批次)，两个进程会在主进程训练时采集下一批。日志会显示每批使用的策略版本和入库时落后的更新次数。
 
+[独立采集与顺序重放](examples/RL_R2D2_STREAM.md)让快进程连续交回多批数据。用同一个种子训练两次，前五批的进程顺序分别是 2、2、1、2、2 和 2、1、2、2、1。运行 `julia -O0 --startup-file=no --project=rl examples/r2d2_stream.jl --replay` 可按归档顺序重新训练五组模型。
+
 ### 延迟奖励、探索和离线策略迭代
 
 [五步决策实验](examples/RL_DELAYED_CHOICE.md)先让 R-MAX 从零收集 4,720 次交互，再把同一批记录交给 LSPI 和三个风险水平的 Expectile Q-learning。确定的 0.225 分与延迟抽奖之间，LSPI 选择继续，τ = 0.2 的策略选择立即领取。实验附解析解与逐项对照。

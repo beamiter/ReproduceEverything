@@ -2015,3 +2015,12 @@ targeted suites passed 914 checks with verified inputs and logs. The
      and update lag for each incoming batch. [Worker tests](rl/test_recurrent_workers.jl)
      hold one actor before its first action while the learner changes weights,
      then compare both actors' sequences with synchronous collection.
+
+## Batch BN — independent recurrent actors and recorded delivery order
+
+374. [Independent collection](rl/recurrent_stream.jl) accepts a batch from one
+     actor and dispatches its next request without waiting for the others.
+     A lag limit can exclude outdated sequences from replay.
+375. [Delivery tests](rl/test_recurrent_stream.jl) hold back one actor and
+     check the faster actor can deliver twice. The [training example](examples/RL_R2D2_STREAM.md)
+     uses recorded actor indices to reproduce the order of learner updates.

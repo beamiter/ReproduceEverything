@@ -42,6 +42,52 @@ function _check_recurrent_width(buffer,width)
     end
 end
 
+function _recurrent_version(value)
+    value isa Integer && !(value isa Bool) && 0 <= value <= typemax(Int) ||
+        throw(ArgumentError("policy_version must be a nonnegative platform integer"))
+    return Int(value)
+end
+
+function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+    Base.require_one_based_indexing(pids,epsilons)
+    workers = Distributed.workers()
+    !isempty(pids) && allunique(pids) &&
+        all(pid -> pid != Distributed.myid() && pid in workers,pids) ||
+        throw(ArgumentError("expected distinct, active worker IDs"))
+    length(epsilons) == length(pids) ||
+        throw(DimensionMismatch("provide one epsilon per worker"))
+    n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)
+    probabilities = map(_actor_epsilon,epsilons)
+    seed isa Bool && throw(ArgumentError("expected an integer seed"))
+    return [(;pid=Int(pid),settings=(;sequence_length=n,stride=gap,max_steps=limit,
+                                     epsilon=probabilities[i])) for (i,pid) in enumerate(pids)]
+end
+
+function _dispatch_recurrent(actor,online,make_env,i,seed,episodes)
+    return Distributed.remotecall(_recurrent_rollouts,actor.pid,online,make_env,
+                                  i,seed,episodes,actor.settings)
+end
+
+function _dispatch_recurrent_round(actors,online,make_env,seed,episodes)
+    seeds = rand(MersenneTwister(seed),UInt64,length(actors))
+
+    # remotecall serializes each remote argument before returning a Future.
+    # Dispatch now so learner computation cannot delay the snapshot.
+    requests = Distributed.Future[]
+    try
+        for (i,actor) in enumerate(actors)
+            request = _dispatch_recurrent(actor,online,make_env,i,seeds[i],episodes)
+            push!(requests,request)
+        end
+    catch
+        # A dispatch failure leaves no handle for the caller to close.
+        # Drop our references without blocking on already started callbacks.
+        foreach(finalize,requests)
+        rethrow()
+    end
+    return requests
+end
+
 """
     start_recurrent_round(online, make_env, pids; epsilons, episodes_per_actor,
                           sequence_length, seed, stride=sequence_length,
@@ -67,39 +113,12 @@ function start_recurrent_round(online::RecurrentQNetwork,make_env,pids::Abstract
         epsilons::AbstractVector,episodes_per_actor::Integer,sequence_length::Integer,
         seed::Integer,stride::Integer=sequence_length,max_steps::Integer=sequence_length,
         policy_version::Integer=0)
-    Base.require_one_based_indexing(pids,epsilons)
-    workers = Distributed.workers()
-    !isempty(pids) && allunique(pids) &&
-        all(pid -> pid != Distributed.myid() && pid in workers,pids) ||
-        throw(ArgumentError("expected distinct, active worker IDs"))
-    length(epsilons) == length(pids) ||
-        throw(DimensionMismatch("provide one epsilon per worker"))
     episodes = _positive_integer("episodes_per_actor",episodes_per_actor)
-    n,gap,limit = _actor_lengths(sequence_length,stride,max_steps)
-    probabilities = map(_actor_epsilon,epsilons)
-    seed isa Bool && throw(ArgumentError("expected an integer seed"))
-    !(policy_version isa Bool) && 0 <= policy_version <= typemax(Int) ||
-        throw(ArgumentError("policy_version must be a nonnegative platform integer"))
+    actors = _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+    version = _recurrent_version(policy_version)
     width = length(Flux.initialstates(online.cell))
-    seeds = rand(MersenneTwister(seed),UInt64,length(pids))
-
-    # remotecall serializes each remote argument before returning a Future.
-    # Dispatch now so learner computation cannot delay the snapshot.
-    requests = Distributed.Future[]
-    try
-        for (i,pid) in enumerate(pids)
-            settings = (;sequence_length=n,stride=gap,max_steps=limit,epsilon=probabilities[i])
-            request = Distributed.remotecall(_recurrent_rollouts,Int(pid),online,make_env,
-                                             i,seeds[i],episodes,settings)
-            push!(requests,request)
-        end
-    catch
-        # A dispatch failure leaves no handle for the caller to close.
-        # Drop our references without blocking on already started callbacks.
-        foreach(finalize,requests)
-        rethrow()
-    end
-    return _RecurrentRound(Int(policy_version),width,requests)
+    requests = _dispatch_recurrent_round(actors,online,make_env,seed,episodes)
+    return _RecurrentRound(version,width,requests)
 end
 
 function _join_recurrent_round(round;discard)
@@ -129,6 +148,15 @@ end
 
 Base.close(round::_RecurrentRound) = _join_recurrent_round(round;discard=true)
 
+function _check_recurrent_shapes(buffer,results)
+    shape = isempty(buffer) ? nothing : size(first(buffer.storage).observations)
+    for result in results, item in result.items
+        shape = something(shape,size(item.observations))
+        size(item.observations) == shape ||
+            throw(DimensionMismatch("replay requires equal observation widths and sequence lengths"))
+    end
+end
+
 """
     finish_recurrent_round!(buffer, round)
 
@@ -143,12 +171,7 @@ dimensions leave the buffer unchanged.
 function finish_recurrent_round!(buffer::_RecurrentReplay,round::_RecurrentRound)
     results = _join_recurrent_round(round;discard=false)
     _check_recurrent_width(buffer,round.hidden_width)
-    shape = isempty(buffer) ? nothing : size(first(buffer.storage).observations)
-    for result in results, item in result.items
-        shape = something(shape,size(item.observations))
-        size(item.observations) == shape ||
-            throw(DimensionMismatch("replay requires equal observation widths and sequence lengths"))
-    end
+    _check_recurrent_shapes(buffer,results)
     for result in results, item in result.items
         push!(buffer,item)
     end
