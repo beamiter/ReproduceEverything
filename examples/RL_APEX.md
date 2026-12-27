@@ -171,4 +171,34 @@ cmp "$run/baseline/result.log" "$run/restart/result.log"
 
 默认最多额外重启两次（`--max-restarts 2`），仅处理按演练参数触发的退出码 86 和 POSIX 系统上学习进程收到的 `SIGKILL`。如果首个断点尚未发布，重试会从头训练。用户主动停止监督脚本、学习进程报错或重算结果不一致时，不再重试。
 
-Linux 下会先清理上次尝试遗留的工作进程。监督进程须保持运行，脚本不检测卡住的学习进程，也不处理整机掉电。
+Linux 下会先清理上次尝试遗留的工作进程。自动重试需要监督脚本保持运行。脚本未检测卡住的学习进程，也未验证整机掉电后的恢复。
+
+## 监督进程中断后继续训练
+
+若监督脚本已经退出，在同一台机器、同一 Julia 和 Flux 环境下指定原目录并加 `--resume`。脚本沿用原来的保存间隔，保留已有尝试的日志，先校验断点和更新记录，再为新尝试分配下一个编号。恢复时可以调整本次调用的 `--max-restarts`，不能再指定 `--crash-after`。
+
+下面让学习进程在第 149 次更新后退出，禁止自动重试，等监督脚本退出后再单独启动。使用 POSIX 系统，在仓库根目录执行。首次运行前按[运行实验](#运行实验)安装锁定的 Julia 依赖。
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+run=$(mktemp -d)
+python3 scripts/apex_supervisor.py "$run/baseline"
+python3 scripts/apex_supervisor.py "$run/paused" --crash-after 149 --max-restarts 0
+wc -l "$run/paused/attempt-1.log"
+```
+
+第二条 Python 命令应报告 `restart limit reached after learner exit 86` 并返回 1。确认日志恰好有 149 行且已生成 `checkpoint-8.jls` 后，在同一个终端单独启动恢复。
+
+```sh
+python3 scripts/apex_supervisor.py "$run/paused" --resume
+cmp "$run/baseline/result.log" "$run/paused/result.log"
+```
+
+恢复时应看到 `checkpoint_batch=8 resume_at=129`。最终文件共 258 行，包含 256 条更新摘要和两行报告。第 129 至 149 次更新会重新计算并核对，任意一项不同都会停止发布。未保存过断点时从第 1 次更新重算。
+
+### 目录和校验范围
+
+- 只恢复自己在本机生成的可信私有目录。需要 POSIX 目录锁和新版脚本生成的 `run.json`。已生成 `result.log` 的目录不会再次运行。旧版目录没有恢复记录，仍可查阅其中的日志。
+- Linux 下，监督进程被强制结束后，[守护进程](../scripts/r2d2_guard.py)会清理当前学习进程和工作进程。如果提示 `run directory is in use`，请等旧进程退出后再恢复。
+- [运行记录](../scripts/apex_run.py)保存实验代码、JuliaFunRL 源文件、项目清单的联合摘要以及平台信息。已结算的尝试还保存日志和新增断点的摘要。监督进程意外退出时，末次尝试可能尚未结算。此时先核对所有完整行与已发布断点的边界，丢弃未写完的末行。Julia 加载时另行检查断点格式、版本和内容摘要。
+- 摘要只能帮助发现数据变化。请勿加载他人提供的断点或把运行目录开放给其他用户写入。遇到日志分歧、断点缺失或版本变化时，请保留原目录用于排查。

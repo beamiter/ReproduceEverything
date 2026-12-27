@@ -15,16 +15,16 @@ BATCHES = 20
 FORMAT = 'r2d2-cue-run-v2'
 LOCAL_FORMAT = 'r2d2-cue-run-v1'
 ROOT = Path(__file__).resolve().parents[1]
+CUE_FILES = ('examples/r2d2.jl', 'examples/r2d2_stream.jl', 'examples/r2d2_resume.jl',
+             'examples/r2d2_supervised.jl', 'evidence/rl-r2d2/stream.txt')
 
 
-def source_digest():
-    """Identify the Julia learner independently of the checkout location."""
-    paths = [ROOT / 'examples' / f'r2d2{suffix}.jl'
-             for suffix in ('', '_stream', '_resume', '_supervised')]
+def source_digest(experiment_files=CUE_FILES):
+    """Identify an experiment and its JuliaFunRL sources independently of checkout location."""
+    paths = [ROOT / name for name in experiment_files]
     paths.extend(ROOT / 'shared' / name for name in
                  ('returns.jl', 'policy_terms.jl', 'categorical_projection.jl'))
-    paths.extend([ROOT / 'evidence/rl-r2d2/stream.txt', ROOT / 'rl/Project.toml',
-                  ROOT / 'rl/Manifest-v1.12.toml'])
+    paths.extend([ROOT / 'rl/Project.toml', ROOT / 'rl/Manifest-v1.12.toml'])
     paths.extend(p for p in (ROOT / 'rl').glob('*.jl')
                  if not p.name.startswith('test_') and not p.name.endswith('_test.jl'))
     result = sha256()
@@ -34,8 +34,8 @@ def source_digest():
     return result.hexdigest()
 
 
-def run_identity():
-    return {'source_sha256': source_digest(),
+def run_identity(experiment_files=CUE_FILES):
+    return {'source_sha256': source_digest(experiment_files),
             'platform': f'{sys.platform}-{platform.machine()}-{sys.byteorder}'}
 
 
