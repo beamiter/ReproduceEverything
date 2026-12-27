@@ -716,12 +716,16 @@ class ParallelRunnerTests(RunnerFixture):
             rows = []
             for i in range(3):
                 ready, escaped = root / f'ready{i}', root / f'escaped{i}'
-                worker = ('import pathlib,time; time.sleep(1); '
+                # Both descendants must be live before cancellation. A survivor
+                # may write its marker only after supervisor cleanup returns.
+                worker = ('import pathlib,time; '
+                          f'gate=pathlib.Path({str(ready)!r}); gate.touch(); end=time.monotonic()+30'
+                          '\nwhile gate.exists() and time.monotonic()<end: time.sleep(0.02)\n'
                           f'pathlib.Path({str(escaped)!r}).touch()')
                 parent = ('import signal,subprocess,sys,pathlib,time; '
                           'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
                           f'subprocess.Popen([sys.executable,"-c",{worker!r}]); '
-                          f'pathlib.Path({str(ready)!r}).touch(); time.sleep(60)')
+                          'time.sleep(60)')
                 rows.append((str(i), [sys.executable, '-c', parent]))
             supervisor = (
                 f'import sys,pathlib,os; sys.path.insert(0,{str(SCRIPT.parent)!r}); '
@@ -749,6 +753,8 @@ class ParallelRunnerTests(RunnerFixture):
                 self.assertEqual([r['status'] for r in report['results']],
                                  ['interrupted', 'interrupted'])
                 self.assertFalse((root / 'ready2').exists())
+                for i in range(2):
+                    (root / f'ready{i}').unlink()
                 time.sleep(1.1)
                 self.assertFalse(any(root.glob('escaped*')))
             finally:
