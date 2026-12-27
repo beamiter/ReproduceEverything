@@ -85,6 +85,17 @@ function _approach_span!(result,b,scale,start,h,index,r2,depth)
     _retain_approach!(result,lower,upper,time,index)
 end
 
+function _visit_span!(result::_ApproachBounds,p,v,a,j,start,h,index,r2,depth)
+    if iszero(h) || (all(iszero,a) && all(iszero,j))
+        _linear_approach!(result,p,v,start,h,index,r2,depth)
+    else
+        b,scale = _distance_controls!(p,v,a,j,h)
+        _approach_span!(result,b,scale,start,h,index,r2,depth)
+    end
+end
+
+_finished(result::_ApproachBounds) = iszero(result.upper)
+
 function _approach_segment!(result,sr,index,origin,center,velocity,acceleration,r2,depth)
     Q = _DistanceQ
     axes = sr.trajectories
@@ -113,14 +124,9 @@ function _approach_segment!(result,sr,index,origin,center,velocity,acceleration,
                 j[i] = 0
             end
         end
-        if iszero(h) || (all(iszero,a) && all(iszero,j))
-            _linear_approach!(result,p,v,origin+t,h,index,r2,depth)
-        else
-            b,scale = _distance_controls!(p,v,a,j,h)
-            _approach_span!(result,b,scale,origin+t,h,index,r2,depth)
-        end
+        _visit_span!(result,p,v,a,j,origin+t,h,index,r2,depth)
         t+=h
-        (t==finish || iszero(result.upper)) && break
+        (t==finish || _finished(result)) && break
         for i in 1:n
             phase[i] <= length(remaining[i]) && (remaining[i][phase[i]] -= h)
         end
@@ -161,6 +167,18 @@ with zero jerk, and restarts from each segment's own initial state.
 """
 function closest_approach(plan::AbstractVector{<:SyncResult},center::AbstractVector;
         velocity=nothing,acceleration=nothing,radius::Real=0,depth::Integer=56)
+    state = _ApproachBounds(1//0,1//0,0,0,nothing)
+    _walk_approach!(state,plan,center,velocity,acceleration,radius,depth)
+    entry = state.contact
+    first_contact = entry===nothing ? nothing :
+        (lower=_distance_round(entry[1]^2,false),upper=_distance_round(entry[2]^2,true),
+         segment=entry[3])
+    return (distance=_distance_round(state.upper,true),
+            lower_bound=_distance_round(state.lower,false),time=Float64(state.time),
+            segment=state.segment,intersects=entry!==nothing,first_contact)
+end
+
+function _walk_approach!(state,plan,center,velocity,acceleration,radius,depth)
     n,_ = _plan_dimensions(plan)
     !(radius isa Bool) && isfinite(radius) && radius>=0 ||
         throw(ArgumentError("radius must be finite and nonnegative"))
@@ -170,19 +188,12 @@ function closest_approach(plan::AbstractVector{<:SyncResult},center::AbstractVec
     v = _coordinate_vector(velocity,n,"velocity")
     a = _coordinate_vector(acceleration,n,"acceleration")
     r2 = _DistanceQ(radius isa Irrational ? Float64(radius) : radius)^2
-    state = _ApproachBounds(1//0,1//0,0,0,nothing)
     t = zero(_DistanceQ)
     for (index,segment) in enumerate(plan)
         t = _approach_segment!(state,segment,index,t,c,v,a,r2,Int(depth))
-        iszero(state.upper) && break
+        _finished(state) && break
     end
-    entry = state.contact
-    first_contact = entry===nothing ? nothing :
-        (lower=_distance_round(entry[1]^2,false),upper=_distance_round(entry[2]^2,true),
-         segment=entry[3])
-    return (distance=_distance_round(state.upper,true),
-            lower_bound=_distance_round(state.lower,false),time=Float64(state.time),
-            segment=state.segment,intersects=entry!==nothing,first_contact)
+    return t
 end
 
 closest_approach(sr::SyncResult,center::AbstractVector;kwargs...) =

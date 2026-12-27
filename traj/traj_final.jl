@@ -66,6 +66,8 @@ export
     endpoint_error,
     position_extrema,
     closest_approach,
+    contact_windows,
+    sampling_coverage,
     JerkBasis,
     jerk_dimension,
     jerk_plan,
@@ -2971,6 +2973,7 @@ end
 include("motion_metrics.jl")
 include("position_extrema.jl")
 include("closest_approach.jl")
+include("contact_windows.jl")
 include("jerk_basis.jl")
 
 """

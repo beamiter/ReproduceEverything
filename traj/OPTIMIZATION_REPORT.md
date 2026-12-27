@@ -706,6 +706,44 @@ julia --startup-file=no --project=traj benchmarks/closest_approach.jl --stress
 归一化误差为上界与参考值之差的绝对值除以 `1 + 参考值`。单段曲线
 在去除统一尺度因子后，两版最大归一化误差都低于 2e-16。
 
+## 接触时长与周期采样覆盖率
+
+[`contact_windows`](contact_windows.jl) 接受与 `closest_approach` 相同的轨迹、
+目标初态、半径和细分深度。下面的单轴轨迹为 `x(t) = (t-1)(t-3)`，
+两次经过原点。它也是[离线实验](../examples/MOTION_LAB.md)中「两次交会」
+沿横轴的相对运动。
+
+```julia
+include("traj/traj_final.jl")
+using .JuliaFunTraj
+profile = Profile([4.0], [0.0])
+start = PVA(3.0, -4.0, 2.0)
+tr = TrajectoryResult(profile, integrate_profile(start,profile), 0, 1, true)
+windows = contact_windows(tr, 0.0; radius=0.25)
+@assert length(windows.outer) == 2
+@assert windows.lower <= sqrt(big(5))-sqrt(big(3)) <= windows.upper
+phases = sampling_coverage(windows, 1.0)
+@assert phases.lower <= 2-sqrt(big(3)) <= phases.upper
+@assert sampling_coverage(windows, 0.25).lower == 1
+```
+
+两个接口的 `inner` 和 `outer` 都是已合并的闭区间，端点是以秒计的有理数。
+内集中的每个时刻都满足条件，外集包含全部满足条件的时刻。只读使用这两个
+数组。`windows.duration` 是整条轨迹的时长，`windows.lower` 和 `windows.upper`
+是接触总时长的界。相邻段的任一侧发生接触即计入，沿边界运动也计时。
+
+算法沿用距离平方的 Bernstein 系数。符号可确定的区间直接分类，未决区间
+细分到给定深度后再检查是否真的接触。故 `isempty(windows.outer)` 可用于
+排除接触。单个未决区间宽度至多为相应公共指令段长度的 `2^(-depth)` 倍。
+相邻外区间合并后可能包含多次接触，区间数不能直接当作进出次数。
+
+对正的有限周期 `T`，以均匀随机的 `φ ∈ [0,T)` 为起点，在轨迹时间内只测
+`φ + kT`（整数 `k ≥ 0`），不另补首尾点。`sampling_coverage` 把每段接触
+时刻对周期取余，拆开跨零区间，合并重叠后用并集长度除以周期，得到至少
+一次检出的概率界 `lower` 和 `upper`。检查特定相位时只看半开域内的点。
+即使概率为零，也可能存在精确命中孤立切点的相位。可复用同一份
+`windows` 比较不同周期，无须再次遍历轨迹。
+
 ## Batch AL 固定起终状态下的轨迹参数
 
 [`JerkBasis`](jerk_basis.jl) 在给定的分段时间上，把每个轴的 jerk 指令

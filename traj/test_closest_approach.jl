@@ -157,3 +157,65 @@ end
     @test !result.intersects && isnothing(result.first_contact)
     @test result.lower_bound == result.distance == gap
 end
+
+@testset "Continuous contact duration and sampling phase" begin
+    line = distance_axis(-1.,2.)
+    w = contact_windows(line,0.;radius=1//4)
+    @test w.duration == 1
+    @test w.inner == w.outer == [(3//8,5//8)]
+    @test w.lower == w.upper == 1//4
+    @test sampling_coverage(w,1//4).lower == 1
+    @test sampling_coverage(w,2).upper == 1//8
+    split = sampling_coverage(w,1//2)
+    @test split.lower == split.upper == 1//2
+    @test split.inner == split.outer == [(0,1//8),(3//8,1//2)]
+    endpoint = sampling_coverage(w,5//8)
+    @test endpoint.inner == [(0,0),(3//8,5//8)]
+
+    tangent = SyncResult([distance_axis(-1.,3.),distance_axis(1.)],1.)
+    point = contact_windows(tangent,[0,0];radius=1,depth=0)
+    @test point.inner == point.outer == [(1//3,1//3)]
+    @test point.upper == sampling_coverage(point,1).upper == 0
+    @test isempty(contact_windows(tangent,[0,0];radius=prevfloat(1.)).outer)
+    @test contact_windows(distance_axis(1.),0.;radius=1).lower == 1
+    @test contact_windows(distance_axis(1.;times=[0.]),1.).inner == [(0,0)]
+
+    # Position resets at a waypoint. Both segments have exactly the same
+    # phases of contact, so adding their durations would double the answer.
+    repeat = SyncResult([line],1.)
+    twice = contact_windows([repeat,repeat],[0];radius=.25)
+    @test twice.duration == 2 && twice.lower == twice.upper == 1//2
+    @test twice.inner == [(3//8,5//8),(11//8,13//8)]
+    @test sampling_coverage(twice,1).lower == sampling_coverage(twice,1).upper == 1//4
+    @test contact_windows([repeat,repeat],[0];radius=1).inner == [(0,2)]
+
+    # The relative position (t-1)(t-3) gives two intervals. Their images
+    # under phase reduction overlap at both ends of a one-second clock.
+    x = distance_axis(3.,-4.,2.;times=[4.])
+    previous = (0,4)
+    for depth in (0,1,4,20,56)
+        hits = contact_windows(x,0.;radius=.25,depth)
+        phase = sampling_coverage(hits,1)
+        @test previous[1] <= hits.lower <= sqrt(big(5))-sqrt(big(3)) <= hits.upper <= previous[2]
+        @test phase.lower <= 2-sqrt(big(3)) <= phase.upper
+        @test hits.upper-hits.lower <= 16//(big(1)<<depth)
+        previous = (hits.lower,hits.upper)
+    end
+    @test contact_windows(x,0.).outer == [(1,1),(3,3)]
+    @test contact_windows(x,0.;velocity=-4,acceleration=2,radius=3).lower == 4
+
+    # Three repeated, non-dyadic zeros. Their boxes must survive even when
+    # the endpoints at every subdivision are outside.
+    cubic = distance_axis(-12.,80.,-334.;jerks=[630.])
+    boxes = contact_windows(cubic,0.;depth=36)
+    @test isempty(boxes.inner) && length(boxes.outer)==3
+    @test all(lo<=root<=hi for ((lo,hi),root) in zip(boxes.outer,(1//3,2//5,6//7)))
+    @test boxes.upper <= 3//(1<<36)
+    for invalid in (true,-1,NaN,Inf)
+        @test_throws ArgumentError sampling_coverage(w,invalid)
+        @test_throws ArgumentError contact_windows(x,0.;radius=invalid)
+    end
+    @test_throws ArgumentError sampling_coverage(w,0)
+    @test_throws ArgumentError contact_windows(x,0.;depth=true)
+    @test_throws DimensionMismatch contact_windows(tangent,[0])
+end
