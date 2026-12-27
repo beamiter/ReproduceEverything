@@ -73,8 +73,8 @@ small{font-size:12px}
 #importStatus[data-error=true]{color:#a13620}
 #recoveryPanel .editTools{margin:14px 0 10px}
 #cost{font-size:13px;font-weight:550;color:#553387}
-#advice{margin:10px 0 0;padding:10px 0 0;border-top:1px solid #cde2dc}
-#advice p{margin:6px 0}
+#editor details{margin:10px 0 0;padding:10px 0 0;border-top:1px solid #cde2dc}
+#editor details p{margin:6px 0}
 #advice table{width:100%;font-size:13px;font-variant-numeric:tabular-nums;border-spacing:0 3px}
 #advice th,#advice td{text-align:right;padding:3px 6px}
 #advice th{font-weight:500;color:#496365}
@@ -83,8 +83,21 @@ small{font-size:12px}
 #advice .best{font-weight:650;color:#004d43}
 #advice[aria-busy=true] tbody{visibility:hidden}
 #advice #suggestion{color:var(--ink);font-variant-numeric:tabular-nums}
-#editor #applySuggestion:enabled{background:var(--green);color:white}
-#editor #applySuggestion:hover:enabled{background:#005c50}
+#editor :is(#applySuggestion,#applySteps):enabled{background:var(--green);color:white}
+#editor :is(#applySuggestion,#applySteps):hover:enabled{background:#005c50}
+#stepLimit{padding:4px 7px;font-size:13px}
+#iterationRows{display:grid;gap:4px;max-height:338px;overflow:auto;padding:4px}
+#editor #iterationRows button{display:grid;grid-template-columns:3em 12em 1fr 6em;text-align:left;
+  font-weight:500;font-variant-numeric:tabular-nums;color:var(--ink);gap:7px;padding:5px 7px}
+#editor #iterationRows button[aria-pressed=true]{background:#e3f5f0;border-color:var(--green)}
+#iterationRows strong{text-align:right}
+#iterationRows i{height:7px;border-radius:4px;background:linear-gradient(90deg,#7952b2 var(--cost),#eae6f3 var(--cost))}
+#editor #previewMetrics{color:var(--ink);font-variant-numeric:tabular-nums}
+@media(max-width:540px),(min-width:801px) and (max-width:960px){
+  #editor #iterationRows button{grid-template-columns:2.2em 1fr 4.8em;font-size:12px;gap:3px;padding:5px}
+  #iterationRows i{display:none}
+  #iterationRows span small{display:block}
+}
 @media(max-width:540px){
   #advice th,#advice td{padding:3px 2px;font-size:12px}
   #advice td:last-child{width:29%}
@@ -352,6 +365,26 @@ aside{gap:16px}
               <button id="saveSuggestions">导出建议表</button>
             </div>
           </details>
+          <details id="iterations">
+            <summary>连续试算，在哪一步停下？</summary>
+            <p>每步只改一秒，再从新方案中寻找下一步。点击任一行预览累计效果，采用后可一次撤销。</p>
+            <div class="row">
+              <label>最多试算
+                <select id="stepLimit"><option>1</option><option>4</option><option selected>8</option><option>16</option><option>32</option></select> 步
+              </label>
+              <button id="trySteps">开始试算</button>
+            </div>
+            <div id="preview" hidden>
+              <p id="stopReason" role="status"></p>
+              <small>步数 · 本步调整 · 目标值 (m²)，越小越好</small>
+              <div id="iterationRows" role="group" aria-label="选择要预览的步骤"></div>
+              <p id="previewMetrics" aria-live="polite"></p>
+              <div class="row">
+                <button id="applySteps">采用所选方案</button>
+                <button id="saveSteps">导出试算记录</button>
+              </div>
+            </div>
+          </details>
         </div>
         <div class="row objectiveTitle">
           <h3 id="goalTitle">纠偏目标</h3>
@@ -608,6 +641,80 @@ function showAdvice() {
   } : null;
 }
 $('advice').ontoggle = showAdvice;
+// Re-evaluate the grid even at the cap. Only the absence of a better
+// single edit establishes local stability for these particular candidates.
+function improveTrims(trims, path, cap) {
+  const history = [];
+  let change = null;
+  for (let step=0; step<=cap; ++step) {
+    const {original,best} = singleChanges(trims,path);
+    const status = !best ? 'stable' : step===cap ? 'limit' : 'continue';
+    history.push({step,status,change,trims,...original});
+    if (status!=='continue') break;
+    change = best;
+    trims = trims.slice();
+    trims[best.i] = best.trim;
+    path = guidedPath(path.slice(0,best.i*data.hz+1),trims);
+  }
+  return history;
+}
+function iterationCSV(history,cap) {
+  const header = 'scene,bias_deg,delay_s,lookahead_m,max_trim_change_deg,step,max_steps,status,start_s,from_trim_rad,to_trim_rad,rms_m,final_heading_error_deg,cost_m2,gain_m2,'+
+    history[0].trims.map((_,i)=>'trim_'+i+'_rad').join(',');
+  return [header,...history.map(({step,status,change:c,rms,yaw,cost,trims})=>
+    [scene().name,data.biases[bias],data.delays[delay],distances[goal],limited?changeLimit:'',
+      step,cap,status,c?.i,c?.from,c?.trim,rms,yaw,cost,c?.gain??0,...trims].join(','))];
+}
+function clearPreview() {
+  $('trySteps').disabled = Boolean(dragStart);
+  $('preview').hidden = true;
+  $('iterationRows').replaceChildren();
+  $('applySteps').onclick = $('saveSteps').onclick = null;
+}
+$('stepLimit').onchange = clearPreview;
+$('trySteps').onclick = () => {
+  pause();
+  const cap = Number($('stepLimit').value);
+  const history = improveTrims(draft().trims,overlay,cap);
+  const first = history[0], end = history[history.length-1];
+  const rows = $('iterationRows'), apply = $('applySteps');
+  rows.replaceChildren();
+  $('preview').hidden = false;
+  $('stopReason').textContent = end.status==='limit' ?
+    '已试算 '+cap+' 步，仍有可降低目标值的单步调整。' :
+    '完成 '+end.step+' 步。按 0.25° 网格再单独调整一秒，目标值不再降低。';
+  function select(row) {
+    Array.from(rows.children).forEach((button,i)=>button.setAttribute('aria-pressed',row.step===i));
+    $('previewMetrics').textContent = '累计降低 '+valueText(first.cost-row.cost)+' m²。位置均方根误差 '+
+      first.rms.toFixed(3)+' → '+row.rms.toFixed(3)+' m，终点航向误差 '+
+      degreesText(first.yaw)+' → '+degreesText(row.yaw)+'。';
+    apply.textContent = row.step ? '采用前 '+row.step+' 步' : '保留当前方案';
+    apply.disabled = !row.step;
+    apply.onclick = row.step ? () => {
+      editIndex = row.change.i;
+      replaceTrims(row.trims);
+    } : null;
+  }
+  for (const row of history) {
+    const button = document.createElement('button'), c = row.change;
+    button.innerHTML = '<b></b><span></span><i aria-hidden="true"></i><strong></strong>';
+    button.firstChild.textContent = row.step ? row.step+' 步' : '起点';
+    const label = button.querySelector('span');
+    label.textContent = c ? signedTrim(c.from*180/Math.PI)+' → '+signedTrim(c.trim*180/Math.PI) : '当前手动方案';
+    if (c) {
+      const interval = document.createElement('small');
+      interval.textContent = c.i+'–'+(c.i+1)+' s　';
+      label.prepend(interval);
+    }
+    button.style.setProperty('--cost',(first.cost ? 100*row.cost/first.cost : 0)+'%');
+    button.lastChild.textContent = valueText(row.cost);
+    button.onclick = () => select(row);
+    rows.append(button);
+  }
+  select(end);
+  rows.scrollTop = rows.scrollHeight;
+  $('saveSteps').onclick = () => downloadCSV(iterationCSV(history,cap),'drive-improvements.csv');
+};
 function showEditor(run) {
   $('editor').hidden = !editing;
   $('editToggle').setAttribute('aria-pressed',editing);
@@ -828,6 +935,7 @@ function show(i) {
   $('now').textContent = (i/data.hz).toFixed(3);
 }
 function update() {
+  clearPreview();
   $('importStatus').textContent = '';
   const s = scene();
   const steering = mode !== 'euler', delayed = mode === 'recovery', correcting = mode === 'trim' || delayed;

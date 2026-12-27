@@ -1,4 +1,4 @@
-# julia --startup-file=no --project=core examples/replay_drive.jl [--suggest] CSV...
+# julia --startup-file=no --project=core examples/replay_drive.jl [--suggest | --improve N [--output-dir DIR]] CSV...
 isdefined(@__MODULE__, :DriveLab) || include("drive_lab.jl")
 
 """Validate the drive lab's delayed-recovery exports and compare each plan to its Julia solution."""
@@ -9,6 +9,7 @@ const HEADER = "scene,bias_deg,t_s,distance_m,speed_m_s,acceleration_m_s2,steer_
                "x_m,y_m,heading_rad,calibrated_x_m,calibrated_y_m,calibrated_heading_rad," *
                "corrected_x_m,corrected_y_m,corrected_heading_rad,calibrated_error_m,error_m"
 const DECIMAL = r"\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z"
+const TRIM_KEYS = ntuple(i -> Symbol("trim_", i-1, "_rad"), D.PHASES)
 
 invalid(line, field, why) = throw(ArgumentError("line $line, $field: $why"))
 
@@ -110,8 +111,29 @@ function metrics(trial, reference, trims, lookahead)
             cost=D.tracking_cost(trial, reference, lookahead))
 end
 
-"""Verify one 40 Hz drive. With suggest=true, report one row per editable second."""
-function replay(io, data=D.examples(), tr=D.route(); suggest=false)
+# Rebuild all three paths in the browser's 321-row import format. The
+# calibration is independent of every manual or automatically chosen edit.
+function write_drive(io, settings, data, scene, calibration, result)
+    d, limit = settings.lookahead_m, settings.max_trim_change_deg
+    println(io, "\ufeff", HEADER, iszero(d) ? "" : ",lookahead_m",
+            isempty(limit) ? "" : ",max_trim_change_deg")
+    for k in eachindex(data.profile)
+        i = phase(k)
+        ref, before, after = scene.path[k], calibration.path[k], result.trial.path[k]
+        values = (scene.name, settings.bias_deg, (k-1)/data.hz, data.profile[k]...,
+                  scene.angles[i], settings.delay_s, result.trims[i], ref..., before...,
+                  after..., distance(ref,before), distance(ref,after))
+        print(io, join(values, ','))
+        iszero(d) || print(io, ',', d)
+        isempty(limit) || print(io, ',', limit)
+        println(io)
+    end
+end
+
+"""Verify one 40 Hz drive. Report metrics, single changes, or the history of up to improve edits."""
+function replay(io, data=D.examples(), tr=D.route(); suggest=false, improve=nothing, trajectory=nothing)
+    suggest && !isnothing(improve) && throw(ArgumentError("choose either suggest or improve"))
+    isnothing(improve) && !isnothing(trajectory) && throw(ArgumentError("trajectory requires improve"))
     name, columns = read_samples(io, length(data.profile))
     s = findfirst(scene -> scene.name == name, data.scenes)
     isnothing(s) && invalid(2, "scene", "unknown route")
@@ -131,6 +153,17 @@ function replay(io, data=D.examples(), tr=D.route(); suggest=false)
     verify_samples(columns, data.profile, scene, calibrated.path, trial.path)
     settings = (;scene=name, bias_deg=data.biases[b], delay_s=delay, lookahead_m=d,
                  max_trim_change_deg=limited ? "3" : "")
+    if !isnothing(improve)
+        result = D.improve_trims(commands, trims, delay, scene.path, improve; lookahead=d, limited, trial)
+        isnothing(trajectory) || write_drive(trajectory, settings, data, scene, calibrated, result)
+        return map(result.history) do row
+            (;settings..., step=row.step, max_steps=improve, status=row.status,
+              start_s=something(row.start,""), from_trim_rad=something(row.from,""),
+              to_trim_rad=something(row.to,""), rms_m=row.rms,
+              final_heading_error_deg=yaw_degrees(row.heading), cost_m2=row.cost, gain_m2=row.gain,
+              NamedTuple{TRIM_KEYS}(row.trims)...)
+        end
+    end
     r = metrics(trial, scene.path, trims, d)
     if suggest
         search = D.suggest_trims(commands, trims, delay, scene.path; lookahead=d, limited, trial)
@@ -161,24 +194,54 @@ end
 
 function run(args=ARGS; output=stdout, errors=stderr, data=nothing)
     suggest = !isempty(args) && first(args) == "--suggest"
-    paths = suggest ? args[2:end] : args
-    if isempty(paths) || any(startswith("--"), paths)
-        println(errors, "usage: julia --startup-file=no --project=core examples/replay_drive.jl [--suggest] CSV...")
+    editing = !isempty(args) && first(args) == "--improve"
+    improve = editing && length(args)>=2 ? tryparse(Int, args[2]) : nothing
+    paths = editing ? args[3:end] : suggest ? args[2:end] : args
+    directory = nothing
+    if editing && length(paths)>=2 && first(paths) == "--output-dir"
+        directory = paths[2]
+        paths = paths[3:end]
+    end
+    if isempty(paths) || any(startswith("--"), paths) ||
+       (editing && (isnothing(improve) || !(1 <= improve <= D.MAX_EDITS))) ||
+       (!isnothing(directory) && startswith(directory,"--"))
+        println(errors, "usage: julia --startup-file=no --project=core examples/replay_drive.jl ",
+                "[--suggest | --improve N [--output-dir NEW_DIR]] CSV... (1 <= N <= $(D.MAX_EDITS))")
         return 2
+    end
+    if !isnothing(directory)
+        try
+            mkdir(directory)
+        catch err
+            err isa Union{SystemError,Base.IOError} || rethrow()
+            println(errors, "choose a new output directory: ", sprint(showerror, err))
+            return 1
+        end
     end
     isnothing(data) && (data = D.examples())
     tr = D.route()
     status, header = 0, false
-    for path in paths
+    for (index,path) in enumerate(paths)
         result = try
-            open(io -> replay(io, data, tr; suggest), path)
+            trajectory = isnothing(directory) ? nothing : IOBuffer()
+            rows = open(io -> replay(io, data, tr; suggest, improve, trajectory), path)
+            if !isnothing(directory)
+                # Number by input order, including skipped files and repeated names.
+                target = joinpath(directory, "plan-$(lpad(index,4,'0')).csv")
+                mktemp(directory) do temp, file
+                    write(file, take!(trajectory))
+                    close(file)
+                    mv(temp, target)
+                end
+            end
+            rows
         catch err
             err isa Union{ArgumentError,SystemError,Base.IOError} || rethrow()
             println(errors, path, ": ", sprint(showerror, err))
             status = 1
             continue
         end
-        for row in (suggest ? result : (result,))
+        for row in (suggest || editing ? result : (result,))
             header || println(output, "file,", join(keys(row), ','))
             header = true
             println(output, '"', replace(path, '"'=>"\"\""), "\",", join(values(row), ','))

@@ -83,6 +83,49 @@ function check_suggestions(rows, tr, scene, bias, delay, trims, d, limited)
     end
 end
 
+function check_improvement(text, data, tr, scene, bias, delay, trims, d, limited)
+    trajectory = IOBuffer()
+    rows = DriveReplay.replay(IOBuffer(text), data, tr; improve=4, trajectory)
+    @test 2 <= length(rows) <= 5
+    @test getproperty.(rows, :step) == 0:length(rows)-1
+    @test first(rows).gain_m2 == 0.
+    @test first(rows).start_s == first(rows).from_trim_rad == first(rows).to_trim_rad == ""
+    current = copy(trims)
+    commands = DriveLab.sampled_controls(tr, scene.angles, deg2rad(bias))
+    for (i, row) in enumerate(rows)
+        @test row.max_steps == 4
+        @test [getproperty(row, key) for key in DriveReplay.TRIM_KEYS] == current
+        @test all(iszero, current[1:delay])
+        @test maximum(abs, current) <= deg2rad(6.)
+        limited && @test maximum(abs, diff([0.; current])) <= deg2rad(3.)
+        path = DriveLab.offset_path(tr, scene.angles + current, deg2rad(bias))
+        metrics = recovery_metrics(path, scene.path)
+        @test row.rms_m ≈ metrics.rms atol=1e-10
+        @test row.final_heading_error_deg ≈ rad2deg(2asin(metrics.chord/2)) atol=1e-10
+        @test row.cost_m2 ≈ score(metrics, d) atol=1e-10
+        suggestion = DriveLab.suggest_trims(commands, current, delay, scene.path; lookahead=d, limited)
+        if i == length(rows)
+            @test row.status == (isnothing(suggestion.best) ? "stable" : "limit")
+            row.status == "limit" && @test row.step == row.max_steps
+            break
+        end
+        @test row.status == "continue"
+        change = rows[i+1]
+        @test change.start_s == suggestion.best
+        @test change.from_trim_rad == current[change.start_s+1]
+        @test change.to_trim_rad == suggestion.choices[change.start_s-delay+1].trim
+        @test change.cost_m2 < row.cost_m2 - 1e-10
+        @test change.gain_m2 == row.cost_m2 - change.cost_m2
+        current[change.start_s+1] = change.to_trim_rad
+    end
+    final = String(take!(trajectory))
+    @test length(readlines(IOBuffer(final))) == 322
+    replayed = DriveReplay.replay(IOBuffer(final), data, tr)
+    @test replayed.cost_m2 == last(rows).cost_m2
+    @test replayed.lookahead_m == d && replayed.max_trim_change_deg == (limited ? "3" : "")
+    @test rows[2].cost_m2 == last(DriveReplay.replay(IOBuffer(text), data, tr; improve=1)).cost_m2
+end
+
 function check_replay(data, tr)
     scene = data.scenes[2]
     bias, delay = last(data.biases), 2
@@ -104,6 +147,7 @@ function check_replay(data, tr)
         @test row.delta_cost_m2 == row.cost_m2 - row.auto_cost_m2 > 0
         rows = DriveReplay.replay(IOBuffer(text), data, tr; suggest=true)
         check_suggestions(rows, tr, scene, bias, delay, trims, d, limited)
+        check_improvement(text, data, tr, scene, bias, delay, trims, d, limited)
         if limited
             # Neighbours 0° and 6° pin the first editable command to 3°.
             @test first(rows).candidates == 1 && first(rows).gain_m2 == 0.
@@ -121,12 +165,15 @@ function check_replay(data, tr)
         @test row.auto_peak_trim_change_deg ≈ auto.peak_trim_change_deg
         unchanged = DriveReplay.replay(IOBuffer(original), data, tr; suggest=true)
         @test all(r -> r.trim_rad == r.suggested_trim_rad && r.gain_m2 == r.is_best == 0, unchanged)
+        stable = only(DriveReplay.replay(IOBuffer(original), data, tr; improve=32))
+        @test (stable.step, stable.status, stable.cost_m2) == (0, "stable", auto.cost_m2)
     end
     offgrid = deg2rad.([0.,0.,1.234,2.308,0.91,-1.79,-3.07,-4.57])
     for limited in (true, false)
         text, _ = export_plan(offgrid, 8., limited)
         rows = DriveReplay.replay(IOBuffer(text), data, tr; suggest=true)
         check_suggestions(rows, tr, scene, bias, delay, offgrid, 8., limited)
+        check_improvement(text, data, tr, scene, bias, delay, offgrid, 8., limited)
         limited || @test all(r -> r.candidates == 50, rows)
     end
     # The documented example trades terminal heading for a better objective.
@@ -142,6 +189,12 @@ function check_replay(data, tr)
     @test best.gain_m2 ≈ 0.14944318186116 atol=1e-11
     @test best.suggested_rms_m < best.rms_m
     @test best.suggested_final_heading_error_deg > best.final_heading_error_deg
+    history = open(io -> DriveReplay.replay(io, data, tr; improve=1), evidence)
+    @test length(history) == 2
+    @test last(history).status == "stable" # Exhausted the grid on the last permitted edit.
+    @test first(history).cost_m2 == best.cost_m2
+    @test last(history).trim_4_rad == best.suggested_trim_rad
+    @test last(history).cost_m2 == best.suggested_cost_m2
     # Supply consistent poses even for illegal schedules. The constraints
     # must reject these before a comparison to the automatic solution.
     for (i, u, limited) in ((2,1e-13,true), (3,nextfloat(data.max_change),true),
@@ -179,6 +232,26 @@ function check_replay(data, tr)
         @test length(suggestions) == 1 + 8 - delay
         @test endswith(first(suggestions), "suggested_cost_m2,gain_m2,is_best")
         @test count(endswith(",1"), suggestions) == 1
+        target = joinpath(dir, "results")
+        args = ["--improve","1","--output-dir",target,bad,path,path]
+        @test DriveReplay.run(args; output, errors, data) == 1
+        @test occursin("line 8, corrected_x_m", String(take!(errors)))
+        reports = readlines(IOBuffer(take!(output)))
+        @test length(reports) == 5 && reports[2:3] == reports[4:5]
+        @test endswith(first(reports), join(DriveReplay.TRIM_KEYS, ','))
+        @test occursin(",1,1,limit,", reports[3])
+        @test readdir(target) == ["plan-0002.csv", "plan-0003.csv"]
+        final_path = joinpath(target, "plan-0002.csv")
+        @test verify(read(final_path, String)).cost_m2 < verify(text).cost_m2
+        write(final_path, "do not overwrite")
+        @test DriveReplay.run(args; output, errors, data) == 1
+        @test occursin("new output directory", String(take!(errors)))
+        @test read(final_path, String) == "do not overwrite"
+        for invalid in (["--improve"], ["--improve","0",path], ["--improve","33",path],
+                        ["--improve","1.5",path], ["--improve","1","--output-dir"],
+                        ["--improve","1","--suggest",path], ["--output-dir",target,path])
+            @test DriveReplay.run(invalid; output, errors, data) == 2
+        end
         @test DriveReplay.run(["--suggest"]; output, errors, data) == 2
         @test DriveReplay.run([path]; output, errors, data) == 0
         @test DriveReplay.run(String[]; output, errors, data) == 2

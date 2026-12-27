@@ -18,6 +18,7 @@ const MAX_TRIM = deg2rad(6.)
 const MAX_CHANGE = deg2rad(3.)
 const TRIM_GRID = π / 720 # quarter degree, in radians
 const GAIN_TOL = 1e-10 # square metres
+const MAX_EDITS = 32
 const L = 2.7
 const LOOKAHEADS = [L, 8.] # terminal heading comparison distances in metres
 const START = (0., 0., 0.)
@@ -171,6 +172,36 @@ function suggest_trims(commands, trims, delay, reference;
         end
     end
     return (;choices, best)
+end
+
+"""Apply the best single edit repeatedly, always recomputing from the new schedule.
+
+Record the initial schedule and every accepted change. Check the final
+schedule too, so reaching the step cap is distinct from exhausting the grid.
+"""
+function improve_trims(commands, trims, delay, reference, max_steps;
+                       lookahead=0., limited=false, trial=track(commands, trims, reference))
+    max_steps isa Integer && !(max_steps isa Bool) && 1 <= max_steps <= MAX_EDITS ||
+        throw(ArgumentError("expected 1 to $MAX_EDITS edits"))
+    current = collect(Float64, trims)
+    history = NamedTuple[]
+    start = from = to = nothing
+    cost, gain = tracking_cost(trial, reference, lookahead), 0.
+    for step in 0:max_steps
+        search = suggest_trims(commands, current, delay, reference; lookahead, limited, trial)
+        status = isnothing(search.best) ? "stable" : step == max_steps ? "limit" : "continue"
+        push!(history, (;step, status, start, from, to, rms=sqrt(2 * trial.loss),
+                        heading=heading_error(trial, reference), cost, gain, trims=Tuple(current)))
+        status == "continue" || break
+        start = search.best
+        from, to = current[start+1], search.choices[start-delay+1].trim
+        current[start+1] = to
+        trial = track(commands, current, reference)
+        next = tracking_cost(trial, reference, lookahead)
+        next < cost - GAIN_TOL || error("single edit did not reduce the objective")
+        gain, cost = cost-next, next
+    end
+    return (;history, trims=current, trial)
 end
 
 function tracking_gradient(trial, reference, stages, buffer; lookahead=0.)

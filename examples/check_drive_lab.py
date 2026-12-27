@@ -50,6 +50,39 @@ def check_predictions(test, rows):
             test.assertAlmostEqual(float(row['predicted_' + key]), predicted, delta=5e-8)
 
 
+def edit_scores(rows, trims):
+    """Evaluate each feasible one-second change by integrating from time zero."""
+    baseline = reference(rows, True, 0.)
+    distance = float(rows[0].get('lookahead_m', 0))
+
+    def metrics(schedule):
+        path = reference(rows, True, trims=schedule)
+        rms = math.sqrt(sum(math.dist(x[:2], y[:2])**2 for x, y in zip(path, baseline))/320)
+        yaw = abs(math.remainder(path[-1][2] - baseline[-1][2], math.tau))
+        return rms, math.degrees(yaw), (rms**2 + (2*distance*math.sin(yaw/2))**2)/2
+
+    start = int(rows[0]['delay_s'])
+    original = metrics(trims)
+    options = []
+    for i in range(start, 8):
+        chosen, score, count = trims[i], original, 1
+        for step in range(-24, 25):
+            angle = step * (math.pi / 720)
+            if abs(angle-trims[i]) <= 1e-12:
+                continue
+            trial = trims.copy()
+            trial[i] = angle
+            if ('max_trim_change_deg' in rows[0] and
+                    any(abs(a-b) > math.radians(3) for a, b in zip([0.]+trial, trial))):
+                continue
+            count += 1
+            candidate = metrics(trial)
+            if candidate[-1] < score[-1]-1e-10:
+                chosen, score = angle, candidate
+        options.append((i, chosen, score, count))
+    return original, options
+
+
 class DriveLabCheck(unittest.TestCase):
     def check_correction(self, page, reader, choice, phase, delayed=False, lookahead=0, limited=False):
         setting = 'delay_s' if delayed else 'trim_start_s'
@@ -250,17 +283,8 @@ class DriveLabCheck(unittest.TestCase):
         with source.path().open(encoding='utf-8-sig', newline='') as file:
             rows = list(csv.DictReader(file))
         trims = [float(row['trim_rad']) for row in rows[:-1:40]]
-        baseline = reference(rows, True, 0.)
-        distance = float(rows[0].get('lookahead_m', 0))
-
-        def metrics(schedule):
-            path = reference(rows, True, trims=schedule)
-            rms = math.sqrt(sum(math.dist(x[:2], y[:2])**2 for x, y in zip(path, baseline))/320)
-            yaw = abs(math.remainder(path[-1][2] - baseline[-1][2], math.tau))
-            return rms, math.degrees(yaw), (rms**2 + (2*distance*math.sin(yaw/2))**2)/2
-
+        original, scores = edit_scores(rows, trims)
         start = int(rows[0]['delay_s'])
-        original = metrics(trims)
         best, lowest = None, original[-1]
         for width in (320, 390, 820, 1366):
             page.set_viewport_size({'width': width, 'height': 900})
@@ -271,21 +295,7 @@ class DriveLabCheck(unittest.TestCase):
             options = list(csv.DictReader(file))
         self.assertEqual(len(options), 8-start)
         self.assertEqual(q('#options tr').count(), len(options))
-        for i, row in enumerate(options, start):
-            chosen, score, count = trims[i], original, 1
-            for step in range(-24, 25):
-                angle = step * (math.pi / 720)
-                if abs(angle-trims[i]) <= 1e-12:
-                    continue
-                trial = trims.copy()
-                trial[i] = angle
-                if ('max_trim_change_deg' in rows[0] and
-                        any(abs(a-b) > math.radians(3) for a, b in zip([0.]+trial, trial))):
-                    continue
-                count += 1
-                candidate = metrics(trial)
-                if candidate[-1] < score[-1]-1e-10:
-                    chosen, score = angle, candidate
+        for row, (i, chosen, score, count) in zip(options, scores):
             self.assertEqual((int(row['start_s']), int(row['candidates'])), (i, count))
             self.assertEqual((float(row['trim_rad']), float(row['suggested_trim_rad'])), (trims[i], chosen))
             for prefix, values in (('', original), ('suggested_', score)):
@@ -408,7 +418,89 @@ class DriveLabCheck(unittest.TestCase):
         q('#editToggle').click()
         self.assertTrue(q('#editor').is_hidden())
 
-    def check_page(self, filename, output):
+    def check_iterations(self, page, download_csv):
+        """Check the whole search, prefix adoption, invalidation and atomic undo."""
+        q = page.locator
+        q('#headingDemo').click()
+        q('#editToggle').click()
+        q('#calibrate').click()
+
+        def snapshot():
+            with page.expect_download() as event:
+                q('#savePlan').click()
+            return event.value.path().read_bytes()
+
+        before = snapshot()
+        rows = list(csv.DictReader(before.decode('utf-8-sig').splitlines()))
+        trims = [float(row['trim_rad']) for row in rows[:-1:40]]
+        q('#iterations summary').click()
+        q('#trySteps').click()
+        for width in (320, 390, 820, 1366):
+            page.set_viewport_size({'width': width, 'height': 900})
+            self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), width)
+        steps = q('#iterationRows button')
+        self.assertEqual(steps.count(), 9)
+        report = download_csv('#saveSteps')
+        self.assertEqual(report.suggested_filename, 'drive-improvements.csv')
+        with report.path().open(encoding='utf-8-sig', newline='') as file:
+            history = list(csv.DictReader(file))
+        self.assertEqual(len(history), 9)
+        schedules = []
+        for step, record in enumerate(history):
+            self.assertEqual((int(record['step']), int(record['max_steps'])), (step, 8))
+            actual = [float(record[f'trim_{i}_rad']) for i in range(8)]
+            self.assertEqual(actual, trims)
+            schedules.append(actual)
+            score, choices = edit_scores(rows, trims)
+            for key, value in zip(('rms_m', 'final_heading_error_deg', 'cost_m2'), score):
+                self.assertAlmostEqual(float(record[key]), value, delta=1e-10)
+            if step:
+                self.assertEqual(int(record['start_s']), changed)
+                self.assertEqual(float(record['from_trim_rad']), schedules[-2][changed])
+                self.assertEqual(float(record['to_trim_rad']), trims[changed])
+                self.assertGreater(previous-score[-1], 1e-10)
+                self.assertAlmostEqual(float(record['gain_m2']), previous-score[-1], delta=1e-10)
+            else:
+                self.assertFalse(any(record[k] for k in ('start_s', 'from_trim_rad', 'to_trim_rad')))
+                self.assertEqual(float(record['gain_m2']), 0)
+            previous = lowest = score[-1]
+            changed = None
+            for i, angle, candidate, _ in choices:
+                if candidate[-1] < lowest-1e-10:
+                    changed, chosen, lowest = i, angle, candidate[-1]
+            self.assertIsNotNone(changed)
+            self.assertEqual(record['status'], 'continue' if step < 8 else 'limit')
+            trims[changed] = chosen
+
+        steps.first.click()
+        self.assertTrue(q('#applySteps').is_disabled())
+        steps.nth(3).click()
+        self.assertEqual(snapshot(), before)
+        q('#applySteps').click()
+        self.assertTrue(q('#preview').is_hidden())
+        adopted = snapshot()
+        result = list(csv.DictReader(adopted.decode('utf-8-sig').splitlines()))
+        self.assertEqual([float(row['trim_rad']) for row in result[:-1:40]], schedules[3])
+        q('#undo').click()
+        self.assertEqual(snapshot(), before)
+        q('#redo').click()
+        self.assertEqual(snapshot(), adopted)
+        q('#trySteps').click()
+        q('#stepLimit').select_option('32')
+        self.assertTrue(q('#preview').is_hidden())
+        q('#trySteps').click()
+        self.assertEqual(steps.count(), 13)
+        self.assertIn('不再降低', q('#stopReason').inner_text())
+        q('#applySteps').click()
+        q('#trySteps').click()
+        self.assertEqual(steps.count(), 1)
+        self.assertTrue(q('#applySteps').is_disabled())
+        q('#changeOptions button').last.click()
+        self.assertTrue(q('#preview').is_hidden())
+        q('#iterations summary').click()
+        q('#editToggle').click()
+
+    def check_page(self, filename, output, editor_only=False):
         errors, requests = [], []
         filenames = set()
         observed = {}
@@ -428,6 +520,16 @@ class DriveLabCheck(unittest.TestCase):
                 if output:
                     download.save_as(output / Path(name).name)
                 return download
+
+            if editor_only:
+                page.locator('#mode button').last.click()
+                self.check_manual(page, download_csv)
+                self.check_iterations(page, download_csv)
+                self.assertEqual(len(filenames), 4)
+                self.assertFalse(errors)
+                self.assertFalse([url for url in requests if url.startswith(('http:', 'https:'))])
+                browser.close()
+                return
 
             for mode, group in enumerate(('periods', 'biases', 'biases', 'biases')):
                 page.locator('#mode button').nth(mode).click()
@@ -473,7 +575,8 @@ class DriveLabCheck(unittest.TestCase):
             self.assertEqual(len(filenames), 609)
             self.check_catalog(page, download_csv, observed)
             self.check_manual(page, download_csv)
-            self.assertEqual(len(filenames), 613)
+            self.check_iterations(page, download_csv)
+            self.assertEqual(len(filenames), 614)
             page.locator('#headingDemo').click()
             self.assertEqual(page.locator('#title').inner_text(), '绕行变道')
             self.assertEqual(page.locator('#time').input_value(), '320')
@@ -507,9 +610,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('html', type=Path)
     parser.add_argument('--output', type=Path, help='optional new directory for checked CSV files')
+    parser.add_argument('--editor-only', action='store_true', help='only check manual editing and search')
     args = parser.parse_args()
     if args.output:
         args.output.mkdir(parents=True)
-    DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 609 preset trajectories, 2 manual round trips, '
-          '432 summary rows and single-edit suggestions')
+    DriveLabCheck().check_page(args.html, args.output, args.editor_only)
+    presets = '' if args.editor_only else '609 preset trajectories, 432 summary rows, '
+    print('Drive lab passed with ' + presets + '2 manual round trips, single-edit and iterative search')

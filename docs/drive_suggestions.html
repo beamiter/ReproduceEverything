@@ -33,6 +33,13 @@ pre{padding:12px 14px;background:#f4f7f7;border-radius:8px;white-space:pre-wrap;
 #counts{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:18px}
 #counts div{padding:16px 24px;border-left:1px solid var(--line)}
 #counts div:first-child{border:0}
+#prefix{background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:15px;padding:14px 18px}
+#prefix label{display:flex;align-items:center;gap:9px;flex-wrap:wrap;color:var(--ink);font-weight:600}
+#prefix small{display:block;margin-top:7px}
+#progress{max-height:360px;overflow:auto;scrollbar-color:#a3c6bf #eef3f2}
+#progress th{position:sticky;top:0;background:white}
+#progress tr.later{color:#738085}
+#progress tr.best{background:var(--pale)}
 #counts b{display:block;font:650 29px/1.3 system-ui}
 #improved,.good{color:var(--accent)}
 #mixed,.mixed,.worse{color:var(--warn)}
@@ -95,7 +102,7 @@ footer{margin:16px 0 0;color:var(--soft);font-size:13px}
 <header><div>
   <div><small>ReproduceEverything</small><h1>转向建议对照</h1></div>
   <nav><input hidden id="file" type="file" accept=".csv,text/csv">
-    <button id="load">打开建议表</button><button id="save" disabled>保存离线副本</button>
+    <button id="load">打开建议表或试算记录</button><button id="save" disabled>保存离线副本</button>
   </nav>
 </div></header>
 <main>
@@ -104,19 +111,27 @@ footer{margin:16px 0 0;color:var(--soft);font-size:13px}
     <h2>只改一秒，位置和航向会怎样变化？</h2>
     <p>选择车辆轨迹实验室导出的「建议表」，或用 Julia 一次复算多份延迟纠偏轨迹。下列命令从仓库根目录执行。</p>
     <pre>julia --startup-file=no --project=core examples/replay_drive.jl --suggest evidence/drive-lab/manual.csv &gt; suggestions.csv</pre>
-    <p>点击「打开建议表」选择 suggestions.csv。可以按目标降幅排序，也可以只看位置和航向有取舍的方案。</p>
+    <p>也可打开「试算记录」或按下列命令导出多步结果，比较采用不同步数后，位置和航向误差如何变化。</p>
+    <pre>julia --startup-file=no --project=core examples/replay_drive.jl --improve 8 evidence/drive-lab/manual.csv &gt; history.csv</pre>
   </section>
   <section id="report" hidden>
+    <div id="prefix" hidden>
+      <div class="flex">
+        <label>对比起点与<select id="until"></select></label><span id="stops"></span>
+      </div>
+      <small>每步只改一秒。步数不足时取最后一步。筛选、排序和统计随选择更新，保存副本始终保留完整记录。</small>
+    </div>
     <div id="counts">
       <div><small>输入方案</small><b id="total"></b></div><div><small>目标值可降低</small><b id="improved"></b></div>
-      <div><small>其中一项误差增大</small><b id="mixed"></b></div><div><small>未找到单段改进</small><b id="stable"></b></div>
+      <div><small>其中一项误差增大</small><b id="mixed"></b></div><div><small>起点无单段改进</small><b id="stable"></b></div>
     </div>
     <div class="split">
       <aside>
         <div class="tools">
           <label>筛选结果<select id="filter">
             <option value="all">全部方案</option><option value="both">两项均改善</option>
-            <option value="mixed">一项误差增大</option><option value="stable">无单段改进</option>
+            <option value="mixed">一项误差增大</option><option value="stable">起点无单段改进</option>
+            <option id="capped" value="limit" hidden>末步仍能改进</option>
           </select></label>
           <label>排序方式<select id="sort">
             <option value="gain">目标降幅最大</option><option value="yaw">航向增幅最大</option>
@@ -131,9 +146,21 @@ footer{margin:16px 0 0;color:var(--soft);font-size:13px}
         <small id="source"></small>
         <p id="verdict"></p>
         <div id="metrics" class="metrics"></div>
+        <div id="single">
         <div class="flex"><h3>各时段独立试算</h3><small id="choices"></small></div>
         <table aria-label="各时段只改一次的建议"><thead><tr><th>时段 (s)</th><th>候选</th><th>修正量 (°)</th><th>降低 (m²)</th></tr></thead><tbody id="steps"></tbody></table>
         <small>每行只改变一个时段，条形按本方案最大降幅缩放。候选数包含原值。没有单段改进仍可能通过联合调节多段降低目标值。</small>
+        </div>
+        <div id="multi" hidden>
+          <h3>逐步调整</h3>
+          <div id="progress" tabindex="0">
+            <table aria-label="逐步调整的组合目标">
+              <thead><tr><th>步骤</th><th>时段 (s)</th><th>修正量 (°)</th><th>目标 (m²)</th></tr></thead>
+              <tbody id="history"></tbody>
+            </table>
+          </div>
+          <small>每行从上一步继续调整，条形以起点目标值为基准。高亮行对应上方指标。单步调整停止时，多段联合调整仍可能改善。</small>
+        </div>
       </article>
     </div>
   </section>
@@ -144,31 +171,40 @@ footer{margin:16px 0 0;color:var(--soft);font-size:13px}
 'use strict';
 function parseReport(text) {
   const keys = 'scene,bias_deg,delay_s,lookahead_m,max_trim_change_deg,start_s,candidates,trim_rad,suggested_trim_rad,rms_m,final_heading_error_deg,cost_m2,suggested_rms_m,suggested_final_heading_error_deg,suggested_cost_m2,gain_m2,is_best'.split(',');
+  const commands = Array.from({length:8},(_,i)=>'trim_'+i+'_rad');
+  const change = ['start_s','from_trim_rad','to_trim_rad'];
+  const metrics = ['rms_m','final_heading_error_deg','cost_m2'];
+  const settings = keys.slice(0,5);
+  const historyKeys = [...settings,'step','max_steps','status',...change,...metrics,'gain_m2',...commands];
   const fail = (n, message) => { throw Error((n ? '第 '+n+' 条数据：' : '')+message); };
   // Consume a whole field, including any commas or line breaks in quotes.
   const csv = /(?:"((?:[^"]|"")*)"|([^,"\r\n]*))(,|\r\n?|\n|$)/y;
   const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
   const records = [];
-  let fields = [], header;
+  let fields = [], header, iterative;
   text = text.replace(/^\uFEFF/,'');
   while (csv.lastIndex < text.length) {
     const m = csv.exec(text), n = header ? records.length+1 : 0;
     if (!m) fail(n,'CSV 引号未配对或引号后有多余字符。');
     fields.push(m[1]===undefined ? m[2] : m[1].replace(/""/g,'"'));
-    if (fields.length > 18) fail(n,'列数过多。');
+    if (fields.length > historyKeys.length+1) fail(n,'列数过多。');
     if (m[3]===',') continue;
     if (!header) {
-      header = fields[0]==='file' ? ['file',...keys] : keys;
+      iterative = fields.includes('max_steps');
+      header = iterative ? historyKeys : keys;
+      if (fields[0]==='file') header = ['file',...header];
       if (fields.length!==header.length || fields.some((s,j)=>s!==header[j]))
-        fail(0,'请选择单段建议 CSV，表头和列序须与导出时一致。');
+        fail(0,'请选择建议表或试算记录 CSV，表头和列序须与导出时一致。');
     } else {
       if (fields.length!==header.length) fail(n,'列数与表头不符。');
       const row = {};
       header.forEach((key,j)=>{
         const s = fields[j];
-        if (key==='file' || key==='scene') {
+        if (key==='file' || key==='scene' || key==='status') {
           if (!s) fail(n,key+' 不能为空。');
           row[key] = s;
+        } else if (iterative && change.includes(key) && s==='') {
+          row[key] = null;
         } else if (key==='max_trim_change_deg' && s==='') {
           row[key] = 0;
         } else {
@@ -184,14 +220,61 @@ function parseReport(text) {
   if (fields.length || !records.length) fail(0,'报告为空或最后一条数据不完整。');
 
   const groups = [], grid = Math.PI/720;
-  const metrics = ['rms_m','final_heading_error_deg','cost_m2'];
-  const fixed = ['file',...keys.slice(0,5),...metrics];
+  const fixed = ['file',...settings,...(iterative ? ['max_steps'] : metrics)];
+  function checkScore(r,n,prefix='') {
+    const [rms,yaw,cost] = metrics.map(k=>r[prefix+k]);
+    const expected = (rms**2+(2*r.lookahead_m*Math.sin(yaw*Math.PI/360))**2)/2;
+    if (rms<0 || rms>80 || yaw<0 || yaw>180 || cost<0 || Math.abs(expected-cost)>1e-10)
+      fail(n,'误差或组合目标不符。');
+  }
+  function readHistory(offset) {
+    const first = records[offset], cap = first.max_steps;
+    const seen = new Set();
+    if (!Number.isInteger(cap) || cap<1 || cap>32) fail(offset+1,'步数上限须为 1 至 32 的整数。');
+    for (let step=0; ; ++step) {
+      const i = offset+step, r = records[i], n = i+1;
+      if (!r || r.step!==step || fixed.some(k=>r[k]!==first[k]))
+        fail(n,'试算记录缺步、步号不连续或设置发生变化。');
+      checkScore(r,n);
+      const schedule = commands.map(k=>r[k]).join(',');
+      if (seen.has(schedule)) fail(n,'同一试算不能回到完全相同的指令。');
+      seen.add(schedule);
+      if (r.cost_m2<=1e-10 && r.status!=='stable') fail(n,'剩余目标值已不足以继续降低。');
+      for (const [j,k] of commands.entries()) {
+        const u = r[k], previous = j ? r[commands[j-1]] : 0;
+        if ((j<r.delay_s && u!==0) || Math.abs(u)>24*grid ||
+            (r.max_trim_change_deg && Math.abs(u-previous)>12*grid))
+          fail(n,'修正量不符合发现时刻、幅度或相邻变化上限。');
+      }
+      if (!step) {
+        if (change.some(k=>r[k]!==null) || r.gain_m2!==0) fail(n,'起点不能含调整或降幅。');
+      } else {
+        const prev = records[i-1], edits = commands.filter(k=>r[k]!==prev[k]);
+        const k = commands[r.start_s], to = r.to_trim_rad;
+        if (edits.length!==1 || edits[0]!==k || prev[k]!==r.from_trim_rad || r[k]!==to ||
+            Math.abs(to-prev[k])<=1e-12 || to!==Math.round(to/grid)*grid)
+          fail(n,'每步须只改变指定的一秒，新值须落在 0.25° 网格上。');
+        if (r.cost_m2>=prev.cost_m2-1e-10 || r.gain_m2<=0 ||
+            Math.abs(prev.cost_m2-r.cost_m2-r.gain_m2)>1e-10)
+          fail(n,'目标值须严格下降，降幅应与前一步相符。');
+      }
+      if (r.status==='stable' || (step===cap && r.status==='limit'))
+        return records.slice(offset,i+1);
+      if (step===cap || r.status!=='continue') fail(n,'停止原因与步数不符。');
+    }
+  }
   for (let offset=0; offset<records.length;) {
     const first = records[offset], file = first.file || '';
     if (!file && offset) fail(offset+1,'没有 file 列的报告只能包含一个方案。');
     if (!['连续转弯','绕行变道','发卡弯'].includes(first.scene) ||
         ![0.5,1,2].includes(Math.abs(first.bias_deg)) || ![1,2,3,4].includes(first.delay_s) ||
         ![0,2.7,8].includes(first.lookahead_m)) fail(offset+1,'路线、偏差、发现时刻或航向权重不匹配。');
+    if (iterative) {
+      const rows = readHistory(offset);
+      groups.push({file,rows,iterative:true});
+      offset += rows.length;
+      continue;
+    }
     const rows = records.slice(offset, offset+8-first.delay_s);
     if (rows.length!==8-first.delay_s) fail(offset+1,'缺少可调整的时段。');
     let best = null;
@@ -211,12 +294,8 @@ function parseReport(text) {
       }
       if (r.candidates!==options.length || !options.includes(to))
         fail(n,'候选数或建议修正量与 0.25° 网格和约束不符。');
-      for (const prefix of ['','suggested_']) {
-        const [rms,yaw,cost] = metrics.map(k=>r[prefix+k]);
-        const expected = (rms**2+(2*r.lookahead_m*Math.sin(yaw*Math.PI/360))**2)/2;
-        if (rms<0 || rms>80 || yaw<0 || yaw>180 || cost<0 || Math.abs(expected-cost)>1e-10)
-          fail(n,(prefix ? '建议' : '原始')+'误差或组合目标不符。');
-      }
+      checkScore(r,n);
+      checkScore(r,n,'suggested_');
       if (from===to) {
         if (r.gain_m2!==0 || metrics.some(k=>r[k]!==r['suggested_'+k]))
           fail(n,'修正量未变，指标也应保持不变。');
@@ -250,12 +329,15 @@ function item(tag, text, parent) {
   return e;
 }
 function decorate(group, i) {
-  const first=group.rows[0], trial=group.best || first;
-  const pos=trial.suggested_rms_m-first.rms_m;
-  const yaw=trial.suggested_final_heading_error_deg-first.final_heading_error_deg;
-  const kind=!group.best?'stable':pos>1e-9 || yaw>1e-9?'mixed':pos< -1e-9 && yaw< -1e-9?'both':'other';
+  const first=group.rows[0], end=group.rows[group.rows.length-1];
+  const trial=group.iterative ? group.rows[Math.min(+$('until').value,end.step)] : group.best || first;
+  const result=key=>group.iterative ? trial[key] : trial['suggested_'+key];
+  const pos=result('rms_m')-first.rms_m;
+  const yaw=result('final_heading_error_deg')-first.final_heading_error_deg;
+  const gain=first.cost_m2-result('cost_m2');
+  const kind=!gain?'stable':pos>1e-9 || yaw>1e-9?'mixed':pos< -1e-9 && yaw< -1e-9?'both':'other';
   const title=first.scene+' · '+signed(first.bias_deg)+'° · '+first.delay_s+' s 发现';
-  return {...group,file:group.file.split(/[\\/]/).pop(),index:i+1,title,kind,first,trial,pos,yaw,gain:trial.gain_m2};
+  return {...group,file:group.file.split(/[\\/]/).pop(),index:i+1,title,kind,first,trial,end,pos,yaw,gain,result};
 }
 function details(r) {
   const {first,trial,best}=r;
@@ -263,12 +345,18 @@ function details(r) {
   $('source').textContent='方案 '+r.index+(r.file?'　'+r.file:'');
   $('limit').textContent='d = '+first.lookahead_m+' m · '+(first.max_trim_change_deg?'每次最多 3°':'不限变化');
   $('verdict').className=r.kind;
-  $('verdict').textContent=best?'建议将 '+stamp(best)+' s 的修正从 '+angle(best.trim_rad)+'° 调到 '+
-    angle(best.suggested_trim_rad)+'°。'+(r.kind==='mixed'?(r.pos>1e-9?'位置':'航向')+'误差会增大。':''):
-    '保持原值。单独调整任何一段都未找到更低的目标值。';
+  const change=r.kind==='mixed'?(r.pos>1e-9?'位置':'航向')+'误差会增大。':'';
+  if (r.iterative) {
+    $('verdict').textContent='第 '+trial.step+' 步，累计降低 '+fmt(r.gain)+' m²。'+change+
+      (r.end.status==='limit'?'第 '+r.end.step+' 步达到上限，仍可改进。':
+        '第 '+r.end.step+' 步后，网格上已无单段改进。');
+  } else {
+    $('verdict').textContent=best?'建议将 '+stamp(best)+' s 的修正从 '+angle(best.trim_rad)+'° 调到 '+
+      angle(best.suggested_trim_rad)+'°。'+change:'保持原值。单独调整任何一段都未找到更低的目标值。';
+  }
   $('metrics').replaceChildren();
   for (const [key,label,k] of [['cost_m2','组合目标 (m²)',4],['rms_m','位置均方根误差 (m)',3],['final_heading_error_deg','终点航向误差 (°)',2]]) {
-    const before=first[key], after=trial['suggested_'+key], scale=Math.max(before,after,1e-15);
+    const before=first[key], after=r.result(key), scale=Math.max(before,after,1e-15);
     const col=item('div',null,$('metrics'));
     col.className=after>before+1e-9?'worse':after<before-1e-9?'good':'';
     item('small',label,col);
@@ -280,6 +368,26 @@ function details(r) {
     }
   }
   $('steps').replaceChildren();
+  $('history').replaceChildren();
+  $('single').hidden=!!r.iterative;
+  $('multi').hidden=!r.iterative;
+  if (r.iterative) {
+    for (const t of r.rows) {
+      const row=$('history').insertRow();
+      row.classList.toggle('best',t===trial);
+      row.classList.toggle('later',t.step>trial.step);
+      row.insertCell().textContent=t.step || '起点';
+      row.insertCell().textContent=t.step ? stamp(t) : '—';
+      row.insertCell().textContent=t.step ? angle(t.from_trim_rad)+' → '+angle(t.to_trim_rad) : '—';
+      const cell=row.insertCell();
+      cell.textContent=fmt(t.cost_m2);
+      cell.style.setProperty('--w',(first.cost_m2 ? 100*t.cost_m2/first.cost_m2 : 0)+'%');
+    }
+    const scroll=$('progress'), row=$('history').rows[trial.step];
+    scroll.scrollTop=0;
+    scroll.scrollTop=row.getBoundingClientRect().top-scroll.getBoundingClientRect().top-scroll.clientHeight/2;
+    return;
+  }
   $('choices').textContent=r.rows.length+' 个时段 · '+r.rows.reduce((n,v)=>n+v.candidates,0)+' 个候选';
   for (const t of r.rows) {
     const row=$('steps').insertRow();
@@ -292,23 +400,27 @@ function details(r) {
     cell.style.setProperty('--w',(r.gain?100*t.gain_m2/r.gain:0)+'%');
   }
 }
-function render() {
+function render(keepIndex) {
   const filter=$('filter').value, sort=$('sort').value;
-  const list=records.filter(r=>filter==='all'||r.kind===filter);
+  const list=records.filter(r=>filter==='all'||r.kind===filter||(filter==='limit' && r.end.status==='limit'));
   if (sort!=='index') list.sort((a,b)=>b[sort]-a[sort]);
   $('rows').replaceChildren();
-  $('match').textContent=list.length?'显示 '+list.length+' 份，选择一份查看各段':'没有符合条件的方案';
+  $('match').textContent=list.length?'显示 '+list.length+' 份，选择一份查看详情':'没有符合条件的方案';
   $('detail').hidden=!list.length;
   selected=null;
+  let keep;
   for (const r of list) {
     const btn=item('button',null,$('rows'));
+    btn.dataset.index=r.index;
+    if (r.index===keepIndex) keep=btn;
     btn.setAttribute('aria-pressed','false');
     const line=item('div',null,btn);
     line.className='flex';
     item('strong',r.title,line);
-    item('b',r.best?'降低 '+fmt(r.gain)+' m²':'保持原值',line).className=r.best?'good':'';
+    item('b',r.gain?'降低 '+fmt(r.gain)+' m²':'保持原值',line).className=r.gain?'good':'';
     const note=r.kind==='mixed'?(r.pos>1e-9?'位置误差增大':'航向误差增大'):r.kind==='both'?'两项均改善':'';
-    item('small','#'+r.index+' · d = '+r.first.lookahead_m+' m · '+(r.first.max_trim_change_deg?'限 3°':'不限')+(note?' · '+note:''),btn).className=r.kind;
+    item('small','#'+r.index+' · d = '+r.first.lookahead_m+' m · '+(r.first.max_trim_change_deg?'限 3°':'不限')+
+      (r.iterative?' · 第 '+r.trial.step+' 步':'')+(note?' · '+note:''),btn).className=r.kind;
     btn.onclick=()=>{
       if (selected) selected.setAttribute('aria-pressed','false');
       selected=btn;
@@ -317,25 +429,38 @@ function render() {
     };
   }
   $('rows').scrollTop=0;
-  if (list.length) $('rows').firstElementChild.click();
+  if (list.length) (keep || $('rows').firstElementChild).click();
+  if (keep) $('rows').scrollTop=keep.getBoundingClientRect().top-$('rows').getBoundingClientRect().top;
+}
+function compare(groups,keepIndex) {
+  records=groups.map(decorate);
+  $('total').textContent=records.length;
+  $('improved').textContent=records.filter(r=>r.gain).length;
+  $('mixed').textContent=records.filter(r=>r.kind==='mixed').length;
+  $('stable').textContent=records.filter(r=>!r.gain).length;
+  render(keepIndex);
 }
 function openReport(csv) {
-  const parsed=parseReport(csv).map(decorate);
-  if (!parsed.length) throw Error('建议表为空。');
-  records=parsed;
-  $('total').textContent=records.length;
-  $('improved').textContent=records.filter(r=>r.best).length;
-  $('mixed').textContent=records.filter(r=>r.kind==='mixed').length;
-  $('stable').textContent=records.filter(r=>!r.best).length;
+  const groups=parseReport(csv), iterative=!!groups[0].iterative;
+  $('prefix').hidden=$('capped').hidden=!iterative;
+  $('until').replaceChildren();
+  if (iterative) {
+    const last=groups.reduce((n,g)=>Math.max(n,g.rows.length-1),0);
+    $('until').add(new Option('各方案末步',String(last)));
+    for (let i=1;i<last;++i) $('until').add(new Option('第 '+i+' 步',String(i)));
+    const capped=groups.filter(g=>g.rows[g.rows.length-1].status==='limit').length;
+    $('stops').textContent='末步无单段改进 '+(groups.length-capped)+' 份 · 仍能改进 '+capped+' 份';
+  }
+  $('until').onchange=()=>compare(groups,Number(selected?.dataset.index));
   $('filter').value='all';
   $('sort').value='gain';
   $('intro').hidden=true;
   $('report').hidden=false;
   $('save').disabled=false;
   $('error').textContent='';
-  render();
+  compare(groups);
 }
-$('filter').onchange=$('sort').onchange=render;
+$('filter').onchange=$('sort').onchange=()=>render();
 $('load').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
   const file=e.target.files[0];
@@ -343,7 +468,7 @@ $('file').onchange=async e=>{
   if (!file) return;
   $('load').disabled=true;
   try {
-    if (file.size>8*1024*1024) throw Error('建议表超过 8 MiB。请分批导出。');
+    if (file.size>8*1024*1024) throw Error('报告超过 8 MiB。请分批导出。');
     openReport(await file.text());
   } catch (err) {
     $('error').textContent='未载入。'+err.message+(records.length?' 下方及保存内容仍为上一份报告。':'');
