@@ -4,6 +4,10 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BO 备用进程接管采集
+
+[独立采集流](recurrent_stream.jl)支持预先指定备用进程。工作进程退出后，主进程沿用原策略快照和随机种子重派未完成批次。[三进程实验](../examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)在一个批次中途移除进程，24 条序列与无中断对照逐项一致。[回归测试](test_recurrent_failover.jl)还在首批提交后中断第二批，核对策略版本、滞后次数和后续采集的随机流。
+
 ## Batch BN 各进程独立交付
 
 [独立采集](recurrent_stream.jl)允许先返回的进程继续采集，按各批使用的策略版本筛掉过旧数据。[并发测试](test_recurrent_stream.jl)固定一个进程等待，核对另一个进程可以连续交付两批。交换进程编号后，测试按逻辑进程和批号核对随机流。[五次训练](../examples/RL_R2D2_STREAM.md)记录每一批的处理顺序，支持按原顺序重放。

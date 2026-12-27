@@ -63,20 +63,46 @@ function _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
                                      epsilon=probabilities[i])) for (i,pid) in enumerate(pids)]
 end
 
-function _dispatch_recurrent(actor,online,make_env,i,seed,episodes)
-    return Distributed.remotecall(_recurrent_rollouts,actor.pid,online,make_env,
-                                  i,seed,episodes,actor.settings)
+function _replace_recurrent_worker!(actors,spares,i,err)
+    isempty(spares) && return false
+    pid = actors[i].pid
+    # RemoteException (including an exception raised inside make_env) is
+    # never a reason to rerun user code. An in-flight send can also fail
+    # while Distributed is deregistering the worker.
+    exited = err isa Distributed.ProcessExitedException && err.worker_id == pid
+    transport = err isa Union{Base.IOError,EOFError,InvalidStateException} ||
+                (err isa ErrorException && err.msg == "no process with id $pid exists")
+    exited || (transport && pid ∉ Distributed.procs()) || return false
+    while !isempty(spares)
+        replacement = popfirst!(spares)
+        replacement in Distributed.workers() || continue
+        actors[i] = merge(actors[i],(;pid=replacement))
+        return true
+    end
+    return false
 end
 
-function _dispatch_recurrent_round(actors,online,make_env,seed,episodes)
+function _dispatch_recurrent(actors,spares,online,make_env,i,seed,episodes)
+    while true
+        actor = actors[i]
+        try
+            return Distributed.remotecall(_recurrent_rollouts,actor.pid,online,make_env,
+                                          i,seed,episodes,actor.settings)
+        catch err
+            _replace_recurrent_worker!(actors,spares,i,err) || rethrow()
+        end
+    end
+end
+
+function _dispatch_recurrent_round(actors,online,make_env,seed,episodes,spares=Int[])
     seeds = rand(MersenneTwister(seed),UInt64,length(actors))
 
     # remotecall serializes each remote argument before returning a Future.
     # Dispatch now so learner computation cannot delay the snapshot.
     requests = Distributed.Future[]
     try
-        for (i,actor) in enumerate(actors)
-            request = _dispatch_recurrent(actor,online,make_env,i,seeds[i],episodes)
+        for i in eachindex(actors)
+            request = _dispatch_recurrent(actors,spares,online,make_env,i,seeds[i],episodes)
             push!(requests,request)
         end
     catch

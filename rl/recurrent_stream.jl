@@ -5,6 +5,7 @@ export start_recurrent_stream, next_recurrent_batch!
 mutable struct _RecurrentStream{F,A}
     const make_env::F
     const actors::Vector{A}
+    const spares::Vector{Int}
     const batches::Int
     const episodes::Int
     const seed::BigInt
@@ -35,7 +36,7 @@ function _stream_order(order,n,batches)
     return reverse!(ids)
 end
 
-function _watch_recurrent_batch!(stream,request,i,batch,version)
+function _watch_recurrent_batch!(stream,request,i,batch,version,snapshot)
     ready = stream.ready
     # Publish failures too. Otherwise the learner could wait forever for
     # the last actor, and close would have no way to drain the stream.
@@ -49,16 +50,25 @@ function _watch_recurrent_batch!(stream,request,i,batch,version)
         catch err
             err
         end
-        put!(ready,(;actor=i,batch,policy_version=version,result))
+        retry_policy = result isa Exception ? snapshot : nothing
+        put!(ready,(;actor=i,batch,policy_version=version,result,retry_policy))
     end
     stream.pending += 1
+end
+
+function _send_recurrent_batch!(stream,i,batch,version,policy)
+    seeds = rand(MersenneTwister(stream.seed + (batch - 1)),UInt64,length(stream.actors))
+    request = _dispatch_recurrent(stream.actors,stream.spares,policy,stream.make_env,
+                                  i,seeds[i],stream.episodes)
+    snapshot = isempty(stream.spares) ? nothing : policy
+    _watch_recurrent_batch!(stream,request,i,batch,version,snapshot)
 end
 
 """
     start_recurrent_stream(online, make_env, pids; epsilons, batches_per_actor,
                            episodes_per_batch, sequence_length, seed=1, policy_version=0,
                            stride=sequence_length, max_steps=sequence_length,
-                           arrival_order=nothing)
+                           arrival_order=nothing, spare_pids=Int[])
 
 Start one independent collection request per worker. Each actor has the same
 finite batch budget. Environment callbacks and network requirements follow
@@ -69,6 +79,13 @@ To reproduce a recorded run, set `arrival_order` to its vector of logical
 actor indices. This forces the recorded delivery order without storing
 observations or parameters. Each actor must appear `batches_per_actor` times.
 
+Optional `spare_pids` must be distinct, initialized workers outside `pids`.
+If a worker exits, its first available spare takes over the logical actor.
+An interrupted batch restarts from its original policy, version and seed.
+While spares remain, the learner holds a policy copy per outstanding batch.
+Keep `make_env` stable and safe to rerun. External effects can occur twice.
+Callback errors and failures without an available spare invalidate the stream.
+
 Use [`next_recurrent_batch!`](@ref) from a single learner. In a finally
 block call `close(stream)` to drain any outstanding requests. Closing waits
 for callbacks to finish and discards unread results, including failures.
@@ -77,24 +94,30 @@ It does not terminate workers.
 function start_recurrent_stream(online::RecurrentQNetwork,make_env,pids::AbstractVector{<:Integer};
         epsilons::AbstractVector,batches_per_actor::Integer,episodes_per_batch::Integer,
         sequence_length::Integer,seed::Integer=1,policy_version::Integer=0,
-        stride::Integer=sequence_length,max_steps::Integer=sequence_length,arrival_order=nothing)
+        stride::Integer=sequence_length,max_steps::Integer=sequence_length,arrival_order=nothing,
+        spare_pids::AbstractVector{<:Integer}=Int[])
     batches = _positive_integer("batches_per_actor",batches_per_actor)
     episodes = _positive_integer("episodes_per_batch",episodes_per_batch)
     actors = _recurrent_actors(pids,epsilons,sequence_length,stride,max_steps,seed)
+    allunique(spare_pids) && isdisjoint(pids,spare_pids) &&
+        all(pid -> pid != Distributed.myid() && pid in Distributed.workers(),spare_pids) ||
+        throw(ArgumentError("expected distinct, active spare workers outside pids"))
+    spares = collect(Int,spare_pids)
     version = _recurrent_version(policy_version)
     width = length(Flux.initialstates(online.cell))
     order = _stream_order(arrival_order,length(actors),batches)
-    stream = _RecurrentStream(make_env,actors,batches,episodes,BigInt(seed),width,
+    stream = _RecurrentStream(make_env,actors,spares,batches,episodes,BigInt(seed),width,
         Channel{NamedTuple}(length(actors)),order,Dict{Int,NamedTuple}(),ReentrantLock(),
         0,version,false,false)
-    requests = _dispatch_recurrent_round(actors,online,make_env,seed,episodes)
+    snapshot = isempty(spares) ? nothing : deepcopy(online)
+    requests = _dispatch_recurrent_round(actors,something(snapshot,online),make_env,seed,episodes,spares)
     for (i,request) in enumerate(requests)
-        _watch_recurrent_batch!(stream,request,i,1,version)
+        _watch_recurrent_batch!(stream,request,i,1,version,snapshot)
     end
     return stream
 end
 
-function _take_recurrent_event!(stream)
+function _await_recurrent_event!(stream)
     isempty(stream.order) && return take!(stream.ready)
     # Recorded order only. Each early actor retains one result and cannot
     # be dispatched again until its result is delivered to the learner.
@@ -103,8 +126,23 @@ function _take_recurrent_event!(stream)
         event = take!(stream.ready)
         stream.held[event.actor] = event
     end
-    pop!(stream.order)
     return pop!(stream.held,wanted)
+end
+
+function _take_recurrent_event!(stream)
+    while true
+        event = _await_recurrent_event!(stream)
+        stream.pending -= 1
+        if !(event.result isa Exception)
+            isempty(stream.order) || pop!(stream.order)
+            return event
+        end
+        _replace_recurrent_worker!(stream.actors,stream.spares,event.actor,event.result) ||
+            throw(event.result)
+        # Keep the delivery slot until success. In live mode a healthy
+        # actor may still deliver while the replacement is working.
+        _send_recurrent_batch!(stream,event.actor,event.batch,event.policy_version,event.retry_policy)
+    end
 end
 
 function _with_stream(f,stream)
@@ -140,8 +178,9 @@ Pass nondecreasing learner update counts as `policy_version`.
 The report contains the logical `actor` index, per-actor `batch` number,
 `stats`, dispatched `policy_version`, `lag_updates` and `accepted`. If the
 lag exceeds `max_lag`, the batch still counts toward the actor's budget
-but does not enter replay. Worker or dispatch errors invalidate the stream.
-Earlier committed batches remain available.
+but does not enter replay. After replacement, `actor` stays unchanged and
+`stats.pid` identifies the new worker. Unrecovered errors invalidate the
+stream. Earlier committed batches remain available.
 """
 function next_recurrent_batch!(buffer::_RecurrentReplay,stream::_RecurrentStream,
                                online::RecurrentQNetwork;policy_version::Integer,max_lag=nothing)
@@ -156,21 +195,17 @@ function next_recurrent_batch!(buffer::_RecurrentReplay,stream::_RecurrentStream
             throw(DimensionMismatch("stream hidden width changed"))
         _check_recurrent_width(buffer,stream.width)
 
-        event = _take_recurrent_event!(stream)
-        stream.pending -= 1
         try
+            event = _take_recurrent_event!(stream)
             (;actor,batch,result) = event
-            result isa Exception && throw(result)
             lag_updates = version - event.policy_version
             accepted = isnothing(max_lag) || lag_updates <= max_lag
             accepted && _check_recurrent_shapes(buffer,(result,))
             # Validate and dispatch before mutating replay. A dispatch error
             # must never leave this batch inserted without a success report.
             if batch < stream.batches
-                seeds = rand(MersenneTwister(stream.seed + batch),UInt64,length(stream.actors))
-                request = _dispatch_recurrent(stream.actors[actor],online,stream.make_env,
-                                              actor,seeds[actor],stream.episodes)
-                _watch_recurrent_batch!(stream,request,actor,batch+1,version)
+                policy = isempty(stream.spares) ? online : deepcopy(online)
+                _send_recurrent_batch!(stream,actor,batch+1,version,policy)
             end
             if accepted
                 for item in result.items

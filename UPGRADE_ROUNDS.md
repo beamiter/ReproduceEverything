@@ -2024,3 +2024,13 @@ targeted suites passed 914 checks with verified inputs and logs. The
 375. [Delivery tests](rl/test_recurrent_stream.jl) hold back one actor and
      check the faster actor can deliver twice. The [training example](examples/RL_R2D2_STREAM.md)
      uses recorded actor indices to reproduce the order of learner updates.
+
+## Batch BO — replacing an interrupted recurrent actor
+
+376. [Recurrent streams](rl/recurrent_stream.jl) can reserve workers to
+     repeat an interrupted batch with the original seed and policy snapshot.
+     [Worker tests](rl/test_recurrent_failover.jl) distinguish process exits
+     from errors raised by the environment.
+377. The [three-worker experiment](examples/r2d2_failover.jl) removes an
+     actor after one episode and changes the learner's greedy action. All
+     [24 replay sequences](evidence/rl-r2d2/failover.txt) match the control.

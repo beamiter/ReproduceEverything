@@ -1,5 +1,6 @@
 import Distributed
 include("test_recurrent_stream.jl")
+include("test_recurrent_failover.jl")
 
 @testset "Recurrent actors share a policy snapshot and commit in actor order" begin
     model = linear_recurrent_q(1,0,[1,-1])
@@ -163,6 +164,7 @@ include("test_recurrent_stream.jl")
         @test replay.storage == before && replay.next_index == 1
         @test length(mixed) == 1
         test_recurrent_stream(pids)
+        test_recurrent_failover(pids)
     finally
         Distributed.rmprocs(pids)
     end
