@@ -1,9 +1,22 @@
 export start_apex_stream, next_apex_batch!, apex_replay_update!
+export snapshot_apex_stream, resume_apex_stream
 
 const _ApexTransition = Transition{Vector{Float32}}
 const _ApexReplay = Union{IndexedReplayBuffer{_ApexTransition},
                           PrioritizedReplayBuffer{_ApexTransition}}
 const _ApexStream = _ActorStream{F,A,Nothing} where {F,A}
+
+# A distinct snapshot type prevents mixing Ape-X results with GRU sequences.
+struct _ApexStreamSnapshot{S}
+    settings::Vector{S}
+    batches::Int
+    episodes::Int
+    seed::BigInt
+    width::Nothing
+    version::Int
+    order::Vector{Int}
+    events::Vector{NamedTuple}
+end
 
 # Actors need both networks to estimate initial replay priorities. The
 # optimizer stays with the learner, whether replay is local or remote.
@@ -47,7 +60,8 @@ Each logical actor has its own epsilon, batch budget and seeded random draws.
 The first available batch normally wins. To reproduce a schedule, provide
 `arrival_order` with each position repeated `batches_per_actor` times.
 
-Consume with [`next_apex_batch!`](@ref). In a finally block call
+Consume with [`next_apex_batch!`](@ref). Use [`snapshot_apex_stream`](@ref)
+between learner updates to preserve outstanding batches. In a finally block call
 `close(stream)` to wait for outstanding batches and discard unread results.
 The caller retains ownership of the workers.
 """
@@ -60,6 +74,62 @@ function start_apex_stream(online,target,make_env,pids::AbstractVector{<:Integer
     policy = _ApexPolicy(online,target)
     return _start_actor_stream(policy,make_env,actors,nothing;batches_per_actor,episodes_per_batch,
                                seed,policy_version,arrival_order)
+end
+
+"""
+    snapshot_apex_stream(stream)
+
+Wait for outstanding Ape-X requests and copy their transitions, TD errors,
+policy versions and delivery schedule. This neither delivers batches to
+replay nor dispatches more work. On success the original stream stays usable.
+A worker error invalidates the stream.
+
+Save this serializable value at an update boundary alongside the matching
+online and target networks, optimizer, replay and learner counters. Restore
+the stream with [`resume_apex_stream`](@ref).
+"""
+snapshot_apex_stream(stream::_ApexStream) = _snapshot_actor_stream(_ApexStreamSnapshot,stream)
+
+function _check_apex_transitions(items)
+    isempty(items) && return
+    width = length(first(items).state)
+    for t in items
+        width > 0 && length(t.state) == width == length(t.next_state) &&
+            all(isfinite,t.state) && (t.terminated || all(isfinite,t.next_state)) &&
+            t.action > 0 && t.n_steps > 0 && isfinite(t.reward) ||
+            throw(ArgumentError("invalid replay transition"))
+    end
+end
+
+function _check_pending_results(snapshot::_ApexStreamSnapshot)
+    for event in snapshot.events
+        result = event.result
+        haskey(result,:items) && result.items isa Vector{_ApexTransition} &&
+            haskey(result,:errors) && result.errors isa Vector{Float32} &&
+            haskey(result,:stats) && result.stats isa NamedTuple &&
+            haskey(result.stats,:steps) && haskey(result.stats,:episodes) &&
+            result.stats.episodes == snapshot.episodes &&
+            0 < length(result.items) == length(result.errors) == result.stats.steps &&
+            all(isfinite,result.errors) ||
+            throw(ArgumentError("invalid pending Ape-X transitions or TD errors"))
+        _check_apex_transitions(result.items)
+    end
+end
+
+"""
+    resume_apex_stream(snapshot, make_env, pids)
+
+Restore a [`snapshot_apex_stream`](@ref) value with one initialized worker
+per logical actor, in the original actor order. Pass the same environment
+factory. Pending batches retain the original worker's `stats.pid` and are
+delivered once without rerunning the environment. New requests use `pids`.
+
+Each restore owns independent arrays. A recorded delivery order resumes at
+its next entry. Live streams retain the order of saved batches, but future
+completion order may vary. Close the returned stream when finished.
+"""
+function resume_apex_stream(snapshot::_ApexStreamSnapshot,make_env,pids::AbstractVector{<:Integer})
+    return _resume_actor_stream(snapshot,make_env,pids,Int[],nothing)
 end
 
 _check_actor_policy(buffer,stream::_ApexStream,policy) = nothing

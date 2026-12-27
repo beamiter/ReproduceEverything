@@ -2,6 +2,7 @@ export snapshot_recurrent_stream, resume_recurrent_stream
 
 # Only serializable data. In particular, do not retain the environment,
 # Distributed handles, policy copies used for retries or the consumer lock.
+# Keep this concrete type and its field layout for existing R2D2 files.
 struct _RecurrentStreamSnapshot{S}
     settings::Vector{S}
     batches::Int
@@ -13,7 +14,7 @@ struct _RecurrentStreamSnapshot{S}
     events::Vector{NamedTuple}
 end
 
-function _queue_recurrent_events!(stream,events)
+function _queue_actor_events!(stream,events)
     for event in events
         put!(stream.ready,event)
         stream.pending += 1
@@ -23,13 +24,17 @@ end
 
 # Reject inconsistent queues before filling the bounded channel. A duplicate
 # actor can block put!, and a missing actor can block an ordered take!.
-function _check_recurrent_schedule(snapshot)
+function _check_actor_schedule(snapshot)
     remaining = zeros(Int,length(snapshot.settings))
     for event in snapshot.events
+        all(k -> haskey(event,k),(:actor,:batch,:policy_version,:result,:retry_policy)) &&
+            event.actor isa Int && checkbounds(Bool,remaining,event.actor) &&
+            iszero(remaining[event.actor]) &&
+            event.batch isa Int && 1 <= event.batch <= snapshot.batches &&
+            event.policy_version isa Int && 0 <= event.policy_version <= snapshot.version &&
+            event.result isa NamedTuple && isnothing(event.retry_policy) ||
+            throw(ArgumentError("invalid pending batch in actor snapshot"))
         i = event.actor
-        checkbounds(Bool,remaining,i) && iszero(remaining[i]) &&
-            1 <= event.batch <= snapshot.batches ||
-            throw(ArgumentError("invalid pending batch in recurrent snapshot"))
         remaining[i] = snapshot.batches - event.batch + 1
     end
     isempty(snapshot.order) && return
@@ -55,7 +60,10 @@ replay (including a stateful RNG such as `MersenneTwister`) and learner
 counters separately alongside this value. Restore with
 [`resume_recurrent_stream`](@ref) using matching Julia and package versions.
 """
-function snapshot_recurrent_stream(stream::_RecurrentStream)
+snapshot_recurrent_stream(stream::_RecurrentStream) =
+    _snapshot_actor_stream(_RecurrentStreamSnapshot,stream)
+
+function _snapshot_actor_stream(Snapshot,stream)
     _with_stream(stream) do
         (stream.closed || stream.failed) && throw(ArgumentError("stream closed or failed"))
         events = NamedTuple[]
@@ -69,8 +77,8 @@ function snapshot_recurrent_stream(stream::_RecurrentStream)
             stream.failed = true
             rethrow()
         end
-        _queue_recurrent_events!(stream,events)
-        return _RecurrentStreamSnapshot([a.settings for a in stream.actors],
+        _queue_actor_events!(stream,events)
+        return Snapshot([a.settings for a in stream.actors],
             stream.batches,stream.episodes,stream.seed,stream.width,stream.version,
             copy(stream.order),deepcopy(events))
     end
@@ -92,13 +100,20 @@ Timeout settings and history belong to the running stream and are not saved.
 function resume_recurrent_stream(snapshot::_RecurrentStreamSnapshot,make_env,
         pids::AbstractVector{<:Integer};spare_pids::AbstractVector{<:Integer}=Int[],
         actor_timeout=nothing)
+    return _resume_actor_stream(snapshot,make_env,pids,spare_pids,actor_timeout)
+end
+
+_check_pending_results(snapshot::_RecurrentStreamSnapshot) = nothing
+
+function _resume_actor_stream(snapshot,make_env,pids,spare_pids,actor_timeout)
     length(pids) == length(snapshot.settings) ||
         throw(DimensionMismatch("provide one worker per original actor"))
     _check_recurrent_workers(pids)
-    _check_recurrent_schedule(snapshot)
+    _check_actor_schedule(snapshot)
+    _check_pending_results(snapshot)
     actors = [(;pid=Int(pid),settings=snapshot.settings[i]) for (i,pid) in enumerate(pids)]
     stream = _empty_actor_stream(make_env,actors,spare_pids,snapshot.batches,
         snapshot.episodes,snapshot.seed,snapshot.width,copy(snapshot.order),snapshot.version,
         actor_timeout)
-    return _queue_recurrent_events!(stream,deepcopy(snapshot.events))
+    return _queue_actor_events!(stream,deepcopy(snapshot.events))
 end
