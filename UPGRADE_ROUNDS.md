@@ -2190,3 +2190,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
      update 112 with two undelivered batches and a target last synchronized
      at update 96. The [verification run](evidence/rl-apex/training.txt)
      compares updates 113 through 256 against a fresh uninterrupted run.
+
+## Batch CB — automatic restart after an Ape-X learner exits
+
+409. The [learner](examples/apex_supervised.jl) writes a digest after each
+     priority update and saves the complete training state between batches.
+410. The [supervisor](scripts/apex_supervisor.py) starts a replacement from
+     the most recent published checkpoint. It checks every repeated update
+     against earlier attempts before publishing one trace.
+411. [Failure tests](scripts/tests/test_apex_supervisor.py) cover incomplete
+     writes, missing checkpoints, divergent updates and retry limits. The
+     [payout experiment](examples/RL_APEX.md#学习进程退出后自动续训) stops the
+     learner after update 149 and compares the [recovered trace](evidence/rl-apex/updates.txt)
+     with the [uninterrupted run](evidence/rl-apex/supervised.txt).
