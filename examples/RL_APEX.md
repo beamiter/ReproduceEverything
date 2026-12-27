@@ -226,6 +226,35 @@ python3 scripts/apex_audit.py "$run/boundary" --reference evidence/rl-apex/updat
 - `status=interrupted` 表示尚无 `result.log`。`observed_updates` 是所有尝试中有完整记录的最大更新编号，`resume_at` 是按最新断点恢复时的下一次更新。未写完的末行不参与比较。`reference.matching_rows` 只统计已经观测到的完整行。
 - 默认情况下，上述两种状态通过校验都返回 0。自动验收请加 `--require-complete`，这会让中断状态返回 1。日志分歧、断点损坏或目录占用也返回 1。加 `--json` 后可读取 `ok` 和失败时的 `error`。
 
+## 在另一台机器复核更新记录
+
+如果只想让同事核对重算的更新和最终结果，可以把[上面的本地复核](#离线复核训练记录)导出为一个 JSON 文件。沿用超时实验的 `run` 变量，在仓库根目录执行。
+
+```sh
+python3 scripts/apex_audit.py "$run/stalled" --export stall-review.json --require-complete
+```
+
+请指定运行目录以外的新文件。脚本先锁定目录，复核日志与断点，通过后才写入[审阅包](../scripts/apex_bundle.py)。文件只含完整的更新和报告行、各次尝试的批次边界、演练中断位置、运行状态和摘要。模型、断点文件、未写完的末行、标准错误、私有路径和参考日志均不随包导出。请保持文件原样，重新排版也会改变摘要。文件上限为 16 MiB。
+
+接收方只需要仓库 `scripts/` 下的 Python 脚本和审阅包，无需原运行目录、Julia 或原机环境。下面额外使用[归档日志](../evidence/rl-apex/updates.txt)作参考。示例摘要对应本次第 149 次更新暂停的实测包。复核自己的文件时，请把 `--sha256` 后的值换成通过独立渠道收到的 `bundle_sha256`。
+
+```sh
+python3 scripts/apex_audit.py --bundle stall-review.json \
+    --sha256 af042dbb2ebda32b73252b786f4c9f7db888c28c514527ad7dc3cf68907892e8 \
+    --reference evidence/rl-apex/updates.txt --require-complete --json
+```
+
+`--sha256` 核对整个文件，`--reference` 逐行比对训练结果。两项均可省略。脚本始终检查包内摘要、更新顺序、重算一致性及各次尝试的边界。对已完成的记录，它会从各次尝试重建 258 行输出，并核对 `trace_sha256`。输出中的 `trace_only=true` 表示仅复核日志。批次编号来自包内记录，接收方无法据此确认断点可恢复。包内摘要也无法证明文件来源。
+
+导出和检查中断记录时都去掉 `--require-complete`。下表在仅有 Python 脚本和参考日志的独立目录中复核了四份包。后两份来自前两次实测的副本，各自只保留第一次尝试和当时已发布的断点。
+
+| 记录 | 文件大小（字节） | 与参考一致的完整行 | 已核对的重复更新 |
+| --- | ---: | ---: | ---: |
+| 更新 149 后超时，已完成 | 27,337 | 258 | 21 |
+| 更新 128 后超时，已完成 | 31,430 | 258 | 64 |
+| 仅保留至更新 149 | 14,568 | 149 | 0 |
+| 仅保留至更新 128 | 12,552 | 128 | 0 |
+
 ## 监督进程中断后继续训练
 
 若监督脚本已经退出，在同一台机器上使用原来的源码、Julia 和 Flux 环境，指定原目录并加 `--resume`。脚本沿用原来的保存间隔，保留已有尝试的日志，先校验断点和更新记录，再为新尝试分配下一个编号。恢复时可以调整本次调用的 `--max-restarts`，不能再指定 `--crash-after` 或 `--stall-after`。超时设置仅对本次调用生效，恢复后仍需监测时请再次传入 `--stall-timeout`。

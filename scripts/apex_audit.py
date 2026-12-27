@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a private Ape-X payout run offline, without starting Julia or loading model state."""
+"""Review an Ape-X payout run or a portable trace bundle without loading model state."""
 
 import argparse
 from hashlib import sha256
@@ -15,10 +15,12 @@ if __name__ == '__main__':
     sys.dont_write_bytecode = True
 
 if __package__:
+    from .apex_bundle import bundle_attempts, read_bundle, write_bundle
     from .apex_run import PER_BATCH, UPDATES, private_file, read_history
     from .apex_supervisor import read_attempt, verified_attempts
     from .r2d2_run import run_directory
 else:
+    from apex_bundle import bundle_attempts, read_bundle, write_bundle
     from apex_run import PER_BATCH, UPDATES, private_file, read_history
     from apex_supervisor import read_attempt, verified_attempts
     from r2d2_run import run_directory
@@ -47,56 +49,78 @@ def checkpoint_header(path):
     return header.decode('ascii').rstrip()
 
 
-def audit(directory, reference=None):
-    # Reuse the supervisor's nonblocking lock on a read-only directory
-    # descriptor. Never create a directory, publish a file or invoke Julia.
+def summarize(history, seen, complete, reference, *, capture=None):
+    attempts = []
+    observed = replayed = 0
+    for start, end, rows, summary, recorded in history:
+        # A retry can stop before the longest previous uncommitted tail.
+        offset = start * PER_BATCH
+        repeated = min(len(rows), observed - offset)
+        replayed += repeated
+        observed = max(observed, offset + len(rows))
+        attempts.append(dict(resume_at=offset + 1, updates=len(rows), replayed_updates=repeated,
+                             checkpoint_batch=end, recorded=recorded))
+        if capture is not None:
+            capture.append(dict(start=start, end=end, recorded=recorded,
+                                lines=[row.decode('ascii') for row in rows + summary]))
+
+    # Reconstruct the published bytes from one copy of each checked row.
+    trace_sha256 = None
+    if complete:
+        data = b''.join(seen[i] + b'\n' for i in range(1, UPDATES + 3))
+        trace_sha256 = sha256(data).hexdigest()
+    comparison = None
+    if reference is not None:
+        if not stat.S_ISREG(reference.stat().st_mode):
+            raise ValueError(f'expected a regular reference trace: {reference}')
+        _, _, digest = read_attempt(reference, 0, True, seen.copy())
+        comparison = dict(matching_rows=len(seen), sha256=digest)
+    saved = attempts[-1]['checkpoint_batch']
+    return dict(status='complete' if complete else 'interrupted', attempts=attempts,
+                observed_updates=observed, replayed_updates=replayed,
+                checkpoint_batch=saved, resume_at=None if complete else saved * PER_BATCH + 1,
+                trace_sha256=trace_sha256, reference=comparison)
+
+
+def audit_bundle(path, reference=None, expected_sha256=None):
+    review, digest = read_bundle(path, expected_sha256)
+    seen = {}
+    report = summarize(bundle_attempts(review, seen), seen, review['status'] == 'complete', reference)
+    if report['trace_sha256'] != review['trace_sha256']:
+        raise ValueError('reconstructed trace differs from the review digest')
+    report.update(bundle_sha256=digest, trace_only=True)
+    return report
+
+
+def audit(directory, reference=None, *, export=None, require_complete=False):
+    # The supervisor's nonblocking lock uses a read-only directory descriptor.
     with run_directory(directory, resume=True):
         record, saved = read_history(directory, None, allow_complete=True)
         result = directory / 'result.log'
         complete = os.path.lexists(result)
         if complete:
             private_file(result)
-        interval = record['interval']
-        seen, attempts = {}, []
-        observed = replayed = recorded_batches = 0
+        seen = {}
+        capture = [] if export is not None else None
         history = verified_attempts(directory, record, saved, seen, complete=complete)
-        for start, end, rows, recorded in history:
-            # A retry can stop before the longest previous uncommitted tail.
-            # Count each repeated observation once, even across many retries.
-            offset = start * PER_BATCH
-            repeated = min(len(rows), observed - offset)
-            replayed += repeated
-            observed = max(observed, offset + len(rows))
-            if recorded:
-                recorded_batches = end
-            attempts.append(dict(resume_at=offset + 1, updates=len(rows), replayed_updates=repeated,
-                                 checkpoint_batch=end, recorded=recorded))
+        report = summarize(history, seen, complete, reference, capture=capture)
+        if complete:
+            read_attempt(result, 0, True, seen)
 
+        interval = record['interval']
         header = None
         for batch in range(interval, saved + 1, interval):
             current = checkpoint_header(directory / f'checkpoint-{batch}.jls')
             if header is not None and current != header:
                 raise ValueError(f'inconsistent training checkpoint header at batch {batch}')
             header = current
-
-        # The same parser compares every row including both final reports.
-        # A reference must be complete even when only a prefix can be checked.
-        trace_sha256 = None
-        if complete:
-            _, _, trace_sha256 = read_attempt(result, 0, True, seen)
-        comparison = None
-        if reference is not None:
-            if not stat.S_ISREG(reference.stat().st_mode):
-                raise ValueError(f'expected a regular reference trace: {reference}')
-            _, _, digest = read_attempt(reference, 0, True, seen.copy())
-            comparison = dict(matching_rows=len(seen), sha256=digest)
-
-        return dict(status='complete' if complete else 'interrupted', attempts=attempts,
-                    observed_updates=observed, replayed_updates=replayed,
-                    checkpoint_batch=saved, checkpoint_count=saved // interval,
-                    recorded_checkpoints=recorded_batches // interval, checkpoint_header=header,
-                    resume_at=None if complete else saved * PER_BATCH + 1,
-                    trace_sha256=trace_sha256, reference=comparison)
+        recorded = max((a['checkpoint_batch'] for a in report['attempts'] if a['recorded']), default=0)
+        report.update(checkpoint_count=saved // interval, recorded_checkpoints=recorded // interval,
+                      checkpoint_header=header)
+        if export is not None and (complete or not require_complete):
+            report['bundle_sha256'] = write_bundle(export, directory, record, capture,
+                                                   report['trace_sha256'])
+        return report
 
 
 def print_report(report):
@@ -105,10 +129,15 @@ def print_report(report):
           f"replayed_updates={report['replayed_updates']}")
     for number, attempt in enumerate(report['attempts'], 1):
         print(f"attempt={number}", *(f"{key}={value}" for key, value in attempt.items()))
-    print(f"checkpoint_batch={report['checkpoint_batch']} "
-          f"recorded_checkpoints={report['recorded_checkpoints']}/{report['checkpoint_count']}")
-    if report['checkpoint_header']:
-        print(report['checkpoint_header'])
+    if report.get('trace_only'):
+        print(f"checkpoint_batch={report['checkpoint_batch']} trace_only=true (no checkpoint files)")
+    else:
+        print(f"checkpoint_batch={report['checkpoint_batch']} "
+              f"recorded_checkpoints={report['recorded_checkpoints']}/{report['checkpoint_count']}")
+        if report['checkpoint_header']:
+            print(report['checkpoint_header'])
+    if 'bundle_sha256' in report:
+        print(f"bundle_sha256={report['bundle_sha256']}")
     if report['trace_sha256']:
         print(f"trace_sha256={report['trace_sha256']}")
     else:
@@ -121,15 +150,28 @@ def print_report(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path, help='inactive private run directory (POSIX)')
+    parser.add_argument('directory', type=Path, nargs='?', help='inactive private run directory (POSIX)')
+    parser.add_argument('--export', type=Path, metavar='FILE', help='save a new trace-only JSON bundle')
+    parser.add_argument('--bundle', type=Path, metavar='FILE', help='check an exported JSON bundle')
+    parser.add_argument('--sha256', metavar='HEX', help='expected external SHA-256 for --bundle')
     parser.add_argument('--reference', type=Path, metavar='TRACE',
                         help='compare all observed rows with a complete reference log')
     parser.add_argument('--require-complete', action='store_true',
                         help='fail unless the supervisor published a valid result.log')
     parser.add_argument('--json', action='store_true', help='write machine-readable output')
     args = parser.parse_args()
+    if (args.directory is None) == (args.bundle is None):
+        parser.error('specify either a directory or --bundle FILE')
+    if args.export is not None and args.bundle is not None:
+        parser.error('--export requires a run directory')
+    if args.sha256 is not None and args.bundle is None:
+        parser.error('--sha256 requires --bundle')
     try:
-        report = audit(args.directory.absolute(), args.reference)
+        if args.bundle is not None:
+            report = audit_bundle(args.bundle, args.reference, args.sha256)
+        else:
+            report = audit(args.directory.absolute(), args.reference, export=args.export,
+                           require_complete=args.require_complete)
         if args.require_complete and report['status'] != 'complete':
             report['error'] = 'run is interrupted, a published result.log is required'
     except (OSError, RuntimeError, ValueError) as exc:

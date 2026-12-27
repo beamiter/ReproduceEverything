@@ -54,6 +54,12 @@ def read_attempt(path, start, success, seen):
     tail = lines.pop()
     if success and tail:
         raise ValueError(f'incomplete final line in {path}')
+    rows, summary = check_lines(lines, path, start, success, seen)
+    return rows, summary, sha256(data).hexdigest()
+
+
+def check_lines(lines, path, start, success, seen):
+    """Validate complete records from either a learner log or a portable review."""
     first = start * PER_BATCH + 1
     count = UPDATES - first + 1
     if len(lines) > count + 2 or (success and len(lines) != count + 2):
@@ -70,7 +76,7 @@ def read_attempt(path, start, success, seen):
         for n, row in enumerate(summary, UPDATES + 1):
             if seen.setdefault(n, row) != row:
                 raise ValueError(f'replayed final report differs in {path}')
-    return rows, summary, sha256(data).hexdigest()
+    return rows, summary
 
 
 def update_watchdog(path, start, seen, args):
@@ -106,22 +112,22 @@ def verified_attempts(directory, record, saved, seen, *, complete=False):
         # A supervisor can die after reserving a number but before opening
         # either log. Such an attempt cannot have published any checkpoints.
         if not final and start == end and not path.exists() and not path.with_suffix('.err').exists():
-            rows, digest = [], None
+            rows, summary, digest = [], [], None
         else:
-            rows, _, digest = read_attempt(path, start, final, seen)
+            rows, summary, digest = read_attempt(path, start, final, seen)
         demo = (record.get('crash_after') or record.get('stall_after')) if number == 1 else None
         check_boundary(start, start * PER_BATCH + len(rows), end, record['interval'], demo)
         # finish_attempt fills a pending reservation in memory only. Keep
         # track of which attempts already had hashes on disk.
         recorded = 'end' in item
         finish_attempt(directory, record, number, end, digest)
-        yield start, end, rows, recorded
+        yield start, end, rows, summary, recorded
 
 
 def restore(directory, interval, seen):
     record, saved = read_history(directory, interval)
     committed = []
-    for start, end, rows, _ in verified_attempts(directory, record, saved, seen):
+    for start, end, rows, _, _ in verified_attempts(directory, record, saved, seen):
         committed.extend(rows[:(end - start) * PER_BATCH])
     return record, saved, committed
 
