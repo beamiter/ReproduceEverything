@@ -1,4 +1,4 @@
-# julia --startup-file=no --project=core examples/replay_drive.jl CSV...
+# julia --startup-file=no --project=core examples/replay_drive.jl [--suggest] CSV...
 isdefined(@__MODULE__, :DriveLab) || include("drive_lab.jl")
 
 """Validate the drive lab's delayed-recovery exports and compare each plan to its Julia solution."""
@@ -101,15 +101,17 @@ function verify_samples(columns, profile, scene, calibrated, corrected)
     end
 end
 
+yaw_degrees(turn) = rad2deg(abs(rem2pi(turn, RoundNearest)))
+
 function metrics(trial, reference, trims, lookahead)
-    yaw = abs(rem2pi(D.heading_error(trial, reference), RoundNearest))
+    yaw = yaw_degrees(D.heading_error(trial, reference))
     change = maximum(abs, diff([0.; trims]))
-    return (;rms=sqrt(2 * trial.loss), yaw=rad2deg(yaw), change=rad2deg(change),
+    return (;rms=sqrt(2 * trial.loss), yaw, change=rad2deg(change),
             cost=D.tracking_cost(trial, reference, lookahead))
 end
 
-"""Rebuild and verify one 40 Hz drive. Pass the same data and route for batch replay."""
-function replay(io, data=D.examples(), tr=D.route())
+"""Verify one 40 Hz drive. With suggest=true, report one row per editable second."""
+function replay(io, data=D.examples(), tr=D.route(); suggest=false)
     name, columns = read_samples(io, length(data.profile))
     s = findfirst(scene -> scene.name == name, data.scenes)
     isnothing(s) && invalid(2, "scene", "unknown route")
@@ -127,6 +129,20 @@ function replay(io, data=D.examples(), tr=D.route())
     calibrated = D.track(commands, cancel, scene.path)
     trial = D.track(commands, trims, scene.path)
     verify_samples(columns, data.profile, scene, calibrated.path, trial.path)
+    settings = (;scene=name, bias_deg=data.biases[b], delay_s=delay, lookahead_m=d,
+                 max_trim_change_deg=limited ? "3" : "")
+    r = metrics(trial, scene.path, trims, d)
+    if suggest
+        search = D.suggest_trims(commands, trims, delay, scene.path; lookahead=d, limited, trial)
+        return map(search.choices) do row
+            (;settings..., start_s=row.start, candidates=row.candidates,
+              trim_rad=trims[row.start+1], suggested_trim_rad=row.trim,
+              rms_m=r.rms, final_heading_error_deg=r.yaw, cost_m2=r.cost,
+              suggested_rms_m=sqrt(2 * row.loss),
+              suggested_final_heading_error_deg=yaw_degrees(row.heading),
+              suggested_cost_m2=row.cost, gain_m2=row.gain, is_best=Int(row.start == search.best))
+        end
+    end
     # A valid manual plan may perform worse than simple calibration.
     plan = if limited
         scene.limited[b][t][g+1]
@@ -137,34 +153,36 @@ function replay(io, data=D.examples(), tr=D.route())
     end
     automatic = D.track(commands, plan.trims, scene.path)
     a = metrics(automatic, scene.path, plan.trims, d)
-    r = metrics(trial, scene.path, trims, d)
-    return (;scene=name, bias_deg=data.biases[b], delay_s=delay, lookahead_m=d,
-            max_trim_change_deg=limited ? "3" : "", rms_m=r.rms, final_heading_error_deg=r.yaw,
+    return (;settings..., rms_m=r.rms, final_heading_error_deg=r.yaw,
             peak_trim_change_deg=r.change, cost_m2=r.cost, auto_rms_m=a.rms,
             auto_final_heading_error_deg=a.yaw, auto_peak_trim_change_deg=a.change,
             auto_cost_m2=a.cost, delta_cost_m2=r.cost-a.cost)
 end
 
 function run(args=ARGS; output=stdout, errors=stderr, data=nothing)
-    if isempty(args)
-        println(errors, "usage: julia --startup-file=no --project=core examples/replay_drive.jl CSV...")
+    suggest = !isempty(args) && first(args) == "--suggest"
+    paths = suggest ? args[2:end] : args
+    if isempty(paths) || any(startswith("--"), paths)
+        println(errors, "usage: julia --startup-file=no --project=core examples/replay_drive.jl [--suggest] CSV...")
         return 2
     end
     isnothing(data) && (data = D.examples())
     tr = D.route()
     status, header = 0, false
-    for path in args
-        row = try
-            open(io -> replay(io, data, tr), path)
+    for path in paths
+        result = try
+            open(io -> replay(io, data, tr; suggest), path)
         catch err
             err isa Union{ArgumentError,SystemError,Base.IOError} || rethrow()
             println(errors, path, ": ", sprint(showerror, err))
             status = 1
             continue
         end
-        header || println(output, "file,", join(keys(row), ','))
-        header = true
-        println(output, '"', replace(path, '"'=>"\"\""), "\",", join(values(row), ','))
+        for row in (suggest ? result : (result,))
+            header || println(output, "file,", join(keys(row), ','))
+            header = true
+            println(output, '"', replace(path, '"'=>"\"\""), "\",", join(values(row), ','))
+        end
     end
     return status
 end

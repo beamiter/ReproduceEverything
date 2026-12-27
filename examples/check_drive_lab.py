@@ -243,6 +243,77 @@ class DriveLabCheck(unittest.TestCase):
         self.assertEqual(page.locator('#time').input_value(), '160')
         page.locator('#catalog summary').click()
 
+    def check_suggestions(self, page, download_csv, source):
+        """Enumerate all feasible single edits from scratch, then apply and undo the best."""
+        q = page.locator
+        q('#advice summary').click()
+        with source.path().open(encoding='utf-8-sig', newline='') as file:
+            rows = list(csv.DictReader(file))
+        trims = [float(row['trim_rad']) for row in rows[:-1:40]]
+        baseline = reference(rows, True, 0.)
+        distance = float(rows[0].get('lookahead_m', 0))
+
+        def metrics(schedule):
+            path = reference(rows, True, trims=schedule)
+            rms = math.sqrt(sum(math.dist(x[:2], y[:2])**2 for x, y in zip(path, baseline))/320)
+            yaw = abs(math.remainder(path[-1][2] - baseline[-1][2], math.tau))
+            return rms, math.degrees(yaw), (rms**2 + (2*distance*math.sin(yaw/2))**2)/2
+
+        start = int(rows[0]['delay_s'])
+        original = metrics(trims)
+        best, lowest = None, original[-1]
+        for width in (320, 390, 820, 1366):
+            page.set_viewport_size({'width': width, 'height': 900})
+            self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), width)
+        report = download_csv('#saveSuggestions')
+        self.assertEqual(report.suggested_filename, 'drive-suggestions.csv')
+        with report.path().open(encoding='utf-8-sig', newline='') as file:
+            options = list(csv.DictReader(file))
+        self.assertEqual(len(options), 8-start)
+        self.assertEqual(q('#options tr').count(), len(options))
+        for i, row in enumerate(options, start):
+            chosen, score, count = trims[i], original, 1
+            for step in range(-24, 25):
+                angle = step * (math.pi / 720)
+                if abs(angle-trims[i]) <= 1e-12:
+                    continue
+                trial = trims.copy()
+                trial[i] = angle
+                if ('max_trim_change_deg' in rows[0] and
+                        any(abs(a-b) > math.radians(3) for a, b in zip([0.]+trial, trial))):
+                    continue
+                count += 1
+                candidate = metrics(trial)
+                if candidate[-1] < score[-1]-1e-10:
+                    chosen, score = angle, candidate
+            self.assertEqual((int(row['start_s']), int(row['candidates'])), (i, count))
+            self.assertEqual((float(row['trim_rad']), float(row['suggested_trim_rad'])), (trims[i], chosen))
+            for prefix, values in (('', original), ('suggested_', score)):
+                for key, expected in zip(('rms_m', 'final_heading_error_deg', 'cost_m2'), values):
+                    self.assertAlmostEqual(float(row[prefix+key]), expected, delta=1e-10)
+            self.assertAlmostEqual(float(row['gain_m2']), original[-1]-score[-1], delta=1e-10)
+            if score[-1] < lowest-1e-10:
+                best, lowest = i, score[-1]
+        self.assertEqual([int(r['start_s']) for r in options if int(r['is_best'])], [best])
+        self.assertEqual(best, 4)
+        q('#applySuggestion').click()
+        self.assertTrue(q('#applySuggestion').is_disabled())
+        self.assertIn('无法进一步降低', q('#suggestion').inner_text())
+        self.assertEqual(q('#after').inner_text(), '1.077 m')
+        self.assertEqual(q('#yawAfter').inner_text(), '5.81°')
+        with page.expect_download() as event:
+            q('#savePlan').click()
+        with event.value.path().open(encoding='utf-8-sig', newline='') as file:
+            actual = [float(r['trim_rad']) for r in list(csv.DictReader(file))[:-1:40]]
+        trims[best] = float(options[best-start]['suggested_trim_rad'])
+        self.assertEqual(actual, trims)
+        q('#undo').click()
+        with page.expect_download() as event:
+            q('#savePlan').click()
+        self.assertEqual(event.value.path().read_bytes(), source.path().read_bytes())
+        self.assertTrue(q('#applySuggestion').is_enabled())
+        q('#advice summary').click()
+
     def check_manual(self, page, download_csv):
         q = page.locator
         q('#headingDemo').click()
@@ -272,6 +343,7 @@ class DriveLabCheck(unittest.TestCase):
         constrained = download_csv('#savePlan')
         self.assertEqual(constrained.suggested_filename,
                          'drive-2-bias-1deg-delay4s-lookahead2.7m-change3deg-manual.csv')
+        self.check_suggestions(page, download_csv, constrained)
         q('#changeOptions button').first.click()
         q('#goals button').first.click()
         q('#calibrate').click()
@@ -401,7 +473,7 @@ class DriveLabCheck(unittest.TestCase):
             self.assertEqual(len(filenames), 609)
             self.check_catalog(page, download_csv, observed)
             self.check_manual(page, download_csv)
-            self.assertEqual(len(filenames), 612)
+            self.assertEqual(len(filenames), 613)
             page.locator('#headingDemo').click()
             self.assertEqual(page.locator('#title').inner_text(), '绕行变道')
             self.assertEqual(page.locator('#time').input_value(), '320')
@@ -439,4 +511,5 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 609 preset trajectories, 2 manual round trips and 432 summary rows')
+    print('Drive lab passed with 609 preset trajectories, 2 manual round trips, '
+          '432 summary rows and single-edit suggestions')

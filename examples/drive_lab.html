@@ -73,6 +73,23 @@ small{font-size:12px}
 #importStatus[data-error=true]{color:#a13620}
 #recoveryPanel .editTools{margin:14px 0 10px}
 #cost{font-size:13px;font-weight:550;color:#553387}
+#advice{margin:10px 0 0;padding:10px 0 0;border-top:1px solid #cde2dc}
+#advice p{margin:6px 0}
+#advice table{width:100%;font-size:13px;font-variant-numeric:tabular-nums;border-spacing:0 3px}
+#advice th,#advice td{text-align:right;padding:3px 6px}
+#advice th{font-weight:500;color:#496365}
+#advice :is(th,td):first-child{text-align:left}
+#advice td:last-child{width:34%;background:linear-gradient(90deg,#b7e8d8 var(--gain),#ffffff90 var(--gain))}
+#advice .best{font-weight:650;color:#004d43}
+#advice[aria-busy=true] tbody{visibility:hidden}
+#advice #suggestion{color:var(--ink);font-variant-numeric:tabular-nums}
+#editor #applySuggestion:enabled{background:var(--green);color:white}
+#editor #applySuggestion:hover:enabled{background:#005c50}
+@media(max-width:540px){
+  #advice th,#advice td{padding:3px 2px;font-size:12px}
+  #advice td:last-child{width:29%}
+  #advice tr>:nth-child(2){display:none}
+}
 #gain{font-size:13px;margin-top:8px}
 #changePanel small{display:block;line-height:1.6;margin-top:7px}
 #changePanel .row{flex-wrap:wrap;margin-bottom:8px;font-size:13px}
@@ -322,6 +339,19 @@ aside{gap:16px}
             <span id="cost" aria-live="polite"></span>
             <button id="savePlan">导出手动方案</button>
           </div>
+          <details id="advice">
+            <summary>只改一秒，哪一段最有效？</summary>
+            <p id="gridHelp"></p>
+            <table aria-label="每段单独调整后目标值的降幅">
+              <thead><tr><th>时段 (s)</th><th>候选数</th><th>当前 → 建议</th><th>降低 (m²)</th></tr></thead>
+              <tbody id="options"></tbody>
+            </table>
+            <p id="suggestion" role="status"></p>
+            <div class="row">
+              <button id="applySuggestion">采用建议</button>
+              <button id="saveSuggestions">导出建议表</button>
+            </div>
+          </details>
         </div>
         <div class="row objectiveTitle">
           <h3 id="goalTitle">纠偏目标</h3>
@@ -495,6 +525,89 @@ const degreesText = value => value>0 && value<0.005 ? '<0.01°' : value.toFixed(
 const signedTrim = degrees => Math.abs(degrees)<.005 ? '0.00°' : (degrees>0?'+':'')+degrees.toFixed(2)+'°';
 const mapComparison = () => manual() ? alternatives[goal] : comparison;
 const chartComparison = () => manual() ? alternatives[goal] : limited ? freePath : alternatives[0];
+const positionRms = path =>
+  Math.sqrt(path.reduce((sum,p,i)=>sum+positionError(p,scene().path[i])**2,0)/last);
+const objective = (rms,yaw) => (rms**2+(2*distances[goal]*Math.sin(yaw*Math.PI/360))**2)/2;
+const valueText = n => n>0 && n<.0001 ? '<0.0001' : n.toFixed(4);
+
+// Keep every other command fixed, including the NEXT one. Unlike the
+// slider, a suggestion must never move the rest of the schedule.
+function singleChanges(trims, path) {
+  const rms = positionRms(path), yaw = finalYaw(path), cost = objective(rms,yaw);
+  const original = {rms,yaw,cost}, rows = [], trial = trims.slice();
+  let best = null;
+  for (let i=data.delays[delay]; i<trims.length; ++i) {
+    const prefix = path.slice(0,i*data.hz+1);
+    let selected = original, trim = trims[i], count = 1;
+    for (let q=-24; q<=24; ++q) {
+      const u = q*(Math.PI/720);
+      if (Math.abs(u-trims[i])<=1e-12 || Math.abs(u)>maxTrim) continue;
+      if (limited && (Math.abs(u-trims[i-1])>data.max_change ||
+          (i+1<trims.length && Math.abs(u-trims[i+1])>data.max_change))) continue;
+      ++count;
+      trial[i] = u;
+      const candidate = guidedPath(prefix,trial);
+      const rms = positionRms(candidate), yaw = finalYaw(candidate), cost = objective(rms,yaw);
+      if (cost < selected.cost-1e-10) {
+        trim = u;
+        selected = {rms,yaw,cost};
+      }
+    }
+    trial[i] = trims[i];
+    const row = {i,count,from:trims[i],trim,...selected,gain:cost-selected.cost};
+    rows.push(row);
+    if (row.cost < (best || original).cost-1e-10) best = row;
+  }
+  return {original,rows,best};
+}
+function showAdvice() {
+  if (!manual() || !$('advice').open) return;
+  const apply = $('applySuggestion'), save = $('saveSuggestions');
+  $('advice').setAttribute('aria-busy',Boolean(dragStart));
+  apply.disabled = save.disabled = true;
+  if (dragStart) {
+    $('suggestion').textContent = '松开滑杆后重新计算。';
+    return;
+  }
+  const trims = draft().trims;
+  const {original,rows,best} = singleChanges(trims,overlay);
+  $('gridHelp').textContent = '固定其余时段，比较当前值和 ±6° 内每隔 0.25° 的修正。'+
+    (limited ? '与前后修正量的差均不得超过 3°。' : '')+'条形越长，目标值降得越多。';
+  $('options').replaceChildren();
+  for (const r of rows) {
+    const tr = $('options').insertRow();
+    tr.classList.toggle('best',r===best);
+    tr.insertCell().textContent = r.i+'–'+(r.i+1);
+    tr.insertCell().textContent = r.count;
+    tr.insertCell().textContent = signedTrim(r.from*180/Math.PI)+' → '+
+      (r.gain ? signedTrim(r.trim*180/Math.PI) : '不变');
+    const bar = tr.insertCell();
+    bar.textContent = valueText(r.gain);
+    bar.style.setProperty('--gain',(best ? 100*r.gain/best.gain : 0)+'%');
+  }
+  save.disabled = false;
+  save.onclick = () => {
+    const header = 'scene,bias_deg,delay_s,lookahead_m,max_trim_change_deg,start_s,candidates,trim_rad,suggested_trim_rad,rms_m,final_heading_error_deg,cost_m2,suggested_rms_m,suggested_final_heading_error_deg,suggested_cost_m2,gain_m2,is_best';
+    const lines = rows.map(r=>[scene().name,data.biases[bias],data.delays[delay],distances[goal],
+      limited?changeLimit:'',r.i,r.count,r.from,r.trim,original.rms,original.yaw,original.cost,
+      r.rms,r.yaw,r.cost,r.gain,Number(r===best)].join(','));
+    downloadCSV([header,...lines],'drive-suggestions.csv');
+  };
+  apply.disabled = !best;
+  apply.textContent = best ? '采用 '+best.i+'–'+(best.i+1)+' s 的建议' : '保留当前方案';
+  $('suggestion').textContent = best ?
+    '建议调整 '+best.i+'–'+(best.i+1)+' s。目标值 '+valueText(original.cost)+' → '+valueText(best.cost)+
+    ' m²，位置均方根误差 '+original.rms.toFixed(3)+' → '+best.rms.toFixed(3)+
+    ' m，终点航向误差 '+degreesText(original.yaw)+' → '+degreesText(best.yaw)+'。' :
+    '在这组候选中，单独改动任一秒都无法进一步降低目标值。';
+  apply.onclick = best ? () => {
+    const changed = trims.slice();
+    editIndex = best.i;
+    changed[best.i] = best.trim;
+    replaceTrims(changed);
+  } : null;
+}
+$('advice').ontoggle = showAdvice;
 function showEditor(run) {
   $('editor').hidden = !editing;
   $('editToggle').setAttribute('aria-pressed',editing);
@@ -518,10 +631,9 @@ function showEditor(run) {
   $('redo').disabled = !draft().future.length;
   $('editHelp').textContent = '点击上方时段再调节。当前范围 '+low.toFixed(2)+'° 至 '+high.toFixed(2)+'°。'+
     (limited ? '后续各秒若超出 3° 变化上限，会依次调到最近的允许值。' : '其他时段保持原值。');
-  const cost = (r,path) => (r.rms**2+(2*distances[goal]*Math.sin(finalYaw(path)*Math.PI/360))**2)/2;
-  const valueText = n => n>0 && n<.0001 ? '<0.0001' : n.toFixed(4);
-  $('cost').textContent = '目标值（越小越好）  自动 '+valueText(cost(automatic(),alternatives[goal]))+
-    ' → 手动 '+valueText(cost(run,overlay))+' m²';
+  $('cost').textContent = '目标值（越小越好）  自动 '+valueText(objective(automatic().rms,finalYaw(alternatives[goal])))+
+    ' → 手动 '+valueText(objective(run.rms,finalYaw(overlay)))+' m²';
+  showAdvice();
 }
 function showRecovery() {
   const free = trialsAt(scene(),bias,delay,false);
@@ -533,8 +645,7 @@ function showRecovery() {
   alternatives = runs.map(pathFor);
   freePath = limited ? pathFor(free[goal]) : alternatives[goal];
   overlay = editing ? guidedPath(prefix,draft().trims) : alternatives[goal];
-  const run = editing ? {trims:draft().trims,
-    rms:Math.sqrt(overlay.reduce((v,p,i)=>v+positionError(p,scene().path[i])**2,0)/last)} : auto;
+  const run = editing ? {trims:draft().trims,rms:positionRms(overlay)} : auto;
   showEditor(run);
   runs.forEach((r,i) => {
     const button = $('goals').children[i];

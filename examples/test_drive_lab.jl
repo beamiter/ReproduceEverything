@@ -43,6 +43,46 @@ function change_cell(text, row, col, replacement)
     return join(lines, "\r\n")
 end
 
+# Independently integrate each feasible full drive, including its unchanged
+# prefix. Compare the objective using the two unit heading vectors above.
+function check_suggestions(rows, tr, scene, bias, delay, trims, d, limited)
+    @test getproperty.(rows, :start_s) == delay:7
+    for (i, row) in enumerate(rows)
+        j = delay + i
+        @test row.trim_rad == trims[j]
+        options = [trims[j]]
+        # Form each point explicitly. Scaling a Julia range may round
+        # intermediate angles differently at a 3° feasibility boundary.
+        for q in -24:24
+            u = q * deg2rad(0.25)
+            abs(u-trims[j]) <= 1e-12 && continue
+            candidate = copy(trims)
+            candidate[j] = u
+            maximum(abs, candidate) <= deg2rad(6.) || continue
+            limited && maximum(abs, diff([0.; candidate])) > deg2rad(3.) && continue
+            push!(options, u)
+        end
+        @test row.candidates == length(options)
+        @test row.suggested_trim_rad in options
+        costs = map(options) do u
+            candidate = copy(trims)
+            candidate[j] = u
+            path = DriveLab.offset_path(tr, scene.angles + candidate, deg2rad(bias))
+            measured = recovery_metrics(path, scene.path)
+            if u == row.suggested_trim_rad
+                @test row.suggested_rms_m ≈ measured.rms atol=1e-10
+                yaw = abs(rad2deg(rem2pi(last(path)[3]-last(scene.path)[3], RoundNearest)))
+                @test row.suggested_final_heading_error_deg ≈ yaw atol=1e-10
+            end
+            score(measured, d)
+        end
+        @test row.cost_m2 ≈ first(costs) atol=1e-10
+        @test row.suggested_cost_m2 ≈ minimum(costs) atol=1.1e-10
+        @test row.gain_m2 == row.cost_m2 - row.suggested_cost_m2 >= 0
+        @test row.is_best == (i == argmax(getproperty.(rows, :gain_m2)))
+    end
+end
+
 function check_replay(data, tr)
     scene = data.scenes[2]
     bias, delay = last(data.biases), 2
@@ -62,6 +102,15 @@ function check_replay(data, tr)
         @test row.peak_trim_change_deg ≈ 3.
         @test row.cost_m2 ≈ score(measured, d) atol=1e-10
         @test row.delta_cost_m2 == row.cost_m2 - row.auto_cost_m2 > 0
+        rows = DriveReplay.replay(IOBuffer(text), data, tr; suggest=true)
+        check_suggestions(rows, tr, scene, bias, delay, trims, d, limited)
+        if limited
+            # Neighbours 0° and 6° pin the first editable command to 3°.
+            @test first(rows).candidates == 1 && first(rows).gain_m2 == 0.
+            @test last(rows).candidates == 25
+        else
+            @test all(r -> r.candidates == 49, rows)
+        end
         commands = DriveLab.sampled_controls(tr, scene.angles, deg2rad(bias))
         plan = DriveLab.recover(commands, deg2rad(bias), delay, scene.path; lookahead=d, limited)
         original, _ = export_plan(plan.trims, d, limited)
@@ -70,7 +119,29 @@ function check_replay(data, tr)
         @test row.auto_rms_m ≈ auto.rms_m && auto.rms_m ≈ plan.rms
         @test row.auto_final_heading_error_deg ≈ auto.final_heading_error_deg
         @test row.auto_peak_trim_change_deg ≈ auto.peak_trim_change_deg
+        unchanged = DriveReplay.replay(IOBuffer(original), data, tr; suggest=true)
+        @test all(r -> r.trim_rad == r.suggested_trim_rad && r.gain_m2 == r.is_best == 0, unchanged)
     end
+    offgrid = deg2rad.([0.,0.,1.234,2.308,0.91,-1.79,-3.07,-4.57])
+    for limited in (true, false)
+        text, _ = export_plan(offgrid, 8., limited)
+        rows = DriveReplay.replay(IOBuffer(text), data, tr; suggest=true)
+        check_suggestions(rows, tr, scene, bias, delay, offgrid, 8., limited)
+        limited || @test all(r -> r.candidates == 50, rows)
+    end
+    # The documented example trades terminal heading for a better objective.
+    evidence = joinpath(@__DIR__, "..", "evidence", "drive-lab", "manual.csv")
+    example = open(io -> DriveReplay.replay(io, data, tr; suggest=true), evidence)
+    @test getproperty.(example, :candidates) == [6,24,1,25]
+    best = only(filter(r -> r.is_best == 1, example))
+    @test (best.scene, best.bias_deg, best.delay_s, best.lookahead_m) == ("绕行变道",-1.,4,2.7)
+    @test best.start_s == 4 && best.trim_rad ≈ deg2rad(2.)
+    @test best.suggested_trim_rad == deg2rad(3.)
+    @test best.cost_m2 ≈ 0.7671679143386785 atol=1e-11
+    @test best.suggested_cost_m2 ≈ 0.6177247324775185 atol=1e-11
+    @test best.gain_m2 ≈ 0.14944318186116 atol=1e-11
+    @test best.suggested_rms_m < best.rms_m
+    @test best.suggested_final_heading_error_deg > best.final_heading_error_deg
     # Supply consistent poses even for illegal schedules. The constraints
     # must reject these before a comparison to the automatic solution.
     for (i, u, limited) in ((2,1e-13,true), (3,nextfloat(data.max_change),true),
@@ -102,6 +173,13 @@ function check_replay(data, tr)
         report = readlines(IOBuffer(take!(output)))
         @test length(report) == 3 && report[2] == report[3]
         @test startswith(report[2], "\"$path\",")
+        @test DriveReplay.run(["--suggest",bad,path]; output, errors, data) == 1
+        @test occursin("line 8, corrected_x_m", String(take!(errors)))
+        suggestions = readlines(IOBuffer(take!(output)))
+        @test length(suggestions) == 1 + 8 - delay
+        @test endswith(first(suggestions), "suggested_cost_m2,gain_m2,is_best")
+        @test count(endswith(",1"), suggestions) == 1
+        @test DriveReplay.run(["--suggest"]; output, errors, data) == 2
         @test DriveReplay.run([path]; output, errors, data) == 0
         @test DriveReplay.run(String[]; output, errors, data) == 2
     end

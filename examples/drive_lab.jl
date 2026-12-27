@@ -16,6 +16,8 @@ const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
 const DELAYS = [1, 2, 3, 4] # full seconds before the bias becomes known
 const MAX_TRIM = deg2rad(6.)
 const MAX_CHANGE = deg2rad(3.)
+const TRIM_GRID = π / 720 # quarter degree, in radians
+const GAIN_TOL = 1e-10 # square metres
 const L = 2.7
 const LOOKAHEADS = [L, 8.] # terminal heading comparison distances in metres
 const START = (0., 0., 0.)
@@ -96,12 +98,16 @@ end
 
 # One turn command is shared by 40 samples. The cost is half the mean
 # squared position error over the 320 post-step samples, in square metres.
+function tracking_loss(path, reference)
+    return sum(2:length(path)) do k
+        (path[k][1]-reference[k][1])^2 + (path[k][2]-reference[k][2])^2
+    end / (2 * (length(path)-1))
+end
+
 function track(commands, trims, reference)
     controls = [(δ+trims[cld(k,HZ)], v, dt) for (k,(δ,v,dt)) in enumerate(commands)]
     path = bicycle_rollout(START, controls; L)
-    loss = sum(2:length(path)) do k
-        (path[k][1]-reference[k][1])^2 + (path[k][2]-reference[k][2])^2
-    end / (2 * length(commands))
+    loss = tracking_loss(path, reference)
     return (;controls, path, loss)
 end
 
@@ -112,6 +118,59 @@ heading_error(trial, reference) = last(trial.path)[3] - last(reference)[3]
 function tracking_cost(trial, reference, lookahead)
     chord = 2 * lookahead * sin(heading_error(trial, reference)/2)
     return trial.loss + chord^2/2
+end
+
+# Reuse one path buffer. Recompute every pose from the changed command
+# onward with the original steering restored after that second.
+function replacement!(path, trial, commands, i, trim, reference)
+    for k in (i-1)*HZ+1:i*HZ
+        δ, v, dt = commands[k]
+        path[k+1] = bicycle_step(path[k], δ+trim, v, dt; L)
+    end
+    for k in i*HZ+1:length(commands)
+        path[k+1] = bicycle_step(path[k], trial.controls[k]...; L)
+    end
+    return (;path, loss=tracking_loss(path, reference))
+end
+
+"""Search one second at a time in an already feasible schedule.
+
+Keep other corrections fixed. The current value wins ties, then the
+smaller grid value and the earlier start. A missing best start means
+no candidate lowered the combined objective by more than GAIN_TOL.
+"""
+function suggest_trims(commands, trims, delay, reference;
+                       lookahead=0., limited=false, trial=track(commands, trims, reference))
+    original = tracking_cost(trial, reference, lookahead)
+    path = similar(trial.path)
+    choices = map(delay+1:PHASES) do i
+        copyto!(path, 1, trial.path, 1, (i-1)*HZ+1)
+        candidates = 1
+        choice = (;trim=trims[i], loss=trial.loss, heading=heading_error(trial, reference),
+                   cost=original)
+        for q in -24:24
+            trim = q * TRIM_GRID
+            abs(trim-trims[i]) <= 1e-12 && continue
+            if limited
+                abs(trim-trims[i-1]) > MAX_CHANGE && continue
+                i < PHASES && abs(trim-trims[i+1]) > MAX_CHANGE && continue
+            end
+            candidates += 1
+            test = replacement!(path, trial, commands, i, trim, reference)
+            cost = tracking_cost(test, reference, lookahead)
+            if cost < choice.cost - GAIN_TOL
+                choice = (;trim, loss=test.loss, heading=heading_error(test, reference), cost)
+            end
+        end
+        return (;start=i-1, candidates, choice..., gain=original-choice.cost)
+    end
+    best, lowest = nothing, original
+    for row in choices
+        if row.cost < lowest - GAIN_TOL
+            best, lowest = row.start, row.cost
+        end
+    end
+    return (;choices, best)
 end
 
 function tracking_gradient(trial, reference, stages, buffer; lookahead=0.)
