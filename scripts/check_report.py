@@ -5,7 +5,9 @@ import argparse
 import json
 import pathlib
 import re
+import statistics
 import sys
+from fractions import Fraction
 
 if __package__:
     from . import check_all as runner
@@ -113,17 +115,19 @@ def compare_times(report, baseline):
     report['timing']['comparison'] = dict(baseline=baseline, suites=pairs)
 
 
-def summarize(directories, *, current=False, refresh=False):
+def summarize(directories, *, current=False, refresh=False, sample=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     resumable = set()
     shards = []
     for directory in directories:
         path, report, rows = load_report(directory)
+        if refresh or sample:
+            if not report['complete'] or report.get('status', 'passed') != 'passed':
+                flag = '--refresh-from' if refresh else '--sample-from'
+                raise ValueError(f'{flag} needs a completed passing report: {path}')
         if refresh:
             # A refresh is one batch, not an ordered retry chain. Do not
             # let a duplicate selection hide failed or out-of-date evidence.
-            if not report['complete'] or report.get('status', 'passed') != 'passed':
-                raise ValueError(f'--refresh-from needs a completed passing report: {path}')
             overlap = sorted(set(newest).intersection(report['selected']))
             if overlap:
                 raise ValueError('duplicate --refresh-from suites: ' + ', '.join(overlap))
@@ -189,8 +193,69 @@ def summarize(directories, *, current=False, refresh=False):
     return combined
 
 
-def shard_history(suites, balance_from, refresh_from=()):
+def verified_timings(report, flag):
+    if report['status'] != 'passed' or not report['verification']['verified']:
+        raise ValueError(f'{flag} requires passing suites, matching stable inputs and verified logs')
+    if report['test_counts']['unavailable']:
+        raise ValueError(f'{flag} has missing counts: ' + ', '.join(report['test_counts']['unavailable']))
+    rows = {row['suite']: row for row in report['results']}
+    for name, row in rows.items():
+        if 'seconds' not in row or 'jobs' not in row:
+            raise ValueError(f'{flag} has invalid duration or concurrency for {name}')
+    return rows
+
+
+def sampled_history(suites, balance_from, sample_from, statistic):
+    """Keep individual observations. Different runs can cover the same suite."""
+    samples = {n: [] for n in suites}
+    seen, sources, jobs = set(), [], set()
+    for index, path in enumerate([balance_from, *sample_from], 1):
+        report = summarize([path], sample=True)
+        rows = verified_timings(report, '--sample-from')
+        if index == 1:
+            baseline = report
+            if not set(suites) <= rows.keys():
+                raise ValueError('--balance-from must cover each selected suite')
+        else:
+            compare_times(report, baseline)
+        digest = report['verification']['sources'][0]['sha256']
+        concurrency = report['results'][0]['jobs']
+        sources.append(dict(path=report['sources'][0], input_sha256=digest, jobs=concurrency))
+        for name in suites:
+            if name not in rows:
+                continue
+            row = rows[name]
+            # Copies and overlapping exports must not weight a measurement twice.
+            key = (name, digest, row['log_sha256'], row['seconds'])
+            if key in seen:
+                raise ValueError(f'duplicate --sample-from measurement for {name}: {path}')
+            seen.add(key)
+            jobs.add(concurrency)
+            notes = [] if index == 1 else report['timing']['comparison']['suites'][name]['notes']
+            samples[name].append(dict(source=index, seconds=row['seconds'],
+                                      log_sha256=row['log_sha256'], notes=notes))
+
+    seconds, stats = {}, {}
+    multiple = sum(len(v) > 1 for v in samples.values())
+    if not multiple:
+        raise ValueError('--sample-from does not cover any selected suite')
+    for name, observations in samples.items():
+        values = [o['seconds'] for o in observations]
+        # Avoid overflow when averaging the middle two large finite values.
+        median = float(statistics.median(map(Fraction, values)))
+        seconds[name] = max(values) if statistic == 'max' else median
+        stats[name] = dict(count=len(values), observations=observations, median_seconds=median,
+                           min_seconds=min(values), max_seconds=max(values),
+                           spread_seconds=max(values)-min(values))
+    history = dict(verified=True, seconds=seconds, jobs=jobs.pop() if len(jobs) == 1 else None,
+                   samples=dict(statistic=statistic, sources=sources, suites=stats, multiple=multiple))
+    return history, baseline, None
+
+
+def shard_history(suites, balance_from, refresh_from=(), sample_from=(), statistic=None):
     """Build a timing-only selection without merging evidence across revisions."""
+    if sample_from:
+        return sampled_history(suites, balance_from, sample_from, statistic or 'median')
     baseline = summarize([balance_from])
     rows = {r['suite']: r for r in baseline['results']}
     if not baseline['complete'] or any(rows.get(n, {}).get('status') != 'passed' for n in suites):
@@ -207,14 +272,7 @@ def shard_history(suites, balance_from, refresh_from=()):
     if not verified or history['jobs'] is None:
         raise ValueError('--refresh-from requires verified baseline inputs, logs, counts and concurrency')
     fresh = summarize(refresh_from, refresh=True)
-    if fresh['status'] != 'passed' or not fresh['verification']['verified']:
-        raise ValueError('--refresh-from requires passing suites, matching stable inputs and verified logs')
-    if fresh['test_counts']['unavailable']:
-        raise ValueError('--refresh-from has missing counts: ' + ', '.join(fresh['test_counts']['unavailable']))
-    latest = {row['suite']: row for row in fresh['results']}
-    for name, row in latest.items():
-        if 'seconds' not in row or 'jobs' not in row:
-            raise ValueError(f'--refresh-from has invalid duration or concurrency for {name}')
+    latest = verified_timings(fresh, '--refresh-from')
     compare_times(fresh, baseline)
     updates = {}
     for name in suites:

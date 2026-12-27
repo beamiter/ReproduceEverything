@@ -73,6 +73,8 @@ td.active{box-shadow:inset 0 0 0 2px #17856d;font-weight:700}
 #candidates,#updates{margin-top:14px}
 .update .row{align-items:baseline}
 .update small{display:block;margin-top:2px}
+.update summary{cursor:pointer;color:var(--green);font-size:13px}
+.update .track{height:5px;margin:6px 0;--bar:#b9742b}
 .up{color:var(--rust)}.down{color:var(--green)}
 @media(max-width:760px){
   section{padding:15px}
@@ -130,7 +132,7 @@ td.active{box-shadow:inset 0 0 0 2px #17856d;font-weight:700}
         <div id="candidates"><table aria-label="候选方案预计峰值（秒）"><thead><tr><th>片数</th><th>轮转（秒）</th><th>均衡（秒）</th></tr></thead><tbody id="options"></tbody></table></div>
         <p class="muted" id="limit"></p>
       </section>
-      <section id="refresh" hidden><div class="row"><h2>历史耗时更新</h2><small id="coverage"></small></div>
+      <section id="refresh" hidden><div class="row"><h2 id="historyTitle">历史耗时更新</h2><small id="coverage"></small></div>
         <p id="refreshNote" class="muted"></p><div id="updates"></div>
       </section>
     </div>
@@ -144,9 +146,10 @@ const $ = id => document.getElementById(id);
 const initial = document.documentElement.cloneNode(true);
 const modes = ['round_robin','balanced'];
 const strategy = k => k==='balanced' ? '均衡' : '轮转';
+const statisticName = k => k==='max' ? '最大值' : '中位数';
 const labels = {inputs:'输入',counts:'断言数',jobs:'并发',python_version:'Python 版本',e2e_settings:'端到端设置'};
 const reasons = {longest_suite:'单个套件已超过目标。',total_work:'全部并发名额的可用时间仍不足。',assignment:'两种分配策略均未达到目标。'};
-let data, mode;
+let data, mode, loadedFrom;
 function requireValue(ok) { if(!ok) throw new Error(); }
 function positive(n) { requireValue(Number.isFinite(n) && n>0); return n; }
 function integer(n) { requireValue(Number.isSafeInteger(n)); return positive(n); }
@@ -175,6 +178,35 @@ function clean(raw) {
       return [n,{prior_seconds:positive(u.prior_seconds),source:integer(u.source),jobs:integer(u.jobs),notes:notes(u.notes)}];
     }));
     history.refresh={baseline_jobs:integer(h.refresh.baseline_jobs),updates};
+  }
+  if(h.samples) {
+    const s=h.samples, statistic=s.statistic;
+    requireValue(!h.refresh && h.verified && ['median','max'].includes(statistic));
+    requireValue(Array.isArray(s.sources) && s.sources.length>1);
+    const sources=s.sources.map(o=>({jobs:integer(o.jobs)})), concurrency=new Set();
+    let multiple=0;
+    const stats=entries(n=>{
+      const row=s.suites[n];
+      requireValue(Array.isArray(row.observations) && row.observations.length===integer(row.count));
+      let previous=0;
+      const observations=row.observations.map(o=>{
+        const source=integer(o.source);
+        requireValue(source<=sources.length && (previous ? source>previous : source===1));
+        previous=source;
+        concurrency.add(sources[source-1].jobs);
+        return {source,seconds:positive(o.seconds),notes:notes(o.notes)};
+      });
+      const values=observations.map(o=>o.seconds).sort((a,b)=>a-b);
+      const count=values.length, lo=values[0], hi=values[count-1];
+      const x=values[Math.floor((count-1)/2)], y=values[Math.floor(count/2)];
+      const median=Number.isFinite(x+y)?(x+y)/2:x/2+y/2;
+      requireValue(row.min_seconds===lo && row.max_seconds===hi && row.median_seconds===median &&
+        row.spread_seconds===hi-lo && seconds[n]===(statistic==='max'?hi:median));
+      if(count>1) multiple++;
+      return {observations,count,min_seconds:lo,max_seconds:hi,median_seconds:median,spread_seconds:hi-lo};
+    });
+    requireValue(multiple>0 && multiple===s.multiple && history.jobs===(concurrency.size===1?[...concurrency][0]:null));
+    history.samples={statistic,sources,suites:stats,multiple};
   }
   function plan(source) {
     requireValue(Array.isArray(source.shards) && source.shards.length===count);
@@ -304,14 +336,43 @@ function draw(k) {
     $('bars').append(btn);
   }
   const info=h.verified?'历史记录已核验。':'历史证据不完整，仅供规划。';
-  const jobs=h.jobs===null?(h.refresh?'混用不同并发设置。':'历史并发未知。'):h.jobs!==data.jobs?'历史并发为 '+h.jobs+'，与计划不同。':'';
-  put('conditions',info+jobs+'估计按套件顺序模拟，片内并发时用时可重叠。');
+  const jobs=h.jobs===null?(h.refresh||h.samples?'混用不同并发设置。':'历史并发未知。'):h.jobs!==data.jobs?'历史并发为 '+h.jobs+'，与计划不同。':'';
+  const method=h.samples?'逐套取'+statisticName(h.samples.statistic)+'。同机分片可能竞争资源。':'';
+  put('conditions',info+jobs+method+'估计按套件顺序模拟，片内并发时用时可重叠。');
   members(slow[0].index-1);
+}
+function showSamples(s) {
+  const entries=Object.entries(s.suites).sort((a,b)=>b[1].spread_seconds-a[1].spread_seconds);
+  const total=entries.reduce((sum,[,r])=>sum+r.count,0);
+  put('historyTitle','实测波动 · 取'+statisticName(s.statistic));
+  put('coverage',total+' 条记录 · '+s.multiple+'/'+entries.length+' 套有复测');
+  put('refreshNote','按最大与最小用时之差排序。橙条越长，波动越大。实测范围不保证未来用时。');
+  $('updates').replaceChildren();
+  for(const [n,r] of entries) {
+    const item=node('div','','update'), row=node('div','','row');
+    row.append(node('code',n),node('b',r.count+' 次 · 估计 '+time(data.history.seconds[n])));
+    item.append(row);
+    if(r.count>1) {
+      item.append(node('small',num(r.min_seconds)+' 至 '+time(r.max_seconds)+' · 中位数 '+time(r.median_seconds)+' · 相差 '+time(r.spread_seconds)));
+      item.append(meter(r.spread_seconds,entries[0][1].spread_seconds||1));
+    } else item.append(node('small','仅有基准，无法判断波动'));
+    const detail=node('details');
+    detail.append(node('summary','逐次用时与条件'));
+    for(const o of r.observations) {
+      const label=o.source===1?'基准':'来源 '+o.source;
+      const note=o.notes.length?' · 差异或缺失 '+o.notes.map(k=>labels[k]).join('、'):'';
+      detail.append(node('small',label+' · '+time(o.seconds)+' · 并发 '+s.sources[o.source-1].jobs+note));
+    }
+    detail.ontoggle=scrollHints;
+    item.append(detail);
+    $('updates').append(item);
+  }
 }
 function extras() {
   const b=data.budget, h=data.history, r=h.refresh;
   $('budget').hidden=!b;
-  $('refresh').hidden=!r;
+  $('refresh').hidden=!(r||h.samples);
+  $('updates').scrollTop=0;
   if(b) {
     const {target_seconds:t,recommendation:w,constraint:c}=b;
     put('target','上限 '+b.max_count+' 片 · '+(t===null?'未设时间目标':'目标 '+t+' 秒'));
@@ -330,7 +391,9 @@ function extras() {
       tr.append(td);
     }
   }
+  if(h.samples) showSamples(h.samples);
   if(r) {
+    put('historyTitle','历史耗时更新');
     const entries=Object.entries(r.updates);
     put('coverage','更新 '+entries.length+' 套 · 保留 '+(data.suites.length-entries.length)+' 套');
     put('refreshNote','基准 → 更新，括号内为差值。基准并发为 '+r.baseline_jobs+'。');
@@ -345,25 +408,36 @@ function extras() {
     }
   }
 }
-function load(text) {
+function load(text, source='本页内嵌数据') {
+  let next;
   try {
-    const next=clean(JSON.parse(text));
-    data=next;
-    const empty=!data.suites.length;
-    $('dashboard').hidden=empty;
-    $('save').hidden=empty;
-    $('welcome').hidden=!empty;
-    if(empty) $('welcome').replaceChildren(node('h2','当前没有待运行的套件'));
-    else {
-      put('scope',data.suites.length+' 套检查　/　'+data.count+' 个分片　/　每片并发 '+data.jobs);
-      extras();
-      draw(data.actual?.strategy || data.budget?.recommendation.strategy || 'balanced');
-    }
-    $('error').hidden=true;
+    next=clean(JSON.parse(text));
   } catch {
-    put('error','无法读取分片计划。请使用 check_shards.py --json 的完整输出。');
+    let retained='';
+    if(data?.suites.length) {
+      const samples=data.history.samples;
+      const method=samples?'，按'+statisticName(samples.statistic)+'估时':'';
+      retained='页面仍显示来自'+loadedFrom+'的结果（'+data.suites.length+' 套检查，'+data.count+' 个分片'+method+'）。'+
+        '点击「保存离线副本」会保存这份旧结果。';
+    } else if(data) retained='当前空计划仍来自'+loadedFrom+'。';
+    put('error','无法读取'+source+'。'+retained+'请使用 check_shards.py --json 的完整输出。');
     $('error').hidden=false;
+    return;
   }
+  // File names are transient UI labels and do not belong in the saved snapshot.
+  data=next;
+  loadedFrom=source;
+  const empty=!data.suites.length;
+  $('dashboard').hidden=empty;
+  $('save').hidden=empty;
+  $('welcome').hidden=!empty;
+  if(empty) $('welcome').replaceChildren(node('h2','当前没有待运行的套件'));
+  else {
+    put('scope',data.suites.length+' 套检查　/　'+data.count+' 个分片　/　每片并发 '+data.jobs);
+    extras();
+    draw(data.actual?.strategy || data.budget?.recommendation.strategy || 'balanced');
+  }
+  $('error').hidden=true;
 }
 for(const k of modes) $(k).onclick=()=>draw(k);
 $('open').onclick=()=>$('file').click();
@@ -375,7 +449,7 @@ $('file').onchange=async e=>{
   const id=++generation;
   let text='';
   try { if(file.size<=8*1024*1024) text=await file.text(); } catch {}
-  if(id===generation) load(text);
+  if(id===generation) load(text,'「'+file.name+'」');
 };
 $('save').onclick=()=>{
   const copy=initial.cloneNode(true);

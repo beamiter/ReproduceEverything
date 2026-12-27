@@ -291,6 +291,89 @@ class ShardTests(unittest.TestCase):
         self.assertNotIn('--refresh-from', result['budget']['commands'][0])
         self.assertIn('--refresh-from', result['budget']['verify_command'])
 
+    def test_combine_partial_samples_by_suite_in_any_order(self):
+        first = fixture(self.root / 'alt', dict(core=9, astar=8, embedding=3), jobs=1,
+                        source=b'new', log=TOTALS.replace(b'passed=3', b'passed=4'))
+        second = fixture(self.root / 'third', dict(core=5))
+        args = [*self.args, '--sample-from', first, '--sample-from', second]
+        result = json.loads(self.cli(*args, '--json'))
+        h = result['history']
+        self.assertIsNone(h['jobs'])
+        self.assertTrue(h['verified'])
+        self.assertEqual(h['seconds'], dict(TIMES, core=5, astar=6.5, embedding=5))
+        samples = h['samples']
+        self.assertEqual((samples['statistic'], samples['multiple']), ('median', 3))
+        self.assertEqual(samples['sources'][1]['input_sha256'], json.loads(first.read_text())['inputs']['sha256'])
+        row = samples['suites']['core']
+        self.assertEqual([row[k] for k in ('count', 'min_seconds', 'median_seconds', 'max_seconds', 'spread_seconds')],
+                         [3, 1, 5, 9, 8])
+        self.assertEqual([o['seconds'] for o in row['observations']], [1, 9, 5])
+        self.assertEqual(row['observations'][1]['notes'], ['inputs', 'counts', 'jobs'])
+        self.assertEqual(samples['suites']['traj']['count'], 1)
+        self.assertIn('Multiple observations: 3/6', self.cli(*args))
+        reversed_plan = json.loads(self.cli(*self.args, '--sample-from', second, first,
+                                            '--statistic', 'median', '--json'))
+        self.assertEqual(result['plans'], reversed_plan['plans'])
+
+    def test_round_robin_keeps_samples_only_for_planning_and_replay(self):
+        sample = fixture(self.root / 'extra', dict(core=5))
+        args = ['--only', 'core', '--balance-from', self.history, '--sample-from', sample, '--max-count', '1']
+        budget = json.loads(self.cli(*args, '--json'))['budget']
+        self.assertEqual(budget['recommendation']['strategy'], 'round_robin')
+        self.assertNotIn('--sample-from', budget['commands'][0])
+        self.assertIn('median', budget['verify_command'])
+        self.assertIn(str(sample), budget['verify_command'])
+
+    def test_max_samples_generate_balanced_commands_and_replay_against_estimate(self):
+        first = fixture(self.root / 'alt history', dict(core=9, astar=8), jobs=1, source=b'new')
+        second = fixture(self.root / 'third', dict(core=3))
+        args = ['--only', ONLY, '--max-count', '3', '--target-seconds', '18', '--output-root', self.root,
+                '--balance-from', self.history, '--sample-from', 'alt history', second, '--statistic', 'max']
+        result = json.loads(self.cli(*args, '--json'))
+        budget = result['budget']
+        times = dict(TIMES, core=9, astar=8)
+        self.assertEqual(result['history']['seconds'], times)
+        self.assertEqual(budget['recommendation'],
+                         dict(count=2, strategy='balanced', peak_seconds=18, meets_target=True))
+        for i, command in enumerate(budget['commands'], 1):
+            self.assertIn(str(first.parent), command)
+            self.assertIn(str(second), command)
+            names = self.cli(*command[2:], '--list', script='check_all.py').splitlines()
+            self.assertEqual(names, result['plans']['balanced']['shards'][i-1]['suites'])
+            shard = dict(count=2, index=i, suites=list(times), seconds=times)
+            measured = dict(times, core=10)
+            fixture(self.root / f'part-{i}', {n: measured[n] for n in names}, shard=shard, jobs=1)
+        verify = budget['verify_command'][2:-1]
+        actual = json.loads(self.cli(*verify, '--json'))['actual']
+        self.assertEqual(actual['measurements']['core'], dict(seconds=10, delta_seconds=1, notes=['inputs', 'jobs']))
+        self.assertEqual(actual['peak_delta_seconds'], 1)
+        verify[verify.index('max')] = 'median'
+        self.assertIn('historical times', self.cli(*verify, code=2))
+
+    def test_no_duplicate_weighting_or_invalid_samples(self):
+        sample = fixture(self.root / 'sample', dict(core=3))
+        copied = fixture(self.root / 'copy', dict(core=3, astar=7))
+        args = [*self.args, '--sample-from']
+        for paths in ([self.history.parent], [sample, sample.parent], [sample, copied]):
+            self.assertIn('duplicate', self.cli(*args, *paths, code=2))
+        outside = fixture(self.root / 'outside', dict(inventory=5))
+        self.assertIn('any selected suite', self.cli(*args, outside, code=2))
+        self.cli(*args, sample, '--refresh-from', copied, code=2)
+        self.assertIn('requires --sample-from', self.cli(*self.args, '--statistic', 'max', code=2))
+        self.assertIn('requires --balance-from', self.cli('--shard', '1/1', '--sample-from', sample,
+                                                        '--list', script='check_all.py', code=2))
+        raw = json.loads(sample.read_text())
+        for patch, message in [({'status': 'failed'}, 'passing'), ({'complete': False}, 'completed'),
+                               ({'results': [dict(raw['results'][0], seconds=0)]}, 'duration'),
+                               ({'inputs': None}, 'stable inputs')]:
+            sample.write_text(json.dumps(dict(raw, **patch)))
+            self.assertIn(message, self.cli(*args, sample, code=2))
+        sample.write_text(json.dumps(raw))
+        (sample.parent / 'core.log').write_bytes(b'changed')
+        self.assertIn('verified logs', self.cli(*args, sample, code=2))
+        bad = fixture(self.root / 'bad', dict(core=5), log=b'missing')
+        self.assertIn('missing counts', self.cli(*args, bad, code=2))
+
     def test_refuse_overlaps_mixed_sources_and_conflicting_shard_assignments(self):
         first = fixture(self.root / 'first', {'core': 1}, shard=dict(count=2, index=1, suites=['core', 'astar']))
         mixed = fixture(self.root / 'mixed', {'astar': 2}, source=b'other revision')

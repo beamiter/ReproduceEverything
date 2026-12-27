@@ -65,6 +65,7 @@ def replay(args, result, plans, baseline, fresh):
         for name in result['history']['refresh']['updates']:
             pairs[name] = refreshed[name]
     times = {}
+    samples = result['history'].get('samples')
     for row in report['results']:
         name = row['suite']
         if 'reason' in pairs[name]:
@@ -72,6 +73,13 @@ def replay(args, result, plans, baseline, fresh):
         if row.get('jobs') != args.jobs:
             raise ValueError(f'--actual concurrency for {name} does not match --jobs')
         times[name] = row['seconds']
+        if samples:
+            # Deltas use the actual scheduling estimate. Keep differences from
+            # *all* its observations, including the original baseline.
+            observations = samples['suites'][name]['observations']
+            notes = {note for obs in observations for note in obs['notes']}
+            pairs[name] = dict(delta_seconds=times[name] - result['history']['seconds'][name],
+                               notes=sorted(notes.union(pairs[name]['notes'])))
 
     # The original plan determines membership even when recorded timings
     # would have put a suite on a different shard.
@@ -105,6 +113,9 @@ def suggested_commands(args, suites, choice):
     history = ['--balance-from', argument_path(args.balance_from)]
     for source in args.refresh_from or ():
         history.extend(['--refresh-from', argument_path(source)])
+    if args.sample_from:
+        history.extend(['--sample-from', *map(argument_path, args.sample_from),
+                        '--statistic', args.statistic or 'median'])
     balanced = history if choice['strategy'] == 'balanced' else []
     root = argument_path(args.output_root) if args.output_root else '../ci-shards'
     outputs = [os.path.join(root, f'part-{i}') for i in range(1, count + 1)]
@@ -157,7 +168,8 @@ def forecast(args):
         if args.actual:
             raise ValueError('no selected suites for --actual')
         return result
-    history, baseline, fresh = check_report.shard_history(suites, args.balance_from, args.refresh_from)
+    history, baseline, fresh = check_report.shard_history(suites, args.balance_from, args.refresh_from,
+                                                         args.sample_from, args.statistic)
     result['history'] = history
     seconds = history['seconds']
     if args.max_count is not None:
@@ -199,15 +211,34 @@ def print_budget(data):
           f"({fmt(data['longest_seconds'])}s). Lower bound: {fmt(data['lower_bound_seconds'])}s.")
 
 
+def print_samples(history):
+    fmt = check_report.duration
+    samples = history['samples']
+    stats = samples['suites']
+    print(f"Using {samples['statistic']} per suite. Multiple observations: {samples['multiple']}/{len(stats)}.")
+    for i, source in enumerate(samples['sources'], 1):
+        print(f"Sample [{i}]: {source['path']!r} (jobs {source['jobs']}, inputs {source['input_sha256'][:12]})")
+    print('Largest ranges first. Observations include the baseline [1].')
+    for name, row in sorted(stats.items(), key=lambda item: -item[1]['spread_seconds']):
+        values = ', '.join(f"[{o['source']}] {fmt(o['seconds'])}s" for o in row['observations'])
+        notes = sorted({note for o in row['observations'] for note in o['notes']})
+        suffix = ', differences: ' + ', '.join(notes) if notes else ''
+        print(f"  {name}: {fmt(history['seconds'][name])}s (n={row['count']}, "
+              f"range {fmt(row['spread_seconds'])}s) from {values}{suffix}")
+    print('Observed ranges are not time bounds. Shards on a shared host may compete for resources.')
+
+
 def print_plan(result):
     if not result['suites']:
         print('No suites to plan.')
         return
     fmt = check_report.duration
     history = result['history']
-    historical_jobs = history['jobs'] or ('mixed' if 'refresh' in history else 'unknown')
+    historical_jobs = history['jobs'] or ('mixed' if 'refresh' in history or 'samples' in history else 'unknown')
     print(f"Suites: {len(result['suites'])}. Shards: {result['count']}. Jobs/shard: {result['jobs']}. "
           f"Historical jobs: {historical_jobs}.")
+    if 'samples' in history:
+        print_samples(history)
     if 'refresh' in history:
         refresh = history['refresh']
         print(f"Baseline: {refresh['baseline']!r} (jobs {refresh['baseline_jobs']})")
@@ -230,6 +261,8 @@ def print_plan(result):
         print_budget(result['budget'])
     for key, plan in result['plans'].items():
         flags = '--balance-from and --refresh-from' if 'refresh' in history else '--balance-from'
+        if 'samples' in history:
+            flags = '--balance-from, --sample-from and --statistic'
         option = f' (with {flags})' if key == 'balanced' else f' (omit {flags})'
         print(f"{key}{option}: peak {fmt(plan['peak_seconds'])}s, imbalance {plan['imbalance_percent']:.2f}%")
         for row in plan['shards']:
@@ -267,8 +300,7 @@ def main(argv=None):
     parser.add_argument('--output-root', help='directory for suggested commands (default: ../ci-shards)')
     parser.add_argument('--jobs', type=runner.positive_jobs, default=1, help='workers per shard (default: 1)')
     parser.add_argument('--balance-from', required=True, metavar='REPORT', help='historical runner report')
-    parser.add_argument('--refresh-from', metavar='REPORT', action='append',
-                        help='update --balance-from with verified partial timings (repeat for shards)')
+    runner.history_options(parser)
     parser.add_argument('--actual', nargs='+', metavar='REPORT', help='replay a complete set of verified shards')
     parser.add_argument('--current', action='store_true', help='require --actual inputs to match this checkout')
     parser.add_argument('--json', action='store_true', help='write the full plan to stdout')
@@ -288,6 +320,8 @@ def main(argv=None):
         parser.error('--changed-since cannot be used with --only or --retry-from')
     if args.current and not args.actual:
         parser.error('--current requires --actual')
+    if args.statistic and not args.sample_from:
+        parser.error('--statistic requires --sample-from')
     try:
         result = forecast(args)
     except (ValueError, OSError, OverflowError) as error:
