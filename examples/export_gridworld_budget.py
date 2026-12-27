@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from check_gridworld_scale import LAYOUTS, oracle, setup
-from gridworld_budget import analyze
+from gridworld_budget import analyze, paired_budgets
 
 
 def geometry(layout):
@@ -27,6 +27,7 @@ def export(directory, output):
               'successes', 'shortest', 'max_extra_steps', 'worst_row', 'worst_col',
               'evaluation', 'picks', 'fallback')
     data = dict(maps={layout: geometry(layout) for layout in LAYOUTS}, cohorts=cohorts,
+                paired=paired_budgets(records),
                 rows=[{key: row[key] for key in fields} for row in records if 9700 <= row['seed'] <= 9711])
     packed = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', '\\u003c')
     template = Path(__file__).with_name('gridworld_budget.html').read_text(encoding='utf-8')

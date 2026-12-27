@@ -105,7 +105,11 @@ def consumers(path, projects, all_suites):
                              ('transformer_copy', {'transformer_copy'})):
             if name.split('.')[0] in (stem, 'test_' + stem, 'check_' + stem):
                 return suites
-        if 'gridworld' in name or 'checkpoint_selection' in name:
+        # The optional browser checks share fixtures and helpers with the
+        # corresponding GridWorld exporters, but omit "gridworld" in the name.
+        viewer_checks = {f'check_{topic}_viewer.py'
+                         for topic in ('stability', 'scale', 'refresh', 'transfer', 'budget')}
+        if 'gridworld' in name or 'checkpoint_selection' in name or name in viewer_checks:
             return _GRIDWORLD | (projects['rl'] if name.endswith('.jl') else set())
         if name.startswith(('apex_', 'r2d2', 'test_apex_', 'test_r2d2', 'rl_delayed_choice')):
             return projects['rl']

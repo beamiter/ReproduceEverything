@@ -123,6 +123,38 @@
     th { font-weight: 500; color: var(--muted) }
     th:first-child, td:first-child { text-align: left }
     td:nth-child(2) { font-weight: 700; color: var(--green) }
+    .jump { text-decoration: underline; color: var(--green) }
+    #cross { scroll-margin: 10px }
+    #cross .filters { margin-top: 12px }
+    .crossBody { display: grid; grid-template-columns: minmax(0, 1fr) 235px; gap: 18px; margin-top: 12px }
+    .scroll { overflow: auto }
+    .matrix { white-space: nowrap; margin: 0; font: 12px var(--mono) }
+    .matrix :is(th, td) { padding: 2px; border: none; text-align: center }
+    .matrix th { padding: 5px 3px }
+    .matrix th:first-child { position: sticky; left: 0; background: white }
+    .matrix td:nth-child(-n+3) { font-weight: bold; color: var(--muted); border-radius: 4px }
+    .matrix td.met { color: var(--green); background: #daf2e9 }
+    .matrix button { width: 100%; min-width: 32px; padding: 4px; color: #914220;
+      background: #ffe3d1; border: 1px solid transparent; border-radius: 4px }
+    .matrix button.pass { background: #ccece5; color: #156959 }
+    .matrix button.steady { background: var(--green); color: white }
+    .matrix button[aria-pressed=true], .matrix button:enabled:hover {
+      color: white; background: var(--ink); outline: 2px solid #6f9fc7 }
+    .matrix tr.active th { color: var(--blue); font-weight: bold }
+    .matrix tr.mainPeriod > * { border-top: 2px solid var(--line) }
+    .summary { color: var(--ink); background: #eff6f6; border-radius: 7px; padding: 10px }
+    .summary b { font-size: 16px; color: var(--green) }
+    #detail h2 { color: var(--blue); font-size: 15px }
+    #mapCases { display: grid; gap: 6px; margin: 10px 0 }
+    #mapCases button { text-align: left; line-height: 1.7; padding: 6px 9px }
+    #mapCases b { float: right; color: var(--green) }
+    #mapCases .miss { border-color: #de926a; background: #fff3eb }
+    #mapCases .miss b { color: #984727 }
+    #mapCases small { display: block; font-size: 12px; color: var(--muted) }
+    @media (max-width: 930px) {
+      .crossBody { grid-template-columns: minmax(0, 1fr) }
+      #mapCases { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) }
+    }
     @media (max-width: 800px) {
       main { padding: 16px 12px 30px }
       .filters { grid-template-columns: 1fr 1fr 1fr; gap: 9px }
@@ -159,12 +191,13 @@
       <div><h1>GridWorld · 绕路预算</h1><p>同一段训练，允许多走几步会选中哪个模型？</p></div>
     </div>
     <div class="row cases" aria-label="点击切换到下一例">
+      <a class="jump" href="#cross">六图达标分析 ↓</a>
       <button id="change">改走最短路</button>
       <button id="strict">仅零预算回退</button>
       <button id="fallback">共同回退</button>
     </div>
   </header>
-  <section class="card" aria-label="选择训练记录">
+  <section class="card" id="routes" aria-label="选择训练记录">
     <div class="filters">
       <label>地图<select id="layout"></select></label>
       <label>学习率<select id="schedule"><option value="constant">固定 0.005</option>
@@ -231,12 +264,46 @@
       <p>顶部案例从所有主评测时点中选取，比较图筛选与零步预算。重复点击可切换同类案例。</p>
     </details>
   </section>
+  <section class="study card" id="cross">
+    <div class="row between">
+      <h2>多少种子能同时通过六张图？</h2>
+      <button id="savePaired">导出当前 19 档 CSV</button>
+    </div>
+    <p>这里独立选择训练配置。每张图分别训练，同一编号的种子要在六图的全部起点都达标，才算通过。回退也按实际路线计分。</p>
+    <div class="filters">
+      <label>学习率<select id="rate"></select></label>
+      <label>回放<select id="replay"></select></label>
+      <label>选点规则<select id="rule"></select></label>
+      <label>每个起点<select id="criterion">
+        <option value="shortest">走最短路</option><option value="successes">到达目标</option>
+      </select></label>
+      <label>至少通过<select id="threshold"></select></label>
+    </div>
+    <p class="summary" id="milestones" aria-live="polite"></p>
+    <p>基础更新数从 600 到 2400，按地图尺寸分别乘 1、2、5 得实际更新数。横线下从 1200 起为原评测区间。</p>
+    <p>「通过」统计本次通过的种子数，「保持」要求同一种子从本次到最后每次都通过。保持仅供事后复查，末次只看该次。</p>
+    <p>格内数字是通过的地图数。深绿表示保持，浅绿表示通过后有退步，橙色表示本次未通过。选格子看六图明细，可用方向键移动，小屏横滑查看其余种子。</p>
+    <div class="crossBody">
+      <div class="scroll" role="region" aria-label="六图通过情况，可横向滚动">
+        <table class="matrix" aria-label="各基础更新数下每个种子通过的地图数">
+          <thead><tr id="seedHeads"><th>基础更新</th><th>通过</th><th>保持</th></tr></thead>
+          <tbody id="heat"></tbody>
+        </table>
+      </div>
+      <div id="detail">
+        <h2 id="caseName" aria-live="polite"></h2>
+        <p>每张卡片显示达标起点数与本图通过的种子数。点卡片回放该规则的最差起点，对照另一规则。</p>
+        <div id="mapCases"></div>
+        <p>每次选点只用已有模型。这里比较 12 个种子的离散记录，同一训练的多次观测相关，不能推算未来或新地图的表现。</p>
+      </div>
+    </div>
+  </section>
 </main>
 <script id="data" type="application/json">__GRIDWORLD_BUDGET_DATA__</script>
 <script>
   'use strict';
   const $ = id => document.getElementById(id);
-  const {maps, rows, cohorts} = JSON.parse($('data').textContent);
+  const {maps, rows, cohorts, paired} = JSON.parse($('data').textContent);
   const methods = {
     latest: '最新模型', graph: '图筛选', bounded_0: '预算 0 步',
     bounded_2: '预算 2 步', bounded_4: '预算 4 步',
@@ -380,10 +447,14 @@
                     last ? '' : result.actions[cell], g.dist[cell], state].join(','));
       });
     }
+    saveCsv(lines, 'gridworld-' + current.layout + '-' + current.seed + '-' + current.updates + '.csv');
+  }
+
+  function saveCsv(lines, filename) {
     const file = new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv;charset=utf-8'});
     const link = document.createElement('a');
     link.href = URL.createObjectURL(file);
-    link.download = 'gridworld-' + current.layout + '-' + current.seed + '-' + current.updates + '.csv';
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
@@ -423,15 +494,15 @@
     for (const i of board().cells) $('start').add(new Option(coord(i, board().w), i));
   }
 
-  function load(row) {
+  function load(row, method = 'graph') {
     for (const id of controls) $(id).value = row[id];
     const run = runs.get(key(row));
     $('updates').max = run.length - 1;
     $('updates').value = run.indexOf(row);
     starts();
-    $('start').value = worst(selected(run, row, 'graph'), board().w);
-    pair[0].querySelector('select').value = 'graph';
-    pair[1].querySelector('select').value = 'bounded_0';
+    $('start').value = worst(selected(run, row, method), board().w);
+    pair[0].querySelector('select').value = method;
+    pair[1].querySelector('select').value = method === 'graph' ? 'bounded_0' : 'graph';
     render();
   }
 
@@ -459,6 +530,123 @@
   $('showReference').onchange = () =>
     document.querySelector('.pair').classList.toggle('hide-reference', !$('showReference').checked);
   load(examples.change[0] ?? examples.strict[0] ?? examples.fallback[0] ?? evaluated[0]);
+  // Keep the six-layout study independent of the single-trajectory controls.
+  const seeds = [...new Set(rows.map(r => r.seed))].sort((a,b) => a-b);
+  for (const [id, menu] of [['rate',$('schedule')], ['replay',$('alpha')], ['rule',$('left').querySelector('select')]]) {
+    for (const o of menu.options) $(id).add(new Option(o.text, o.value));
+  }
+  for (const [i, seed] of seeds.entries()) {
+    const heading = document.createElement('th');
+    heading.textContent = seed;
+    $('seedHeads').append(heading);
+    const n = i + 1;
+    $('threshold').add(new Option(n + ' / ' + seeds.length, n));
+  }
+  $('threshold').value = seeds.length;
+  $('rate').value = 'step';
+  $('replay').value = '0.6';
+  let focusSeed = 9702, focusBase = 1200;
+
+  function showCases(name, method, group, cases) {
+    $('caseName').textContent = name;
+    $('mapCases').replaceChildren();
+    for (const {row, pick, score, pass} of cases) {
+      const jump = document.createElement('button');
+      const layout = row.layout;
+      jump.className = pass ? '' : 'miss';
+      jump.innerHTML = '<b>' + score + '/' + pick.actions.length + '</b>' +
+        layout.replace('-center', ' 中部').replace('-gate', ' 目标旁') +
+        '<small>本图 ' + group[layout] + '/12 种子通过</small><small>实际 ' +
+        row.updates + (row.fallback[method] ? ' · 回退 ' : ' · 选中 ') + pick.updates + ' ↗</small>';
+      jump.onclick = () => {
+        load(row, method);
+        $('routes').scrollIntoView();
+        $('left').querySelector('select').focus({preventScroll:true});
+      };
+      $('mapCases').append(jump);
+    }
+  }
+
+  function showPaired() {
+    const method = $('rule').value, criterion = $('criterion').value;
+    const alpha = $('replay').value, schedule = $('rate').value, goal = Number($('threshold').value);
+    const series = paired.filter(p => p.method === method && p.criterion === criterion &&
+      p.schedule === schedule && p.alpha === alpha);
+    const first = field => series.find(g => g[field] >= goal)?.base_updates ?? '未达标';
+    $('milestones').innerHTML = '至少 ' + goal + ' 个种子通过六图　首次达标 <b>' + first('joint') +
+      '</b>　同一批种子保持到末次的最早基础更新 <b>' + first('retained') + '</b>';
+    $('savePaired').onclick = () => {
+      const fields = Object.keys(series[0]);
+      // Identifiers, integers and space-separated seed lists never contain commas.
+      const lines = [fields.join(','), ...series.map(g => fields.map(k => g[k]).join(','))];
+      saveCsv(lines, ['paired', schedule, alpha, method, criterion].join('-') + '.csv');
+    };
+    const grid = $('heat');
+    grid.replaceChildren();
+    let active;
+    for (const [j, group] of series.entries()) {
+      const tr = grid.insertRow();
+      if (group.base_updates === 1200) tr.className = 'mainPeriod';
+      const heading = document.createElement('th');
+      heading.textContent = group.base_updates;
+      tr.append(heading);
+      for (const n of [group.joint, group.retained]) {
+        const td = tr.insertCell();
+        td.textContent = n;
+        if (n >= goal) td.className = 'met';
+      }
+      const retained = new Set(group.retained_seeds.split(' '));
+      for (const [i, seed] of seeds.entries()) {
+        const cases = Object.keys(maps).map(layout => {
+          const run = runs.get(key({layout, alpha, schedule, seed})), row = run[j];
+          const pick = selected(run, row, method), score = pick[criterion];
+          return {row, pick, score, pass: score === pick.actions.length};
+        });
+        const misses = cases.filter(c => !c.pass);
+        const stable = retained.has(String(seed));
+        const btn = document.createElement('button');
+        btn.textContent = cases.length - misses.length;
+        btn.className = stable ? 'steady' : misses.length ? '' : 'pass';
+        const name = seed + ' · 基础更新 ' + group.base_updates;
+        btn.title = name + ' · ' + (stable ? '保持至末次' : !misses.length ? '通过，后有退步' :
+          '未通过 ' + misses.map(c => c.row.layout).join('、'));
+        btn.setAttribute('aria-label', btn.title);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.tabIndex = -1;
+        tr.insertCell().append(btn);
+        const inspect = () => {
+          if (active) {
+            active.tabIndex = -1;
+            active.setAttribute('aria-pressed', 'false');
+            active.closest('tr').classList.remove('active');
+          }
+          active = btn;
+          btn.tabIndex = 0;
+          btn.setAttribute('aria-pressed', 'true');
+          tr.classList.add('active');
+          focusBase = group.base_updates;
+          focusSeed = seed;
+          showCases(name, method, group, cases);
+        };
+        btn.onclick = () => {
+          inspect();
+          if (matchMedia('(max-width:930px)').matches) $('detail').scrollIntoView({block:'nearest'});
+        };
+        btn.onkeydown = e => {
+          const delta = {ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0]}[e.key];
+          if (!delta) return;
+          e.preventDefault();
+          const column = i + delta[1];
+          if (column < 0 || column >= seeds.length) return;
+          const next = grid.rows[j+delta[0]]?.cells[column+3].firstChild;
+          if (next) { next.click(); next.focus(); }
+        };
+        if (group.base_updates === focusBase && seed === focusSeed) inspect();
+      }
+    }
+  }
+  for (const id of ['rate','replay','rule','criterion','threshold']) $(id).onchange = showPaired;
+  showPaired();
 </script>
 </body>
 </html>

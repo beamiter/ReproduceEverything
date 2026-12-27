@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from check_gridworld_scale import neighbor, oracle, setup
+from check_gridworld_scale import LAYOUTS, neighbor, oracle, setup
 from check_gridworld_stability import require
 from gridworld_transfer import encode, verified_records
 
@@ -121,6 +121,55 @@ def analyze(directory, budgets=DEFAULT_BUDGETS):
     return records, list(cohorts.values())
 
 
+def paired_budgets(records):
+    """Align independent layout runs by seed and scaled training budget.
+
+    Each row measures the outcome of prefix selection, including fallback.
+    Retention looks ahead only when scoring, never when choosing a checkpoint.
+    """
+    seeds = range(9700, 9712)
+    budgets = range(600, 2401, 100)
+    index = {}
+    for row in records:
+        if row['seed'] not in seeds:
+            continue
+        key = row['layout'], row['seed'], row['alpha'], row['schedule'], row['updates']
+        require(key not in index, f'duplicate paired checkpoint {key}')
+        index[key] = row
+    require(len(index) == len(LAYOUTS) * len(seeds) * 4 * len(budgets),
+            'incomplete paired checkpoints')
+
+    methods = next(iter(index.values()))['picks']
+    result = []
+    for alpha, schedule, method, criterion in itertools.product(
+            ('0.0', '0.6'), ('constant', 'step'), methods, ('shortest', 'successes')):
+        retained = set(seeds)
+        series = []
+        for base in reversed(budgets):
+            passed = {}
+            for layout in LAYOUTS:
+                updates = base * setup(layout)[-1]
+                passed[layout] = set()
+                for seed in seeds:
+                    key = layout, seed, alpha, schedule, updates
+                    require(key in index, f'missing paired checkpoint {key}')
+                    pick = index[key]['picks'][method]
+                    picked_key = (*key[:-1], pick)
+                    require(pick <= updates and picked_key in index, f'invalid paired pick at {key}')
+                    chosen = index[picked_key]
+                    if chosen[criterion] == len(chosen['actions']):
+                        passed[layout].add(seed)
+            joint = set.intersection(*passed.values())
+            retained.intersection_update(joint)
+            counts = {layout: len(group) for layout, group in passed.items()}
+            series.append(dict(alpha=alpha, schedule=schedule, method=method, criterion=criterion,
+                               base_updates=base, **counts, joint=len(joint), retained=len(retained),
+                               joint_seeds=' '.join(map(str, sorted(joint))),
+                               retained_seeds=' '.join(map(str, sorted(retained)))))
+        result.extend(reversed(series))
+    return result
+
+
 def _flatten(record):
     row = record.copy()
     picks = row.pop('picks')
@@ -133,7 +182,7 @@ def _flatten(record):
 
 
 def write_report(output, records, cohorts):
-    """Publish both CSVs together, leaving existing reports untouched."""
+    """Publish all CSVs together, leaving existing reports untouched."""
     output = Path(output)
     require(not output.exists(), 'choose a new output directory')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +192,8 @@ def write_report(output, records, cohorts):
         fields = list(_flatten(records[0]))
         (stage / 'checkpoints.csv').write_bytes(encode(map(_flatten, records), fields))
         (stage / 'cohorts.csv').write_bytes(encode(cohorts, list(cohorts[0])))
+        paired = paired_budgets(records)
+        (stage / 'paired.csv').write_bytes(encode(paired, list(paired[0])))
         stage.rename(output)
 
 
@@ -152,13 +203,17 @@ def main():
     parser.add_argument('--budgets', type=int, nargs='+', default=DEFAULT_BUDGETS,
                         help='distinct nonnegative limits in steps (default: 0 2 4)')
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--out', type=Path, metavar='DIR', help='new directory for checkpoints.csv and cohorts.csv')
+    mode.add_argument('--out', type=Path, metavar='DIR', help='new directory for checkpoints.csv, cohorts.csv and paired.csv')
     mode.add_argument('--verify', type=Path, metavar='CSV', help='compare with an existing cohorts.csv')
+    mode.add_argument('--verify-paired', type=Path, metavar='CSV', help='compare with an existing paired.csv')
     args = parser.parse_args()
     try:
         records, cohorts = analyze(args.archive, args.budgets)
         if args.out:
             write_report(args.out, records, cohorts)
+        elif args.verify_paired:
+            paired = paired_budgets(records)
+            require(args.verify_paired.read_bytes() == encode(paired, list(paired[0])), 'paired budget mismatch')
         else:
             require(args.verify.read_bytes() == encode(cohorts, list(cohorts[0])), 'budget cohort mismatch')
     except (ValueError, OSError) as exc:

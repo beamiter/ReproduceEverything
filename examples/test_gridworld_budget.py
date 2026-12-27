@@ -8,8 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from check_gridworld_scale import setup
-from gridworld_budget import _methods, _select, analyze, diagnostics, write_report
+from check_gridworld_scale import LAYOUTS, setup
+from gridworld_budget import _methods, _select, analyze, diagnostics, paired_budgets, write_report
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / 'evidence/gridworld-transfer'
@@ -134,11 +134,61 @@ class ArchiveTests(unittest.TestCase):
                                                     for key, value in expected.items()})
             self.assertIsNone(next(rows, None))
 
+    def test_paired_coverage_and_retention(self):
+        # Independent forward pass. Count losses directly from the selected model's
+        # maximum detour, then find each seed's last failure on any layout.
+        groups = paired_budgets(self.records)
+        self.assertEqual(len(groups), 4 * 5 * 2 * 19)
+        index = {(r['layout'], r['seed'], r['alpha'], r['schedule'], r['updates']): r
+                 for r in self.records}
+        for config, iterator in itertools.groupby(groups, lambda g: (
+                g['alpha'], g['schedule'], g['method'], g['criterion'])):
+            alpha, schedule, method, criterion = config
+            series = list(iterator)
+            self.assertEqual([g['base_updates'] for g in series], list(range(600, 2401, 100)))
+            last_loss = dict.fromkeys(range(9700, 9712), 0)
+            for group in series:
+                base = group['base_updates']
+                for layout in LAYOUTS:
+                    losses = 0
+                    for seed in last_loss:
+                        trial = layout, seed, alpha, schedule
+                        row = index[(*trial, base * setup(layout)[-1])]
+                        extra = index[(*trial, row['picks'][method])]['max_extra_steps']
+                        if extra is None or (criterion == 'shortest' and extra > 0):
+                            last_loss[seed] = base
+                            losses += 1
+                    self.assertEqual(group[layout], 12 - losses)
+                current = [s for s, loss in last_loss.items() if loss < base]
+                self.assertEqual((group['joint'], group['joint_seeds']),
+                                 (len(current), ' '.join(map(str, current))))
+            for group in series:
+                retained = [s for s, loss in last_loss.items() if loss < group['base_updates']]
+                self.assertEqual((group['retained'], group['retained_seeds']),
+                                 (len(retained), ' '.join(map(str, retained))))
+
+    def test_invalid_paired_checkpoints(self):
+        row = self.records[0]
+        with self.assertRaisesRegex(ValueError, 'duplicate paired'):
+            paired_budgets([*self.records, row])
+        with self.assertRaisesRegex(ValueError, 'incomplete paired'):
+            paired_budgets(self.records[1:])
+        future = dict(row, picks=dict(row['picks'], latest=row['updates'] + 100))
+        with self.assertRaisesRegex(ValueError, 'invalid paired pick'):
+            paired_budgets([future, *self.records[1:]])
+
     def test_report_and_optional_julia_replay(self):
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / 'budget'
             write_report(output, self.records, self.cohorts)
             self.assertEqual((output / 'cohorts.csv').read_bytes(), GOLDEN.read_bytes())
+            with (output / 'paired.csv').open(newline='') as stream:
+                paired = list(csv.DictReader(stream))
+            self.assertEqual(len(paired), 760)
+            latest = [g for g in paired if (g['alpha'], g['schedule'], g['method'], g['criterion'])
+                      == ('0.6', 'step', 'latest', 'shortest')]
+            self.assertEqual(next(g['base_updates'] for g in latest if g['joint'] == '12'), '1100')
+            self.assertEqual(next(g['base_updates'] for g in latest if g['retained'] == '12'), '2400')
             with self.assertRaisesRegex(ValueError, 'new output'):
                 write_report(output, self.records, self.cohorts)
             path = output / 'checkpoints.csv'

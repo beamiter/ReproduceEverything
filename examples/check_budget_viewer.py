@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from check_gridworld_scale import LAYOUTS, oracle, setup
 from check_gridworld_stability import require
 from check_transfer_viewer import trace
-from gridworld_budget import analyze
+from gridworld_budget import analyze, paired_budgets
 
 METHODS = ('latest', 'graph', 'bounded_0', 'bounded_2', 'bounded_4')
 CSV_HEADER = ('layout seed alpha schedule updates side method picked fallback step '
@@ -114,6 +114,52 @@ def check_examples(page, rows, index):
     return checked
 
 
+def check_paired(page, rows, index):
+    # Verify keyboard navigation and drill-down even when retraining changed the routes.
+    cell = page.locator('#heat button[aria-pressed=true]')
+    cell.press('ArrowUp')
+    require(page.locator('#caseName').inner_text().endswith('1100'), 'Previous budget')
+    cell.press('ArrowDown')
+    require(page.locator('#caseName').inner_text().endswith('1200'), 'Next budget')
+    page.locator('#mapCases button').last.click()
+    current = index[('8x9-gate', 9702, '0.6', 'step'), 6000]
+    check_pair(page, index, current, ('latest', 'graph'), (current['worst_row'], current['worst_col']))
+    groups = paired_budgets(rows)
+    for config, series in itertools.groupby(groups, lambda g: (
+            g['alpha'], g['schedule'], g['method'], g['criterion'])):
+        alpha, schedule, method, criterion = config
+        series = list(series)
+        goal = 9 if method == 'graph' else 12
+        page.evaluate("""([alpha,schedule,method,criterion,goal]) => {
+            for (const [id, value] of Object.entries({replay:alpha,rate:schedule,rule:method,criterion,threshold:goal}))
+                document.getElementById(id).value = value;
+            document.getElementById('threshold').dispatchEvent(new Event('change'));
+        }""", [*config, goal])
+        expected = [next((str(g['base_updates']) for g in series if g[f] >= goal), '未达标')
+                    for f in ('joint', 'retained')]
+        require(page.locator('#milestones b').all_text_contents() == expected, 'Incorrect threshold')
+        table = page.locator('#heat tr').evaluate_all(
+            '(rows)=>rows.map(tr=>[...tr.cells].map(td=>Number(td.textContent)))')
+        for group, line in zip(series, table, strict=True):
+            base = group['base_updates']
+            counts = []
+            for seed in range(9700, 9712):
+                passed = 0
+                for layout in LAYOUTS:
+                    trial = layout, seed, alpha, schedule
+                    row = index[trial, base * setup(layout)[-1]]
+                    picked = index[trial, row['picks'][method]]
+                    passed += picked[criterion] == len(picked['actions'])
+                counts.append(passed)
+            require(line == [base, group['joint'], group['retained'], *counts], 'Wrong seed outcomes')
+        with page.expect_download() as download:
+            page.locator('#savePaired').click()
+        with download.value.path().open(newline='', encoding='utf-8') as stream:
+            require(list(csv.DictReader(stream)) == [{k: str(v) for k, v in g.items()} for g in series],
+                    f'Wrong paired CSV at {config}')
+    return len(groups)
+
+
 def check(directory, html, chromium):
     rows, cohorts = analyze(directory)
     index = {(key(r),r['updates']):r for r in rows}
@@ -161,6 +207,7 @@ def check(directory, html, chromium):
             check_pair(page,index,index[(layout,seed,alpha,schedule),700*factor],(method,other),(1,2),save=True)
             page.locator('#showReference').uncheck()
             require(page.locator('#left .reference').is_hidden(), 'Shortest route toggle')
+            paired = check_paired(page, rows, index)
             for width in (320, 390, 820, 1366):
                 page.set_viewport_size(dict(width=width, height=1050))
                 require(page.evaluate('document.documentElement.scrollWidth <= innerWidth'),
@@ -169,7 +216,7 @@ def check(directory, html, chromium):
         finally:
             browser.close()
     print(f'Checked {len(cohorts)} aggregates, {checked} settings, {cases} examples, '
-          'downloaded routes and four widths offline')
+          f'{paired} paired budgets, downloaded routes and four widths offline')
 
 
 if __name__ == '__main__':

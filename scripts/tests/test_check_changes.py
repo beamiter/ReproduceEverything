@@ -64,6 +64,15 @@ class ChangeTests(unittest.TestCase):
                         GIT_INDEX_FILE=str(self.root / 'foreign-index'))
         self.assertEqual(self.selected(), ['runner'])
 
+    def test_gridworld_viewer_checks_select_the_shared_experiments(self):
+        for topic in ('stability', 'scale', 'refresh', 'transfer', 'budget'):
+            self.write(f'examples/check_{topic}_viewer.py')
+        self.assertEqual(set(self.selected()), {'gridworld_stability', 'gridworld_scale', 'gridworld_refresh',
+                                                'checkpoint_selection', 'gridworld_transfer',
+                                                'gridworld_picker', 'gridworld_budget'})
+        self.write('examples/check_unknown_viewer.py')
+        self.assertEqual(self.selected(), self.cli('--list').splitlines())
+
     def test_clean_and_excluded_paths_do_not_run_any_suite(self):
         self.assertEqual(self.selected(), [])
         for path in ('README.md', 'ignored.py', 'report.html', '.venv/file.py', 'motion/runs/local.jl',
