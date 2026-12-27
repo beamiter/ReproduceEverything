@@ -4,6 +4,9 @@ export start_apex_replay, apex_replay_stats
 # priority tree nor the sampling RNG is part of the learner's handle.
 mutable struct _ApexReplayState{B}
     const buffer::B
+    # Distributed reference IDs can repeat after restarting Julia. Use an
+    # independent identity on every start, without advancing the replay RNG.
+    const pool::UInt128
     inserted::Int
     sampled::Int
     updated::Int
@@ -19,7 +22,7 @@ mutable struct _ApexService{C}
 end
 
 struct _ApexKey
-    pool::Distributed.RRID
+    pool::UInt128
     slot::Int
     generation::Int
 end
@@ -34,9 +37,9 @@ can insert, sample and refresh priorities. Each operation is serialized,
 while the learner computes gradients without holding the ring.
 
 Wait for all learners to finish, then call `close(service)` in a finally
-block before removing the worker. This
-discards the ring and leaves the worker running. The service is in memory
-only. Losing the worker loses its replay contents.
+block before removing the worker. This discards the ring and leaves the
+worker running. Save a recovery point with [`save_apex_replay`](@ref)
+between updates if the ring needs to survive loss of the worker.
 """
 function start_apex_replay(pid::Integer,capacity::Integer;seed::Integer=1,
                            alpha::Real=0.6,epsilon::Real=1f-5)
@@ -44,9 +47,15 @@ function start_apex_replay(pid::Integer,capacity::Integer;seed::Integer=1,
     _check_recurrent_workers([worker])
     seed isa Bool && throw(ArgumentError("expected an integer seed"))
     n,a,e = _replay_settings(capacity,alpha,epsilon)
-    channel = Distributed.RemoteChannel(worker) do
+    return _start_apex_service(worker) do
         buffer = IndexedReplayBuffer{_ApexTransition}(n;alpha=a,epsilon=e,rng=MersenneTwister(seed))
-        state = _ApexReplayState(buffer,0,0,0,0)
+        _ApexReplayState(buffer,rand(RandomDevice(),UInt128),0,0,0,0)
+    end
+end
+
+function _start_apex_service(build,worker)
+    channel = Distributed.RemoteChannel(worker) do
+        state = build()
         queue = Channel{typeof(state)}(1)
         put!(queue,state)
         return queue
@@ -63,7 +72,7 @@ function _replay_request(channel,operation,args...)
         return nothing
     end
     try
-        return operation(state,Distributed.remoteref_id(channel),args...)
+        return operation(state,args...)
     finally
         put!(channel,state)
     end
@@ -106,7 +115,7 @@ function Base.close(service::_ApexService)
     end
 end
 
-function _replay_stats(state,id)
+function _replay_stats(state)
     return (;pid=Distributed.myid(),size=length(state.buffer),state.buffer.capacity,
             state.inserted,state.sampled,state.updated,state.stale)
 end
@@ -122,7 +131,7 @@ apex_replay_stats(service::_ApexService) = _replay_call(service,_replay_stats)
 Base.length(service::_ApexService) = apex_replay_stats(service).size
 Base.isempty(service::_ApexService) = iszero(length(service))
 
-function _store_apex_batch!(state,id,result)
+function _store_apex_batch!(state,result)
     _check_actor_batch(state.buffer,result)
     total = Base.checked_add(state.inserted,length(result.items))
     _insert_actor_batch!(state.buffer,result)
@@ -144,13 +153,13 @@ function next_apex_batch!(service::_ApexService,stream::_ApexStream,online,targe
     return _next_actor_batch!(service,stream,_ApexPolicy(online,target),policy_version,max_lag)
 end
 
-function _sample_apex!(state,id,n,beta)
+function _sample_apex!(state,n,beta)
     items,slots,weights = sample_batch(state.buffer,n;beta)
     # In a ring, slot s holds the most recent insertion congruent to s.
     # No per-slot version array or per-sample registry is needed.
     keys = map(slots) do slot
         generation = state.inserted - mod(state.inserted-slot,state.buffer.capacity)
-        _ApexKey(id,slot,generation)
+        _ApexKey(state.pool,slot,generation)
     end
     state.sampled += length(items)
     return items,keys,weights
@@ -167,12 +176,12 @@ function sample_batch(service::_ApexService,batch_size::Integer;beta::Real=0.4)
     return _replay_call(service,_sample_apex!,batch_size,beta)
 end
 
-function _refresh_apex!(state,id,keys,errors)
+function _refresh_apex!(state,keys,errors)
     length(keys) == length(errors) || throw(DimensionMismatch("expected one error per key"))
     buffer = state.buffer
     writes = Tuple{Int,Float32}[]
     for (key,error) in zip(keys,errors)
-        key isa _ApexKey && key.pool == id && 1 <= key.generation <= state.inserted &&
+        key isa _ApexKey && key.pool == state.pool && 1 <= key.generation <= state.inserted &&
             mod1(key.generation,buffer.capacity) == key.slot ||
             throw(ArgumentError("invalid key for this replay pool"))
         priority = _replay_priority(error,buffer.epsilon)
