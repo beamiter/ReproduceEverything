@@ -14,7 +14,9 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 
 前轮持续向左偏 1°，只允许改一秒的指令，哪一秒最有效？切换到「单段纠偏」，比较八个时段。连续转弯时，在 1–2 秒额外向右修正 5.73°，终点误差从 4.928 m 降至 0.230 m。切换到发卡弯，同样偏差下效果最好的时段变成了 3–4 秒。[计算方法和适用范围](examples/DRIVE_LAB.md#只能修正一秒时哪一秒更有效)
 
-[![车辆轨迹实验室，单段纠偏前后的路线与终点误差](examples/drive_trim.png)](examples/DRIVE_LAB.md)
+如果出发 2 秒后才发现左偏 1°，即使把转角校准，之前积累的位置和航向误差也会让车继续偏离路线。「延迟纠偏」用[沿途位置梯度](core/README.md#同时考虑沿途误差)逐秒调整剩余转角。连续转弯时，全程位置均方根误差从只校准的 0.820 m 降至 0.080 m，降幅为 90.2%。[对比四个发现时刻](examples/DRIVE_LAB.md#发现偏差后如何回到原路线)
+
+[![车辆轨迹实验室，发现转向偏差后比较只校准和沿途优化两条路线](examples/drive_recovery.png)](examples/DRIVE_LAB.md#发现偏差后如何回到原路线)
 
 | 想复现的内容 | 入口 |
 | --- | --- |
@@ -140,6 +142,8 @@ python3 scripts/check_all.py --changed-since "$base" --profile portable --jobs 2
 python3 scripts/check_report.py --require-changed-since "$base" --changed-profile portable ../changed
 ```
 
+用 `python3 scripts/check_report.py --sort slowest ../changed` 找出耗时最长的套件。已有上一次的运行目录时，可加 `--baseline ../before` 并改用 `--sort delta` 对照两次耗时。输入、并发度或断言数量不同的项目会单独标记。[计时条件和离线对照](docs/OFFLINE_REGRESSION.md#哪些套件耗时最长)
+
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
 ```sh
@@ -192,6 +196,8 @@ julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
 [整个训练会话的恢复示例](examples/RL_APEX.md#恢复整个训练会话)在第 112 次更新后保存两个网络、优化器动量、待交付的采集批次和回放池。新会话可直接续训，也可交换两个采集进程的分工，逐次对照余下的 144 次更新。
 
 [自动续训实验](examples/RL_APEX.md#学习进程退出后自动续训)让学习进程在第 149 次更新后退出。监督脚本从第 128 次更新的断点重启，核对重算的 21 次更新，并生成可与连续训练逐字节比较的日志。
+
+进程仍在运行却不再完成更新时，可启用[超时重启](examples/RL_APEX.md#学习进程不再更新时自动重启)。例如 `--startup-timeout 480 --stall-timeout 30` 给每次启动预留 480 秒，收到首条完整更新后允许间隔 30 秒。默认关闭，按机器负载调整。
 
 监督脚本本身退出后，可在同机相同环境下用 `python3 scripts/apex_supervisor.py RUN_DIR --resume` 继续尚未完成的实验。将 `RUN_DIR` 换成自己创建且带有 `run.json` 的可信私有目录。[恢复条件与实测](examples/RL_APEX.md#监督进程中断后继续训练)
 

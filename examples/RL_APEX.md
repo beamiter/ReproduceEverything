@@ -186,7 +186,12 @@ cmp "$run/baseline/result.log" "$run/stalled/result.log"
 
 看到 `timeout=stall completed=149` 后，监督脚本先停止本次尝试，核对已发布断点和日志，再从第 8 批断点启动新进程。第 129 至 149 次更新共重算 21 次，每次的摘要都必须与第一次相同。详见[超时恢复实测](../evidence/rl-apex/stall.txt)。
 
-若暂停在第 128 次更新，暂停点早于第 8 批断点的发布，恢复会从第 4 批之后的第 65 次更新开始。
+第二次演练将暂停点设在第 128 次更新。此时第 8 批的最后一条更新摘要已经写完，断点仍未发布。监督脚本使用第 4 批断点，从第 65 次更新开始重算。64 次重复更新的摘要逐条相同，两次演练的最终 258 行日志都与连续训练逐字节相同。可用下面的命令复核。
+
+```sh
+python3 scripts/apex_supervisor.py "$run/boundary" --startup-timeout 600 --stall-timeout 60 --stall-after 128
+cmp "$run/baseline/result.log" "$run/boundary/result.log"
+```
 
 正常训练时去掉 `--stall-after 149`。按本机负载调整两个时间限制，单位均为秒，须为有限正数。
 

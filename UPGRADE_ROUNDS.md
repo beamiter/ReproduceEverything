@@ -2242,3 +2242,54 @@ targeted suites passed 914 checks with verified inputs and logs. The
      updates 129 through 149 and matched all 21 digests. The
      [verification record](evidence/rl-apex/supervisor-resume.txt) covers both
      interruptions and compares the final trace to uninterrupted training.
+
+## Batch CF — tracking a route after detecting a steering bias
+
+420. [Bicycle pullbacks](core/README.md#同时考虑沿途误差) now accept a cost
+     gradient at each pose, including the initial pose. In the
+     [10,000-command benchmark](benchmarks/bicycle_pullback.jl) the warmed
+     reverse pass with a reusable buffer allocated zero bytes on Julia 1.12.6.
+421. The [drive lab](examples/DRIVE_LAB.md#发现偏差后如何回到原路线) freezes
+     the part of the route already driven and adjusts future commands once
+     per second. It compares the RMS position error against simply cancelling
+     the bias from the same detection time.
+422. The [offline check](examples/check_drive_lab.py) reconstructs both
+     routes for all 72 detection scenarios. The four experiments together
+     cover 249 downloads and 79,929 samples. Smaller position errors can
+     still leave a [larger heading error](examples/DRIVE_LAB.md#位置更准时航向也更准吗).
+
+## Batch CG — comparing offline suite times
+
+423. The [report checker](scripts/check_report.py) identifies the slowest
+     suites and pairs verified timings by suite name. A baseline never
+     supplies missing results for the current run.
+424. The [offline viewer](docs/regression_viewer.html) flags differences in
+     inputs, counts and run settings. A [Firefox test](scripts/tests/test_check_report_viewer.py)
+     checks sorting, missing evidence, older reports and reopening saved
+     comparisons without network access.
+
+## Batch CH — restarting a stalled Ape-X learner
+
+425. The [Ape-X supervisor](scripts/apex_supervisor.py) now shares a progress
+     timer with R2D2. The optional timeout counts complete, sequential
+     update digests and allows a separate startup period for each attempt.
+426. [The training log](evidence/rl-apex/stall.txt) records an intentional
+     pause at update 149. After restarting at update 129, all 21 repeated
+     updates matched the first attempt. The final trace matched all 258
+     lines from uninterrupted training byte for byte.
+427. A second [pause at update 128](examples/RL_APEX.md#学习进程不再更新时自动重启)
+     occurred after the last digest of batch 8 but before its checkpoint
+     was published. The learner resumed at update 65 from batch 4 and
+     reproduced all 64 overlapping updates.
+
+## Batch CI — steering adjustments with fewer trajectory evaluations
+
+428. The [bounded solver](examples/drive_lab.jl) starts from a Gauss–Newton
+     approximation and updates it with BFGS. Across the same 72 scenarios,
+     the number of trajectory evaluations dropped from 5,310 in commit
+     `8bc00a0` to 502. The count includes rejected trials. It does not
+     measure time spent computing derivatives or solving linear systems.
+429. The [numerical tests](examples/test_drive_lab.jl) perturb each remaining
+     steering command by ±0.1° within its bounds. The [browser check](examples/check_drive_lab.py)
+     also reconstructs the final heading. In [13 of 72 scenarios](examples/DRIVE_LAB.md#位置更准时航向也更准吗),
+     a lower RMS position error came with a larger final heading error.
