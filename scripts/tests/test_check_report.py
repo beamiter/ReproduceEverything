@@ -1,5 +1,6 @@
 """Count only successful Julia assertions and Python test cases, once per suite."""
 
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -132,3 +133,101 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(data['test_counts']['passed'], 56)
             counts.append(data['test_counts'])
         self.assertEqual(counts[0], counts[1])
+
+    def timed(self, name, measurements, *, jobs=1, version='3.12.1', revision='one'):
+        """Build ordinary completed reports with individually checkable logs."""
+        root = self.root / name
+        save_fixture(root, [(suite, 'passed', JULIA) for suite in measurements])
+        path = root / 'summary.json'
+        report = json.loads(path.read_text())
+        files = {'example.jl': hashlib.sha256(revision.encode()).hexdigest()}
+        profile = 'juliafun-offline-v1'
+        digest = hashlib.sha256(json.dumps([profile, files], sort_keys=True,
+                                           separators=(',', ':')).encode()).hexdigest()
+        report.update(python_version=version,
+                      inputs=dict(profile=profile, files=files, sha256=digest, final_sha256=digest))
+        if jobs != 1:
+            report['jobs'] = jobs
+        for row in report['results']:
+            suite = row['suite']
+            row.update(seconds=measurements[suite],
+                       log_sha256=hashlib.sha256((root / (suite + '.log')).read_bytes()).hexdigest())
+        path.write_text(json.dumps(report))
+        return root
+
+    def test_optional_times_invalid_values_and_legacy_reports(self):
+        bad = [False, True, None, '5', [], {}, -1, 0, float('inf'), float('nan'), 10**400]
+        suites = {f'suite{i}': value for i, value in enumerate(bad)}
+        current = self.timed('current', dict(suites, one=3, two=3, three=7))
+        result = self.read('--verify', current)
+        self.assertTrue(result['verification']['verified'])
+        self.assertEqual(result['timing']['slowest'], ['three', 'one', 'two'])
+        self.assertEqual(result['timing']['unavailable'], list(suites))
+        self.assertTrue(all('seconds' not in r for r in result['results'] if r['suite'] in suites))
+        legacy = self.root / 'legacy'
+        save_fixture(legacy, [('three', 'passed', JULIA)])
+        merged = self.read(current, legacy)
+        self.assertEqual(merged['timing']['slowest'], ['one', 'two'])
+        self.assertNotIn('seconds', merged['results'][-1])
+
+    def test_replacement_timeouts_and_incomplete_measurements(self):
+        previous = self.timed('old', {'first': 2, 'second': 4, 'third': 5})
+        recent = self.timed('new', {'first': 9, 'second': 1})
+        path = recent / 'summary.json'
+        report = json.loads(path.read_text())
+        report.update(complete=False, selected=['first', 'second', 'third'])
+        report['results'][0].update(status='timeout', exit=-15)
+        report['results'][1].update(status='running', exit=None)
+        path.write_text(json.dumps(report))
+        combined = self.read('--baseline', previous, previous, recent, code=1)
+        self.assertEqual(combined['timing']['slowest'], ['first'])
+        self.assertEqual(combined['timing']['unavailable'], ['second', 'third'])
+        self.assertEqual(combined['results'][0]['seconds'], 9)
+        self.assertTrue(all('reason' in pair for pair in combined['timing']['comparison']['suites'].values()))
+
+    def test_timing_deltas_follow_each_verified_source_and_do_not_change_status(self):
+        old = self.timed('old', {'inventory': 10, 'core': 12, 'drive_lab': 4}, jobs=2)
+        retry = self.timed('retry', {'inventory': 5})
+        recent = self.timed('new', {'inventory': 6, 'core': 1, 'drive_lab': 2, 'core_example': 2})
+        (old / 'drive_lab.log').write_text('modified')
+        current = self.read('--verify', '--baseline', old, '--baseline', retry, recent)
+        self.assertEqual(current['sources'], [str(recent / 'summary.json')])
+        self.assertTrue(current['verification']['verified'])
+        pairs = current['timing']['comparison']['suites']
+        self.assertEqual(pairs['core'], {'delta_seconds': -11, 'notes': ['jobs']})
+        self.assertEqual(pairs['inventory'], {'delta_seconds': 1, 'notes': []})
+        self.assertEqual(pairs['drive_lab'], {'reason': 'unverified evidence'})
+        self.assertEqual(pairs['core_example'], {'reason': 'no baseline'})
+        (recent / 'core.log').unlink()
+        damaged = self.read('--baseline', old, recent, code=1)
+        self.assertEqual(damaged['timing']['comparison']['suites']['core']['reason'], 'unverified evidence')
+
+    def test_diagnose_mismatched_inputs_counts_and_runtime_settings(self):
+        old = self.timed('old', {'full_e2e': 4}, version='3.10.0')
+        new = self.timed('new', {'full_e2e': 9}, revision='two')
+        for root in (old, new):
+            path = root / 'summary.json'
+            raw = json.loads(path.read_text())
+            raw['e2e_settings'] = dict(optimization='default', isolated=root == old)
+            if root == old:
+                log = root / 'full_e2e.log'
+                log.write_text(JULIA.replace('47', '40'))
+                raw['results'][0]['log_sha256'] = hashlib.sha256(log.read_bytes()).hexdigest()
+            path.write_text(json.dumps(raw))
+        compared = self.read('--verify', '--baseline', old, new)
+        pair = compared['timing']['comparison']['suites']['full_e2e']
+        self.assertEqual(pair['delta_seconds'], 5)
+        self.assertEqual(set(pair['notes']), {'inputs', 'python_version', 'counts', 'e2e_settings'})
+
+    def test_slowest_and_delta_order_keep_missing_pairs_last(self):
+        old = self.timed('old', {'inventory': 5, 'core': 15})
+        new = self.timed('new', {'core': 9, 'inventory': 6, 'drive_lab': 20})
+        def names(*args):
+            text = subprocess.check_output([sys.executable, str(REPORT), *args, new], text=True)
+            return [line.split()[0] for line in text.splitlines() if line.split()[1:2] == ['passed']]
+        self.assertEqual(names('--sort', 'slowest'), ['drive_lab', 'core', 'inventory'])
+        self.assertEqual(names('--sort', 'delta', '--baseline', old), ['inventory', 'core', 'drive_lab'])
+        bad = subprocess.run([sys.executable, str(REPORT), '--sort', 'delta', new],
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn('requires --baseline', bad.stderr)

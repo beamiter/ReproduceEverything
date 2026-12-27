@@ -44,12 +44,19 @@ strong{font-size:clamp(26px,3vw,36px);display:block;line-height:1.45;letter-spac
 #difference button,#compare{font-size:13px;padding:4px 9px}
 #impactFiles{max-height:14em;overflow:auto;margin:10px 0 0}
 #showAffected{color:var(--green);font-size:13px;padding:4px 9px;margin-top:10px}
+#timing{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#slowest{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
+#slowest button{font-size:14px;padding:8px 10px;display:flex;gap:8px;justify-content:space-between;text-align:left;
+  background:linear-gradient(to right,#e3f1ed var(--width),white var(--width))}
+#slowest button span{overflow-wrap:anywhere}
+#slowest b{white-space:nowrap;color:#0a5449}
+.elapsed small{display:block;color:#115b72}
 .delta{font-size:13px;color:#115b72;margin-left:7px}
 details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;overflow-wrap:anywhere}
 details p{font-size:14px;margin-top:8px}summary{font-weight:600}
 .tools{margin-bottom:14px}.tools button,.tools select,.tools input{font-size:14px;padding:7px 10px}
 #list{border-top:1px solid var(--line)}
-.row{width:100%;display:grid;grid-template-columns:minmax(0,2fr) 1fr 1.3fr 1fr 60px;gap:12px;align-items:center;text-align:left;padding:12px 8px;border:0;border-radius:0;border-bottom:1px solid #e8eeed}
+.row{width:100%;display:grid;grid-template-columns:minmax(0,2fr) 1fr 1.3fr 1fr 1.1fr 52px;gap:12px;align-items:center;text-align:left;padding:12px 8px;border:0;border-radius:0;border-bottom:1px solid #e8eeed}
 .row span{min-width:0;overflow-wrap:anywhere}.row span:first-child{font-weight:600}
 .labels{font-size:13px;color:var(--soft);padding-block:8px}
 .row[aria-expanded=true]{background:#f0f7f5}
@@ -63,6 +70,9 @@ footer{padding:4px 0 14px}
   .numbers>div,.numbers>div:first-child{border:0;padding:0}
   .numbers>div:last-child{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px}
   #strip{gap:2px}.row{grid-template-columns:minmax(0,1.6fr) 1fr 1fr;gap:5px;font-size:13px;padding:10px 0}
+  #slowest{grid-template-columns:1fr;gap:5px}
+  .row .elapsed{grid-column:1/-1;color:var(--soft)}.elapsed small{display:inline;margin-left:8px}
+  .row .elapsed::before{content:"耗时 "}
   .row span:first-child{grid-column:1/-1}.row .source,.row progress,.labels{display:none}
   .row span:nth-child(3)::before{content:"断言 "}.row span:nth-child(4)::before{content:"日志 "}
   .controls{width:100%;gap:8px}input{flex:1 1 100%;width:100%}
@@ -102,6 +112,11 @@ footer{padding:4px 0 14px}
       </div>
       <div id="strip" aria-label="每格代表一个套件"></div>
       <p class="muted">绿色代表通过且日志已核验，斜纹代表待检查，灰色代表未选入。选择色块可定位套件。</p>
+      <div id="timing" hidden>
+        <b id="timingTitle"></b>
+        <div id="slowest"></div>
+        <p class="muted">点击套件可查看详情。并行运行的耗时可能重叠。报告未核对机器负载、编译缓存或 Julia 版本。</p>
+      </div>
       <details id="impact" hidden>
         <summary id="impactTitle"></summary>
         <p id="impactNote"></p>
@@ -112,6 +127,7 @@ footer{padding:4px 0 14px}
         <div class="tools"><b id="deltaTitle"></b><button id="clear">移除对照</button></div>
         <p id="deltaText"></p>
         <p class="muted" id="deltaNote"></p>
+        <p id="elapsedNote"></p>
         <button id="changes">只看有变化的套件</button>
       </div>
       <details><summary id="coverage"></summary><div id="meta"></div></details>
@@ -129,10 +145,15 @@ footer{padding:4px 0 14px}
             <option value="affected" id="affectedOption" hidden>受改动影响</option>
             <option value="changes" id="changedOption" hidden>有变化</option>
           </select>
+          <select id="sort" aria-label="套件排序">
+            <option value="original">原始顺序</option>
+            <option value="slowest">耗时最长优先</option>
+            <option value="delta" id="deltaOption" hidden>耗时增幅优先（秒）</option>
+          </select>
           <button id="reset">重置</button>
         </div>
       </div>
-      <div class="row labels"><span>套件名称</span><span>执行结果</span><span>通过的断言</span><span>日志核验</span><span>来源</span></div>
+      <div class="row labels"><span>套件名称</span><span>执行结果</span><span>通过的断言</span><span>日志核验</span><span>耗时</span><span>来源</span></div>
       <div id="list"></div>
     </section>
   </div>
@@ -167,10 +188,57 @@ const changed = r => {
   const ref = previous.get(r.suite);
   return ref ? summary(ref) !== summary(r) : r.status !== 'absent';
 };
+const seconds = n => {
+  if (n == null) return '—';
+  return ((n && Math.abs(n) < .01) || Math.abs(n) >= 1e6 ? n.toPrecision(3) : n.toFixed(2)) + ' s';
+};
+const difference = n => (n > 0 ? '+' : '') + seconds(n);
+let paired = new Map();
+function timePair(r, ref) {
+  if (!ref || r.status === 'absent') return {reason:'仅一份报告选入'};
+  if (r.status !== 'passed' || ref.status !== 'passed') return {reason:'至少一次未通过'};
+  if (!r.seconds || !ref.seconds) return {reason:'缺少耗时'};
+  const a = report.verification.sources.find(s => s.source === r.source);
+  const b = baseline.verification.sources.find(s => s.source === ref.source);
+  if (r.log_status !== 'verified' || ref.log_status !== 'verified' ||
+      a?.status !== 'stable' || b?.status !== 'stable' || !a.sha256 || !b.sha256)
+    return {reason:'日志未核验或运行输入未确认稳定'};
+  if ([report,baseline].some(d => d.test_counts.unavailable.includes(r.suite)))
+    return {reason:'缺少断言统计'};
+  const notes = [];
+  if (a.sha256 !== b.sha256) notes.push('输入');
+  if (r.jobs == null || r.jobs !== ref.jobs) notes.push('并发上限');
+  if (!r.python_version || r.python_version !== ref.python_version) notes.push('Python 版本');
+  if (summary(r) !== summary(ref)) notes.push('断言统计');
+  if (r.suite === 'full_e2e' && (!r.e2e_settings ||
+      r.e2e_settings.optimization !== ref.e2e_settings?.optimization ||
+      r.e2e_settings.isolated !== ref.e2e_settings?.isolated)) notes.push('E2E 设置');
+  return {delta:r.seconds - ref.seconds, notes};
+}
+function locate(suite) {
+  $('query').value = suite;
+  $('filter').value = 'all';
+  draw(suite);
+  $('list').querySelector('button')?.focus();
+}
+function showTimes() {
+  const timed = report.results.filter(r => r.seconds).sort((a,b) => b.seconds - a.seconds);
+  $('timing').hidden = $('sort').hidden = !timed.length;
+  $('timingTitle').textContent = '耗时最长的套件 · ' + timed.length + ' / ' + report.results.length + ' 项有计时';
+  $('slowest').replaceChildren(...timed.slice(0,3).map(r => {
+    const btn = node('button','');
+    btn.style.setProperty('--width', (r.seconds / timed[0].seconds * 100) + '%');
+    btn.append(node('span',r.suite), node('b',seconds(r.seconds)));
+    btn.onclick = () => locate(r.suite);
+    return btn;
+  }));
+}
 function compare(d, name) {
   if (d) validate(d);
   baseline = d;
   previous = new Map((d?.results || []).map(r => [r.suite,r]));
+  paired = new Map();
+  $('deltaOption').hidden = true;
   $('difference').hidden = $('changedOption').hidden = !d;
   rows = report.results.concat(report.coverage.missing.map(suite => ({suite,status:'absent'})));
   if (d) {
@@ -187,18 +255,19 @@ function compare(d, name) {
       (canCompare ? '通过断言总数变化 ' + signed(checks) + '。' : '两份报告的统计范围不同或计数不完整。');
     $('deltaNote').textContent = '对照报告选中 ' + d.results.length + ' 个套件，执行结果为' +
       label(d.status) + '，' + (d.verification.verified ? '源码与日志已核验。' : '源码或日志需复核。') +
-      '展开行可查看对照值。对照不比较文件内容和运行时间。';
+      '展开行可查看对照值。';
+    paired = new Map(rows.map(r => [r.suite,timePair(r,previous.get(r.suite))]));
+    const matches = [...paired.values()].filter(p => !p.reason);
+    $('deltaOption').hidden = !matches.length;
+    $('elapsedNote').textContent = matches.length + ' 个套件可计算耗时差（本次减对照）。' +
+      (matches.some(p => p.notes.length) ? '星号表示输入、设置或断言统计不同或缺失。' : '') +
+      '仅比较两次通过、日志已核验、输入各自稳定且所需统计齐全的套件。';
   }
   $('strip').replaceChildren(...rows.map(r => {
     const cell = node('button', '', r.status === 'absent' ? 'absent' : hasIssue(r) ? 'issue' : '');
     cell.title = r.suite + ' · ' + label(r.status);
     cell.setAttribute('aria-label', cell.title);
-    cell.onclick = () => {
-      $('query').value = r.suite;
-      $('filter').value = 'all';
-      draw(r.suite);
-      $('list').querySelector('button')?.focus();
-    };
+    cell.onclick = () => locate(r.suite);
     return cell;
   }));
   reset();
@@ -240,6 +309,9 @@ function validate(d) {
       new Set(d.results.map(r => r?.suite)).size !== d.results.length ||
       (d.shards && !Array.isArray(d.shards.indices)) ||
       !d.results.every(r => typeof r?.suite === 'string' && typeof r.status === 'string' &&
+        (r.seconds === undefined || (Number.isFinite(r.seconds) && r.seconds > 0)) &&
+        (r.jobs === undefined || (Number.isSafeInteger(r.jobs) && r.jobs > 0)) &&
+        (r.python_version === undefined || typeof r.python_version === 'string') &&
         typeof r.log_status === 'string' && (!r.test_counts || validCounts(r.test_counts)) && Number.isInteger(r.source) && r.source > 0 &&
         r.source <= d.sources.length) || !c.missing.every(name => typeof name === 'string') ||
       (c.changes !== undefined && !validImpact(c.changes,d.results,c.missing)))
@@ -298,6 +370,7 @@ function render(d, name) {
   });
   report = d;
   maximum = d.results.reduce((value,r) => Math.max(value,r.test_counts?.passed || 0),1);
+  showTimes();
   compare(null);
   $('meta').replaceChildren(meta);
   $('origin').textContent = name;
@@ -329,6 +402,11 @@ function draw(first) {
     if (filter === 'issues') return r.status !== 'absent' && hasIssue(r);
     return report.test_counts[filter].includes(r.suite);
   });
+  const order = $('sort').value;
+  if (order !== 'original') {
+    const key = r => (order === 'delta' ? paired.get(r.suite)?.delta : r.seconds) ?? -Infinity;
+    visible.sort((a,b) => key(b) - key(a));
+  }
   if (first) visible.sort((a,b) => Number(b.suite === first) - Number(a.suite === first));
   $('title').textContent = '套件 · ' + visible.length;
   $('list').replaceChildren();
@@ -351,14 +429,20 @@ function draw(first) {
       bar.setAttribute('aria-hidden','true');
       count.append(bar);
     }
+    const pair = paired.get(r.suite);
+    const elapsed = node('span',seconds(r.seconds),'elapsed');
+    if (pair?.delta != null)
+      elapsed.append(node('small',difference(pair.delta) + (pair.notes.length ? ' *' : '')));
     btn.append(node('span',r.suite,'mono'),node('span',label(r.status),
       missing ? 'muted' : r.status === 'passed' ? 'ok' : 'warn'), count,
       node('span',missing ? '—' : label(r.log_status),missing ? 'muted' : r.log_status === 'verified' ? 'ok' : 'warn'),
-      node('span',missing ? '—' : '[' + r.source + ']','source'));
+      elapsed,node('span',missing ? '—' : '[' + r.source + ']','source'));
     const detail = node('div','','detail');
     if (missing) detail.textContent = '本次报告未包含该套件。';
     else {
       detail.append(node('p','来源 [' + r.source + '] · 退出码 ' + (r.exit ?? '—')));
+      if (r.seconds) detail.append(node('p','本次耗时 ' + seconds(r.seconds) +
+        ' · 并发上限 ' + (r.jobs ?? '未知') + ' · Python ' + (r.python_version || '未知')));
       detail.append(node('code',r.log || '未记录日志路径'));
       if (r.log_sha256) detail.append(node('code','SHA-256  ' + r.log_sha256));
       if (r.e2e_settings) detail.append(node('p','E2E 编译设置为 ' + r.e2e_settings.optimization +
@@ -372,6 +456,13 @@ function draw(first) {
         (ref.test_counts ? ' · broken ' + ref.test_counts.broken + ' · 跳过 ' +
           ref.test_counts.skipped + ' · 预期失败 ' + ref.test_counts.expected_failures : '') : '未选入';
       detail.append(node('p','对照报告 · ' + before));
+      if (r.seconds || ref?.seconds) {
+        const context = ref?.seconds ? '对照耗时 ' + seconds(ref.seconds) +
+          ' · 并发上限 ' + (ref.jobs ?? '未知') + ' · Python ' + (ref.python_version || '未知') + '。' : '';
+        detail.append(node('p',context + (pair.reason ? '不计算耗时差，' + pair.reason + '。' :
+          '耗时差 ' + difference(pair.delta) + '。' +
+          (pair.notes.length ? pair.notes.join('、') + ' 不同或缺失，差值仅供参考。' : ''))));
+      }
     }
     detail.hidden = first !== r.suite;
     btn.setAttribute('aria-expanded', String(!detail.hidden));
@@ -383,14 +474,24 @@ function draw(first) {
   }
 }
 function reset() {
+  $('sort').value = 'original';
   $('query').value = '';
   $('filter').value = 'all';
   draw();
 }
 function load(text, name, second=false) {
   try {
-    if (second) compare(JSON.parse(text), name);
-    else render(JSON.parse(text),name);
+    const data = JSON.parse(text);
+    if (second) compare(data,name);
+    else {
+      // Recompute deltas when loading CLI comparisons and when opening a
+      // second JSON file. Save the two reports once each in an offline copy.
+      const prior = data.timing?.comparison?.baseline;
+      if (prior !== undefined) validate(prior);
+      if (data.timing) delete data.timing.comparison;
+      render(data,name);
+      if (prior) compare(prior,'随报告载入的对照');
+    }
     $('error').hidden = true;
   }
   catch (e) {
@@ -399,7 +500,7 @@ function load(text, name, second=false) {
   }
 }
 $('reset').onclick = reset;
-$('query').oninput = $('filter').onchange = () => draw();
+$('query').oninput = $('filter').onchange = $('sort').onchange = () => draw();
 $('open').onclick = () => $('file').click();
 $('compare').onclick = () => $('second').click();
 $('file').onchange = $('second').onchange = async e => {

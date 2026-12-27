@@ -4,6 +4,8 @@
 import argparse
 import json
 import pathlib
+import re
+import sys
 
 if __package__:
     from . import check_all as runner
@@ -50,6 +52,67 @@ def verify(inputs, rows, current):
                 inputs=state, current=current, sources=origins, logs=logs)
 
 
+def add_duration(result, row, report):
+    # Timing is optional diagnostic data. Never count the placeholder zero
+    # from a running process, or mistake a launch failure for a fast suite.
+    seconds = row.get('seconds')
+    if (result['status'] not in ('passed', 'failed', 'timeout', 'interrupted', 'error', 'log_error')
+            or type(seconds) not in (int, float) or not 0 < seconds <= sys.float_info.max):
+        return
+    result['seconds'] = seconds
+    jobs = report.get('jobs', 1)  # The serial runner omits this field.
+    if type(jobs) is int and 0 < jobs < 2**53:
+        result['jobs'] = jobs
+    version = report.get('python_version')
+    if isinstance(version, str) and re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', version):
+        result['python_version'] = version
+
+
+def timing_delta(row, ref, source, prior, unavailable):
+    """Compare only two successful, individually verified measurements."""
+    if ref is None:
+        return dict(reason='no baseline')
+    if row['status'] != 'passed' or ref['status'] != 'passed':
+        return dict(reason='not passed')
+    if 'seconds' not in row or 'seconds' not in ref:
+        return dict(reason='missing time')
+    if (row['log_status'] != 'verified' or ref['log_status'] != 'verified'
+            or source['status'] != 'stable' or prior['status'] != 'stable'):
+        return dict(reason='unverified evidence')
+    if row['suite'] in unavailable:
+        return dict(reason='missing counts')
+
+    notes = []
+    if source['sha256'] != prior['sha256']:
+        notes.append('inputs')
+    if row.get('test_counts') != ref.get('test_counts'):
+        notes.append('counts')
+    fields = ['jobs', 'python_version']
+    if row['suite'] == 'full_e2e':
+        fields.append('e2e_settings')
+    for field in fields:
+        if field not in row or field not in ref or row[field] != ref[field]:
+            notes.append(field)
+    return dict(delta_seconds=row['seconds'] - ref['seconds'], notes=notes)
+
+
+def compare_times(report, baseline):
+    # Use each retained row's own source, even after merging several shards
+    # and retries. A different input digest between runs is useful context.
+    def sources(data):
+        return {s['source']: s for s in data['verification']['sources']}
+    current, previous = sources(report), sources(baseline)
+    refs = {row['suite']: row for row in baseline['results']}
+    unavailable = set(report['test_counts']['unavailable'] + baseline['test_counts']['unavailable'])
+    pairs = {}
+    for row in report['results']:
+        name = row['suite']
+        ref = refs.get(name)
+        pairs[name] = timing_delta(row, ref, current[row['source']],
+                                   previous[ref['source']] if ref else None, unavailable)
+    report['timing']['comparison'] = dict(baseline=baseline, suites=pairs)
+
+
 def summarize(directories, *, current=False):
     newest, sources, inputs, incomplete = {}, [], [], set()
     resumable = set()
@@ -69,6 +132,7 @@ def summarize(directories, *, current=False):
             row = rows.get(name, {})
             newest[name] = runner.archived_result(path, name, row)
             newest[name]['source'] = len(sources)
+            add_duration(newest[name], row, report)
             if name == 'full_e2e' and row and 'e2e_settings' in report:
                 settings = report['e2e_settings']
                 if (not isinstance(settings, dict) or settings.get('optimization') not in ('default', '-O0')
@@ -103,18 +167,51 @@ def summarize(directories, *, current=False):
     # Read the local copies next to summary.json. Its absolute log paths
     # may refer to an earlier directory, e.g. after archiving a run.
     runner.add_test_counts(combined)
+    timed = sorted((r for r in newest.values() if 'seconds' in r),
+                   key=lambda r: r['seconds'], reverse=True)
+    combined['timing'] = dict(slowest=[r['suite'] for r in timed],
+                              unavailable=[name for name, r in newest.items() if 'seconds' not in r])
     return combined
 
 
-def print_table(report):
+def duration(value, *, signed=False):
+    if value is None:
+        return '-'
+    precision = '.3g' if 0 < abs(value) < 0.01 or abs(value) >= 1e6 else '.2f'
+    return format(value, ('+' if signed else '') + precision)
+
+
+def print_table(report, order=None):
     inputs = {s['source']: s for s in report['verification']['sources']}
     for i, source in enumerate(report['sources'], 1):
         suffix = inputs.get(i, {}).get('sha256', '')[:12]
         print(f'[{i}] {source}' + (f'  {suffix}' if suffix else ''))
-    print(f'{"suite":<24} {"status":<14} {"passed":>8}  source')
-    for row in report['results']:
+    comparison = report['timing'].get('comparison')
+    pairs = comparison['suites'] if comparison else {}
+    rows = report['results']
+    if order == 'slowest':
+        rows = sorted(rows, key=lambda r: r.get('seconds', -1), reverse=True)
+    elif order == 'delta':
+        rows = sorted(rows, key=lambda r: pairs[r['suite']].get('delta_seconds', -float('inf')),
+                      reverse=True)
+    if comparison:
+        print('Baseline: ' + ', '.join(comparison['baseline']['sources']))
+    print(f'{"suite":<24} {"status":<14} {"passed":>8} {"seconds":>10}  source' +
+          ('   delta (s)  differing or unknown settings / unavailable reason' if comparison else ''))
+    for row in rows:
         passed = row.get('test_counts', {}).get('passed', '-')
-        print(f'{row["suite"]:<24} {row["status"]:<14} {passed:>8}  [{row["source"]}]')
+        extra = ''
+        if comparison:
+            pair = pairs[row['suite']]
+            delta = duration(pair.get('delta_seconds'), signed=True)
+            note = pair.get('reason') or ', '.join(pair['notes'])
+            extra = f'  {delta:>10}  {note}'.rstrip()
+        print(f'{row["suite"]:<24} {row["status"]:<14} {passed:>8} '
+              f'{duration(row.get("seconds")):>10}  [{row["source"]}]{extra}')
+    print('Suite times may overlap. Host load, compiler cache and Julia version are not checked.')
+    if comparison:
+        print('Delta = current minus baseline. Only successful pairs with stable inputs, '
+              'verified logs and available required counts are compared.')
     for row in report['results']:
         if 'e2e_settings' in row:
             settings = row['e2e_settings']
@@ -152,6 +249,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reports', nargs='+', help='output directories or summary.json files, oldest first')
     parser.add_argument('--json', action='store_true', help='write the combined report to stdout')
+    parser.add_argument('--baseline', action='append', metavar='REPORT',
+                        help='compare elapsed seconds with a previous run (repeat for shards, oldest first)')
+    parser.add_argument('--sort', choices=('slowest', 'delta'),
+                        help='sort the text table by descending elapsed seconds or increase vs --baseline')
     parser.add_argument('--verify', action='store_true',
                         help='require matching stable inputs and verified logs for all retained suites')
     parser.add_argument('--current', action='store_true',
@@ -167,6 +268,10 @@ def main(argv=None):
     parser.add_argument('--require-shards', action='store_true',
                         help='require exactly one report for each shard of one selection plan')
     args = parser.parse_args(argv)
+    if args.sort and args.json:
+        parser.error('--sort applies to the text table only')
+    if args.sort == 'delta' and not args.baseline:
+        parser.error('--sort delta requires --baseline')
     if args.changed_profile and args.require_changed_since is None:
         parser.error('--changed-profile requires --require-changed-since')
     changes = None
@@ -176,6 +281,8 @@ def main(argv=None):
             args.current = True
             changes = runner.change_plan(args.require_changed_since, args.changed_profile)
         report = summarize(args.reports, current=args.current)
+        if args.baseline:
+            compare_times(report, summarize(args.baseline))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     missing_shards = args.require_shards and not report.get('shards', {}).get('complete')
@@ -191,7 +298,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
-        print_table(report)
+        print_table(report, args.sort)
         if changes is not None:
             print(f'Since {changes["base"][:12]} ({changes["profile"] or "all"}), '
                   f'{len(changes["files"])} changed inputs, {len(changes["suites"])} affected suites')
