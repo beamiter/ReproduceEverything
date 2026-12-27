@@ -224,6 +224,126 @@ def handoff(directory):
     return metrics
 
 
+ACT_MODES = ("once", "reobserve")
+ACT_SEEDS = range(8000, 8050)
+ACT_EVENTS = ROOT/"act/test/recovery_events.json"
+
+
+def contact_steps(changes, label):
+    """Expand one-based, inclusive score and independent contact transitions."""
+    require(type(changes) is list and changes, f"{label} missing events")
+    result = []
+    previous = None
+    for event in changes:
+        require(type(event) is list and len(event) == 3, f"{label} invalid event")
+        step, score, grip = event
+        require(type(step) is int and len(result) < step <= 300 and
+                (previous is not None or step == 1), f"{label} event order")
+        require(type(score) is int and 0 <= score <= 4 and type(grip) is bool and
+                (not grip or score == 4), f"{label} invalid score or grip")
+        require(previous != (score, grip), f"{label} redundant event")
+        if previous is not None:
+            result.extend([previous] * (step - len(result) - 1))
+        previous = (score, grip)
+        result.append(previous)
+    result.extend([previous] * (300-len(result)))
+    return result
+
+
+def at_deadline(steps, deadline):
+    """Count only a streak ending at the requested decision, even after an earlier grip."""
+    require(type(deadline) is int and 1 <= deadline <= len(steps), "invalid deadline")
+    scores = [score for score, _ in steps[:deadline]]
+    held = 0
+    for _, grip in reversed(steps[:deadline]):
+        if not grip:
+            break
+        held += 1
+    return dict(steps=deadline, peak=max(scores), total=sum(scores), success=4 in scores,
+                first_success=scores.index(4)+1 if 4 in scores else 0,
+                score_now=scores[-1], hold_steps=held, left_hold=held >= 10)
+
+
+def check_recovery_pair(pair, record, frames, expanded):
+    seed = pair["seed"]
+    label = f"ACT recovery {seed}"
+    check(record, label, seed=seed, after_step=30, offset=pair["offset"], replanned=pair["replanned"])
+    a, b = (frames[m] for m in ACT_MODES)
+    require(a[:31] == b[:31], f"{label} unequal prefix")
+    first = next((i for i in range(31, 301) if a[i][23:37] != b[i][23:37]), None)
+    check(pair, label, first_change=first)
+    axis = seed % 2
+    direction = .03 if a[0][16+axis] < (.1, .5)[axis] else -.03
+    require(pair["offset"][axis] == direction, f"{label} offset direction")
+    for mode, track in frames.items():
+        context = f"{label} {mode}"
+        # Positions include one dynamics step after the displacement.
+        for j, shift in enumerate(pair["offset"]):
+            delta = track[31][16+j] - track[30][16+j]
+            require(abs(delta-shift) < 1e-6, f"{context} displacement")
+        for i, (score, grip) in enumerate(expanded[mode], 1):
+            require(track[i][-1] == score, f"{context} score at {i}")
+            require(not grip or track[i][18] >= .1, f"{context} grip height at {i}")
+        stats = at_deadline(expanded[mode], 300)
+        del stats["score_now"]
+        check(record[mode], context, seed=seed, **stats)
+
+
+def recovery(report, directory=None, *, reference=None):
+    """Verify a MuJoCo event reference, optionally against the original paired archive."""
+    check(report, "ACT recovery", schema="act-recovery/v1", steps=300, after_step=30, step_seconds=.02)
+    pairs = indexed(report["episodes"], ACT_SEEDS, "ACT recovery")
+    # Finger contacts are absent from the Float32 action/pose traces. For
+    # external replays, compare every event with the recorded physics run.
+    expected = indexed(reference["episodes"], ACT_SEEDS, "ACT reference") if reference is not None else None
+    policy = sha256((ROOT/"act/results/handoff/policy.zip").read_bytes()).hexdigest()
+    data = {}
+    for seed in ACT_SEEDS:
+        pair = pairs[seed]
+        label = f"ACT recovery {seed}"
+        offset, change = pair["offset"], pair["first_change"]
+        require(isinstance(offset, list) and len(offset) == 2 and
+                all(type(x) in (float, int) for x in offset) and abs(offset[seed % 2]) == .03
+                and offset[1-seed % 2] == 0, f"{label} offset")
+        require(type(pair["replanned"]) is bool and (change is None or
+                (type(change) is int and 31 <= change <= 300 and pair["replanned"])), f"{label} change")
+        data[seed] = {m: contact_steps(pair[m], f"{label} {m}") for m in ACT_MODES}
+        prefix = change-1 if change is not None else 300
+        require(data[seed]["once"][:prefix] == data[seed]["reobserve"][:prefix], f"{label} event prefix")
+        if expected is not None:
+            for mode in ACT_MODES:
+                require(pair[mode] == expected[seed][mode], f"{label} {mode} replay events differ")
+
+    summary = report["summary"]
+    check(summary, "ACT recovery", pairs=len(pairs), verified_steps=len(pairs)*600, policy_sha256=policy,
+          changed_actions=sum(row["first_change"] is not None for row in pairs.values()))
+    final = {mode: [at_deadline(row[mode], 300) for row in data.values()] for mode in ACT_MODES}
+    for key in ("success", "left_hold"):
+        flags = [(x[key], y[key]) for x, y in zip(final["once"], final["reobserve"])]
+        check(summary[key], f"ACT recovery {key}", gained=flags.count((False, True)),
+              lost=flags.count((True, False)))
+        for mode in ACT_MODES:
+            check(summary[mode], mode, **{key: sum(row[key] for row in final[mode])})
+
+    if directory is not None:
+        records = indexed(read(directory/"evaluation.json"), ACT_SEEDS, "ACT results")
+        require(read(directory/"verified.json") == summary, "ACT recovery verification mismatch")
+        digest = sha256()
+        with ZipFile(directory/"trajectories.zip") as archive:
+            expected = sorted(f"{mode}/{seed}.f32" for seed in pairs for mode in ACT_MODES)
+            require(sorted(archive.namelist()) == expected, "ACT recovery archive entries")
+            for seed in ACT_SEEDS:
+                check(records[seed], f"ACT recovery {seed}", policy_sha=policy)
+                frames = {}
+                for mode in ACT_MODES:
+                    raw = archive.read(f"{mode}/{seed}.f32")
+                    digest.update(raw)
+                    frames[mode] = handoff_frames(raw, f"ACT recovery {seed} {mode}")
+                check_recovery_pair(pairs[seed], records[seed], frames, data[seed])
+        check(report, "ACT recovery", traces_sha256=digest.hexdigest())
+    return summary
+
+
 def selection(directory):
     data = read(directory/"selection.json")
     candidates = data["rows"]
@@ -297,11 +417,22 @@ def audit():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print machine-readable metrics")
-    parser.add_argument("--pusht-pairs", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--pusht-pairs", action="store_true",
                         help="only audit PushT, include paired results and Julia traces in JSON")
+    modes.add_argument("--act-pairs", nargs="?", const=ACT_EVENTS, type=Path, metavar="EVENTS",
+                       help="check disturbed ACT pairs against the archived trajectories and a replay reference")
+    parser.add_argument("--deadline", type=int, help="ACT decision cutoff for the text summary (1 to 300)")
     args = parser.parse_args()
+    if args.deadline is not None and (not args.act_pairs or args.json or not 1 <= args.deadline <= 300):
+        parser.error("--deadline requires --act-pairs in text mode and a step from 1 to 300")
     try:
-        result = pusht(ROOT/"pusht/results", pairs=True) if args.pusht_pairs else audit()
+        if args.act_pairs:
+            result = read(args.act_pairs)
+            reference = read(ACT_EVENTS) if args.act_pairs != ACT_EVENTS else None
+            recovery(result, ROOT/"act/results/recovery", reference=reference)
+        else:
+            result = pusht(ROOT/"pusht/results", pairs=True) if args.pusht_pairs else audit()
     except (ValueError, OSError, KeyError, TypeError, IndexError, OverflowError, BadZipFile, struct.error) as error:
         parser.error(str(error))
     if args.json:
@@ -309,6 +440,15 @@ def main():
         return
     if args.pusht_pairs:
         return print_pusht(result)
+    if args.act_pairs:
+        print("step  mode         ever_4  now_4  left_only  last_10  episodes")
+        for t in ([args.deadline] if args.deadline else [270, 271, 278, 287, 300]):
+            for mode in ACT_MODES:
+                rows = [at_deadline(contact_steps(p[mode], mode), t) for p in result["episodes"]]
+                print(f"{t:4}  {mode:10} {sum(r['success'] for r in rows):7} "
+                      f"{sum(r['score_now']==4 for r in rows):6} {sum(r['hold_steps']>0 for r in rows):10} "
+                      f"{sum(r['left_hold'] for r in rows):8} {len(rows):9}")
+        return
     p, t, a, w = (result[k] for k in ("playground", "pusht", "act", "tdmpc2"))
     print("Checked archived results offline")
     print(f"Playground    upright {p['upright']}/{p['locomotion_runs']}   hand reached "

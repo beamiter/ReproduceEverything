@@ -153,6 +153,95 @@ class PolicyAudit(unittest.TestCase):
             with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, "invalid"):
                 policy.handoff_frames(frames, "ACT")
 
+    def test_act_deadlines_count_current_grip_not_any_previous_streak(self):
+        steps = policy.contact_steps([[1, 0, False], [90, 4, False], [95, 4, True],
+                                      [105, 4, False], [295, 4, True]], "pair")
+        self.assertEqual(len(steps), 300)
+        self.assertFalse(policy.at_deadline(steps, 89)["success"])
+        self.assertEqual(policy.at_deadline(steps, 90)["first_success"], 90)
+        self.assertFalse(policy.at_deadline(steps, 103)["left_hold"])
+        self.assertTrue(policy.at_deadline(steps, 104)["left_hold"])
+        self.assertEqual(policy.at_deadline(steps, 105)["hold_steps"], 0)
+        self.assertEqual(policy.at_deadline(steps, 300)["hold_steps"], 6)
+        self.assertFalse(policy.at_deadline(steps, 300)["left_hold"])
+        for invalid in (0, 301, True, 1.0):
+            with self.assertRaisesRegex(ValueError, "deadline"):
+                policy.at_deadline(steps, invalid)
+
+    def test_reject_invalid_contact_transitions(self):
+        for bad in ([], [[2, 0, False]], [[1, 0, 0]], [[1, 2, True]], [[1, 5, False]],
+                    [[True, 0, False]], [[1, 0, False], [1, 1, False]],
+                    [[1, 0, False], [2, 0, False]], [[1, 0, False], [301, 3, False]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                policy.contact_steps(bad, "test")
+
+    def test_recovery_reference_and_transfer_phases(self):
+        events = policy.read(policy.ACT_EVENTS)
+        events["episodes"].reverse()
+        self.assertEqual(policy.recovery(events)["success"], {"gained": 39, "lost": 0})
+        for mode, deadlines in {
+            "once": {270: (11, 10, 0, 0), 300: (11, 4, 4, 0)},
+            "reobserve": {270: (0, 0, 0, 0), 271: (50, 50, 0, 0), 278: (50, 50, 50, 0),
+                          286: (50, 50, 50, 0), 287: (50, 50, 50, 50)}
+        }.items():
+            for deadline, expected in deadlines.items():
+                rows = [policy.at_deadline(policy.contact_steps(r[mode], mode), deadline)
+                        for r in events["episodes"]]
+                self.assertEqual((sum(r["success"] for r in rows), sum(r["score_now"] == 4 for r in rows),
+                                  sum(r["hold_steps"] > 0 for r in rows), sum(r["left_hold"] for r in rows)),
+                                 expected)
+
+    def test_recovery_rejects_protocol_and_summary_mismatches(self):
+        for change in (lambda r: r["episodes"].pop(), lambda r: r["episodes"][0].update(first_change=30),
+                       lambda r: r["episodes"][2].update(replanned=False),
+                       lambda r: r["episodes"][1].update(offset=[.03, 0]),
+                       lambda r: r["episodes"][1]["once"][0].__setitem__(1, 2),
+                       lambda r: r["summary"]["success"].update(lost=1),
+                       lambda r: r["summary"].update(policy_sha256="other")):
+            report = policy.read(policy.ACT_EVENTS)
+            change(report)
+            with self.assertRaises(ValueError):
+                policy.recovery(report)
+
+    def test_external_replay_checks_transient_grips_against_reference(self):
+        reference = policy.read(policy.ACT_EVENTS)
+        external = deepcopy(reference)
+        external["episodes"].reverse()
+        policy.recovery(external, reference=reference)
+        item = next(row for row in external["episodes"] if row["seed"] == 8018)
+        item["once"][item["once"].index([290, 4, True])][2] = False
+        # End-of-run results alone cannot distinguish this six-step event.
+        self.assertEqual(policy.recovery(external), reference["summary"])
+        with self.assertRaisesRegex(ValueError, "8018 once replay events differ"):
+            policy.recovery(external, reference=reference)
+        item["first_change"] = None
+        item["replanned"] = False
+        with self.assertRaisesRegex(ValueError, "event prefix"):
+            policy.recovery(external)
+
+    def test_recovery_ties_control_changes_and_scores_to_the_matching_trace(self):
+        pair = policy.read(policy.ACT_EVENTS)["episodes"][0]
+        expanded = {m: policy.contact_steps(pair[m], m) for m in policy.ACT_MODES}
+        record = dict(seed=8000, after_step=30, offset=[-.03, 0], replanned=True)
+        frames = {}
+        for mode in policy.ACT_MODES:
+            record[mode] = dict(seed=8000, **policy.at_deadline(expanded[mode], 300))
+            track = [[0.] * 38 for _ in range(301)]
+            for i, frame in enumerate(track):
+                frame[16] = .15 if i<=30 else .12
+                frame[18] = .2
+                if i:
+                    frame[-1] = expanded[mode][i-1][0]
+            frames[mode] = track
+        frames["reobserve"][31][23] = 1.
+        policy.check_recovery_pair(pair, record, frames, expanded)
+        for i, slot, message in [(30, 12, "prefix"), (31, 23, "first_change"), (31, 16, "displacement"),
+                                 (271, -1, "score"), (280, 18, "grip height")]:
+            modified = deepcopy(frames)
+            modified["reobserve"][i][slot] = .01 if slot != 23 else 0.
+            with self.subTest(i=i), self.assertRaisesRegex(ValueError, message):
+                policy.check_recovery_pair(pair, record, modified, expanded)
+
     def test_rise_parameters_must_match_the_trained_source(self):
         for change in (lambda d: d[1].pop(), lambda d: d[0].reverse()):
             with self.mutated("rise.json", change), self.assertRaisesRegex(ValueError, "TD rise"):

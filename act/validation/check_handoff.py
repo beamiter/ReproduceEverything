@@ -22,10 +22,11 @@ def left_only(physics, ids):
     cube, required, excluded = ids
     pairs = physics.data.contact.geom[:physics.data.ncon]
     touched = set(pairs[pairs[:, 0] == cube, 1])
+    touched.update(pairs[pairs[:, 1] == cube, 0])
     return required <= touched and touched.isdisjoint(excluded)
 
 
-def verify_episode(env, ids, record, frames):
+def verify_episode(env, ids, record, frames, *, on_step=None):
     seed = record["seed"]
     physics = env._env.physics
     if frames.shape != (301, 38) or not np.isfinite(frames).all() or np.any(frames[0, 23:]):
@@ -45,7 +46,10 @@ def verify_episode(env, ids, record, frames):
         rewards.append(reward)
         if done and not first:
             first = t
-        held = held + 1 if left_only(physics, ids) else 0
+        grasp = left_only(physics, ids)
+        held = held + 1 if grasp else 0
+        if on_step is not None:
+            on_step(t, int(reward), bool(grasp))
     expected = dict(steps=len(rewards), peak=max(rewards), total=sum(rewards), success=bool(first),
                     first_success=first, left_hold=held >= 10, hold_steps=held)
     for key, value in expected.items():

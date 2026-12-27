@@ -52,7 +52,7 @@ class DisturbedAloha(AlohaEnv):
         return super().step(action)
 
 
-def check_recovery(directory, policy_dir):
+def check_recovery(directory, policy_dir, *, events=None):
     rows = json.loads((directory / "evaluation.json").read_text())
     if [r["seed"] for r in rows] != list(SEEDS):
         raise ValueError("Expected every seed 8000 through 8049 exactly once, in order")
@@ -71,6 +71,8 @@ def check_recovery(directory, policy_dir):
     task.get_observation = lambda p: {"qpos": task.get_qpos(p), "images": {"top": np.empty(0)}}
     ids = finger_ids(env._env.physics)
     checked = {mode: [] for mode in MODES}
+    episodes = []
+    traces = hashlib.sha256()
     changed = 0
     try:
         with ZipFile(directory / "trajectories.zip") as z:
@@ -78,18 +80,34 @@ def check_recovery(directory, policy_dir):
                 raise ValueError("Archive must contain one trajectory per seed and mode")
             for row in rows:
                 seed = row["seed"]
-                frames = {m: np.frombuffer(z.read(f"{m}/{seed}.f32"), dtype="<f4").reshape(301, 38)
-                          for m in MODES}
+                frames = {}
+                for m in MODES:
+                    raw = z.read(f"{m}/{seed}.f32")
+                    traces.update(raw)
+                    frames[m] = np.frombuffer(raw, dtype="<f4").reshape(301, 38)
                 prefix = slice(0, AFTER_STEP + 1)
                 if not np.array_equal(frames["once"][prefix], frames["reobserve"][prefix]):
                     raise ValueError(f"Unequal prefix at seed {seed}")
                 controls = np.s_[AFTER_STEP + 1:, 23:37]
-                if not np.array_equal(frames["once"][controls], frames["reobserve"][controls]):
+                different = np.any(frames["once"][controls] != frames["reobserve"][controls], axis=1)
+                first_change = int(np.argmax(different)) + AFTER_STEP + 1 if different.any() else None
+                if first_change is not None:
                     if not row["replanned"]:
                         raise ValueError(f"Changed controls despite fallback at seed {seed}")
                     changed += 1
+                pair = dict(seed=seed, offset=row["offset"], first_change=first_change,
+                            replanned=row["replanned"])
                 for m in MODES:
-                    checked[m].append(verify_episode(env, ids, row[m], frames[m]))
+                    changes = []
+
+                    def observe(t, score, grasp):
+                        # A transition applies from this step until the next one.
+                        if not changes or changes[-1][1:] != [score, grasp]:
+                            changes.append([t, score, grasp])
+
+                    checked[m].append(verify_episode(env, ids, row[m], frames[m], on_step=observe))
+                    pair[m] = changes
+                episodes.append(pair)
     finally:
         env.close()
 
@@ -101,6 +119,14 @@ def check_recovery(directory, policy_dir):
     for metric in ("success", "left_hold"):
         pairs = [(x[metric], y[metric]) for x, y in zip(checked["once"], checked["reobserve"], strict=True)]
         summary[metric] = dict(gained=pairs.count((False, True)), lost=pairs.count((True, False)))
+    if events is not None:
+        report = dict(schema="act-recovery/v1", steps=300, after_step=AFTER_STEP, step_seconds=0.02,
+                      traces_sha256=traces.hexdigest(), summary=summary)
+        with Path(events).open("x", encoding="utf-8") as out:
+            # One line per seed keeps a regenerated reference easy to diff.
+            out.write(json.dumps(report, allow_nan=False)[:-1] + ', "episodes": [\n')
+            out.write(",\n".join(json.dumps(e, allow_nan=False) for e in episodes))
+            out.write("\n]}\n")
     return summary
 
 
@@ -108,5 +134,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path, default=ROOT / "runs" / "recovery")
     parser.add_argument("policy_directory", nargs="?", type=Path, default=ROOT / "results" / "handoff")
+    parser.add_argument("--events", type=Path, help="new JSON file for score and left-only contact transitions")
     args = parser.parse_args()
-    print(json.dumps(check_recovery(args.directory, args.policy_directory), indent=2))
+    print(json.dumps(check_recovery(args.directory, args.policy_directory, events=args.events), indent=2))
