@@ -26,6 +26,14 @@ julia --startup-file=no --project=core examples/drive_lab.jl drive.html
 julia --startup-file=no --project=core examples/replay_drive.jl evidence/drive-lab/manual.csv
 ```
 
+只能再改一秒时，展开「只改一秒，哪一段最有效？」。页面会[固定其余七段逐一试算](examples/DRIVE_LAB.md#只改一秒能否改善手动方案)，在采用建议前列出位置和航向的变化。也可直接运行下面的命令导出建议表。
+
+```sh
+julia --startup-file=no --project=core examples/replay_drive.jl --suggest evidence/drive-lab/manual.csv
+```
+
+要复核多份轨迹，可把 `--suggest` 输出重定向到 CSV，再用[离线建议对照页](docs/drive_suggestions.html)筛出「位置改善、航向误差增大」等情形。[批量操作说明](examples/DRIVE_LAB.md#批量筛选位置和航向的取舍)
+
 [![绕行变道中对照手动与自动方案。紫色轨迹表示手动方案，琥珀色虚线表示自动方案](examples/drive_edit.png)](examples/DRIVE_LAB.md#手动调节和回放)
 
 | 想复现的内容 | 入口 |
@@ -160,6 +168,8 @@ python3 scripts/check_report.py --require-changed-since "$base" --changed-profil
 
 最近只重跑了几个套件？可为每份近期报告加一个 [`--refresh-from`](docs/OFFLINE_REGRESSION.md#用近期部分回归更新耗时)。规划器核验报告和日志后更新这些套件的耗时，其他套件沿用基准。加 `--json` 保存结果，再用[离线分片查看器](docs/shard_viewer.html)比较两种分配方式。
 
+如果多次运行的用时差异很大，可用 [`--sample-from`](docs/OFFLINE_REGRESSION.md#用多轮实测估计耗时和波动) 汇总多份历史报告。默认按各套件的中位数估时，`--statistic max` 改用各自的最大实测值。查看器会列出样本数、范围和运行条件的差异。同机并行时，资源竞争仍可能让耗时超出历史范围。
+
 在 Julia 1.12 环境下先按各模块说明执行 `Pkg.instantiate()`，包括 `bicycle/` 和 `waterlily/` 的独立环境。Python 依赖见 `e2e/carla/requirements-camera.txt`。回归入口复用已安装依赖，不启动 CARLA。
 
 ```sh
@@ -227,8 +237,10 @@ julia -O0 --startup-file=no --project=rl examples/apex_dqn.jl
 review=evidence/rl-apex/review
 python3 scripts/apex_compare.py "$review/stall.json" "$review/boundary.json" \
     "$review/stall-prefix.json" "$review/boundary-prefix.json" \
-    --reference evidence/rl-apex/updates.txt --json > comparison.json
+    --reference evidence/rl-apex/updates.txt --pairs --json > comparison.json
 ```
+
+加上 [`--pairs`](examples/RL_APEX.md#逐对核对中断与分歧) 后，四份包和参考日志会产生 10 组配对。即使一份包在第 128 次更新后中断，仍能看到两份完整包与参考日志都逐行匹配到第 258 行。遇到收益报告分歧时，可查看原始数值和差值。
 
 ### 多进程 R2D2 记忆实验
 

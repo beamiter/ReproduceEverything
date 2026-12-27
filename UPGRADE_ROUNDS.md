@@ -2396,3 +2396,38 @@ targeted suites passed 914 checks with verified inputs and logs. The
      In a 33-suite forecast using two workers per shard, replacing four
      historical durations changed the recommendation for a 350-second
      target from three balanced shards to four.
+
+## Batch CS — improving one steering command at a time
+
+448. The [drive lab](examples/DRIVE_LAB.md#只改一秒能否改善手动方案)
+     and [Julia replay](examples/replay_drive.jl) compare the current
+     command with a quarter-degree grid. Both neighbours stay fixed.
+     In the published sample, only the first editable second has a
+     better candidate. Its gain is 0.1494 m², at the cost of an increase
+     in absolute terminal heading error from 2.61° to 5.81°.
+449. The [batch viewer](docs/drive_suggestions.html) checks the grid,
+     objective and recommendation in each report. In a sweep over 432
+     automatic plans and 144 manual variations, all 144 manual plans had
+     a single edit that reduced the objective. Of these, 116 improved
+     both position and heading. No automatic plan improved on this grid.
+
+## Batch CT — tracing disagreements between pairs of Ape-X records
+
+450. The [pair report](examples/RL_APEX.md#逐对核对中断与分歧)
+     measures consecutive matching rows up to each pair's own first
+     disagreement. The four published bundles and the reference yield
+     three complete matches and seven prefix matches.
+451. The [viewer](docs/apex_viewer.html) displays the original tokens
+     at a disagreement. A changed update digest identifies the row.
+     A changed payout line also shows field-level numerical deltas.
+
+## Batch CU — planning shards from repeated observations
+
+452. The [runner](scripts/check_all.py) tracks the published steering
+     CSV, four Ape-X review bundles and their reference log. Changes to
+     these fixtures select the suites that exercise them.
+453. The [planner](docs/OFFLINE_REGRESSION.md#用多轮实测估计耗时和波动)
+     verifies each historical measurement and rejects duplicate samples.
+     With 70 observations across 33 suites, four balanced single-worker
+     shards had a predicted peak of 611.86 s using per-suite medians and
+     841.75 s using maxima. These estimates exclude scheduling overhead.
