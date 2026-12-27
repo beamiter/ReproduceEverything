@@ -116,6 +116,19 @@ class ChangeTests(unittest.TestCase):
         self.write('new/shared.jl')
         self.assertEqual(self.selected(), self.cli('--list').splitlines())
 
+    def test_published_replay_examples_are_test_inputs(self):
+        for path, expected in (
+            ('evidence/drive-lab/manual.csv', ['drive_lab']),
+            ('examples/replay_drive.jl', ['core', 'drive_lab', 'inventory']),
+            ('evidence/rl-apex/updates.txt', ['runner']),
+            *((f'evidence/rl-apex/review/{name}.json', ['runner'])
+              for name in ('boundary', 'boundary-prefix', 'stall', 'stall-prefix')),
+        ):
+            with self.subTest(path=path):
+                self.write(path)
+                self.assertEqual(self.selected(), expected)
+                (self.repo / path).unlink()
+
     def test_report_recomputes_coverage_and_requires_current_logs_and_inputs(self):
         self.write('rpl/examples/gamepad.json')
         self.commit()

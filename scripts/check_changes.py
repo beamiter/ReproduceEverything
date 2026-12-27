@@ -80,8 +80,11 @@ def consumers(path, projects, all_suites):
         return {'core', 'inventory'}
     if path in ('scripts/check_all.py', 'scripts/test_entry.jl'):
         return all_suites
-    if (path.startswith(('scripts/', 'evidence/rl-')) and path.endswith(('.py', '.txt'))):
+    if (path.startswith(('scripts/', 'evidence/rl-')) and path.endswith(('.py', '.txt'))
+            or path.startswith('evidence/rl-apex/review/')):
         return {'runner'}
+    if path in ('evidence/drive-lab/manual.csv', 'examples/replay_drive.jl'):
+        return {'drive_lab'}
     if directory == 'benchmarks':
         if path == 'benchmarks/motion_fixtures.jl':
             return projects['traj']
