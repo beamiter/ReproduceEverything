@@ -104,6 +104,7 @@
   - [提前采集下一批](../examples/RL_R2D2.md#采集下一轮时训练当前批次)用 `start_recurrent_round` 分发网络，主进程训练后调用 `finish_recurrent_round!` 统一写入回放并核对策略版本。
   - [独立采集与顺序重放](../examples/RL_R2D2_STREAM.md)用 `start_recurrent_stream` 和 `next_recurrent_batch!` 按单个进程交付序列，支持 `max_lag` 和 `arrival_order`。
   - [备用进程接管](../examples/RL_R2D2_STREAM.md#采集进程退出后如何接管)用 `spare_pids` 指定替补。工作进程退出后，备用进程按原策略和随机种子重采中断批次。
+  - [采集进程停滞检测](../examples/RL_R2D2_STREAM.md#采集进程停滞后如何接管)用 `actor_timeout` 限制单批结果的等待时间。备用进程接管后忽略迟到结果，可用 `recurrent_timeouts(stream)` 查询采集器、工作进程和批号。
   - [学习进程断点续训](../examples/RL_R2D2_STREAM.md#学习进程退出后如何续训)通过 `snapshot_recurrent_stream` 暂存待交付批次，用 `resume_recurrent_stream` 在新的工作进程上继续采集。
   - [学习进程自动重启](../examples/RL_R2D2_STREAM.md#学习进程异常退出后自动重启)按间隔写入断点，在学习进程被强制终止后限次重启，并检查恢复前后的批次和策略版本。
   - [训练停滞检测](../examples/RL_R2D2_STREAM.md#检测训练停滞)分别限制首批和后续批次的等待时间。进度按完成更新的批号记录，长时间没有进展时可从断点重启。
@@ -260,7 +261,7 @@
 ### 一、分布式训练
 
 - **Ape-X DQN** 的多进程采集和分布式优先经验回放。
-- **R2D2** 的单个采集进程停滞定位、跨机器故障恢复和监督进程自身的恢复。当前可在单机上接管已退出的工作进程，也可在整批训练超时后重启学习进程。
+- **R2D2** 的跨机器故障恢复和监督进程自身的恢复。当前可在单机上接管退出或停滞的采集进程，也可在整批训练超时后重启学习进程。
 - **IMPALA** 的分布式采集与通信。学习端已有 [V-trace](vtrace.jl)。
 - **A3C** 的异步训练。
 

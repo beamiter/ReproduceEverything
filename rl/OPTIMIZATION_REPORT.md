@@ -4,6 +4,12 @@
 
 `rl` 原有的 21 份 Pluto 教学笔记重复维护环境、采样、经验回放和训练循环，还各自内嵌完整的 Manifest。现在由 [rl_final.jl](rl_final.jl) 加载各算法文件并统一导出 `JuliaFunRL` 接口。[测试入口](rl_final_test.jl)汇集各模块的数值检查，训练实验放在 [examples](../examples/) 目录。旧笔记仍可从 Git 历史查阅。
 
+## Batch BS 单个采集器超时接管
+
+[独立采集流](recurrent_stream.jl)可为每个在途批次单独计时。计时器和采集结果分别写入该请求的私有通道，只有先到的一项进入交付队列。超时后，备用进程按原始策略、种子和逻辑编号重采。原进程晚到的结果不会进入回放。[恢复接口](recurrent_resume.jl)支持为新请求重新指定等待上限。
+
+[演练](../examples/RL_R2D2_STREAM.md#采集进程停滞后如何接管)在备用进程交付首批后才放行原采集器。[两次接管的记录](../evidence/rl-r2d2/failover.txt)显示，无论采集器退出还是停滞，24 条序列均与正常采集逐项一致。[测试](test_recurrent_timeout.jl)还检查了快照期间重派、备用耗尽、提前关闭和旧策略的版本。
+
 ## Batch BR 训练停滞检测
 
 [学习进程](../examples/r2d2_supervised.jl)每批完成 10 次更新和目标网络同步后报告进度。[监督脚本](../scripts/r2d2_supervisor.py)可分别设置首批和后续批次的超时。首批为 Julia 编译预留时间，后续批次只有完整的新进度才会重新计时。[协议测试](../scripts/tests/test_r2d2_watchdog.py)检查了部分写入、重复批号、断点超前、主动中断和多种故障共用重启限额等情况。

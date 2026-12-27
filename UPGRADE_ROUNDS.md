@@ -2066,3 +2066,16 @@ targeted suites passed 914 checks with verified inputs and logs. The
      progress writes, startup timeouts and the shared restart limit. The
      [Linux experiment](examples/RL_R2D2_STREAM.md#检测训练停滞) compares a
      scheduled pause and an external SIGSTOP with uninterrupted training.
+
+## Batch BS — replacing an unresponsive R2D2 actor
+
+384. [Collection streams](rl/recurrent_stream.jl) can time out individual
+     requests. A spare retries the batch with the original policy and seed.
+     The learner records the affected actor, worker and batch and ignores
+     late results. [Resumed streams](rl/recurrent_resume.jl) can use a new
+     timeout for future requests.
+385. [Tests](rl/test_recurrent_timeout.jl) cover timeouts while taking a
+     snapshot, missing spares and closing a stream with work in flight.
+     The [failover example](examples/r2d2_failover.jl) lets the original
+     worker finish after a spare takes over and compares all 24 sequences
+     with [uninterrupted collection](evidence/rl-r2d2/failover.txt).

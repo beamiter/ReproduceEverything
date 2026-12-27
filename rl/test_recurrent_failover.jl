@@ -8,10 +8,11 @@ function test_recurrent_failover(pids)
                 opts...,spare_pids=invalid)
         end
 
-        # The second callback can even throw an exit exception naming its
-        # own process. It is still a remote application error, not a lost PID.
+        # A callback may throw an exit or timeout exception naming its own
+        # process. It is still a remote application error.
         for failure in (nothing,ArgumentError("bad observation"),
-                        Distributed.ProcessExitedException(active))
+                        Distributed.ProcessExitedException(active),
+                        RecurrentActorTimeout(1,active,2,1.0))
             calls = Distributed.RemoteChannel(() -> Channel{Int}(8))
             environment = i -> begin
                 second = isready(calls)

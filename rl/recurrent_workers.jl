@@ -78,6 +78,10 @@ function _replace_recurrent_worker!(actors,spares,i,err)
     transport = err isa Union{Base.IOError,EOFError,InvalidStateException} ||
                 (err isa ErrorException && err.msg == "no process with id $pid exists")
     exited || (transport && pid ∉ Distributed.procs()) || return false
+    return _use_recurrent_spare!(actors,spares,i)
+end
+
+function _use_recurrent_spare!(actors,spares,i)
     while !isempty(spares)
         replacement = popfirst!(spares)
         replacement in Distributed.workers() || continue

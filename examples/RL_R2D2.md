@@ -128,7 +128,7 @@ y_t=h\!\left(r_t+\gamma r_{t+1}+\gamma^2 h^{-1}\!\left(Q_{\rm target}(s_{t+2},\a
 
 ## 测试
 
-[片段边界](../rl/test_recurrent_actor.jl)、[双进程通信](../rl/test_recurrent_workers.jl)、[断点恢复](../rl/test_recurrent_resume.jl)和[价值变换](../rl/test_recurrent_rescaling.jl)已接入 RL 测试入口。可单独运行循环网络的测试。
+[片段边界](../rl/test_recurrent_actor.jl)、[双进程通信](../rl/test_recurrent_workers.jl)、[采集超时](../rl/test_recurrent_timeout.jl)、[断点恢复](../rl/test_recurrent_resume.jl)和[价值变换](../rl/test_recurrent_rescaling.jl)已接入 RL 测试入口。可单独运行循环网络的测试。
 
 ```sh
 julia -O0 --startup-file=no --project=rl -e '

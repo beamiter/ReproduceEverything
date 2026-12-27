@@ -1,6 +1,7 @@
 import Distributed
 include("test_recurrent_stream.jl")
 include("test_recurrent_resume.jl")
+include("test_recurrent_timeout.jl")
 include("test_recurrent_failover.jl")
 
 @testset "Recurrent actors share a policy snapshot and commit in actor order" begin
@@ -166,6 +167,7 @@ include("test_recurrent_failover.jl")
         @test length(mixed) == 1
         test_recurrent_stream(pids)
         test_recurrent_resume(pids)
+        test_recurrent_timeout(pids)
         test_recurrent_failover(pids)
     finally
         Distributed.rmprocs(pids)

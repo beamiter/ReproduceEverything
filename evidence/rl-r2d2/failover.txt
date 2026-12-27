@@ -4,3 +4,9 @@ julia -O0 --startup-file=no --project=rl examples/r2d2_failover.jl
 control_pids=[2, 3, 2, 3, 2, 3] recovered_pids=[2, 4, 2, 4, 2, 4]
 removed=3 spare=4 policy_versions=[0, 0, 0, 1, 2, 3]
 matched_sequences=24/24
+
+julia -O0 --startup-file=no --project=rl examples/r2d2_failover.jl --timeout
+control_pids=[2, 3, 2, 3, 2, 3] recovered_pids=[2, 4, 2, 4, 2, 4]
+timeout_actor=2 pid=3 batch=1 seconds=10.0
+late_actor_finished=3 spare=4 policy_versions=[0, 0, 0, 1, 2, 3]
+matched_sequences=24/24
