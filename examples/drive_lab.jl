@@ -1,7 +1,7 @@
 """Compare analytic and numerical rear-axle motion under a planned speed profile."""
 module DriveLab
 
-using LinearAlgebra: dot, mul!
+using LinearAlgebra: I, dot, mul!
 using JuliaFun: bicycle_step, bicycle_step_jacobian, bicycle_rollout, bicycle_rollout_pullback,
                 bicycle_rollout_pullback!, bicycle_velocity
 include(joinpath(@__DIR__, "..", "traj", "traj_final.jl"))
@@ -15,6 +15,7 @@ const PERIODS = [1., 0.5, 0.25, 0.1, 0.05]
 const BIASES = [-2., -1., -0.5, 0.5, 1., 2.] # degrees
 const DELAYS = [1, 2, 3, 4] # full seconds before the bias becomes known
 const MAX_TRIM = deg2rad(6.)
+const MAX_CHANGE = deg2rad(3.)
 const L = 2.7
 const LOOKAHEADS = [L, 8.] # terminal heading comparison distances in metres
 const START = (0., 0., 0.)
@@ -192,9 +193,64 @@ function bounded_step(H, g, x, active)
     return p
 end
 
-function recover(commands, offset, delay, reference; lookahead=0.)
+# For the n remaining seconds impose A*u ≤ b. The first difference is
+# measured from zero, the correction already in effect at detection.
+function steering_limits(n)
+    identity = Matrix{Float64}(I, n, n)
+    changes = copy(identity)
+    for i in 2:n
+        changes[i,i-1] = -1.
+    end
+    A = [identity; -identity; changes; -changes]
+    b = [fill(MAX_TRIM, 2n); fill(MAX_CHANGE, 2n)]
+    return (; A, b, identity)
+end
+
+# Minimize g'p + p'Hp/2 subject to A*(x+p) ≤ b, starting from feasible x.
+# With H = I this gives the Euclidean projection of x-g, minus x.
+function limited_step(H, g, x, limits)
+    (; A, b) = limits
+    n = length(x)
+    rhs = b - A*x
+    p = zeros(n)
+    binding = Int[]
+    for _ in 1:8n^2
+        # Solve the equality-constrained subproblem for the current face.
+        C = A[binding,:]
+        result = [H C'; C zeros(length(binding),length(binding))] \ [-g; rhs[binding]]
+        q = result[1:n]
+        excess = A*q - rhs
+        slack = rhs - A*p
+        scale, hit = 1., 0
+        for i in eachindex(excess)
+            # Treat ties at a corner as feasible up to roundoff, so rows
+            # implied by existing equalities never enter the working set.
+            (excess[i] <= 1e-12 || i in binding) && continue
+            gap = max(0., slack[i])
+            t = gap / (gap + excess[i])
+            if t < scale
+                scale, hit = t, i
+            end
+        end
+        if hit != 0
+            p .+= scale .* (q .- p)
+            push!(binding, hit)
+        else
+            isempty(binding) && return q
+            # A negative multiplier allows descent by releasing that row.
+            μ, release = findmin(result[n+1:end])
+            μ >= -1e-11 && return q
+            deleteat!(binding, release)
+            p = q
+        end
+    end
+    error("steering subproblem did not converge")
+end
+
+function recover(commands, offset, delay, reference; lookahead=0., limited=false)
     trims = [i <= delay ? 0. : -offset for i in 1:PHASES]
     active = delay+1:PHASES
+    limits = limited ? steering_limits(length(active)) : nothing
     current = track(commands, trims, reference)
     baseline = current.loss
     cost = tracking_cost(current, reference, lookahead)
@@ -204,22 +260,39 @@ function recover(commands, offset, delay, reference; lookahead=0.)
     H = tracking_metric(current; heading_scale=lookahead*cos(heading_error(current, reference)/2))
     local projected_gradient
     while true
-        projected_gradient = maximum(abs(trims[i] - clamp(trims[i]-gradient[i], -MAX_TRIM, MAX_TRIM))
-                                     for i in active)
+        if limited
+            g, x = gradient[active], trims[active]
+            projected_gradient = maximum(abs, limited_step(limits.identity, g, x, limits))
+        else
+            projected_gradient = maximum(abs(trims[i] - clamp(trims[i]-gradient[i], -MAX_TRIM, MAX_TRIM))
+                                         for i in active)
+        end
         (projected_gradient < 5e-7 || evaluations >= 80) && break
-        direction = bounded_step(H, gradient, trims, active)
+        direction = limited ? [zeros(delay); limited_step(H[active,active], g, x, limits)] :
+                              bounded_step(H, gradient, trims, active)
         slope = dot(direction, gradient)
         slope < 0 || break
         # Backtrack on the true arc loss. Count every trial, including rejections.
         scale = 1.
         while evaluations < 80
             candidate = @. clamp(trims + scale * direction, -MAX_TRIM, MAX_TRIM)
+            if limited
+                # The segment is feasible in exact arithmetic. Leave one
+                # ulp at the largest correction for subtraction roundoff.
+                prev = 0.
+                width = MAX_CHANGE - eps(MAX_TRIM)
+                bound = prevfloat(MAX_TRIM)
+                for i in active
+                    candidate[i] = clamp(candidate[i], max(-bound, prev-width), min(bound, prev+width))
+                    prev = candidate[i]
+                end
+            end
             trial = track(commands, candidate, reference)
             evaluations += 1
             trial_cost = tracking_cost(trial, reference, lookahead)
             # Keep the original position-only line search. For the combined
             # cost, roundoff in the two terms can hide a final descent step.
-            roundoff = iszero(lookahead) ? 0. : 64eps(max(1., cost))
+            roundoff = iszero(lookahead) && !limited ? 0. : 64eps(max(1., cost))
             if trial_cost > cost + 1e-4*scale*slope + roundoff
                 scale *= 0.5
                 continue
@@ -239,7 +312,7 @@ function recover(commands, offset, delay, reference; lookahead=0.)
     stats = (;cancel_rms=sqrt(2 * baseline), rms=sqrt(2 * current.loss),
               evaluations, projected_gradient)
     # Guided runs can be reconstructed from the eight corrections alone.
-    iszero(lookahead) || return (;trims, stats...)
+    iszero(lookahead) && !limited || return (;trims, stats...)
     tail = collect.(current.path[delay*HZ+2:end])
     return (;trims, tail, stats...)
 end
@@ -293,8 +366,12 @@ function scene(name, tr, angles)
         [[recover(commands, offset, delay, path; lookahead) for lookahead in LOOKAHEADS]
          for delay in DELAYS]
     end
+    limited = map(samples, biases) do commands, offset
+        [[recover(commands, offset, delay, path; lookahead, limited=true)
+          for lookahead in (0., LOOKAHEADS...)] for delay in DELAYS]
+    end
     return (;name, angles, path, estimates, max_position, max_heading, calls,
-            sensitivity, offsets, trims, recovery, guided)
+            sensitivity, offsets, trims, recovery, guided, limited)
 end
 
 function examples()
@@ -319,7 +396,7 @@ function examples()
         scene("发卡弯", tr, [0.,0.,0.,turn,turn,0.,0.,0.]),
     ]
     return (;hz=HZ, wheelbase=L, periods=PERIODS, biases=BIASES, delays=DELAYS, lookaheads=LOOKAHEADS,
-            profile, metrics, rolling, scenes)
+            max_change=MAX_CHANGE, profile, metrics, rolling, scenes)
 end
 
 export_lab(path,data=examples()) = export_html(path, joinpath(@__DIR__,"drive_lab.html"),

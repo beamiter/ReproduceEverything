@@ -51,7 +51,7 @@ def check_predictions(test, rows):
 
 
 class DriveLabCheck(unittest.TestCase):
-    def check_correction(self, page, reader, choice, phase, delayed=False, lookahead=0):
+    def check_correction(self, page, reader, choice, phase, delayed=False, lookahead=0, limited=False):
         setting = 'delay_s' if delayed else 'trim_start_s'
         other = 'calibrated_' if delayed else 'biased_'
         columns = ['scene', 'bias_deg', 't_s', 'distance_m', 'speed_m_s', 'acceleration_m_s2',
@@ -62,6 +62,8 @@ class DriveLabCheck(unittest.TestCase):
         columns += [other+'error_m', 'error_m']
         if lookahead:
             columns.append('lookahead_m')
+        if limited:
+            columns.append('max_trim_change_deg')
         self.assertEqual(reader.fieldnames, columns)
         rows = list(reader)
         self.assertEqual(len(rows), 321)
@@ -69,6 +71,14 @@ class DriveLabCheck(unittest.TestCase):
         self.assertTrue(all(abs(angle) <= math.radians(6.) for angle in trims))
         if delayed:
             self.assertEqual(trims[:phase], [0.] * phase)
+            peak_change = math.degrees(max(abs(x-y) for x, y in zip(trims, [0.] + trims[:-1])))
+            if limited:
+                self.assertLessEqual(peak_change, 3 + 1e-12)
+                self.assertTrue(all(float(row['max_trim_change_deg']) == 3 for row in rows))
+                for graph in ('unlimitedSteps', 'limitedSteps'):
+                    self.assertEqual(page.locator('#'+graph).get_attribute('d').count('H'), 8)
+            self.assertEqual(page.locator('#trimGraph').is_visible(), limited)
+            self.assertEqual(page.locator('#maxChange').inner_text().split()[-1], f'{peak_change:.2f}°')
             applied = trims
             calibration = [0.] * phase + [-math.radians(choice)] * (8-phase)
         else:
@@ -134,7 +144,7 @@ class DriveLabCheck(unittest.TestCase):
             self.assertAlmostEqual(float(label.text_content()), errors[-1], delta=.000501)
         self.assertAlmostEqual(float(page.locator('#peak').text_content()), max(errors), delta=.00501)
         self.assertAlmostEqual(float(page.locator('#error').text_content()), errors[160], delta=.00501)
-        return (rms, degrees) if delayed else errors[-1]
+        return (peak_change, rms, degrees) if delayed else errors[-1]
 
     def check_csv(self, page, reader, steering, choice):
         columns = ['scene', 'bias_deg' if steering else 'step_s', 't_s', 'distance_m',
@@ -165,18 +175,87 @@ class DriveLabCheck(unittest.TestCase):
         self.assertAlmostEqual(float(page.locator('#peak').text_content()), max(errors), delta=.00501)
         self.assertAlmostEqual(float(page.locator('#error').text_content()), errors[160], delta=.00501)
 
+    def check_recovery(self, page, download_csv, scene, choice, delay, observed):
+        title = page.locator('#title').text_content()
+        for limited in (False, True):
+            page.locator('#changeOptions button').nth(int(limited)).click()
+            for index, distance in enumerate((0, 2.7, 8)):
+                page.locator('#goals button').nth(index).click()
+                if distance:
+                    page.locator('#chartMetric button').last.click()
+                download = download_csv()
+                suffix = f'-lookahead{distance}m' if distance else ''
+                if limited:
+                    suffix += '-change3deg'
+                name = f'drive-{scene}-bias{choice:g}deg-delay{delay}s{suffix}.csv'
+                self.assertEqual(download.suggested_filename, name)
+                with download.path().open(encoding='utf-8-sig', newline='') as file:
+                    result = self.check_correction(page, csv.DictReader(file), choice,
+                                                   delay, True, distance, limited)
+                observed[title, choice, delay, distance, 3 if limited else 0] = result
+                _, rms, yaw = result
+                if index:
+                    self.assertLess(yaw, previous_yaw)
+                    def cost(position, angle):
+                        return position**2 + (2*distance*math.sin(math.radians(angle)/2))**2
+                    self.assertLessEqual(cost(rms, yaw), cost(previous_rms, previous_yaw)+1e-10)
+                previous_rms, previous_yaw = rms, yaw
+
+    def check_catalog(self, page, download_csv, observed):
+        self.assertEqual(len(observed), 432)
+        page.locator('#catalog summary').click()
+        rows = page.locator('#caseRows tr')
+        page.wait_for_function("document.querySelectorAll('#caseRows tr').length === 72")
+        for metric, name in enumerate(('change', 'rms', 'yaw')):
+            page.locator('#rank').select_option(name)
+            scores = []
+            # The last goal visited in the sweep is d = 8 m.
+            for title, bias, delay in rows.evaluate_all(
+                    'rs => rs.map(r => Array.from(r.cells).slice(0,3).map(c => c.textContent))'):
+                key = title, float(bias.rstrip('°')), int(delay.split()[0]), 8
+                diff = observed[key + (3,)][metric] - observed[key + (0,)][metric]
+                scores.append(-diff if metric == 0 else diff)
+            self.assertEqual(len(scores), 72)
+            for a, b in zip(scores, scores[1:]):
+                self.assertGreaterEqual(a + 1e-10, b)
+        download = download_csv('#exportAll')
+        self.assertEqual(download.suggested_filename, 'drive-recovery-summary.csv')
+        with download.path().open(encoding='utf-8-sig', newline='') as file:
+            reader = csv.DictReader(file)
+            metrics = ['peak_trim_change_deg', 'rms_m', 'final_heading_error_deg']
+            self.assertEqual(reader.fieldnames, ['scene', 'bias_deg', 'delay_s', 'lookahead_m',
+                                                  'max_trim_change_deg'] + metrics)
+            for row in reader:
+                self.assertIn(row['max_trim_change_deg'], ('', '3'))
+                key = (row['scene'], float(row['bias_deg']), int(row['delay_s']),
+                       float(row['lookahead_m']), int(row['max_trim_change_deg'] or 0))
+                expected = observed.pop(key)
+                for field, value in zip(metrics, expected):
+                    self.assertAlmostEqual(float(row[field]), value, delta=1e-10)
+        self.assertFalse(observed)
+        first = rows.first.locator('td').first.inner_text()
+        page.locator('#changeOptions button').first.click()
+        rows.first.locator('button').click()
+        self.assertEqual(page.locator('#title').inner_text(), first)
+        self.assertEqual(page.locator('#changeOptions button').last.get_attribute('aria-pressed'), 'true')
+        self.assertEqual(page.locator('#time').input_value(), '320')
+        page.locator('#steps').click()
+        self.assertEqual(page.locator('#time').input_value(), '160')
+        page.locator('#catalog summary').click()
+
     def check_page(self, filename, output):
         errors, requests = [], []
         filenames = set()
+        observed = {}
         with sync_playwright() as playwright:
             browser = playwright.firefox.launch()
             page = browser.new_page(offline=True)
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda req: requests.append(req.url))
             page.goto(filename.resolve().as_uri())
-            def download_csv():
+            def download_csv(selector='#download'):
                 with page.expect_download() as event:
-                    page.locator('#download').click()
+                    page.locator(selector).click()
                 download = event.value
                 name = download.suggested_filename
                 self.assertNotIn(name, filenames)
@@ -213,23 +292,7 @@ class DriveLabCheck(unittest.TestCase):
                                 phases.nth(phase).click()
                             if mode == 3:
                                 page.locator('#delays button').nth(phase).click()
-                                for index, distance in enumerate((0, 2.7, 8)):
-                                    page.locator('#goals button').nth(index).click()
-                                    if distance:
-                                        page.locator('#chartMetric button').last.click()
-                                    download = download_csv()
-                                    suffix = f'-lookahead{distance}m' if distance else ''
-                                    name = f'drive-{i+1}-bias{choice:g}deg-delay{phase+1}s{suffix}.csv'
-                                    self.assertEqual(download.suggested_filename, name)
-                                    with download.path().open(encoding='utf-8-sig', newline='') as file:
-                                        rms, yaw = self.check_correction(page, csv.DictReader(file), choice,
-                                                                         phase+1, True, distance)
-                                    if index:
-                                        self.assertLess(yaw, previous_yaw)
-                                        def cost(position, angle):
-                                            return position**2 + (2*distance*math.sin(math.radians(angle)/2))**2
-                                        self.assertLessEqual(cost(rms, yaw), cost(previous_rms, previous_yaw)+1e-10)
-                                    previous_rms, previous_yaw = rms, yaw
+                                self.check_recovery(page, download_csv, i+1, choice, phase+1, observed)
                                 continue
                             download = download_csv()
                             with download.path().open(encoding='utf-8-sig', newline='') as file:
@@ -242,7 +305,8 @@ class DriveLabCheck(unittest.TestCase):
                             self.assertEqual(selected, costs.index(min(costs)))
                             page.locator('#best').click()
                             self.assertEqual(phases.nth(selected).get_attribute('aria-pressed'), 'true')
-            self.assertEqual(len(filenames), 393)
+            self.assertEqual(len(filenames), 609)
+            self.check_catalog(page, download_csv, observed)
             page.locator('#headingDemo').click()
             self.assertEqual(page.locator('#title').inner_text(), '绕行变道')
             self.assertEqual(page.locator('#time').input_value(), '320')
@@ -254,6 +318,8 @@ class DriveLabCheck(unittest.TestCase):
             page.locator('#mode button').first.click()
             self.assertTrue(page.locator('#recoveryPanel').is_hidden())
             self.assertTrue(page.locator('#yawStats').is_hidden())
+            self.assertTrue(page.locator('#catalog').is_hidden())
+            self.assertTrue(page.locator('#changePanel').is_hidden())
             self.assertTrue(page.locator('#chartMetric').is_hidden())
             self.assertEqual(page.locator('#errorUnit').inner_text(), 'm')
             self.assertTrue(page.locator('#corrections').is_hidden())
@@ -278,4 +344,4 @@ if __name__ == '__main__':
     if args.output:
         args.output.mkdir(parents=True)
     DriveLabCheck().check_page(args.html, args.output)
-    print('Drive lab passed with 393 downloads and 126,153 rows')
+    print('Drive lab passed with 609 trajectory downloads (195,489 rows) and 432 summary rows')
