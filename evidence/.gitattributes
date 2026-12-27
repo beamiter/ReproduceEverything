@@ -1,0 +1,4 @@
+# Keep the review bundles and reference trace byte-identical across checkouts.
+rl-apex/review/*.json text eol=lf
+rl-apex/updates.txt text eol=lf
+drive-lab/manual.csv text eol=lf
