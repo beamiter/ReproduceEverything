@@ -1,0 +1,14 @@
+Julia 1.12.6, Flux 0.16.10, Linux x86_64, CPU, JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1
+Reference: uninterrupted training and evidence/rl-apex/updates.txt (byte-identical)
+reference_rows=258 sha256=348532ef56f3e9110e9ad1d92ffde97a6d54ac018fbad1d2b40c32e4dc0cea29
+
+python3 scripts/apex_supervisor.py stall --startup-timeout 480 --stall-timeout 30 --stall-after 149
+attempt=1 resume_at=1 crash_after=0 stall_after=149
+attempt=1 timeout=stall completed=149
+attempt=1 exit=timeout completed=149 checkpoint_batch=8 recompute=21
+attempt=2 resume_at=129 crash_after=0
+seed=941 discount=0.9 delayed_eps_0.1=89/128 delayed_eps_0.8=62/128 max_lag=48 Q_now=0.5000003 Q_later=0.8099996 greedy=2 max_error=1.3434887e-05
+complete updates=256 inserted=768 sampled=8192 updated=8192 stale=0 sha256=1c7cd4f23436e5899de57dc1393087afc6cbe268b72b57a1420ecab8f7891c5d
+attempts=2 trace_sha256=348532ef56f3e9110e9ad1d92ffde97a6d54ac018fbad1d2b40c32e4dc0cea29
+matching_recomputed_updates=21 first=129 last=149 matching_result_rows=258/258
+cmp stall/result.log evidence/rl-apex/updates.txt (exit 0)

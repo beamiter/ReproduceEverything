@@ -19,8 +19,9 @@ FORMAT = 'apex-payout-run-v1'
 PAYOUT_FILES = ('examples/apex_dqn.jl', 'examples/apex_resume.jl', 'examples/apex_supervised.jl')
 
 
-def new_history(interval, crash_after=None):
-    return {'format': FORMAT, 'interval': interval, 'crash_after': crash_after, 'attempts': [],
+def new_history(interval, crash_after=None, stall_after=None):
+    return {'format': FORMAT, 'interval': interval, 'attempts': [],
+            'crash_after': crash_after, 'stall_after': stall_after,
             **run_identity(PAYOUT_FILES)}
 
 
@@ -67,9 +68,12 @@ def read_history(directory, interval):
         raise ValueError('invalid interval in run metadata')
     if interval is not None and interval != cadence:
         raise ValueError('interval does not match the original run')
-    crash = record.get('crash_after')
-    if crash is not None and (type(crash) is not int or not 1 <= crash < UPDATES):
-        raise ValueError('invalid crash update in run metadata')
+    if record.get('crash_after') is not None and record.get('stall_after') is not None:
+        raise ValueError('conflicting interruptions in run metadata')
+    for key in ('crash_after', 'stall_after'):
+        update = record.get(key)
+        if update is not None and (type(update) is not int or not 1 <= update < UPDATES):
+            raise ValueError(f'invalid {key} in run metadata')
     if any(record.get(key) != value for key, value in run_identity(PAYOUT_FILES).items()):
         raise ValueError('learner sources, Julia environment or platform differ from the original run')
     attempts = record.get('attempts')

@@ -18,12 +18,14 @@ import os
 from pathlib import Path
 import signal
 import sys
+import time
 
-directory = Path(sys.argv[-4])
-interval, start, crash = map(int, sys.argv[-3:])
+directory = Path(sys.argv[5])
+interval, start, crash = map(int, sys.argv[6:9])
+stall = int(sys.argv[9]) if len(sys.argv) == 10 else 0
 mode = os.environ['APEX_FIXTURE']
 with (directory / 'calls').open('a') as calls:
-    print(start, crash, file=calls)
+    print(start, crash, *([f'stall={stall}'] if stall else []), file=calls)
 if mode == 'error':
     sys.exit('learner failed')
 if mode == 'unexpected_exit':
@@ -39,6 +41,11 @@ if start:
         os.kill(os.getpid(), signal.SIGKILL)
 
 rows = Path(__file__).with_name('reference').read_text().splitlines()
+if mode == 'startup' and attempt == 1:
+    print(rows[0][:24], end='', flush=True)
+    signal.pause()
+if mode == 'steady':
+    time.sleep(0.9)
 for update in range(16 * start + 1, 257):
     row = rows[update - 1]
     if mode == 'short_retry' and attempt == 2 and update == 133:
@@ -57,6 +64,24 @@ for update in range(16 * start + 1, 257):
         print(row[:24], end='', flush=True)
         os.kill(os.getpid(), signal.SIGKILL)
     print(row, flush=True)
+    if mode == 'steady' and update <= 8:
+        time.sleep(0.2)
+    if mode == 'invalid_progress' and update == 3:
+        print(row, flush=True)  # A duplicate row must fail before timeout.
+        signal.pause()
+    if mode == 'exhaust' and attempt == 2 and update == 133:
+        signal.pause()
+    if update == stall and mode != 'ignored_stall':
+        if mode == 'early_stall_checkpoint':
+            (directory / 'checkpoint-8.jls').write_text('8')
+        if mode == 'noisy':
+            # The next partial row and ongoing stderr cannot refresh the deadline.
+            print(rows[update][:24], end='', flush=True)
+            for _ in range(80):
+                print('still waiting', file=sys.stderr, flush=True)
+                time.sleep(0.04)
+            sys.exit('stall timeout did not fire')
+        signal.pause()
     if mode == 'repeat':
         os.kill(os.getpid(), signal.SIGKILL)
     if update == crash:
@@ -220,6 +245,7 @@ class ApexSupervisorTests(unittest.TestCase):
         original = json.loads(history.read_bytes())
         for change in ({'format': 'unknown'}, {'interval': True}, {'source_sha256': 'different'},
                        {'platform': 'different'}, {'attempts': []}, {'attempts': [{'start': 4}]},
+                       {'stall_after': 149}, {'crash_after': None, 'stall_after': True},
                        {'attempts': [dict(original['attempts'][0], end=4)]}):
             with self.subTest(change=change):
                 history.write_text(json.dumps({**original, **change}))
@@ -295,6 +321,85 @@ class ApexSupervisorTests(unittest.TestCase):
         self.assertEqual(self.supervise('--resume', mode=mode), ['0 0', '8 0'])
         first = directory / 'attempt-1.log'
         self.assertEqual(first.read_text(), ''.join(self.rows[:149]) + self.rows[149][:24])
+
+    def test_startup_timeout_ignores_an_incomplete_first_update(self):
+        result = self.invoke('startup', '--startup-timeout', '1', '--stall-timeout', '4')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'timeout=startup completed=0', result.stderr)
+        self.assertEqual((self.root / 'startup/attempt-1.log').read_text(), self.rows[0][:24])
+        self.assertEqual((self.root / 'startup/result.log').read_text(), ''.join(self.rows))
+
+    def test_early_timeout_does_not_count_as_an_injected_stall(self):
+        result = self.invoke('startup', '--startup-timeout', '1', '--stall-timeout', '4',
+                             '--stall-after', '149')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'timeout=startup completed=0', result.stderr)
+        self.assertIn(b'requested stall was not observed', result.stderr)
+        self.assertFalse((self.root / 'startup/attempt-2.log').exists())
+
+    def test_startup_and_stall_deadlines_measure_different_phases(self):
+        calls = self.supervise('--startup-timeout', '2', '--stall-timeout', '0.65',
+                               '--max-restarts', '0', mode='steady')
+        self.assertEqual(calls, ['0 0'])
+
+    def test_stall_uses_complete_updates_and_recomputes_the_uncommitted_tail(self):
+        result = self.invoke('noisy', '--stall-after', '149', '--stall-timeout', '0.5')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'timeout=stall completed=149', result.stderr)
+        self.assertIn(b'exit=timeout completed=149 checkpoint_batch=8 recompute=21', result.stderr)
+        directory = self.root / 'noisy'
+        self.assertIn(b'still waiting', (directory / 'attempt-1.err').read_bytes())
+        self.assertEqual((directory / 'attempt-1.log').read_text(),
+                         ''.join(self.rows[:149]) + self.rows[149][:24])
+        self.assertEqual((directory / 'attempt-2.log').read_text(), ''.join(self.rows[128:]))
+        self.assertEqual((directory / 'result.log').read_text(), ''.join(self.rows))
+
+    def test_stall_at_a_boundary_precedes_publication(self):
+        options = ('--stall-timeout', '0.5', '--stall-after', '128')
+        self.assertEqual(self.supervise(*options), ['0 0 stall=128', '4 0'])
+        for mode in ('early_stall_checkpoint', 'ignored_stall'):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.supervise(*options, mode=mode, success=False),
+                                 ['0 0 stall=128'])
+                self.reject_resume(mode=mode)
+
+    def test_resume_after_stall_rechecks_replayed_updates(self):
+        mode = 'diverge'
+        self.supervise('--stall-timeout', '0.5', '--stall-after', '149', '--max-restarts', '0',
+                       mode=mode, success=False)
+        self.reject_resume('--stall-timeout', '1', '--stall-after', '15', mode=mode)
+        result = self.invoke(mode, '--resume', '--stall-timeout', '1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'replayed update 141 differs', result.stderr)
+        self.assertFalse((self.root / mode / 'result.log').exists())
+
+    def test_crash_and_stall_share_a_budget_then_resume_without_monitoring(self):
+        result = self.invoke('exhaust', '--crash-after', '149', '--stall-timeout', '0.5',
+                             '--max-restarts', '1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'timeout=stall completed=133', result.stderr)
+        self.assertIn(b'restart limit reached after learner exit timeout', result.stderr)
+        self.assertEqual(self.supervise('--resume', mode='exhaust'), ['0 149', '8 0', '8 0'])
+
+    def test_invalid_complete_updates_fail_without_retry(self):
+        result = self.invoke('invalid_progress', '--stall-timeout', '1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'invalid update 4', result.stderr)
+        self.assertNotIn(b'timeout=', result.stderr)
+        self.assertFalse((self.root / 'invalid_progress/attempt-2.log').exists())
+
+    def test_invalid_watchdog_options_never_launch_the_learner(self):
+        for options in (('--startup-timeout', '1'), ('--stall-after', '149'),
+                        ('--stall-timeout', '0'), ('--stall-timeout', 'inf'),
+                        ('--stall-timeout', '1', '--startup-timeout', '-1'),
+                        ('--stall-timeout', '1', '--startup-timeout', 'nan'),
+                        ('--stall-timeout', '1', '--stall-after', '0'),
+                        ('--stall-timeout', '1', '--stall-after', '256'),
+                        ('--stall-timeout', '3600', '--stall-after', '149'),
+                        ('--stall-timeout', '1', '--stall-after', '149', '--crash-after', '1')):
+            with self.subTest(options=options):
+                self.assertEqual(self.supervise(*options, success=False), [])
+                self.assertFalse((self.root / 'new run').exists())
 
     def test_user_cancellation_stops_without_retrying(self):
         directory = self.root / 'cancel'

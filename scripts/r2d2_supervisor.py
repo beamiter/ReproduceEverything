@@ -44,20 +44,21 @@ def completed_batches(path, start):
     return start + data.count(b'\n')
 
 
-class BatchWatchdog:
-    """Track completed updates independently of the learner's arrival log."""
+class ProgressWatchdog:
+    """Use the startup deadline until one complete unit of work is observed."""
 
-    def __init__(self, directory, attempt, start, startup_timeout, stall_timeout):
-        self.path = directory / f'attempt-{attempt}.progress'
-        self.path.touch(exist_ok=False)
+    def __init__(self, path, start, startup_timeout, stall_timeout, read_completed):
+        self.path = path
+        self.read_completed = read_completed
         self.start = self.completed = start
         self.stall_timeout = stall_timeout
         self.deadline = time.monotonic() + startup_timeout
 
-    def observe(self):
-        completed = completed_batches(self.path, self.start)
+    def observe(self, completed=None):
+        if completed is None:
+            completed = self.read_completed()
         if completed < self.completed:
-            raise ValueError(f'inconsistent batch progress in {self.path}')
+            raise ValueError(f'inconsistent progress in {self.path}')
         if completed > self.completed:
             self.completed = completed
             self.deadline = time.monotonic() + self.stall_timeout
@@ -65,6 +66,37 @@ class BatchWatchdog:
     def wait_seconds(self):
         self.observe()
         return min(0.25, self.stall_timeout, self.deadline - time.monotonic())
+
+
+class BatchWatchdog(ProgressWatchdog):
+    """The cue learner flushes one progress row after each batch."""
+
+    def __init__(self, directory, attempt, start, startup_timeout, stall_timeout):
+        path = directory / f'attempt-{attempt}.progress'
+        path.touch(exist_ok=False)
+        super().__init__(path, start, startup_timeout, stall_timeout,
+                         lambda: completed_batches(path, start))
+
+
+def add_timeout_options(parser, unit):
+    parser.add_argument('--stall-timeout', type=float, metavar='SECONDS',
+                        help=f'restart after this long without a completed {unit} (disabled by default)')
+    parser.add_argument('--startup-timeout', type=float, metavar='SECONDS',
+                        help=f'time for the first {unit} of each attempt (default max(300, stall timeout))')
+
+
+def configure_timeouts(parser, args):
+    for seconds in (args.startup_timeout, args.stall_timeout):
+        if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
+            parser.error('timeouts must be positive and finite')
+    if args.stall_timeout is None:
+        if args.startup_timeout is not None or args.stall_after is not None:
+            parser.error('startup-timeout and stall-after require --stall-timeout')
+    else:
+        if args.stall_after is not None and args.stall_timeout >= 3600:
+            parser.error('stall-after requires a stall-timeout below the one-hour demo limit')
+        if args.startup_timeout is None:
+            args.startup_timeout = max(300, args.stall_timeout)
 
 
 def run_attempt(command, directory, attempt, cancelled, lock_fd, watchdog):
@@ -217,10 +249,7 @@ def main():
                         help='save every N batches (default 5, inherited on resume)')
     parser.add_argument('--max-restarts', type=int, default=2,
                         help='automatic retries in this invocation (default 2)')
-    parser.add_argument('--stall-timeout', type=float, metavar='SECONDS',
-                        help='restart after this long without a completed batch (disabled by default)')
-    parser.add_argument('--startup-timeout', type=float, metavar='SECONDS',
-                        help='time for the first batch of each attempt (default max(300, stall timeout))')
+    add_timeout_options(parser, 'batch')
     demo = parser.add_mutually_exclusive_group()
     demo.add_argument('--crash-after', type=int, help='simulate one learner exit after batch N')
     demo.add_argument('--stall-after', type=int,
@@ -234,17 +263,7 @@ def main():
         parser.error('crash-after must be 1..19')
     if args.stall_after is not None and not 1 <= args.stall_after < BATCHES:
         parser.error('stall-after must be 1..19')
-    for seconds in (args.startup_timeout, args.stall_timeout):
-        if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
-            parser.error('timeouts must be positive and finite')
-    if args.stall_timeout is None:
-        if args.startup_timeout is not None or args.stall_after is not None:
-            parser.error('startup-timeout and stall-after require --stall-timeout')
-    else:
-        if args.stall_after is not None and args.stall_timeout >= 3600:
-            parser.error('stall-after requires a stall-timeout below the one-hour demo limit')
-        if args.startup_timeout is None:
-            args.startup_timeout = max(300, args.stall_timeout)
+    configure_timeouts(parser, args)
 
     # Record cancellation even when a signal arrives while Popen is returning.
     received = None

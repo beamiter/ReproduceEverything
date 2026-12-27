@@ -49,13 +49,16 @@ function payout_digest(result, learner)
 end
 
 function run_supervised_payout(args)
-    length(args) == 4 || error("expected DIR INTERVAL START_BATCH CRASH_UPDATE")
+    length(args) in (4, 5) || error("expected DIR INTERVAL START_BATCH CRASH_UPDATE [STALL_UPDATE]")
     dir = first(args)
     isdir(dir) || error("missing run directory")
     interval, start, crash = parse.(Int, args[2:4])
+    stall = length(args) == 5 ? parse(Int, args[5]) : 0
     1 <= interval < PAYOUT_BATCHES || error("invalid checkpoint interval")
     0 <= start < PAYOUT_BATCHES && start % interval == 0 || error("invalid start batch")
     crash == 0 || 16 * start < crash < 16 * PAYOUT_BATCHES || error("invalid crash update")
+    stall == 0 || (crash == 0 && 16 * start < stall < 16 * PAYOUT_BATCHES) ||
+        error("invalid stall update")
     path(batch) = joinpath(dir, "checkpoint-$batch.jls")
 
     project = dirname(Base.active_project())
@@ -77,6 +80,8 @@ function run_supervised_payout(args)
                 println("update=$n sha256=", bytes2hex(sha256(take!(io))))
                 flush(stdout)
                 n == crash && exit(86)
+                # Exercise timeout cleanup with all three workers still alive.
+                n == stall && sleep(3600)
             end
             for stop in start+interval:interval:PAYOUT_BATCHES-1
                 train_payout_batches!(learner, pids, stream, replay; stop_after=stop, on_update)

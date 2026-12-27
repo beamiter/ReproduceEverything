@@ -14,12 +14,14 @@ if __package__:
     from .apex_run import (BATCHES, PER_BATCH, UPDATES, finish_attempt, latest_checkpoint,
                             new_history, read_history, save_history)
     from .r2d2_run import ROOT, publish, run_directory
-    from .r2d2_supervisor import DEMO_EXIT, run_attempt
+    from .r2d2_supervisor import (DEMO_EXIT, ProgressWatchdog, add_timeout_options,
+                                  configure_timeouts, run_attempt)
 else:
     from apex_run import (BATCHES, PER_BATCH, UPDATES, finish_attempt, latest_checkpoint,
                            new_history, read_history, save_history)
     from r2d2_run import ROOT, publish, run_directory
-    from r2d2_supervisor import DEMO_EXIT, run_attempt
+    from r2d2_supervisor import (DEMO_EXIT, ProgressWatchdog, add_timeout_options,
+                                 configure_timeouts, run_attempt)
 
 
 UPDATE = re.compile(rb'update=([1-9][0-9]{0,2}) sha256=[0-9a-f]{64}')
@@ -71,13 +73,25 @@ def read_attempt(path, start, success, seen):
     return rows, summary, sha256(data).hexdigest()
 
 
-def check_boundary(start, completed, saved, interval, crash):
+def update_watchdog(path, start, seen, args):
+    # The bounded log already contains a flushed digest for each update.
+    # Use the same parser as recovery, ignoring a final partial write.
+    def completed_updates():
+        rows, _, _ = read_attempt(path, start, False, seen)
+        return start * PER_BATCH + len(rows)
+
+    return ProgressWatchdog(path, start * PER_BATCH, args.startup_timeout,
+                            args.stall_timeout, completed_updates)
+
+
+def check_boundary(start, completed, saved, interval, interruption):
     # A signal can arrive on either side of publication, but the next
-    # update cannot precede it. The injected exit is always before it.
+    # update cannot precede it. Both injected interruptions precede it.
     required = max(0, completed - 1) // (interval * PER_BATCH) * interval
     if not max(start, required) <= saved <= completed // PER_BATCH:
         raise ValueError('checkpoint does not match the completed updates')
-    if crash and (completed > crash or (completed == crash and saved != required)):
+    if interruption and (completed > interruption
+                         or (completed == interruption and saved != required)):
         raise ValueError('requested interruption was not observed')
 
 
@@ -93,8 +107,8 @@ def restore(directory, interval, seen):
             rows, digest = [], None
         else:
             rows, _, digest = read_attempt(path, start, False, seen)
-        crash = record.get('crash_after') if number == 1 else None
-        check_boundary(start, start * PER_BATCH + len(rows), end, record['interval'], crash)
+        demo = (record.get('crash_after') or record.get('stall_after')) if number == 1 else None
+        check_boundary(start, start * PER_BATCH + len(rows), end, record['interval'], demo)
         finish_attempt(directory, record, number, end, digest)
         committed.extend(rows[:(end - start) * PER_BATCH])
     return record, saved, committed
@@ -107,7 +121,8 @@ def train(args, directory, lock_fd, cancelled):
         print(f"resume attempts={len(record['attempts'])} checkpoint_batch={start} "
               f"resume_at={start * PER_BATCH + 1}", file=sys.stderr, flush=True)
     else:
-        record, start, committed = new_history(args.interval or 4, args.crash_after), 0, []
+        record = new_history(args.interval or 4, args.crash_after, args.stall_after)
+        start, committed = 0, []
     interval = record['interval']
     command = [args.julia, '-O0', '--startup-file=no', f'--project={ROOT / "rl"}',
                str(ROOT / 'examples/apex_supervised.jl'), str(directory), str(interval)]
@@ -119,20 +134,30 @@ def train(args, directory, lock_fd, cancelled):
         save_history(directory, record)
         attempt = len(record['attempts'])
         crash = args.crash_after if attempt == 1 else None
-        print(f'attempt={attempt} resume_at={start * PER_BATCH + 1} crash_after={crash or 0}',
-              file=sys.stderr, flush=True)
-        code = run_attempt(command + [str(start), str(crash or 0)], directory, attempt,
-                           cancelled, lock_fd, None)
+        stall = args.stall_after if attempt == 1 else None
+        path = directory / f'attempt-{attempt}.log'
+        launch = command + [str(start), str(crash or 0)]
+        if stall:
+            launch.append(str(stall))
+        print(f'attempt={attempt} resume_at={start * PER_BATCH + 1} crash_after={crash or 0}'
+              + (f' stall_after={stall}' if stall else ''), file=sys.stderr, flush=True)
+        watchdog = update_watchdog(path, start, seen, args) if args.stall_timeout else None
+        code = run_attempt(launch, directory, attempt, cancelled, lock_fd, watchdog)
         if cancelled():
             raise KeyboardInterrupt
-        path = directory / f'attempt-{attempt}.log'
         killed = os.name == 'posix' and code == -signal.SIGKILL
-        if code and not killed and not (crash and code == DEMO_EXIT):
+        if code not in (None, 0) and not killed and not (crash and code == DEMO_EXIT):
             raise RuntimeError(f'learner exit {code}, see {path.with_suffix(".err")}')
         rows, summary, digest = read_attempt(path, start, code == 0, seen)
         completed = start * PER_BATCH + len(rows)
+        # Cleanup can race a final write. The demo must time out at the
+        # requested update itself, not merely find it in the log afterward.
+        if stall and (code is not None or watchdog.completed != stall):
+            raise ValueError('requested stall was not observed')
+        if watchdog:
+            watchdog.observe(completed)
         saved = latest_checkpoint(directory, interval)
-        check_boundary(start, completed, saved, interval, crash)
+        check_boundary(start, completed, saved, interval, crash or stall)
         if crash and not killed and (code != DEMO_EXIT or completed != crash):
             raise ValueError('requested interruption was not observed')
         finish_attempt(directory, record, attempt, saved, digest)
@@ -148,10 +173,11 @@ def train(args, directory, lock_fd, cancelled):
 
         # A failed learner may have advanced the model and replay after the
         # last save. Only retain that prefix, but compare all repeated hashes.
+        reason = 'timeout' if code is None else code
         if retry == args.max_restarts:
-            raise RuntimeError(f'restart limit reached after learner exit {code}, see {path}')
+            raise RuntimeError(f'restart limit reached after learner exit {reason}, see {path}')
         committed.extend(rows[:(saved - start) * PER_BATCH])
-        print(f'attempt={attempt} exit={code} completed={completed} checkpoint_batch={saved} '
+        print(f'attempt={attempt} exit={reason} completed={completed} checkpoint_batch={saved} '
               f'recompute={completed - saved * PER_BATCH}', file=sys.stderr, flush=True)
         start = saved
 
@@ -166,15 +192,22 @@ def main():
                         help='checkpoint every N batches (default 4, inherited on resume)')
     parser.add_argument('--max-restarts', type=int, default=2,
                         help='automatic retries in this invocation (default 2)')
-    parser.add_argument('--crash-after', type=int, metavar='UPDATE',
-                        help='exit the first learner after this update, before checkpointing')
+    add_timeout_options(parser, 'update')
+    demo = parser.add_mutually_exclusive_group()
+    demo.add_argument('--crash-after', type=int, metavar='UPDATE',
+                      help='exit the first learner after this update, before checkpointing')
+    demo.add_argument('--stall-after', type=int, metavar='UPDATE',
+                      help='pause the first learner after this update (requires --stall-timeout)')
     args = parser.parse_args()
-    if args.resume and args.crash_after is not None:
-        parser.error('resume cannot inject a crash')
+    if args.resume and (args.crash_after is not None or args.stall_after is not None):
+        parser.error('resume cannot inject a crash or stall')
     if (args.interval is not None and not 1 <= args.interval < BATCHES) or args.max_restarts < 0:
         parser.error('interval must be 1..15 and max-restarts must be nonnegative')
     if args.crash_after is not None and not 1 <= args.crash_after < UPDATES:
         parser.error('crash-after must be 1..255')
+    if args.stall_after is not None and not 1 <= args.stall_after < UPDATES:
+        parser.error('stall-after must be 1..255')
+    configure_timeouts(parser, args)
 
     received = None
 
