@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>运控实验室 · ReproduceEverything</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f6f6f1;color:#18232c;font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{margin:0;background:#f6f6f1;color:#18232c;font:15px/1.65 system-ui,"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
 main{margin:auto;max-width:1140px;padding:28px 36px}
 header,nav,.row,.switch,.time{display:flex;align-items:center;gap:12px}
 header,.row{justify-content:space-between}
@@ -49,6 +49,32 @@ footer{border-top:1px solid #ccd3d1;padding:14px 0}pre{font-size:12px;white-spac
 .bar:after{content:"";position:absolute;top:-5px;height:21px;border-left:1px dashed white;left:var(--line)}
 .stones b{grid-column:1/-1;margin-top:7px}
 .stones small{color:#e9f0f1;text-align:right}
+.filters,.downloads,.slider{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.filters{border-block:1px solid #ccd3d1;padding:12px 0}
+select,.downloads button,.reset{font:inherit;border:1px solid #b7c7c2;background:#fff;color:#005c53;padding:5px 9px;border-radius:6px;cursor:pointer}
+.filters label,.downloads,.reset{font-size:14px}
+.filters select{margin-left:7px;max-width:100%}
+.reset{margin-left:auto}
+.slider{gap:8px;margin:10px 0}
+.slider input{min-width:65px;flex:1;accent-color:#006c61}
+.slider output{min-width:4em;text-align:right;color:#006c61;font-weight:700}
+#curves{margin-top:12px}
+#review{scroll-margin-top:230px}
+#review .keys{justify-content:space-between}
+#review .grid{margin-bottom:20px}
+#review .note{margin:8px 0}
+#clipKey{overflow-wrap:anywhere;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr));gap:3px 10px}
+#reviewResults{max-height:330px;overflow:auto;margin:10px 0 14px}
+#reviewResults table{min-width:700px;margin:0}
+#reviewResults th{position:sticky;top:0;background:#e6ebe7;color:#263942;z-index:1}
+#reviewResults tr>:first-child{position:sticky;left:0;background:#e6ebe7}
+#reviewResults th:first-child{z-index:2}
+#reviewResults td,#reviewResults th{padding:7px 8px}
+#reviewResults tr:nth-child(even){background:#ffffff9e}
+#reviewResults .gain{color:#006c61;font-weight:bold}
+#reviewResults .loss{color:#a33a07;font-weight:bold}
+.downloads{gap:8px}
+.downloads button:first-child{background:#006c61;color:#fff}
 [hidden]{display:none!important}
 @media(max-width:850px){main{padding:18px}
 .grid{grid-template-columns:1fr;gap:18px}
@@ -59,10 +85,15 @@ footer{border-top:1px solid #ccd3d1;padding:14px 0}pre{font-size:12px;white-spac
 .switch button{min-width:49px;padding:5px 10px}
 header small,nav b{display:none}
 nav{margin:20px 0;gap:22px;font-size:14px}
+.reset{margin-left:0}
 .keys{gap:9px;font-size:12px}td,th{font-size:13px}
 .stones{grid-template-columns:52px 1fr 62px}
 .grid>*{min-width:0}
 .row{gap:6px;margin-bottom:10px}h1{letter-spacing:-.6px}}
+@media(max-width:520px){nav{gap:0;justify-content:space-between}
+.filters{gap:8px 12px}
+#review .grid{display:flex;flex-direction:column-reverse;align-items:stretch}
+.slider{font-size:14px}.downloads{font-size:13px}}
 @media(max-width:365px){main{padding:12px}
 header{font-size:13px}
 header svg{width:27px}h1{font-size:22px}
@@ -71,7 +102,7 @@ header svg{width:27px}h1{font-size:22px}
 </style>
 <main>
 <header><div><svg width="38" height="27" viewBox="0 0 38 27" aria-hidden="true"><path d="M19 13.5C5 -10 -6 31 11 20S29 -2 34 10S26 28 19 13.5" fill="none" stroke="#006c61" stroke-width="3.5"/><circle cx="19" cy="13" r="3" fill="#f29255"/></svg>ReproduceEverything　/　运控实验室</div><small>MuJoCo 仿真　·　50 Hz 控制</small></header>
-<nav aria-label="实验"><button><b>01</b>双环转向</button><button><b>02</b>走停重启</button><button><b>03</b>踏石跨区</button></nav>
+<nav aria-label="实验"><button><b>01</b>双环转向</button><button><b>02</b>走停重启</button><button><b>03</b>踏石跨区</button><button><b>04</b>判据复核</button></nav>
 <section>
 <div class="row"><h1>走完两个圆，能回到起点吗？</h1><div class="switch" id="robot"><button>G1</button><button>H1</button><button>H1-2</button></div></div>
 <p class="muted">Unitree RL Gym　/　以 0.5 米每秒前进，左转和右转各 20 秒，形成一条 8 字路线。</p>
@@ -105,6 +136,39 @@ header svg{width:27px}h1{font-size:22px}
 <p>条形长度表示骨盆末位置沿指令方向的坐标，左侧数字为种子。选择条形查看左右脚的承重帧数。通过要求全程未跌倒、末位置超过 5.2 米，且两脚都曾在界外承重。</p>
 <p class="note">三种策略各跑四个起点。只对照这批回合，不据此推断其他地形上的成功率。</p></div></div>
 </section>
+<section hidden id="review">
+<div class="row"><h1>偏移上限会改变结论吗？</h1><button class="reset" id="restore">恢复原判据</button></div>
+<p class="muted">SuperVisualMimic　/　对走停重启的配对记录重新评分。只改判据，保持轨迹、前进距离、落脚数和末速要求不变。</p>
+<div class="filters">
+ <label>起点<select id="clip"><option value="">全部片段</option></select></label>
+ <label>种子<select id="seeds"><option value="2-21">2–21</option><option value="2-11">2–11</option><option value="12-21">12–21</option></select></label>
+ <span id="sample" class="muted"></span>
+</div>
+<div class="grid">
+ <div class="plot">
+  <div class="keys"><b>通过回合数</b><span><i style="--c:#ffab73"></i>原策略</span><span><i style="--c:#58e5ba;border-top-style:dashed"></i>制动后等待</span></div>
+  <svg id="curves" viewBox="0 0 540 340" role="img" aria-label="固定另一项上限，每隔一厘米重新计算通过数，竖线为当前上限"></svg>
+  <div class="keys">每张图只改变横轴上的上限，按 1 厘米递增。白色竖线对应当前设置。</div>
+ </div>
+ <div>
+  <h2>允许的最大偏移</h2>
+  <label class="slider">全程横向<input type="range" min="0" max="100" value="50" id="lateral"><output for="lateral" id="latValue"></output></label>
+  <label class="slider">静止漂移<input type="range" min="0" max="50" value="25" id="drift"><output for="drift" id="driftValue"></output></label>
+  <table><thead><tr><th>策略</th><th>通过</th><th>跌倒</th><th>其他未通过</th></tr></thead><tbody id="scores"></tbody></table>
+  <div id="transitions" aria-live="polite"></div>
+  <p class="note">静止漂移取热身和两次停车中相对各自起点的最大距离。全程横向偏移以初始朝向为准。两项等于上限时均视为达标。</p>
+ </div>
+</div>
+<div class="row">
+ <h2>配对明细</h2>
+ <div class="downloads"><button id="exportPairs">导出配对 CSV</button><button id="exportSweep">导出扫描 CSV</button></div>
+</div>
+<p class="muted">偏移与漂移单位为厘米，按原始精度判定。跌倒仍计入总数，未完成的测量用横线表示。表中时刻从回合开始计。小屏可左右滑动查看。</p>
+<div id="reviewResults" tabindex="0" role="region" aria-label="配对明细，可横向滚动">
+ <table><thead><tr><th>起点 / 种子</th><th>原策略</th><th>横向</th><th>漂移</th><th>制动后等待</th><th>横向</th><th>漂移</th><th>通过变化</th></tr></thead><tbody id="episodes"></tbody></table>
+</div>
+<p class="muted" id="clipKey"></p>
+</section>
 <footer><details><summary>数据来源与 SHA-256 校验值</summary><p>本页读取仓库内的实测记录。重新生成时用 Python 标准库核对分组、起点和统计。仿真测试与实机表现可能不同。</p><pre id="sources"></pre></details></footer>
 </main>
 <script type="application/json" id="data"><!--DATA--></script>
@@ -137,9 +201,9 @@ function group(container, update, initial = 0) {
   });
   choose(initial);
 }
-group(document.querySelector('nav'), (i) =>
-  document.querySelectorAll('section').forEach((s, j) => (s.hidden = i !== j))
-);
+group(document.querySelector('nav'), (i) => {
+  document.querySelectorAll('section').forEach((s, j) => (s.hidden = i !== j));
+}, location.hash === '#review' ? 3 : 0);
 const labels = ['原始', '航向', '航向＋位置'],
   colors = ['#ffab73', '#a6adff', '#58e5ba', '#fff'];
 function showTurns(i) {
@@ -356,6 +420,125 @@ group(el('direction'), (i) => {
   }
   group(el('bars'), (j) => (el('load').textContent = details[j]));
 });
+const clips = [...new Set(data.restarts.map(r => r.clip))];
+const mark = clip => String.fromCharCode(65 + clips.indexOf(clip));
+for (const clip of clips) {
+  el('clip').add(new Option(mark(clip), clip));
+  const label = document.createElement('span');
+  label.textContent = mark(clip) + '　' + clip;
+  el('clipKey').append(label);
+}
+const reasons = {
+  stand:'热身', walk1:'首段行走', stop1:'首次停车', walk2:'重启行走', stop2:'末次停车',
+  forward:'前进不足', steps:'落脚不足', speed:'末速超限', lateral:'横向超限', drift:'漂移超限'
+};
+function failures(check, lateral, drift) {
+  if (check.stage) return [check.stage];
+  const codes = check.fixed.slice();
+  if (check.lateral > lateral) codes.push('lateral');
+  if (check.drift > drift) codes.push('drift');
+  return codes;
+}
+function tally(rows, lateral, drift) {
+  const n = [0, 0, 0, 0];
+  for (const r of rows) {
+    const [a, b] = r.checks.map(c => !failures(c, lateral, drift).length);
+    n[Number(a) + 2 * Number(b)]++;
+  }
+  return {baseline:n[1]+n[3], settled:n[2]+n[3], neither:n[0], baseline_only:n[1], settled_only:n[2], both:n[3]};
+}
+function download(name, rows) {
+  const encode = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
+  const text = rows.map(row => row.map(encode).join(',') + '\r\n').join('');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], {type:'text/csv;charset=utf-8'}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function curve(values, title, chosen, y, total) {
+  const max = values.length - 1;
+  const x = i => 38 + 474 * i / max, height = count => y + 126 - 93 * count / total;
+  let svg = '<text x="38" y="' + (y+16) + '">' + title + '上限（厘米）</text>';
+  for (const n of [0, total/2, total]) {
+    svg += '<path stroke="#3b515f" d="M38 ' + height(n) + 'h474"/>' +
+      '<text text-anchor="end" x="31" y="' + (height(n)+5) + '">' + n + '</text>';
+  }
+  for (let n = 0; n <= max; n += max / 5)
+    svg += '<text text-anchor="middle" x="' + x(n) + '" y="' + (y+148) + '">' + n + '</text>';
+  svg += '<path stroke="white" opacity=".65" d="M' + x(chosen) + ' ' + (y+28) + 'v104"/>';
+  for (const [key, color, dash] of [['baseline','#ffab73',''], ['settled','#58e5ba','6 4']]) {
+    const line = values.map((v,i) => (i ? 'H' + x(i) + 'V' : 'M38 ') + height(v[key])).join('');
+    svg += '<path fill="none" stroke="' + color + '" stroke-dasharray="' + dash +
+      '" stroke-width="2.5" d="' + line + '"/><circle fill="' + color + '" cx="' + x(chosen) +
+      '" cy="' + height(values[chosen][key]) + '" r="4"/>';
+  }
+  return svg;
+}
+function review() {
+  const clip = el('clip').value, [lo, hi] = el('seeds').value.split('-').map(Number);
+  const rows = data.restarts.filter(r => (!clip || r.clip === clip) && lo <= r.seed && r.seed <= hi);
+  const lat = +el('lateral').value, stop = +el('drift').value;
+  el('latValue').textContent = lat + ' cm';
+  el('driftValue').textContent = stop + ' cm';
+  el('sample').textContent = rows.length + ' 对回合，含跌倒';
+  const sweep = [];
+  function scan(axis, max) {
+    return Array.from({length:max+1}, (_, i) => {
+      const lateral = (axis === 'lateral' ? i : lat)/100, drift = (axis === 'drift' ? i : stop)/100;
+      const result = tally(rows, lateral, drift);
+      sweep.push([clip || 'all',lo,hi,axis,lateral,drift,rows.length,...Object.values(result)]);
+      return result;
+    });
+  }
+  const a = scan('lateral', 100), b = scan('drift', 50), current = a[lat];
+  el('curves').innerHTML = '<g fill="#dce7ec" font-size="15">' +
+    curve(a, '全程横向', lat, 0, rows.length) + curve(b, '静止漂移', stop, 175, rows.length) + '</g>';
+  el('scores').innerHTML = ['原策略','制动后等待'].map((label,j) => {
+    const pass = j ? current.settled : current.baseline;
+    const falls = rows.filter(r => r.falls[j] !== null).length;
+    return '<tr><td>' + label + '</td><td>' + pass + '</td><td>' + falls + '</td><td>' +
+      (rows.length-pass-falls) + '</td></tr>';
+  }).join('');
+  const archived = [0,1].map(j => rows.filter(r => r.passed[j]).length);
+  el('transitions').textContent = '增加等待后，' + current.settled_only + ' 对由失败转为通过，' +
+    current.baseline_only + ' 对由通过转为失败。按原判据（50 / 25 厘米），通过数为 ' +
+    archived.join(' → ') + '。';
+  const pairs = [];
+  const cm = x => x === null ? '—' : (x*100).toFixed(2);
+  el('episodes').innerHTML = rows.map(r => {
+    const pair = [r.clip,r.seed,...r.walks,r.delayed,lat/100,stop/100];
+    const passed = [];
+    let cells = '<td>' + mark(r.clip) + ' / ' + r.seed + '</td>';
+    r.checks.forEach((c,j) => {
+      const codes = failures(c,lat/100,stop/100);
+      const result = c.stage ? reasons[c.stage] + '跌倒 ' + (r.falls[j]/50).toFixed(2) + ' s' :
+        codes.map(k => reasons[k]).join('、') || '通过';
+      cells += '<td>' + result + '</td><td>' + cm(c.lateral) + '</td><td>' + cm(c.drift) + '</td>';
+      passed.push(!codes.length);
+      pair.push(r.falls[j],c.stage,c.lateral,c.drift,Number(r.passed[j]),Number(!codes.length),
+                c.stage ? 'fall' : codes.join('|'));
+    });
+    const delta = Number(passed[1]) - Number(passed[0]);
+    pairs.push([...pair,delta]);
+    return '<tr>' + cells + '<td class="' + (delta > 0 ? 'gain' : delta < 0 ? 'loss' : '') +
+      '">' + ['−1','0','+1'][delta+1] + '</td></tr>';
+  }).join('');
+  el('reviewResults').scrollTop = 0;
+  const metrics = ['fall_frame','fall_stage','lateral_m','drift_m','archived_pass','pass','failed_checks'];
+  el('exportPairs').onclick = () => download('restart-pairs.csv', [
+    ['clip','seed','walk1_frames','walk2_frames','delayed_frames','lateral_limit_m','drift_limit_m',
+     ...['baseline','settled'].flatMap(p => metrics.map(k => p + '_' + k)), 'delta_pass'], ...pairs]);
+  el('exportSweep').onclick = () => download('restart-sweep.csv', [
+    ['clip','seed_min','seed_max','axis','lateral_limit_m','drift_limit_m','pairs',...Object.keys(current)], ...sweep]);
+}
+for (const key of ['clip','seeds','lateral','drift']) el(key).oninput = review;
+el('restore').onclick = () => {
+  el('lateral').value = 50;
+  el('drift').value = 25;
+  review();
+};
+review();
 el('sources').textContent = Object.entries(data.sources)
   .map(([name, hash]) => name + '\n' + hash)
   .join('\n\n');

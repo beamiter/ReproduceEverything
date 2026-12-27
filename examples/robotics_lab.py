@@ -60,28 +60,61 @@ def turns(report, commands):
     return dict(reference=reference, models=models)
 
 
+def fall_stage(frame, walks, schedule):
+    """The sampled frame that ends each command still belongs to that command."""
+    if frame is None:
+        return None
+    require(type(frame) is int and frame > 0, 'invalid fall frame')
+    for stage, length in zip(('stand', 'walk1', 'stop1', 'walk2', 'stop2'),
+                             (schedule['stand'], walks[0], schedule['stop'], walks[1], schedule['stop'])):
+        if frame <= length:
+            return stage
+        frame -= length
+    raise ValueError('fall after the scheduled stop')
+
+
 def check_walk(row, rules, schedule):
     """Recompute the pass flag from the measured segments, including early falls."""
     walks, segments, fall = row['walks'], row['segments'], row['fall']
-    require(len(walks) == 2 and all(schedule['min_walk'] <= w <= schedule['max_walk'] for w in walks),
+    require(len(walks) == 2 and all(type(w) is int and schedule['min_walk'] <= w <= schedule['max_walk']
+                                   for w in walks),
             'invalid walk durations')
     end = schedule['stand'] + sum(walks) + 2*schedule['stop']
-    require(row['steps'] == (end if fall is None else fall) and 0 < row['steps'] <= end,
+    require(row['mode'] == 'timing' and type(row['steps']) is int and 0 < row['steps'] <= end
+            and ((fall is None and row['fall_s'] is None and row['steps'] == end)
+                 or (type(fall) is int and row['steps'] == fall and row['fall_s'] is not None
+                     and math.isclose(row['fall_s'], fall/50, rel_tol=1e-12))),
             'inconsistent walk length')
+    require(all(math.isfinite(row[k]) and row[k] >= 0 for k in ('warmup_drift', 'max_lateral')),
+            'invalid drift measurement')
     count = sum(row['steps'] > start for start in
                 (schedule['stand'], schedule['stand'] + walks[0] + schedule['stop']))
     require(len(segments) == count, 'missing walk segment')
+    fixed = set()
+    drift = row['warmup_drift']
     for i, segment in enumerate(segments):
-        passed = ((fall is None or i+1 < count)
-                  and segment['forward'] >= rules['min_forward']*walks[i]/250
-                  and segment['left']+segment['right'] >= math.ceil(rules['min_steps']*walks[i]/250)
-                  and segment['stop_drift'] <= rules['max_stand_drift']
-                  and segment['end_speed'] <= rules['max_end_speed'])
+        require(math.isfinite(segment['forward']) and
+                all(math.isfinite(segment[k]) and segment[k] >= 0 for k in ('stop_drift', 'end_speed'))
+                and all(type(segment[k]) is int and segment[k] >= 0 for k in ('left', 'right')),
+                'invalid segment measurement')
+        limits = {'forward': segment['forward'] >= rules['min_forward']*walks[i]/250,
+                  'steps': segment['left']+segment['right'] >= math.ceil(rules['min_steps']*walks[i]/250),
+                  'speed': segment['end_speed'] <= rules['max_end_speed']}
+        fixed.update(key for key, ok in limits.items() if not ok)
+        drift = max(drift, segment['stop_drift'])
+        passed = ((fall is None or i+1 < count) and all(limits.values())
+                  and segment['stop_drift'] <= rules['max_stand_drift'])
         require(segment['duration'] == walks[i] and segment['passed'] == passed,
                 'inconsistent segment outcome')
     passed = (fall is None and row['warmup_drift'] <= rules['max_stand_drift']
               and row['max_lateral'] <= rules['max_lateral'] and all(s['passed'] for s in segments))
     require(row['passed'] == passed, 'inconsistent restart outcome')
+    require(all(row[k] == sum(s[k] for s in segments) for k in ('forward', 'left', 'right')),
+            'inconsistent segment totals')
+    # Partial records are excluded from drift comparisons but still count as failures.
+    if fall is not None:
+        return dict(stage=fall_stage(fall, walks, schedule), lateral=None, drift=None, fixed=[])
+    return dict(stage=None, lateral=row['max_lateral'], drift=drift, fixed=sorted(fixed))
 
 
 def restarts(base, held):
@@ -89,6 +122,8 @@ def restarts(base, held):
     for field in ('policy_sha256', 'seeds', 'perturbations', 'rules', 'schedule', 'tracking'):
         require(base[field] == held[field], f'different restart conditions: {field}')
     require(base['seeds'] == 21 and base['dwell'] == 0 and held['dwell'] == 65, 'wrong timing study')
+    require(base['rules']['max_lateral'] == 0.5 and base['rules']['max_stand_drift'] == 0.25,
+            'unexpected drift limits')
     require(base['schedule']['stop'] == 100 and base['tracking'] == {'period': 25, 'braking': 35},
             'unexpected braking schedule')
 
@@ -97,6 +132,7 @@ def restarts(base, held):
         entries = {(r['name'], r['seed']): r for r in rows}
         names = {r['name'] for r in rows}
         require(len(names) == 6 and len(entries) == len(rows) and
+                all(type(r['seed']) is int and type(r['passed']) is bool for r in rows) and
                 entries.keys() == {(n, s) for n in names for s in range(1, 22)},
                 'duplicate or missing restart')
         require(sum(r['passed'] for r in rows) == report['stats']['passed'] and
@@ -111,13 +147,12 @@ def restarts(base, held):
         x, y = a[name, seed], b[name, seed]
         require(x['walks'] == y['walks'] and x['segments'][:1] == y['segments'][:1],
                 'unmatched first walk')
-        for row in (x, y):
-            check_walk(row, base['rules'], base['schedule'])
+        checks = [check_walk(row, base['rules'], base['schedule']) for row in (x, y)]
         require(y['delayed'] == ((-x['walks'][0]) % 25 if len(y['segments']) == 2 else 0),
                 'inconsistent restart delay')
         if seed == 1:  # Unperturbed resets are not part of either cohort.
             continue
-        pairs.append(dict(clip=name, seed=seed, walks=x['walks'], delayed=y['delayed'],
+        pairs.append(dict(clip=name, seed=seed, walks=x['walks'], delayed=y['delayed'], checks=checks,
                           passed=[x['passed'], y['passed']], falls=[x['fall'], y['fall']]))
     return pairs
 

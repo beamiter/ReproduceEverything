@@ -1,5 +1,6 @@
 """Audit the shipped experiment records without Julia, weights or simulators."""
 
+from collections import Counter
 import json
 import unittest
 
@@ -59,6 +60,62 @@ class RoboticsLabTests(unittest.TestCase):
         row['segments'][1]['forward'] = 0
         with self.assertRaisesRegex(ValueError, 'segment outcome'):
             lab.check_walk(row, report['rules'], report['schedule'])
+
+    def test_regrading_preserves_fixed_checks_and_excludes_partial_measurements(self):
+        rows = lab.collect()['restarts']
+        stages = [Counter(r['checks'][i]['stage'] for r in rows) for i in (0, 1)]
+        self.assertEqual(stages, [
+            {None: 80, 'walk1': 1, 'stop1': 3, 'walk2': 34, 'stop2': 2},
+            {None: 75, 'walk1': 1, 'stop1': 3, 'walk2': 36, 'stop2': 5}])
+        for row in rows:
+            for check, fall in zip(row['checks'], row['falls']):
+                self.assertEqual(check['stage'] is None, fall is None)
+                if fall is not None:
+                    self.assertIsNone(check['lateral'])
+                    self.assertIsNone(check['drift'])
+
+        def grade(row, lateral, drift):
+            return [c['stage'] is None and not c['fixed'] and c['lateral'] <= lateral
+                    and c['drift'] <= drift for c in row['checks']]
+
+        self.assertTrue(all(grade(r, .5, .25) == r['passed'] for r in rows))
+        for lateral, drift, counts in [(.5, .25, (35, 16, 10, 59)), (.25, .25, (64, 13, 10, 33)),
+                                       (.5, .1, (97, 9, 5, 9)), (1, .5, (30, 16, 10, 64))]:
+            scores = Counter(tuple(grade(r, lateral, drift)) for r in rows)
+            self.assertEqual(tuple(scores[a, b] for b in (False, True) for a in (False, True)), counts)
+        self.assertEqual([c['fixed'] for r in rows for c in r['checks'] if c['fixed']], [['speed']])
+
+    def test_fall_stages_include_command_end_frame(self):
+        schedule = {'stand': 50, 'stop': 100}
+        for start, end, label in [(1, 50, 'stand'), (51, 175, 'walk1'), (176, 275, 'stop1'),
+                                  (276, 575, 'walk2'), (576, 675, 'stop2')]:
+            for frame in (start, end):
+                self.assertEqual(lab.fall_stage(frame, [125, 300], schedule), label)
+        with self.assertRaisesRegex(ValueError, 'fall after'):
+            lab.fall_stage(676, [125, 300], schedule)
+
+    def test_regrading_uses_all_stops_and_rejects_corrupt_sources(self):
+        report = read('supervisualmimic/results/balance/settled-timing.json')
+        row = next(r for r in report['rows'] if r['passed'])
+
+        def check():
+            return lab.check_walk(row, report['rules'], report['schedule'])
+
+        row['max_lateral'] = .5
+        for target, field in [(row, 'warmup_drift')] + [(s, 'stop_drift') for s in row['segments']]:
+            old, target[field] = target[field], .25
+            self.assertEqual(check()['drift'], .25)
+            target[field] = old
+        row['segments'][0]['end_speed'] = float('nan')
+        with self.assertRaisesRegex(ValueError, 'segment measurement'):
+            check()
+        row = next(r for r in report['rows'] if r['fall'])
+        row['max_lateral'] = float('inf')
+        with self.assertRaisesRegex(ValueError, 'drift measurement'):
+            check()
+        row['fall_s'] += .02
+        with self.assertRaisesRegex(ValueError, 'walk length'):
+            check()
 
     def test_crossing_direction_state_and_totals(self):
         reports = {p: read(f'rpl/results/stones/crossing/{p}-backward.json') for p in lab.POLICIES}
