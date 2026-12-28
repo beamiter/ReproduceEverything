@@ -122,6 +122,7 @@ include("handoff.jl")
 include("reacquire.jl")
 include("learning_curve.jl")
 include("demo_coverage.jl")
+include("phase_readout.jl")
 include("gradient_comparison.jl")
 include("optimizer.jl")
 

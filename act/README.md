@@ -28,6 +28,8 @@ Julia 直接读取两套公开 Safetensors，执行视觉网络、Transformer、
 
 [分阶段对照](TRAINING.md#逐个检查点对照)把 Adam 更新和残差读出层拟合分开。第 40 轮到第 120 轮，拟合前的验证动作误差下降，20 个新初态中的末段独持却从 19 次减少到 17 次。另可[逐分量比较原尺寸 ACT 的梯度](GRADIENTS.md)，用两套公开权重核对前向损失和反向传播。
 
+[示范覆盖实验](DEMO_COVERAGE.md)在相同 16 个初态上对照 6 种网格和 3 种拟合方法。[原尺寸 ACT 的闭环对照](READOUTS.md)在同一次训练的第 30 和 90 次更新后各评测 5 种读出方式。只需 Julia 与项目依赖即可从仓库内的轨迹生成离线对照页。
+
 [![从零训练与 LeRobot 策略在同一初态下的实测回放](results/handoff/preview.png)](TRAINING.md)
 
 从 `act/` 目录生成交互报告。打开 `runs/Handoff.html` 即可对照 100 组轨迹、查看接触奖励和训练曲线。只生成报告无需仿真或公开权重。

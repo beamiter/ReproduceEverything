@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原尺寸 ACT · 读出层与双臂交接</title>
+<style>
+:root{--ink:#142c3e;--muted:#4c6574;--rule:#dae4e8;--a:#ab4b26;--b:#007269;--bg:#f4f6f7;
+  background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1250px;margin:22px auto 38px;padding:0 22px}
+small,p,label{color:var(--muted);font-size:13px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2.6vw,31px);margin-bottom:3px;letter-spacing:.01em}h2{font-size:18px}
+.row,.options,label,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.row{justify-content:space-between}
+header{padding:6px 0 7px}
+section{background:white;border:1px solid var(--rule);border-radius:15px;padding:18px 22px;margin-top:14px}
+button,select{font:inherit;cursor:pointer;font-size:14px;background:white;color:var(--ink);padding:7px 11px;border:1px solid #b3c7cf;border-radius:7px}
+button:hover,select:hover{border-color:var(--b);color:var(--b)}
+button.main{background:var(--ink);color:white;border-color:var(--ink)}
+button.main:hover{background:#25475c}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #397aca;outline-offset:2px}
+.legend{margin:12px 0 5px;font-size:13px;color:var(--muted);gap:17px}
+.before{color:var(--a)}.after{color:var(--b)}.legend b:before{display:inline-block;content:"";width:15px;height:4px;vertical-align:middle;margin-right:5px;background:currentColor}
+.scroll{overflow:auto;margin:8px 0 10px}
+table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:14px}
+td,th{border-bottom:1px solid var(--rule);padding:8px 10px;text-align:center}
+th{color:var(--muted);font-weight:500;font-size:13px;padding-top:4px}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:white;z-index:1}
+td:first-child{font-weight:600}
+tbody tr{cursor:pointer}tr:hover td,tr.active td{background:#f1f8f7}
+.active td:first-child{box-shadow:inset 3px 0 0 var(--b)}
+td button{font-weight:600;font-size:14px;border:0;border-radius:4px;padding:3px;color:var(--ink);background:none}
+td .before,td .after{font-weight:600}
+.arrow{color:#90a1ab;margin:0 6px}
+.info{border-radius:9px;background:#f3f6f8;padding:10px 13px;font-size:14px}
+#detail{margin-top:12px;display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2.3fr);gap:25px}
+#strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:9px 0 10px}
+#strip button{min-width:0;background:white;font-size:13px;padding:6px 0;border-color:var(--rule)}
+#strip button[aria-pressed=true]{color:var(--ink);border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#strip button:hover{background:#f6f9fa}
+#strip span{display:flex;gap:3px;margin:5px 6px 1px}
+#strip i{height:5px;width:50%;border-radius:2px;background:#dce4ea}
+#strip i.yes0{background:var(--a)}#strip i.yes1{background:var(--b)}
+#trace{width:100%;height:235px;display:block;cursor:crosshair}
+#step{width:100%;accent-color:var(--b);margin:5px 0}
+#cursor{display:flex;gap:2px 16px;flex-wrap:wrap;font-size:13px}
+#explanation{margin:6px 0 0}
+footer{padding:14px 2px;font-size:13px;color:var(--muted)}
+@media(max-width:915px){
+  #detail{grid-template-columns:minmax(0,1fr);gap:12px}
+  #strip{grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}
+  section{padding:15px}body{padding:0 12px}td,th{padding:6px}
+}
+@media(max-width:550px){
+  body{margin-top:12px;padding:0 9px}section{padding:12px}
+  td,th,button,select,td button{font-size:13px}label,.row,.options{gap:7px}
+  #strip{grid-template-columns:repeat(4,1fr)}
+  .legend{gap:5px 12px}#trace{height:216px}
+}
+</style>
+<header class="row">
+  <div><h1>原尺寸 ACT 的双臂交接</h1><p id="meta"></p></div>
+  <div class="options"><button id="reset">还原</button><button class="main" id="all">导出本组 CSV</button></div>
+</header>
+<section>
+  <div class="row">
+    <h2>动作误差与交接表现</h2>
+    <label>评测初态
+      <select id="split">
+        <option value="1">新增 12 个 · 15000–15011</option>
+        <option value="0">原有 12 个 · 9000–9011</option>
+        <option value="2">合并 24 个</option>
+      </select>
+    </label>
+  </div>
+  <div class="legend"><b class="before" id="before"></b><b class="after" id="after"></b><span>箭头左、右分别为前后两个检查点。点击行切换读出方式，小屏可横向滚动</span></div>
+  <div class="scroll">
+    <table id="results">
+      <thead><tr><th>读出方式</th><th>验证 MAE</th><th>执行 MAE</th><th>峰值 ≥ 1</th><th>峰值 ≥ 2</th><th>高度 &gt; 10 cm</th><th>曾得 4 分</th><th>末段独持</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p class="info" id="message" aria-live="polite"></p>
+  <p id="explanation">验证 MAE 在校准示范的观测上计算。执行 MAE 比较实际发出的动作与相同初态的专家目标。高度取第 101–300 步的最大值。末段独持要求最后至少 10 步左手双指独立夹持且方块中心高于 10 cm。</p>
+</section>
+<section>
+  <div class="row">
+    <h2 id="title">逐初态对照</h2>
+    <div class="options">
+      <label>标记条件<select id="metric"><option value="peak1">峰值 ≥ 1</option><option value="peak2">峰值 ≥ 2</option><option value="lift">高度 &gt; 10 cm</option><option value="success">曾得 4 分</option><option value="hold">末段独持</option></select></label>
+      <button id="download">导出逐步 CSV</button>
+    </div>
+  </div>
+  <div id="detail">
+    <div>
+      <div id="strip"></div>
+      <p>每个编号下方的两条色块分别表示两个检查点。灰色表示不满足所选条件。</p>
+      <div class="scroll"><table id="small"><thead><tr><th>执行 MAE</th><th class="before"></th><th class="after"></th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div>
+      <div class="row">
+        <b id="trace-title"></b>
+        <select id="series" aria-label="逐步指标"><option value="action_mae">动作绝对误差均值</option><option value="height">方块高度 (cm)</option><option value="rewards">接触奖励</option></select>
+      </div>
+      <canvas id="trace" aria-label="两个检查点的逐步轨迹"></canvas>
+      <input type="range" id="step" min="1" max="300" value="100" aria-label="执行步号">
+      <div id="cursor" aria-live="polite"></div>
+      <p id="extent"></p>
+    </div>
+  </div>
+</section>
+<footer>接近、抓取、递交各 100 步。按阶段拟合与平均动作使用已知的阶段编号。专家在第三段使用固定目标，因此第三段误差低不能单独说明视觉定位准确。各方法共用一次训练过程和两组初态，分别统计已有初态与新增初态。</footer>
+<script type="application/json" id="data">__READOUTS__</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const runs=JSON.parse(el('data').textContent);
+const names={raw:'原始动作头',shared:'共享拟合',query:'分位置拟合',phase:'按阶段拟合',mean:'平均动作'};
+const tips={
+  raw:'直接使用训练得到的动作头，每 100 步重新观测。',
+  shared:'每个查询共用一个线性动作头，重新拟合 7,182 个系数。',
+  query:'按查询索引分别拟合 100 个动作头，三个阶段共用同一组映射。',
+  phase:'按阶段选择动作头，将当前 100 个隐藏向量取均值，一次预测这一段的全部动作。',
+  mean:'直接执行训练示范在各时刻的平均动作，不读取图像或关节状态。'
+};
+const order=Object.keys(names),phases=['接近','抓取','递交'];
+const counts=runs.map(r=>r.updates);
+const labels=counts.map(n=>n+' 次更新');
+el('meta').textContent='同一次训练 · '+runs[0].config.demos+' 条训练示范 · '+runs[0].config.validation+' 条校准示范 · 每种读出方式 24 个测试初态';
+el('before').textContent=labels[0];
+el('after').textContent=labels[1];
+document.querySelectorAll('#small thead th:not(:first-child)').forEach((e,i)=>e.textContent=labels[i]);
+let selected='phase',seed=15000;
+const avg=v=>v.reduce((a,b)=>a+b,0)/v.length;
+const mae=r=>avg(r.phase_mae);
+const pass={
+  peak1:r=>r.peak>=1,peak2:r=>r.peak>=2,lift:r=>r.max_height>.1,success:r=>r.success,hold:r=>r.left_hold
+};
+function method(k,key=selected){return runs[k].methods[order.indexOf(key)]}
+function group(k,key=selected){
+  const rows=method(k,key).episodes;
+  return el('split').value==='2'?rows:el('split').value==='0'?rows.slice(0,12):rows.slice(12);
+}
+function pair(){return runs.map((_,i)=>method(i).episodes.find(r=>r.seed===seed))}
+function cell(row,value){const c=row.insertCell();c.textContent=value;return c}
+function paired(row,values){
+  const c=row.insertCell();
+  for(const [i,t] of [values[0],'→',values[1]].entries()){
+    const s=document.createElement('span');s.className=['before','arrow','after'][i];s.textContent=t;c.append(s);
+  }
+}
+const table=document.querySelector('#results tbody');
+const methodRows=order.map(key=>{
+  const tr=table.insertRow();
+  const btn=document.createElement('button');
+  btn.textContent=names[key];tr.insertCell().append(btn);
+  tr.onclick=()=>{selected=key;update()};
+  return tr;
+});
+function update(){
+  for(const [i,key] of order.entries()){
+    const tr=methodRows[i];
+    tr.classList.toggle('active',key===selected);
+    tr.querySelector('button').setAttribute('aria-pressed',key===selected);
+    while(tr.cells.length>1)tr.deleteCell(-1);
+    const records=[group(0,key),group(1,key)];
+    paired(tr,runs.map((r,k)=>method(k,key).best.validation.mae.toFixed(5)));
+    paired(tr,records.map(rs=>avg(rs.map(mae)).toFixed(5)));
+    for(const predicate of Object.values(pass))paired(tr,records.map(rs=>rs.filter(predicate).length+'/'+rs.length));
+  }
+  const test=pass[el('metric').value];
+  const before=group(0),after=group(1);
+  if(!before.some(r=>r.seed===seed))seed=before[0].seed;
+  const strip=el('strip');strip.replaceChildren();
+  let gain=0,loss=0;
+  before.forEach((r,j)=>{
+    const a=test(r),b=test(after[j]);
+    gain+=!a&&b?1:0;loss+=a&&!b?1:0;
+    const btn=document.createElement('button');btn.textContent=r.seed;btn.dataset.seed=r.seed;
+    const keys=document.createElement('span');
+    for(const [k,v] of [a,b].entries()){
+      const i=document.createElement('i');
+      if(v)i.className='yes'+k;
+      keys.append(i);
+    }
+    btn.title='初态 '+r.seed+' · '+(a?'满足':'未满足')+' → '+(b?'满足':'未满足');
+    btn.setAttribute('aria-label',btn.title);
+    btn.append(keys);btn.onclick=()=>{seed=r.seed;details()};strip.append(btn);
+  });
+  el('message').textContent=names[selected]+' · '+tips[selected];
+  el('title').textContent=el('metric').selectedOptions[0].textContent+' · 新增 '+gain+' 次，失去 '+loss+' 次';
+  details();
+}
+function details(){
+  for(const btn of el('strip').children)btn.setAttribute('aria-pressed',Number(btn.dataset.seed)===seed);
+  el('trace-title').textContent=names[selected]+' · 初态 '+seed;
+  const body=document.querySelector('#small tbody');body.replaceChildren();
+  const rows=pair();
+  for(const [i,phase] of phases.entries()){
+    const tr=body.insertRow();cell(tr,phase);for(const row of rows)cell(tr,row.phase_mae[i].toFixed(5));
+  }
+  for(const [label,f] of [['首次 4 分',r=>r.first_success||'未达到'],['末段独持',r=>r.hold_steps+' 步']]){
+    const tr=body.insertRow();cell(tr,label);for(const row of rows)cell(tr,f(row));
+  }
+  plot();
+}
+function save(file,rows){
+  const blob=new Blob([rows.map(row=>row.join(',')).join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+el('all').onclick=()=>{
+  const rows=[['updates','method','seed','valid_mae','action_mae','mae_1','mae_2','mae_3','peak','total','max_height_m','success','first_success','hold_steps','left_hold']];
+  for(const [k,n] of counts.entries())for(const key of order)for(const r of group(k,key)){
+    rows.push([n,key,r.seed,method(k,key).best.validation.mae,mae(r),...r.phase_mae,
+      r.peak,r.total,r.max_height,+r.success,r.first_success,r.hold_steps,+r.left_hold]);
+  }
+  save('act-readouts-'+el('split').value,rows);
+};
+el('download').onclick=()=>{
+  const rows=[['updates','method','seed','step','action_mae','height_m','reward']];
+  for(const [k,r] of pair().entries())for(let t=1;t<=300;t++)
+    rows.push([counts[k],selected,seed,t,r.action_mae[t-1],r.height[t],r.rewards[t-1]]);
+  save('act-'+selected+'-'+seed,rows);
+};
+const canvas=el('trace');
+function plot(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,ratio=window.devicePixelRatio||1;
+  if(!w||!h)return;
+  canvas.width=w*ratio;canvas.height=h*ratio;
+  const c=canvas.getContext('2d');c.scale(ratio,ratio);
+  const key=el('series').value,t=+el('step').value;
+  const series=pair().map(r=>key==='height'?r.height.slice(1).map(v=>v*100):r[key]);
+  const values=series.flat();
+  const clip=key==='height'&&(Math.min(...values)<0||Math.max(...values)>30);
+  const top=key==='rewards'?4:key==='height'?30:Math.max(0.001,Math.ceil(1000*Math.max(...values))/1000);
+  const x=k=>43+(k-1)*(w-57)/299,y=v=>28+(1-Math.min(Math.max(v,0),top)/top)*(h-54);
+  c.fillStyle='#f0f5f7';c.fillRect(x(101),y(top),x(201)-x(101),y(0)-y(top));
+  c.font='12px system-ui';c.fillStyle='#506373';c.textAlign='center';
+  for(const k of [1,100,200,300])c.fillText(k,x(k),h-5);
+  for(const [i,name] of phases.entries())c.fillText(name,x(i*100+50),15);
+  c.textAlign='right';
+  for(let j=0;j<=4;j++){
+    const v=top*j/4;
+    c.fillText(key==='action_mae'&&v?v.toPrecision(2):v,37,y(v)+4);
+    c.strokeStyle='#dde7ea';c.beginPath();c.moveTo(x(1),y(v));c.lineTo(x(300),y(v));c.stroke();
+  }
+  c.strokeStyle='#526a77';c.beginPath();c.moveTo(x(t),y(0));c.lineTo(x(t),y(top));c.stroke();
+  for(const k of [1,0]){
+    c.strokeStyle=c.fillStyle=k?'#007269':'#ab4b26';c.setLineDash(k?[]:[5,3]);c.lineWidth=2;
+    c.beginPath();const points=series[k];
+    for(let j=1;j<=300;j++){
+      if(j>1&&key==='rewards')c.lineTo(x(j),y(points[j-2]));
+      c.lineTo(x(j),y(points[j-1]));
+    }
+    c.stroke();c.setLineDash([]);c.beginPath();c.arc(x(t),y(points[t-1]),k?5:3,0,Math.PI*2);c.fill();
+  }
+  const line=el('cursor');line.replaceChildren('第 '+t+' 步');
+  for(const [k,v] of series.entries()){
+    const s=document.createElement('span');s.className=k?'after':'before';
+    const str=key==='height'?v[t-1].toFixed(2)+' cm':key==='rewards'?v[t-1]+' 分':v[t-1].toPrecision(5);
+    s.textContent=labels[k]+' · '+str;line.append(s);
+  }
+  el('extent').textContent='虚线为前一个检查点，实线为后一个。'+(clip?'超出 0–30 cm 的高度贴边显示，读数和导出值保留原值。':'可点击图表或拖动滑块逐步查看。');
+}
+canvas.onpointerdown=e=>{
+  el('step').value=Math.round(1+(e.offsetX-43)*299/(canvas.clientWidth-57));plot();
+};
+el('step').oninput=el('series').onchange=plot;
+el('metric').onchange=el('split').onchange=update;
+el('reset').onclick=()=>{
+  selected='phase';seed=15000;el('step').value=100;el('metric').value='peak1';
+  el('series').value='action_mae';el('split').value='1';update();
+};
+window.addEventListener('resize',plot);update();
+</script>
+</html>

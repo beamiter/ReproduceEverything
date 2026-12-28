@@ -1,0 +1,33 @@
+{
+  "updates": 30,
+  "max_mae_difference": 1.344659471042009e-05,
+  "max_selected_difference": 1.3152137398608765e-07,
+  "methods": {
+    "raw": {
+      "episodes": 24,
+      "successes": 0,
+      "left_holds": 0
+    },
+    "shared": {
+      "episodes": 24,
+      "successes": 0,
+      "left_holds": 0
+    },
+    "query": {
+      "episodes": 24,
+      "successes": 1,
+      "left_holds": 0
+    },
+    "phase": {
+      "episodes": 24,
+      "successes": 4,
+      "left_holds": 3
+    },
+    "mean": {
+      "episodes": 24,
+      "successes": 1,
+      "left_holds": 1
+    }
+  },
+  "verified_steps": 36000
+}
