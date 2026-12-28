@@ -359,6 +359,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(profile['reasons']['tdmpc2'], ['not_selected'])
         self.assertIn('--require-profile', profile['verify'])
         full = self.read(*args, '--require-all', code=1)['retry']
+        self.assertTrue(full['require_all'])
+        self.assertFalse(full['confirm_recovered'])
+        self.assertFalse(profile['require_all'])
         self.assertIn('--require-all', full['verify'])
         self.assertEqual(full['suites'], [name for name, _ in runner.commands('julia')
                                           if name not in ('pusht', 'runner')])
@@ -378,7 +381,10 @@ class EvidenceTests(unittest.TestCase):
         confirm = ('--confirm-recovered', *args)
         self.assertEqual(self.read(*confirm)['retry']['reasons'], {'core': ['confirm_recovered']})
         self.assertEqual(self.read(*confirm, second)['retry']['suites'], ['core'])
-        self.assertEqual(self.read(*confirm, third)['retry']['suites'], [])
+        done = self.read(*confirm, third)['retry']
+        self.assertEqual(done['suites'], [])
+        self.assertTrue(done['confirm_recovered'])
+        self.assertIsNone(done['verify'])
         self.source.write_text('x = 3')
         changed = self.run_fixtures(('core',))
         self.assertEqual(self.read(*confirm, changed)['retry']['suites'], [])

@@ -1,7 +1,74 @@
 """Optional offline UI test: python3 scripts/tests/test_check_report_viewer.py."""
 
+import csv
 import json
+import shlex
+from copy import deepcopy
 from pathlib import Path
+
+
+def check_retry(page, load, expect):
+    from test_check_evidence import EvidenceTests
+
+    fixture = EvidenceTests()
+    fixture.setUp()
+    try:
+        first, second, third = [fixture.run_fixtures(('core',)) for _ in range(3)]
+        path = first / 'summary.json'
+        raw = json.loads(path.read_text())
+        raw['results'][0].update(status='timeout', exit=None)
+        path.write_text(json.dumps(raw))
+        args = ['--plan-retry', "test's $dir", '--confirm-recovered', first, second]
+        mixed = fixture.read(*args, '--require-profile', 'policies', code=1)
+        optional = fixture.read(*args)
+        done = fixture.read(*args, third)
+        load(mixed, 'mixed.json')
+        title = page.locator('#retryTitle')
+        expect(title).to_contain_text('需补测 5')
+        expect(title).to_contain_text('建议确认 1')
+        page.locator('#retryCommands summary').click()
+        for key in ('run', 'verify'):
+            assert shlex.split(page.locator('#retry' + key.title()).inner_text()) == mixed['retry'][key]
+        page.locator('#filter').select_option('reason:not_selected')
+        expect(page.locator('#list button.row')).to_have_count(5)
+        page.locator('#query').fill('tdmpc')
+        page.locator('#list button.row').click()
+        expect(page.locator('.detail')).to_contain_text('not_selected')
+        with page.expect_download() as download:
+            page.locator('#exportRetry').click()
+        with download.value.path().open(encoding='utf-8-sig', newline='') as f:
+            assert list(csv.DictReader(f)) == [dict(suite='tdmpc2', action='retry',
+                                                    source='', reasons='not_selected')]
+        page.set_viewport_size({'width':320, 'height':960})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        with page.expect_download() as download:
+            page.locator('#save').click()
+        saved = fixture.root / 'retry.html'
+        download.value.save_as(saved)
+        page.goto(saved.as_uri())
+        expect(title).to_contain_text('需补测 5')
+        page.locator('#filter').select_option('confirm')
+        expect(page.locator('#list button.row > .mono')).to_have_text('core')
+        for key in ('confirm_recovered', 'require_all'):
+            del optional['retry'][key]  # First-generation plan.
+        load(optional, 'optional.json')
+        expect(title).to_contain_text('需补测 0')
+        expect(title).to_contain_text('建议确认 1')
+        for mutate in (lambda r: r['run'].__setitem__(0, 'other'),
+                       lambda r: r['verify'].reverse(),
+                       lambda r: r['reasons'].update(core=['not_passed']),
+                       lambda r: r['suites'].append('core')):
+            damaged = deepcopy(mixed)
+            mutate(damaged['retry'])
+            load(damaged, 'damaged.json')
+            expect(page.locator('#error')).to_be_visible()
+            expect(page.locator('#origin')).to_have_text('optional.json')
+        load(done, 'done.json')
+        expect(page.locator('#origin')).to_have_text('done.json')
+        expect(page.locator('#retryCommands')).to_be_hidden()
+        expect(page.locator('#exportRetry')).to_be_hidden()
+    finally:
+        fixture.doCleanups()
 
 
 def check_viewer():
@@ -83,8 +150,10 @@ def check_viewer():
             load(attempts, 'contradictory.json')
             expect(page.locator('#error')).to_be_visible()
             expect(page.locator('#attemptTitle')).to_contain_text('同输入恢复 1 个')
+            check_retry(page, load, expect)
             load(legacy, 'legacy.json')
             expect(page.locator('#origin')).to_have_text('legacy.json')
+            expect(page.locator('#retry')).to_be_hidden()
             expect(page.locator('#attempts')).to_be_hidden()
             expect(page.locator('#timing')).to_be_hidden()
             expect(page.locator('#sort')).to_be_hidden()
@@ -104,4 +173,4 @@ def check_viewer():
 
 if __name__ == '__main__':
     check_viewer()
-    print('Offline timing viewer checks passed.')
+    print('Offline timing, history and retry viewer checks passed.')

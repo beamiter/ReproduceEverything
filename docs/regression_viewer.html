@@ -48,6 +48,16 @@ strong{font-size:clamp(26px,3vw,36px);display:block;line-height:1.45;letter-spac
 #attemptList{display:grid;gap:6px;margin-top:10px}
 #attemptList button{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;text-align:left;font-size:14px}
 #attemptList span:first-child{overflow-wrap:anywhere;font-weight:600}
+#retry{border-left:4px solid var(--green);overflow-wrap:anywhere}
+#retry.pending{border-left-color:#c86828}
+#retryTitle{text-wrap:balance}
+#retryActions{justify-content:flex-start;gap:7px;margin:12px 0 0}
+#retryActions button{color:#075b50;background:#f1f8f5;border-color:#bfd9d1}
+#retryCommands pre{margin:6px 0 0;user-select:all}
+#retryCommands p:last-child{color:var(--soft)}
+.row .action{display:block;color:#995013;font-size:12px;font-weight:600}
+.row .optional{color:#115b72}
+#filter{max-width:100%}
 #slowest{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
 #slowest button{font-size:14px;padding:8px 10px;display:flex;gap:8px;justify-content:space-between;text-align:left;
   background:linear-gradient(to right,#e3f1ed var(--width),white var(--width))}
@@ -114,7 +124,7 @@ footer{padding:4px 0 14px}
         <div>源码与日志<strong id="verified"></strong><span id="logs"></span></div>
       </div>
       <div id="strip" aria-label="每格代表一个套件"></div>
-      <p class="muted">绿色代表通过且日志已核验，斜纹代表待检查，灰色代表未选入。选择色块可定位套件。</p>
+      <p class="muted">绿色代表通过且日志已核验，斜纹代表待检查或需补测，灰色代表未选入。选择色块可定位套件。</p>
       <div id="timing" hidden>
         <b id="timingTitle"></b>
         <div id="slowest"></div>
@@ -142,10 +152,24 @@ footer{padding:4px 0 14px}
       </div>
       <details><summary id="coverage"></summary><div id="meta"></div></details>
     </section>
+    <section id="retry" hidden>
+      <h2 id="retryTitle"></h2>
+      <p class="muted" id="retryNote"></p>
+      <div class="tools" id="retryActions"></div>
+      <details id="retryCommands" hidden>
+        <summary>查看完整计划的两步命令</summary>
+        <p>仅供核对。请先确认报告来源可信、路径有效、输出目录尚不存在。页面不会执行命令。下面是完整计划，包含建议确认项，不受筛选影响。</p>
+        <p>1 · 从仓库根目录执行补测（POSIX shell）</p>
+        <pre id="retryRun" tabindex="0"></pre>
+        <p>2 · 将新结果放在最后，重新核验</p>
+        <pre id="retryVerify" tabindex="0"></pre>
+        <p>若已移动报告或更换检出目录，请用本地路径重新生成计划。</p>
+      </details>
+    </section>
     <p class="warning" id="warning" hidden></p>
     <section>
       <div class="tools">
-        <h2 id="title">套件</h2>
+        <div class="controls"><h2 id="title">套件</h2><button id="exportRetry" hidden></button></div>
         <div class="controls">
           <input id="query" type="search" aria-label="搜索套件" placeholder="搜索套件名">
           <select id="filter" aria-label="筛选套件">
@@ -154,6 +178,7 @@ footer{padding:4px 0 14px}
             <option value="absent">未选入</option>
             <option value="affected" id="affectedOption" hidden>受改动影响</option>
             <option value="changes" id="changedOption" hidden>有变化</option>
+            <optgroup id="retryOptions" label="补测计划" hidden></optgroup>
           </select>
           <select id="sort" aria-label="套件排序">
             <option value="original">原始顺序</option>
@@ -189,6 +214,13 @@ const outcomes = new Map(Object.entries({
 const kinds = new Map(Object.entries({
   first:'首条有效记录', repeat:'复跑', duplicate:'重复副本',
   unverified:'未核验', untimed:'无有效计时', pending:'未启动或未结束'
+}));
+const reasons = new Map(Object.entries({
+  not_selected:'要求覆盖但未选入', not_finalized:'来源未正常收尾', not_passed:'执行未通过',
+  inputs_different:'与当前源码不符', inputs_changed:'运行中输入变化',
+  inputs_invalid:'输入清单无效', inputs_unavailable:'输入清单不可用', inputs_unrecorded:'未记录输入',
+  log_missing:'日志缺失', log_unrecorded:'未记录日志摘要', log_invalid:'日志或摘要无效',
+  log_changed:'日志已变化', counts_unavailable:'缺少断言统计', confirm_recovered:'最近失败或超时后仅通过一次'
 }));
 const number = n => n.toLocaleString('zh-CN');
 const node = (type, text, cls='') => {
@@ -272,6 +304,49 @@ function showAttempts(history) {
     $('attemptList').append(btn);
   }
 }
+let tasks = new Map();
+const optional = codes => codes[0] === 'confirm_recovered';
+const shellLine = argv => argv.map(s => /^[\w@%+=:,./-]+$/.test(s) ? s :
+  "'" + s.replaceAll("'","'\"'\"'") + "'").join(' ');
+function showRetry(d) {
+  const p = d.retry;
+  tasks = new Map((p?.suites || []).map(s => [s,p.reasons[s]]));
+  $('retry').hidden = !p;
+  $('retryCommands').open = false;
+  $('retryOptions').hidden = $('retryCommands').hidden = !tasks.size;
+  $('retryOptions').replaceChildren();
+  $('retryActions').replaceChildren();
+  $('retryRun').textContent = p?.run ? shellLine(p.run) : '';
+  $('retryVerify').textContent = p?.verify ? shellLine(p.verify) : '';
+  if (!p) return;
+  const counts = new Map();
+  for (const codes of tasks.values()) {
+    for (const key of codes) counts.set(key,(counts.get(key) || 0)+1);
+  }
+  const confirm = counts.get('confirm_recovered') || 0, required = tasks.size - confirm;
+  $('retry').classList.toggle('pending',required > 0);
+  $('retryTitle').textContent = '补测计划 · 需补测 '+required+' 项 · 建议确认 '+confirm+' 项';
+  const scope = [requireAll(p) ? '完整矩阵' : '已选入的套件'];
+  if (d.coverage.profile) scope.push(d.coverage.profile.name+' 子集');
+  if (d.coverage.changes) scope.push('Git 改动范围');
+  $('retryNote').textContent = '按汇总时的源码核对'+scope.join('、')+'。' +
+    (required ? '执行通过的套件也可能需要补测。' : '此范围内没有必须补测的套件。') +
+    (confirm ? '建议确认不影响验收。' : '') +
+    (tasks.size ? '点击下方原因筛选，同一套件可有多项原因。' : '');
+  const add = (value,text,n,button=true) => {
+    if (!n) return;
+    const title = text+' · '+n;
+    $('retryOptions').append(new Option(title,value));
+    if (!button) return;
+    const btn = node('button',title);
+    btn.onclick = () => {filterBy(value); $('filter').focus();};
+    $('retryActions').append(btn);
+  };
+  add('retry','全部待办',tasks.size);
+  add('required','需补测',required,confirm > 0);
+  add('confirm','建议确认',confirm);
+  for (const [key,n] of counts) if (key !== 'confirm_recovered') add('reason:'+key,reasons.get(key),n);
+}
 function compare(d, name) {
   if (d) validate(d);
   baseline = d;
@@ -304,7 +379,8 @@ function compare(d, name) {
   }
   $('strip').replaceChildren(...rows.map(r => {
     const cell = node('button', '', r.status === 'absent' ? 'absent' : hasIssue(r) ? 'issue' : '');
-    cell.title = r.suite + ' · ' + label(r.status);
+    cell.title = r.suite + ' · ' + label(r.status) +
+      (tasks.has(r.suite) ? ' · '+tasks.get(r.suite).map(code => reasons.get(code)).join('、') : '');
     cell.setAttribute('aria-label', cell.title);
     cell.onclick = () => locate(r.suite);
     return cell;
@@ -384,6 +460,92 @@ function validAttempts(d) {
     [h.repeat_seconds,h.after_pass_seconds].every((v,i) => !Number.isFinite(totals[i]) ? v === null :
       Number.isFinite(v) && v >= 0 && Math.abs(v-totals[i]) <= totals[i]*Number.EPSILON*counts[i]);
 }
+function needsConfirmation(events) {
+  let pending = 0;
+  for (const e of events) {
+    if (!['first','repeat'].includes(e.kind) || e.input_sha256 !== events.at(-1).input_sha256) continue;
+    if (['failed','timeout'].includes(e.status)) pending = 2;
+    else if (pending && e.status === 'passed') pending--;
+  }
+  return pending === 1;
+}
+// Old reports omitted the two switches. An empty old plan cannot tell us
+// which optional checks were requested, so do not infer them from success.
+const requireAll = p => p.require_all ?? (p.verify?.[4] === '--require-all');
+const sameList = (a,b) => Array.isArray(a) && a.length === b.length && a.every((s,i) => s === b[i]);
+function validCommands(p,d) {
+  if (!p.suites.length) return p.run === null && p.verify === null;
+  const output = p.run?.[5], v = p.verify, c = d.coverage;
+  const path = s => typeof s === 'string' && s && !/^-|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(s);
+  if (!path(output) || !sameList(p.run,['python3','scripts/check_all.py','--only',p.suites.join(','),'--output',output]) ||
+      !Array.isArray(v) || v.at(-1) !== output) return false;
+  const flags = ['python3','scripts/check_report.py','--current','--attempts'];
+  if (requireAll(p)) flags.push('--require-all');
+  if (c.profile) flags.push('--require-profile',c.profile.name);
+  if (c.changes) {
+    flags.push('--require-changed-since',c.changes.base);
+    if (c.changes.profile) flags.push('--changed-profile',c.changes.profile);
+  }
+  if (!sameList(v.slice(0,flags.length),flags)) return false;
+  const inputs = v.slice(flags.length,-1);
+  // The reader may add /summary.json, remove './' or prefix the working
+  // directory when invoked outside the checkout. Preserve source order.
+  const clean = s => s.split(/[\\/]/).filter(x => x && x !== '.').join('/');
+  const absolute = s => /^(?:[a-z]:)?[\\/]/i.test(s);
+  return inputs.length === d.sources.length && inputs.every((arg,i) => {
+    if (!path(arg) || output === arg) return false;
+    const file = d.sources[i], suffix = clean(file);
+    return [arg,arg+'/summary.json'].some(s => clean(s) === suffix ||
+      (absolute(arg) && !absolute(file) && clean(s).endsWith('/'+suffix)));
+  });
+}
+function validRetry(d) {
+  const p = d.retry, v = d.verification, c = d.coverage;
+  const names = [...d.results.map(r => r.suite),...c.missing];
+  if (!p?.reasons || typeof p.reasons !== 'object' || Array.isArray(p.reasons) ||
+      !v.current || c.unexpected.length || !Array.isArray(p.suites) ||
+      !names.every(n => /^[a-z][a-z0-9_]*$/.test(n)) || new Set(names).size !== names.length ||
+      ![c.profile?.name,c.changes?.profile].every(x => x == null || /^[a-z][a-z0-9_]*$/.test(x)) ||
+      !Array.isArray(p.unfinished_sources) || !p.unfinished_sources.every(
+        (n,i,a) => Number.isInteger(n) && n > (a[i-1] ?? 0) && n <= d.sources.length) ||
+      ((p.require_all !== undefined || p.confirm_recovered !== undefined) &&
+        (typeof p.require_all !== 'boolean' || typeof p.confirm_recovered !== 'boolean')) ||
+      !validCommands(p,d)) return false;
+  const all = requireAll(p), confirm = p.confirm_recovered ??
+    Object.values(p.reasons).some(x => sameList(x,['confirm_recovered']));
+  if (confirm && !d.attempts) return false;
+  const expected = new Map();
+  for (const name of [...(all ? c.missing : []),...(c.profile?.missing || []),...(c.changes?.missing || [])]) {
+    if (!c.missing.includes(name)) return false;
+    expected.set(name,['not_selected']);
+  }
+  const sources = new Map(v.sources.map(s => [s.source,s]));
+  const inputs = ['invalid','changed','unavailable','unrecorded'].find(
+    status => v.sources.some(s => s.status === status)) ||
+    (v.sources.some(s => s.different_files?.length) ? 'different' : 'matched');
+  if (sources.size !== v.sources.length || sources.size !== new Set(d.results.map(r => r.source)).size ||
+      inputs !== v.inputs || v.verified !== (inputs === 'matched' && d.results.every(r => r.log_status === 'verified')) ||
+      d.status !== (d.complete ? (d.results.every(r => r.status === 'passed') ? 'passed' : 'failed') : 'incomplete'))
+    return false;
+  for (const row of d.results) {
+    const source = sources.get(row.source), issues = [];
+    if (!source || (source.status === 'stable' && (!Array.isArray(source.different_files) ||
+        !/^[a-f0-9]{64}$/.test(source.sha256))) ||
+        (row.log_status === 'verified' && !/^[a-f0-9]{64}$/.test(row.log_sha256))) return false;
+    if (p.unfinished_sources.includes(row.source)) issues.push('not_finalized');
+    if (source.status !== 'stable') issues.push('inputs_'+source.status);
+    else if (source.different_files.length) issues.push('inputs_different');
+    if (row.status !== 'passed') issues.push('not_passed');
+    if (row.log_status !== 'verified') issues.push('log_'+row.log_status);
+    if (d.test_counts.unavailable.includes(row.suite)) issues.push('counts_unavailable');
+    if (!issues.length && confirm && Object.hasOwn(d.attempts.suites,row.suite) &&
+        needsConfirmation(d.attempts.suites[row.suite].events)) issues.push('confirm_recovered');
+    if (issues.length) expected.set(row.suite,issues);
+  }
+  return new Set(p.suites).size === expected.size && p.suites.length === expected.size &&
+    Object.keys(p.reasons).length === expected.size && p.suites.every(s => expected.has(s) &&
+      expected.get(s).every(code => reasons.has(code)) && sameList(p.reasons[s],expected.get(s)));
+}
 function validate(d) {
   const t = d?.test_counts, c = d?.coverage, v = d?.verification;
   const validCounts = obj => ['passed','broken','expected_failures','skipped'].every(
@@ -409,9 +571,11 @@ function validate(d) {
       (c.changes !== undefined && !validImpact(c.changes,d.results,c.missing)) ||
       (d.attempts !== undefined && !validAttempts(d)))
     throw Error('请选择 check_report.py --json 生成的汇总文件。原始 summary.json 需要先汇总。');
+  if (d.retry !== undefined && !validRetry(d))
+    throw Error('请选择有效补测计划。请检查逐项原因、覆盖范围、命令与来源顺序。');
 }
 const hasIssue = r => r.status !== 'passed' || r.log_status !== 'verified' ||
-  report.test_counts.unavailable.includes(r.suite);
+  report.test_counts.unavailable.includes(r.suite) || (tasks.has(r.suite) && !optional(tasks.get(r.suite)));
 function render(d, name) {
   validate(d);
   const v = d.verification, t = d.test_counts, c = d.coverage;
@@ -465,6 +629,7 @@ function render(d, name) {
   maximum = d.results.reduce((value,r) => Math.max(value,r.test_counts?.passed || 0),1);
   showTimes();
   showAttempts(d.attempts);
+  showRetry(d);
   compare(null);
   $('meta').replaceChildren(meta);
   $('origin').textContent = name;
@@ -491,6 +656,10 @@ function draw(first) {
     if (!r.suite.toLowerCase().includes(search)) return false;
     if (filter === 'changes') return changed(r);
     if (filter === 'affected') return report.coverage.changes?.suites.includes(r.suite);
+    if (filter === 'retry') return tasks.has(r.suite);
+    if (filter === 'required' || filter === 'confirm')
+      return tasks.has(r.suite) && optional(tasks.get(r.suite)) === (filter === 'confirm');
+    if (filter.startsWith('reason:')) return tasks.get(r.suite)?.includes(filter.slice(7));
     if (filter === 'absent') return r.status === 'absent';
     if (filter === 'all') return true;
     if (filter === 'issues') return r.status !== 'absent' && hasIssue(r);
@@ -503,6 +672,17 @@ function draw(first) {
   }
   if (first) visible.sort((a,b) => Number(b.suite === first) - Number(a.suite === first));
   $('title').textContent = '套件 · ' + visible.length;
+  const todo = visible.filter(r => tasks.has(r.suite));
+  $('exportRetry').hidden = !todo.length;
+  $('exportRetry').textContent = '导出可见待办 CSV · '+todo.length;
+  $('exportRetry').onclick = () => {
+    // All fields are validated identifiers, reason codes or source numbers.
+    const lines = todo.map(r => {
+      const codes = tasks.get(r.suite);
+      return [r.suite,optional(codes) ? 'confirm' : 'retry',r.source,codes.join('|')].join(',');
+    });
+    download('retry.csv','text/csv',['suite,action,source,reasons',...lines,''].join('\r\n'));
+  };
   $('list').replaceChildren();
   if (!visible.length) $('list').append(node('p','没有符合条件的套件。','muted'));
   for (const r of visible) {
@@ -553,6 +733,17 @@ function draw(first) {
             ' · 并发 ' + (e.jobs ?? '未知') + ' · 输入 ' + (e.input_sha256?.slice(0,12) || label(e.input_status)) +
             ' · 日志' + label(e.log_status) + ' · ' + kind));
         }
+      }
+    }
+    const codes = tasks.get(r.suite);
+    if (codes) {
+      const extra = optional(codes);
+      btn.children[1].append(node('small',extra ? '建议确认' : '需补测',extra ? 'action optional' : 'action'));
+      for (const key of codes) detail.append(node('p',reasons.get(key)+' · '+key));
+      if (codes.includes('inputs_different')) {
+        const files = report.verification.sources.find(s => s.source === r.source).different_files;
+        detail.append(node('p',files.length+' 个输入有差异，包含 '+files.slice(0,3).join('、')+
+          (files.length > 3 ? ' 等。完整清单见「查看来源与计数」。' : '。')));
       }
     }
     if (baseline) {
@@ -615,18 +806,20 @@ $('file').onchange = $('second').onchange = async e => {
   try { load(await file.text(),file.name,input.id === 'second'); }
   catch { $('error').textContent = '文件读取失败。'; $('error').hidden = false; }
 };
+function download(name,type,text) {
+  const link = node('a','');
+  link.href = URL.createObjectURL(new Blob([text],{type:type+';charset=utf-8'}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+}
 $('save').onclick = () => {
   const copy = initial.cloneNode(true);
   for (const [id,d] of [['snapshot',report],['baseline',baseline]]) {
     copy.querySelector('#'+id).removeAttribute('data-name');
     copy.querySelector('#'+id).textContent = d ? JSON.stringify(d).replaceAll('<','\\u003c') : '';
   }
-  const blob = new Blob(['<!doctype html>\n',copy.outerHTML], {type:'text/html;charset=utf-8'});
-  const link = node('a','');
-  link.href = URL.createObjectURL(blob);
-  link.download = 'regression-report.html';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  download('regression-report.html','text/html','<!doctype html>\n'+copy.outerHTML);
 };
 if ($('snapshot').textContent.trim()) load($('snapshot').textContent,$('snapshot').dataset.name || '已嵌入的本地报告');
 if (report && $('baseline').textContent.trim()) load($('baseline').textContent,$('baseline').dataset.name || '已嵌入的对照报告',true);

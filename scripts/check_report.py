@@ -327,7 +327,10 @@ def plan_retry(report, args):
                 issues.append('confirm_recovered')
             if issues:
                 reasons[name] = issues
-    plan.update(suites=list(reasons), reasons=reasons, run=None, verify=None)
+    # Keep the policy explicit even for empty plans, which have no commands
+    # from which an offline reader could infer the requested scope.
+    plan.update(require_all=args.require_all, confirm_recovered=args.confirm_recovered,
+                suites=list(reasons), reasons=reasons, run=None, verify=None)
     if not reasons:
         return
 

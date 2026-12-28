@@ -94,7 +94,7 @@ python3 scripts/check_report.py --baseline ../before --json ../after > compariso
 - `--baseline` 接受运行目录或原始 `summary.json`，可重复指定以合并对照分片或补测。两边各自保留每套最后一次选择的结果。对照报告的失败和日志缺失只影响配对，不会替换本次结果或改变本次核验条件。无法读取、格式错误仍会报错。
 - `--sort` 仅用于文本表格。JSON 中 `results[].seconds` 是有效秒数，`timing.slowest` 列出按秒数降序排列的套件，`timing.unavailable` 列出没有有效耗时的套件。有对照时，`timing.comparison` 包含对照汇总 `baseline` 和按套件名索引的 `suites`。每个配对项提供 `delta_seconds` 和差异字段 `notes`，不能配对则提供 `reason`。对照汇总也包含路径，分享前请检查。
 
-安装 Python Playwright 和 Firefox 后，可单独运行 `python3 scripts/tests/test_check_report_viewer.py`，离线验证排序、对照、旧版报告和保存副本。标准库回归不依赖浏览器。
+安装 Python Playwright 和 Firefox 后，可单独运行 `python3 scripts/tests/test_check_report_viewer.py`，离线验证排序、对照、旧版报告、补测原因筛选、CSV 导出和保存副本。标准库回归不依赖浏览器。
 
 ## 把同一批检查分给多个 CI 作业
 
@@ -479,6 +479,35 @@ python3 scripts/check_report.py --require-profile portable \
 `retry.run`、`retry.verify`。没有待跑项时两个命令均为 `null`。
 退出码仍反映当前验收结果。未通过时为 1，仍可读取计划。仅需额外确认时验收可返回 0，
 此时 `retry.reasons` 中的 `confirm_recovered` 表示建议。在 CI 中请分别检查退出码和计划内容。
+
+### 在离线报告里核对补测清单
+
+沿用上面的目录变量，加上 `--json` 生成带计划的报告。示例保留退出码 1 的结果，
+此时仍能查看哪些套件影响验收。参数或报告格式错误需要先修正。
+
+```sh
+python3 scripts/check_report.py --json --require-profile portable --confirm-recovered \
+    --plan-retry "$work/repair" "$first" "$again" > "$work/retry.json" || test "$?" -eq 1
+```
+
+用[离线查看器](regression_viewer.html)打开 `retry.json`。例如历史报告中 11 套都曾通过，
+只有 2 套用当前输入重新验证，另外 9 套会标为「需补测」。展开其中一行可查看
+`inputs_different`、差异文件示例和来源编号。若指定更大的覆盖范围，还会看到
+未选入的必测项。只加载普通回归报告时不显示补测卡片。
+
+- 点击「全部待办」或某项原因筛选。下拉框可单看「需补测」或「建议确认」，也可继续按套件名搜索。
+  一个套件可以同时超时和缺少统计，原因计数可能重叠。已选入且需补测的套件在色带中显示为斜纹。
+- 「导出可见待办 CSV」按当前列表次序，每项占一行。`suite` 为套件名，`action` 为 `retry` 或
+  `confirm`，`source` 是当前保留结果的来源编号（未选入时为空）。`reasons` 用 `|` 分隔该项的
+  **所有**原因。CSV 不含路径、日志或命令。
+- 「查看完整计划的两步命令」始终显示完整计划，包含建议确认项，不随筛选变化。页面只显示
+  POSIX shell 文本，不会执行命令。请先确认来源可信并核对路径，移动目录后应在本地重新生成计划。
+- 「保存离线副本」保留完整报告、计划和可选对照，重新打开时会再次检查原因、覆盖范围与命令参数是否一致。
+  计划取自主报告，对照报告不参与补测选择。HTML 中包含原始路径，分享前请核对内容。
+  页面无法重新计算磁盘上的源码和日志摘要，实际验收仍以本地命令为准。
+
+新报告用 `retry.require_all`、`retry.confirm_recovered` 记录是否要求全量覆盖和建议追加确认，
+即使计划为空也会记录。旧计划仍可打开。旧版空计划没有命令，也无法推断当时是否开启这两项。
 
 ## 怎么选校验方式
 
