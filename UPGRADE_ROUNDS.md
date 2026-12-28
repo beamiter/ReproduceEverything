@@ -2587,3 +2587,34 @@ targeted suites passed 914 checks with verified inputs and logs. The
 483. Request a second pass after recovery on the same inputs. A two-suite
      exercise with a deliberate timeout selected only the affected suite
      and cleared the recommendation after its second independent pass.
+
+## Batch DK — full-size ACT and sustained handoff
+
+484. [Compare five ways to produce actions](act/READOUTS.md) at updates
+     30 and 90 on 24 paired starts. Phase-specific readouts reached the
+     official target on four and five starts respectively. Three ended
+     with a stable hold in each run, with only one start in common.
+485. Rebuild the comparison offline, or replay all 72,000 controls in Gym
+     ALOHA and export contact intervals. Resuming at update 30 reproduced
+     the uninterrupted run's weights and optimizer state bit for bit.
+
+## Batch DL — compact ACT with fewer demonstrations
+
+486. [Vary the demonstration grid](act/DEMO_COVERAGE.md) while holding
+     the number of full-batch updates fixed. With 16 demonstrations,
+     training before the readout fit raised final holds from 9 to 14
+     on 16 paired starts. Six starts gained a hold and one lost it.
+
+## Batch DM — sustained PushT overlap
+
+487. [Measure consecutive overlap](pusht/README.md#首次触及与连续保持)
+     across 50 archived Julia episodes. Thirty-six exceeded 90% overlap,
+     18 did so for ten consecutive steps and six did so throughout their
+     final ten recorded steps. The viewer flags early stops.
+
+## Batch DN — reviewing regression retries
+
+488. [Inspect a retry plan offline](docs/OFFLINE_REGRESSION.md#在离线报告里核对补测清单).
+     Review required reruns and optional confirmations separately,
+     filter by cause, export the selected rows and check the commands
+     against the saved suite list before rerunning.

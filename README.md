@@ -72,6 +72,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 
 紧凑 ACT 的交接能力有多少来自读出层？在[五个训练阶段](act/TRAINING.md#逐个检查点对照)对照 20 个相同初态，固定随机特征、只用 196 条示范拟合读出层也达到了 20/20 末段独持。该层占模型参数的 95.8%。[原尺寸 ACT](act/GRADIENTS.md)另用三组固定输入对照 PyTorch，每组检查 51,613,582 个梯度分量。
 
+[减少示范后再比较](act/DEMO_COVERAGE.md)，16 条示范下，固定随机特征后拟合读出层有 9/16 次末段独持，先训练 120 次再拟合有 14/16 次。原尺寸模型另做[两次检查点、五种读出方式的闭环对照](act/READOUTS.md)，区分验证误差、实际执行偏差和左手保持。
+
 [![方块移动后两种控制方式的实测回放](act/results/recovery/preview.png)](act/RECOVERY.md)
 
 如果在第 270 步就停止观察，只看首帧的策略有 11 个回合得过 4 分，重新观察的策略还没有。再过一步，重新观察的 50 个回合全部得 4 分。到第 287 步，才全部满足连续 10 步左手独持。[离线对照页](docs/act_recovery.html)可打开[物理回放事件](act/test/recovery_events.json)，按初态、位移方向和截止步复核。[判据与复跑命令](act/RECOVERY.md#得过-4-分方块就交稳了吗)
@@ -79,6 +81,8 @@ julia --startup-file=no --project=core examples/replay_drive.jl --suggest eviden
 [PushT.jl](pusht/README.md) 在 Julia 中直接加载 Diffusion Policy 的官方 Transformer 权重，用两帧关键点预测推杆动作。可离线查看 100 步去噪、50 个测试初态的闭环回放和 206 段演示的物理复核结果。
 
 用 [PushT 逐种子对照](pusht/README.md#逐种子对照与覆盖率复算)复算 Julia 轨迹中 13,420 步的覆盖率，再与 Python 的回合摘要配对。双方均有 14 回合达标。打开[离线查看器](docs/pusht_viewer.html)定位最大分差或查看某一步距离达标还有多远。
+
+[PushT 连续保持分析](pusht/README.md#首次触及与连续保持)可以指定覆盖率和连续步数。50 条 Julia 轨迹中，覆盖率曾超过 90% 的有 36 条，连续 10 步超过 90% 的有 18 条，记录最后 10 步都超过 90% 的有 6 条。14 条提前终止的轨迹没有后续观测。
 
 [![Push-T 扩散策略闭环回放](pusht/results/preview.png)](pusht/README.md)
 
@@ -175,6 +179,8 @@ python3 scripts/check_all.py --retry-from /tmp/reproduce-portable --list
 如果同一套件跑过多次，使用 `python3 scripts/check_report.py --verify --attempts first retry` [核对每次结果与累计用时](docs/OFFLINE_REGRESSION.md#核对复跑结果与累计用时)。将两个目录换为实际报告路径，按先后顺序传入。附加 `--json` 后可把输出交给[离线报告页](docs/regression_viewer.html)。
 
 要从多份报告中找出还需补测的套件，运行 `python3 scripts/check_report.py --plan-retry repair first retry`。[补跑计划](docs/OFFLINE_REGRESSION.md#从多份报告生成补跑命令)会逐套检查源码、日志和计数，给出重跑与合并核验命令。加 `--confirm-recovered` 可为同一输入下失败后仅通过一次的套件安排再次确认。
+
+用 `--json` 导出的计划可以载入[回归查看器](docs/regression_viewer.html)。[补测清单](docs/OFFLINE_REGRESSION.md#在离线报告里核对补测清单)把必需补测和建议确认分开，按源码、日志、计数或覆盖原因筛选，支持导出当前清单。
 
 [按 Git 改动选择回归](docs/OFFLINE_REGRESSION.md#按-git-改动选择回归)可以只跑涉及的套件。下面比较当前分支与 `origin/master` 的共同祖先，包括工作区内的改动。若只关心尚未提交的修改，可改用 `base=$(git rev-parse HEAD)`。第一条 Python 命令列出待测项，只有列表非空时才需要执行后两条。
 
