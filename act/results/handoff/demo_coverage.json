@@ -1,0 +1,269 @@
+{
+    "start": 14000,
+    "n": 16,
+    "seed": 7,
+    "validation": 64,
+    "validation_sha256": "a1f33e05179018b1e357bfad3671d2cdc49d6f8acaff672c8d6b721c7206c59a",
+    "full_batch_updates": 120,
+    "ridge": 1.0e-5,
+    "runs": [
+        {
+            "grid": 3,
+            "examples": 9,
+            "mean_nearest_m": 0.04058991242246655,
+            "max_nearest_m": 0.05187357913907159,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 0.008671641569762002,
+                    "success": 3,
+                    "left_hold": 2,
+                    "near_hold": 2,
+                    "far_hold": 0
+                },
+                "adam_raw": {
+                    "valid_mae": 0.0171305455551261,
+                    "success": 1,
+                    "left_hold": 0,
+                    "near_hold": 0,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 0.0054012965233553025,
+                    "success": 13,
+                    "left_hold": 6,
+                    "near_hold": 4,
+                    "far_hold": 2
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 0,
+                    "readout": 6,
+                    "gained": 6,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 2,
+                    "readout": 6,
+                    "gained": 5,
+                    "lost": 1
+                }
+            }
+        },
+        {
+            "grid": 4,
+            "examples": 16,
+            "mean_nearest_m": 0.024441507803475197,
+            "max_nearest_m": 0.040021709605529726,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 0.005022660021980604,
+                    "success": 11,
+                    "left_hold": 9,
+                    "near_hold": 5,
+                    "far_hold": 4
+                },
+                "adam_raw": {
+                    "valid_mae": 0.015560707123506637,
+                    "success": 1,
+                    "left_hold": 1,
+                    "near_hold": 1,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 0.0020399234772083305,
+                    "success": 16,
+                    "left_hold": 14,
+                    "near_hold": 7,
+                    "far_hold": 7
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 1,
+                    "readout": 14,
+                    "gained": 13,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 9,
+                    "readout": 14,
+                    "gained": 6,
+                    "lost": 1
+                }
+            }
+        },
+        {
+            "grid": 5,
+            "examples": 25,
+            "mean_nearest_m": 0.01762266847388299,
+            "max_nearest_m": 0.03187123686454637,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 0.0024333538585120723,
+                    "success": 15,
+                    "left_hold": 14,
+                    "near_hold": 8,
+                    "far_hold": 6
+                },
+                "adam_raw": {
+                    "valid_mae": 0.014861881754228047,
+                    "success": 0,
+                    "left_hold": 0,
+                    "near_hold": 0,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 0.001299645196912544,
+                    "success": 16,
+                    "left_hold": 15,
+                    "near_hold": 8,
+                    "far_hold": 7
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 0,
+                    "readout": 15,
+                    "gained": 15,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 14,
+                    "readout": 15,
+                    "gained": 1,
+                    "lost": 0
+                }
+            }
+        },
+        {
+            "grid": 6,
+            "examples": 36,
+            "mean_nearest_m": 0.012985316508044416,
+            "max_nearest_m": 0.024803160468817684,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 0.001042921525492732,
+                    "success": 16,
+                    "left_hold": 14,
+                    "near_hold": 7,
+                    "far_hold": 7
+                },
+                "adam_raw": {
+                    "valid_mae": 0.014586956742263976,
+                    "success": 1,
+                    "left_hold": 1,
+                    "near_hold": 1,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 0.0004731660691045579,
+                    "success": 16,
+                    "left_hold": 16,
+                    "near_hold": 8,
+                    "far_hold": 8
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 1,
+                    "readout": 16,
+                    "gained": 15,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 14,
+                    "readout": 16,
+                    "gained": 2,
+                    "lost": 0
+                }
+            }
+        },
+        {
+            "grid": 8,
+            "examples": 64,
+            "mean_nearest_m": 0.009419041273778841,
+            "max_nearest_m": 0.018625700732101583,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 0.0003914524102306348,
+                    "success": 16,
+                    "left_hold": 16,
+                    "near_hold": 8,
+                    "far_hold": 8
+                },
+                "adam_raw": {
+                    "valid_mae": 0.014046307582230796,
+                    "success": 1,
+                    "left_hold": 0,
+                    "near_hold": 0,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 0.00020555046127854093,
+                    "success": 16,
+                    "left_hold": 16,
+                    "near_hold": 8,
+                    "far_hold": 8
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 0,
+                    "readout": 16,
+                    "gained": 16,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 16,
+                    "readout": 16,
+                    "gained": 0,
+                    "lost": 0
+                }
+            }
+        },
+        {
+            "grid": 14,
+            "examples": 196,
+            "mean_nearest_m": 0.006152128336311104,
+            "max_nearest_m": 0.008742083798546102,
+            "scores": {
+                "random_readout": {
+                    "valid_mae": 2.654498743054102e-5,
+                    "success": 16,
+                    "left_hold": 16,
+                    "near_hold": 8,
+                    "far_hold": 8
+                },
+                "adam_raw": {
+                    "valid_mae": 0.013768485397810028,
+                    "success": 2,
+                    "left_hold": 2,
+                    "near_hold": 2,
+                    "far_hold": 0
+                },
+                "adam_readout": {
+                    "valid_mae": 1.850162194646795e-5,
+                    "success": 16,
+                    "left_hold": 16,
+                    "near_hold": 8,
+                    "far_hold": 8
+                }
+            },
+            "paired": {
+                "readout": {
+                    "raw": 2,
+                    "readout": 16,
+                    "gained": 14,
+                    "lost": 0
+                },
+                "adam": {
+                    "raw": 16,
+                    "readout": 16,
+                    "gained": 0,
+                    "lost": 0
+                }
+            }
+        }
+    ]
+}
