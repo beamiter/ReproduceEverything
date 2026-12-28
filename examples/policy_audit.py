@@ -2,6 +2,7 @@
 """Recompute published policy metrics from checked-in evidence, without a simulator."""
 
 import argparse
+from collections import deque
 from hashlib import sha256
 import json
 import math
@@ -146,7 +147,43 @@ def pusht_pair(trace, row, ref, seed):
                 python=dict(steps=steps, score=value, success=success))
 
 
-def pusht(directory, *, pairs=False):
+def pusht_hold(values, threshold, steps):
+    """Scan recorded post-action overlaps, with no padding at early termination."""
+    require(type(threshold) in (float, int) and 0 <= threshold <= 1, "overlap must be in [0, 1]")
+    require(type(steps) is int and 1 <= steps <= 300, "hold steps must be in [1, 300]")
+    require(1 <= len(values) <= 300 and all(type(v) in (float, int) and 0 <= v <= 1 for v in values),
+            "invalid PushT overlaps")
+    first_hit = first_hold = best_start = best_floor = last_floor = None
+    tail = longest = 0
+    minima = deque()
+    for t, value in enumerate(values, 1):
+        tail = tail+1 if value > threshold else 0
+        longest = max(tail, longest)
+        if tail and first_hit is None:
+            first_hit = t
+        if tail == steps and first_hold is None:
+            first_hold = t
+
+        # The deque holds increasing values. Its front is the current window minimum.
+        while minima and minima[0][0] <= t-steps:
+            minima.popleft()
+        while minima and minima[-1][1] >= value:
+            minima.pop()
+        minima.append((t, value))
+        if t >= steps:
+            last_floor = minima[0][1]
+            if best_floor is None or last_floor > best_floor:
+                best_floor, best_start = last_floor, t-steps+1
+
+    group = ("short" if last_floor is None else "tail" if tail >= steps else
+             "earlier" if first_hold else "brief" if first_hit else "missed")
+    return dict(first_hit=first_hit, first_hold=first_hold, longest=longest, tail=tail,
+                best_start=best_start, best_floor=best_floor, last_floor=last_floor, group=group)
+
+
+def pusht(directory, *, pairs=False, overlap=None, hold_steps=None):
+    analyze_hold = overlap is not None or hold_steps is not None
+    require(pairs or not analyze_hold, "overlap and hold steps require --pusht-pairs")
     summary = read(directory/"evaluation.json")
     seeds = range(100000, 100050)
     julia = indexed(summary["episodes"], seeds, "PushT Julia")
@@ -174,9 +211,22 @@ def pusht(directory, *, pairs=False):
         outcome = classes[episode["julia"]["success"], episode["python"]["success"]]
         episode["outcome"] = outcome
         outcomes[outcome] += 1
-    return dict(schema="pusht-pairs/v1", python_frames=False, metrics=metrics, outcomes=outcomes,
-                max_overlap_error=max(e["julia"]["max_overlap_error"] for e in episodes),
-                pairs=episodes)
+    report = dict(schema="pusht-pairs/v1", python_frames=False, metrics=metrics, outcomes=outcomes,
+                  max_overlap_error=max(e["julia"]["max_overlap_error"] for e in episodes),
+                  pairs=episodes)
+    if analyze_hold:
+        threshold = .9 if overlap is None else overlap
+        steps = 10 if hold_steps is None else hold_steps
+        groups = dict(tail=0, earlier=0, brief=0, missed=0, short=0)
+        rows = []
+        for e in episodes:
+            row = pusht_hold(e["julia"]["overlaps"], threshold, steps)
+            groups[row["group"]] += 1
+            rows.append(dict(seed=e["seed"], early_stop=e["julia"]["steps"] < 300, **row))
+        report["hold"] = dict(threshold=threshold, steps=steps, groups=groups,
+                              early_stops=sum(r["early_stop"] for r in rows),
+                              reached=sum(r["first_hit"] is not None for r in rows), episodes=rows)
+    return report
 
 
 def print_pusht(result):
@@ -184,6 +234,20 @@ def print_pusht(result):
     print("Julia overlaps checked from poses. Python summaries only. Deltas = Julia - Python.")
     print(f"Both succeeded {totals['both']}, Julia only {totals['julia_only']}, "
           f"Python only {totals['python_only']}, neither {totals['neither']}")
+    if "hold" in result:
+        h = result["hold"]
+        g = h["groups"]
+        print(f"Recorded Julia frames only. Overlap > {h['threshold']} for {h['steps']} consecutive steps.")
+        print(f"{h['early_stops']} stopped before step 300 on >95% coverage (*). Later steps are unobserved.")
+        print(f"Reached {h['reached']}, held {g['tail']+g['earlier']}, held at end {g['tail']}, "
+              f"too short for a full window {g['short']}.")
+        print("Seed    First hit   First hold end   Longest   Tail   Best start   Best floor   Last floor   Group")
+        for r in h["episodes"]:
+            floors = ["-" if x is None else f"{x:.6f}" for x in (r["best_floor"], r["last_floor"])]
+            print(f"{r['seed']}  {r['first_hit'] or '-':>9}   {r['first_hold'] or '-':>14}   {r['longest']:7}   "
+                  f"{r['tail']:4}   {r['best_start'] or '-':>10}   {floors[0]:>10}   {floors[1]:>10}   "
+                  f"{r['group']}{'*' if r['early_stop'] else ''}")
+        return
     print("Seed    Julia      Python     Score delta   J/P steps   J peak@step    Outcome")
     for e in result["pairs"]:
         j, p = e["julia"], e["python"]
@@ -486,10 +550,16 @@ def main():
                        help="compare residual PPO and transferred TD-MPC2 by Walker evaluation seed")
     parser.add_argument("--min-speed", type=float, metavar="M/S",
                         help="tighten both Walker speed thresholds to at least 0.5 m/s")
+    parser.add_argument("--overlap", type=float, metavar="RATIO",
+                        help="analyze Julia PushT holds strictly above this ratio (0 to 1, default 0.9)")
+    parser.add_argument("--hold-steps", type=int, metavar="K",
+                        help="analyze Julia PushT holds for K consecutive recorded steps (1 to 300, default 10)")
     parser.add_argument("--deadline", type=int, help="ACT decision cutoff for the text summary (1 to 300)")
     args = parser.parse_args()
     if args.min_speed is not None and not args.walker_pairs:
         parser.error("--min-speed requires --walker-pairs")
+    if (args.overlap is not None or args.hold_steps is not None) and not args.pusht_pairs:
+        parser.error("--overlap and --hold-steps require --pusht-pairs")
     if args.deadline is not None and (not args.act_pairs or args.json or not 1 <= args.deadline <= 300):
         parser.error("--deadline requires --act-pairs in text mode and a step from 1 to 300")
     try:
@@ -500,8 +570,10 @@ def main():
             result = read(args.act_pairs)
             reference = read(ACT_EVENTS) if args.act_pairs != ACT_EVENTS else None
             recovery(result, ROOT/"act/results/recovery", reference=reference)
+        elif args.pusht_pairs:
+            result = pusht(ROOT/"pusht/results", pairs=True, overlap=args.overlap, hold_steps=args.hold_steps)
         else:
-            result = pusht(ROOT/"pusht/results", pairs=True) if args.pusht_pairs else audit()
+            result = audit()
     except (ValueError, OSError, KeyError, TypeError, IndexError, OverflowError, BadZipFile, struct.error) as error:
         parser.error(str(error))
     if args.json:

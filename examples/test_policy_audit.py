@@ -1,6 +1,7 @@
 """Regression checks for the published episodes, scores and checkpoint selection."""
 
 from copy import deepcopy
+from itertools import groupby, product
 import json
 import math
 from pathlib import Path
@@ -69,6 +70,7 @@ class PolicyAudit(unittest.TestCase):
                              cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
         report = json.loads(run.stdout)
         self.assertEqual(report["schema"], "pusht-pairs/v1")
+        self.assertNotIn("hold", report)
         self.assertIs(report["python_frames"], False)
         self.assertEqual(report["outcomes"], dict(both=14, neither=36, julia_only=0, python_only=0))
         self.assertLess(report["max_overlap_error"], 1e-12)
@@ -82,6 +84,60 @@ class PolicyAudit(unittest.TestCase):
         self.assertAlmostEqual(worst["score_delta"], -.026254160781079894)
         self.assertEqual(pairs[30]["julia"]["peak_step"], 236)
         self.assertEqual(pairs[43]["julia"]["peak_step"], 1)  # ties use the earliest frame
+
+    def test_pusht_hold_cli_uses_only_recorded_steps(self):
+        run = subprocess.run([sys.executable, policy.__file__, "--pusht-pairs", "--hold-steps", "10", "--json"],
+                             cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+        data = json.loads(run.stdout)
+        h = data["hold"]
+        self.assertEqual((h["threshold"], h["steps"], h["reached"], h["early_stops"]), (.9, 10, 36, 14))
+        self.assertEqual(h["groups"], dict(tail=6, earlier=12, brief=18, missed=14, short=0))
+        for row, pair in zip(h["episodes"], data["pairs"], strict=True):
+            self.assertEqual(row["seed"], pair["seed"])
+            self.assertEqual(row["early_stop"], pair["julia"]["steps"] < 300)
+            self.assertEqual(policy.pusht_hold(pair["julia"]["overlaps"], .95, 1)["first_hit"],
+                             pair["julia"]["steps"] if pair["julia"]["success"] else None)
+        stopped = h["episodes"][3]  # originally successful, seven observed frames over 90%
+        self.assertTrue(stopped["early_stop"])
+        self.assertEqual((stopped["first_hit"], stopped["first_hold"], stopped["tail"]), (44, None, 7))
+        self.assertEqual(h["episodes"][15],
+                         dict(seed=100015, early_stop=True, first_hit=102, first_hold=209,
+                              longest=36, tail=2, best_start=222, best_floor=.9260120819267914,
+                              last_floor=.8903095345916171, group="earlier"))
+        self.assertEqual(h["episodes"][43]["best_start"], 1)  # tied zero minima
+
+    def test_pusht_hold_windows_against_enumeration(self):
+        # Include exact ties, a one-ULP crossing, disjoint runs and incomplete windows.
+        for trace in product((0., .9, math.nextafter(.9, 1)), repeat=5):
+            flags = [x > .9 for x in trace]
+            longest = max((len(list(run)) for yes, run in groupby(flags) if yes), default=0)
+            tail = flags[::-1].index(False) if False in flags else len(flags)
+            for k in range(1, 7):
+                floors = [min(trace[i:i+k]) for i in range(len(trace)-k+1)]
+                first = next((i+k for i, x in enumerate(floors) if x > .9), None)
+                result = policy.pusht_hold(trace, .9, k)
+                self.assertEqual(result["first_hit"], flags.index(True)+1 if any(flags) else None)
+                self.assertEqual(result["first_hold"], first)
+                self.assertEqual(result["longest"], longest)
+                self.assertEqual(result["tail"], tail)
+                self.assertEqual(result["best_start"], floors.index(max(floors))+1 if floors else None)
+                self.assertEqual(result["best_floor"], max(floors, default=None))
+                self.assertEqual(result["last_floor"], floors[-1] if floors else None)
+                self.assertEqual(result["group"], "short" if not floors else "tail" if floors[-1] > .9
+                                 else "earlier" if first else "brief" if any(flags) else "missed")
+
+    def test_pusht_hold_strict_bounds_and_termination(self):
+        for threshold, steps in ((-1, 5), (1.1, 1), (math.nan, 3), (False, 5),
+                                 (1, 0), (1, 2.), (1, True), (0, 301)):
+            with self.subTest(threshold=threshold, steps=steps), self.assertRaises(ValueError):
+                policy.pusht_hold([0.], threshold, steps)
+        with self.assertRaisesRegex(ValueError, "--pusht-pairs"):
+            policy.pusht(Path("missing"), overlap=.5)
+        self.assertEqual(policy.pusht_hold([1.], 1., 1)["group"], "missed")
+        self.assertEqual(policy.pusht_hold([.1]*300, 0, 300)["first_hold"], 300)
+        result = policy.pusht(policy.ROOT/"pusht/results", pairs=True, overlap=.95)
+        self.assertEqual(result["hold"]["groups"], dict(tail=0, earlier=0, brief=14, missed=36, short=0))
+        self.assertEqual(result["outcomes"], dict(both=14, neither=36, julia_only=0, python_only=0))
 
     def test_pusht_geometry_and_strict_threshold(self):
         pi = math.pi

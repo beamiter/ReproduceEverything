@@ -8,7 +8,7 @@
 :root {
   --bg:#f2f4f0; --ink:#193330; --sub:#566e69; --line:#d9e2dc;
   --sea:#087461; --leaf:#c8ef9b; --orange:#c55920; --light:#e5f5ee;
-  font:14px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  font:14px/1.55 system-ui,"Noto Sans CJK SC",sans-serif; font-variant-numeric:tabular-nums;
   color:var(--ink); background:var(--bg);
 }
 * {box-sizing:border-box}
@@ -20,7 +20,7 @@ h1 {font-size:clamp(23px,3vw,32px); letter-spacing:-1px; font-weight:680}
 h2 {font-size:16px; font-weight:650}
 small,.muted,footer {font-size:12px; color:var(--sub)}
 button,select,input {font:inherit; color:inherit; accent-color:var(--sea); min-width:0}
-button,select,input[type=search] {
+button,select,input[type=search],input[type=number] {
   background:white; border:1px solid #becdc7; padding:7px 11px; border-radius:8px; cursor:pointer;
 }
 input[type=search] {flex:1;cursor:text}
@@ -34,17 +34,37 @@ button.main {background:var(--sea); color:white; border-color:var(--sea)}
 #intro {padding:26px; line-height:1.8}
 pre {background:#183833;color:#d6f4ce;border-radius:9px;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
 #counts {background:#163e37; color:white; border-radius:16px; display:grid;
-         grid-template-columns:1.5fr repeat(4,1fr); padding:12px; gap:8px; margin-bottom:16px}
+         grid-template-columns:1.5fr repeat(4,1fr); padding:8px; gap:8px; margin-bottom:12px}
 #counts button,#counts div {border:none; background:transparent; text-align:left; padding:8px 15px}
 #counts button {border-left:1px solid #42645d;border-radius:7px}
 #counts button[aria-pressed=true] {background:var(--leaf);color:#12362c}
 #counts button:hover {box-shadow:0 0 0 1px var(--leaf)}
-#counts b {display:block;font-size:26px;font-weight:600}
+#counts b {float:right;font-size:18px;line-height:22px;font-weight:600}
 #counts div b {color:var(--leaf)}
+#analysis {display:grid;grid-template-columns:1.3fr 1fr; gap:16px;margin-bottom:12px}
+#analysis>div {min-width:0}
+#rules {margin:9px 0}
+#rules input {cursor:text;padding:5px;width:70px;max-width:100%}
+#rules #threshold {width:94px}
+#rules button,#groups button,#jumps button {padding:5px 8px;font-size:13px}
+#groups {gap:5px;margin:8px 0}
+#groups button[aria-pressed=true],#matrix button[aria-pressed=true] {
+  color:white;background:var(--sea);border-color:var(--sea)}
+#totals {font-size:15px;color:var(--sea);overflow-wrap:anywhere}
+#notice {padding:8px 10px;background:#fff5e7;color:#8b4319;border-radius:8px;line-height:1.7}
+#matrix {table-layout:fixed;margin-top:4px}
+#matrix td,#matrix th {border:none;padding:2px;text-align:center}
+#matrix button {padding:4px 1px;width:100%;font-size:13px;background:var(--heat);border:0;border-radius:6px}
+#holdInfo {background:#f2f6f3;border-radius:10px;margin-top:10px;padding:10px 12px}
+#jumps {gap:6px;margin-top:6px}
+#stop {font-size:12px;color:#994516}
+#holdInfo p {margin-top:5px}
+#endFilter {margin-right:auto}
+#browser select {padding:7px}
 #layout {display:grid;grid-template-columns: minmax(280px,29%) 1fr;gap:16px}
 article {padding:18px}
 #browser {display:flex;flex-direction:column;gap:12px}
-#records {height:486px;overflow:auto;scrollbar-width:thin; margin:0 -6px;padding:0 6px}
+#records {height:565px;overflow:auto;scrollbar-width:thin; margin:0 -6px;padding:0 6px}
 #records button {display:grid; grid-template-columns:1fr auto; width:100%; text-align:left; padding:10px;
   border:none; border-bottom:1px solid var(--line); border-radius:8px; gap:3px}
 #records button[aria-pressed=true] {background:var(--light); box-shadow:inset 3px 0 var(--sea)}
@@ -78,6 +98,8 @@ footer {margin-top:15px;line-height:1.9}
 }
 @media(max-width:860px) {
   #layout {display:flex;flex-direction:column-reverse}
+  #analysis {display:block}
+  #analysis>div+div {margin-top:12px}
   #records {height:280px}
   #counts {gap:4px} #counts button,#counts div {padding:5px 8px}
 }
@@ -89,6 +111,11 @@ footer {margin-top:15px;line-height:1.9}
   #board {max-width:264px} #delta {font-size:20px}
   .legend {margin-bottom:12px} #frameData {margin-top:10px} th,td {padding:5px 1px}
   #controls {gap:5px} #controls button {padding:6px} #controls output {font-size:12px}
+  #matrix button {font-size:11px;padding:6px 0}
+  #matrix td,#matrix th {padding:1px;font-size:11px}
+  #rules {gap:5px;font-size:13px}
+  #rules #threshold {width:75px}
+  #rules #duration {width:55px}
 }
 </style>
 </head>
@@ -105,17 +132,41 @@ footer {margin-top:15px;line-height:1.9}
 <section id="intro">
   <h2>从归档轨迹生成配对报告</h2>
   <p>在仓库根目录运行以下命令，然后打开生成的 pusht-pairs.json。</p>
-  <pre>python3 examples/policy_audit.py --pusht-pairs --json &gt; pusht-pairs.json</pre>
-  <p>只需要 Python 标准库。数据在本地处理，保存的网页包含整份报告，可离线分享。</p>
+  <pre>python3 examples/policy_audit.py --pusht-pairs --overlap 0.90 --hold-steps 10 --json &gt; pusht-pairs.json</pre>
+  <p>只需要 Python 标准库。也可打开旧版配对报告。页面用 Julia 已记录的逐步覆盖率计算首次触及、连续保持与末段保持。</p>
+  <p>数据在本地处理，保存的网页包含整份报告和已应用的分析参数，可离线分享。</p>
 </section>
 <main id="app" hidden>
   <section id="counts" aria-label="按两边的达标结果筛选，再次点击清除">
-    <div>达标判定不同<b id="different"></b></div>
+    <div>原判定不同<b id="different"></b></div>
     <button data-filter="both">双方达标<b></b></button>
     <button data-filter="neither">双方未达标<b></b></button>
     <button data-filter="julia_only">仅 Julia 达标<b></b></button>
     <button data-filter="python_only">仅 Python 达标<b></b></button>
   </section>
+  <article id="analysis">
+    <div>
+      <h2>Julia 轨迹 · 能连续保持多久？</h2>
+      <form class="row" id="rules">
+        <label>覆盖率 &gt; <input type="number" id="threshold" required min="0" max="1" step="any" value="0.9"></label>
+        <label>连续 <input type="number" id="duration" required min="1" max="300" value="10"> 步</label>
+        <button class="main">应用</button><small id="pending" hidden>参数尚未应用</small>
+      </form>
+      <b id="totals"></b>
+      <div id="groups" class="row" aria-label="按观测情况筛选，计数来自全部 50 个回合">
+        <button data-group="tail">末段保持 <b></b></button>
+        <button data-group="earlier">仅先前保持 <b></b></button>
+        <button data-group="brief">仅触及 <b></b></button>
+        <button data-group="missed">未触及 <b></b></button>
+        <button data-group="short">不足一窗 <b></b></button>
+      </div>
+      <p class="muted" id="notice"></p>
+    </div>
+    <div>
+      <div class="row spread"><h2>曾保持 / 末段保持</h2><small>全 50 回合 · 点击切换</small></div>
+      <table id="matrix" aria-label="行是严格覆盖率门槛，列是连续步数"></table>
+    </div>
+  </article>
   <div id="layout">
     <article id="browser">
       <div class="row spread"><h2>配对种子 <small id="total"></small></h2><button id="reset">显示全部</button></div>
@@ -126,7 +177,17 @@ footer {margin-top:15px;line-height:1.9}
           <option value="seed">种子编号 ↑</option>
           <option value="peak">距 95% 最近</option>
           <option value="speed">Julia 步数 ↑</option>
+          <option value="first">首次满窗 ↑</option>
+          <option value="tail">末段连续 ↓</option>
+          <option value="longest">最长连续 ↓</option>
+          <option value="floor">最佳窗最低值 ↓</option>
         </select>
+      </div>
+      <div class="row">
+        <select id="endFilter" aria-label="按 Julia 轨迹长度筛选">
+          <option value="">全部长度</option><option value="early">提前终止</option><option value="full">满 300 步</option>
+        </select>
+        <button id="csv">导出筛选 CSV</button>
       </div>
       <small>橙条为绝对分差，相对全体最大值缩放</small>
       <div id="records"></div>
@@ -170,7 +231,14 @@ footer {margin-top:15px;line-height:1.9}
           </div>
         </div>
       </div>
-      <canvas id="timeline" aria-label="Julia 覆盖率曲线，虚线为 95%"></canvas>
+      <div id="holdInfo">
+        <div class="row spread"><b id="run"></b><span id="stop"></span></div>
+        <div id="jumps" class="row">
+          <button id="hit"></button><button id="hold"></button><button id="window"></button>
+        </div>
+        <p id="floors" class="muted"></p>
+      </div>
+      <canvas id="timeline" aria-label="Julia 覆盖率曲线，橙色虚线为分析门槛"></canvas>
       <input type="range" id="step" min="0" aria-label="Julia 控制步">
       <div id="controls" class="row">
         <button id="play" class="main">播放</button><button id="start">初态</button>
@@ -183,7 +251,9 @@ footer {margin-top:15px;line-height:1.9}
 </main>
 <footer>
   <p>首次覆盖率严格超过 95% 才达标，最多运行 300 步。得分为最高覆盖率除以 0.95，上限为 1。初态不计分。</p>
-  <p>点击上方计数筛选，再次点击取消。图中虚线标注达标阈值，点击曲线可跳至任意控制步。</p>
+  <p>分析只看已记录的 Julia 步。触及指严格超过门槛。窗口内每一步都超过才算保持，末段取最后一个完整窗口。轨迹短于窗口时单列，不补步。最佳窗使窗内最低覆盖率最大，并列取最早。</p>
+  <p>顶部原判定与保持分组的计数均来自全体。点击计数可叠加筛选，再次点击取消。橙色虚线为分析门槛，底部绿条表示超过门槛，浅色竖带为最佳窗。点击曲线可跳至任意控制步。</p>
+  <p>保存网页包含全部 50 对记录和已应用的参数。CSV 仅导出当前筛选结果，差值均为 Julia 减 Python。</p>
   <p>此页展示命令行报告。源数据复核需重新运行审计脚本，位姿的几何核对无法替代物理重放。</p>
 </footer>
 <script type="application/json" id="data"></script>
@@ -192,9 +262,88 @@ footer {margin-top:15px;line-height:1.9}
 const $ = id => document.getElementById(id);
 const buttons = Array.from(document.querySelectorAll('[data-filter]'));
 const labels = Object.fromEntries(buttons.map(b=>[b.dataset.filter,b.firstChild.textContent]));
+const groupButtons = Array.from(document.querySelectorAll('[data-group]'));
+const groupNames = Object.fromEntries(groupButtons.map(b=>[b.dataset.group,b.firstChild.textContent.trim()]));
 const pct = value => (value*100).toFixed(4)+'%';
 const signed = value => (value>0?'+':'')+value.toFixed(9);
-let report, selected, visible, filter='', timer, revision=0;
+let report, selected, visible, filter='', group='', timer, revision=0, analysis;
+const rowFor = e=>analysis.episodes[e.seed-100000];
+
+function runs(values, threshold, steps) {
+  let first_hit=null, first_hold=null, longest=0, tail=0;
+  for (let i=0; i<values.length; i++) {
+    tail=values[i]>threshold?tail+1:0;
+    longest=Math.max(longest,tail);
+    if (tail && first_hit===null) first_hit=i+1;
+    if (tail===steps && first_hold===null) first_hold=i+1;
+  }
+  return {first_hit,first_hold,longest,tail};
+}
+
+function analyze(pairs,threshold,steps) {
+  const groups={tail:0,earlier:0,brief:0,missed:0,short:0};
+  let reached=0, early_stops=0;
+  const episodes=pairs.map(({seed,julia})=>{
+    const v=julia.overlaps, stats=runs(v,threshold,steps), early_stop=v.length<300;
+    let best_start=null, best_floor=null, last_floor=null;
+    for (let i=0; i<=v.length-steps; i++) {
+      last_floor=Math.min(...v.slice(i,i+steps));
+      if (best_floor===null || last_floor>best_floor) {
+        best_start=i+1;
+        best_floor=last_floor;
+      }
+    }
+    const group=v.length<steps?'short':stats.tail>=steps?'tail':
+      stats.first_hold?'earlier':stats.first_hit?'brief':'missed';
+    groups[group]++;
+    if (stats.first_hit) reached++;
+    if (early_stop) early_stops++;
+    return {seed,early_stop,...stats,best_start,best_floor,last_floor,group};
+  });
+  return {threshold,steps,groups,early_stops,reached,episodes};
+}
+
+function matrix() {
+  const table=$('matrix'), windows=[1,5,10,30,60,300];
+  table.replaceChildren();
+  const header=table.insertRow();
+  for (const text of ['门槛',...windows.map(k=>k+' 步')]) {
+    const th=document.createElement('th');
+    th.textContent=text;
+    header.append(th);
+  }
+  for (const t of [.80,.85,.90,.92,.95]) {
+    const row=table.insertRow(), th=document.createElement('th');
+    th.textContent='>' + Math.round(t*100)+'%';
+    row.append(th);
+    const stats=report.pairs.map(e=>runs(e.julia.overlaps,t,1));
+    for (const k of windows) {
+      const ever=stats.filter(r=>r.longest>=k).length, last=stats.filter(r=>r.tail>=k).length;
+      const b=document.createElement('button');
+      b.textContent=ever+'/'+last;
+      b.style.setProperty('--heat','rgba(70,183,133,'+(.04+.58*ever/stats.length)+')');
+      b.setAttribute('aria-pressed',analysis.threshold===t && analysis.steps===k);
+      b.title='覆盖率 > '+t+'，连续 '+k+' 步。曾保持 '+ever+'，末段保持 '+last;
+      b.onclick=()=>setRule(t,k);
+      row.insertCell().append(b);
+    }
+  }
+}
+
+function setRule(threshold,steps) {
+  analysis=analyze(report.pairs,threshold,steps);
+  $('threshold').value=threshold;
+  $('duration').value=steps;
+  const g=analysis.groups;
+  $('pending').hidden=true;
+  $('totals').textContent='> '+threshold+'，连续 '+steps+' 步 · 触及 '+analysis.reached+
+    ' · 曾保持 '+(g.tail+g.earlier)+' · 末段保持 '+g.tail;
+  $('notice').textContent='原规则首次 >95% 即停，'+analysis.early_stops+
+    ' 条提前终止。此后未观测，不能推断是否会保持。调整参数不改原判定。';
+  for (const b of groupButtons) b.querySelector('b').textContent=g[b.dataset.group];
+  matrix();
+  list(true);
+}
 
 function validate(data) {
   function check(value, label) { if (!value) throw Error(label); }
@@ -248,9 +397,20 @@ function validate(data) {
   });
   const {n,verified_steps,julia_success,julia_mean,python_success,python_mean,
          mean_absolute_difference,max_absolute_difference,different_outcomes}=m;
-  return {schema:data.schema,python_frames:false,max_overlap_error:maxError,outcomes:counts,pairs,
+  const clean={schema:data.schema,python_frames:false,max_overlap_error:maxError,outcomes:counts,pairs,
     metrics:{n,verified_steps,julia_success,julia_mean,python_success,python_mean,
              mean_absolute_difference,max_absolute_difference,different_outcomes}};
+  if ('hold' in data) {
+    const h=data.hold, msg='连续保持分析与逐步覆盖率不一致。';
+    check(fraction(h?.threshold) && Number.isInteger(h.steps) && h.steps>=1 && h.steps<=300,msg);
+    const actual=analyze(pairs,h.threshold,h.steps);
+    const equal=(row,expected)=>Object.keys(expected).every(k=>row?.[k]===expected[k]);
+    check(h.reached===actual.reached && h.early_stops===actual.early_stops && equal(h.groups,actual.groups)
+      && Array.isArray(h.episodes) && h.episodes.length===pairs.length
+      && actual.episodes.every((r,i)=>equal(h.episodes[i],r)),msg);
+    clean.hold=actual;
+  }
+  return clean;
 }
 
 function pause() {
@@ -268,16 +428,25 @@ function chart() {
   const ctx=canvas.getContext('2d'), j=selected.julia, step=+$('step').value;
   ctx.scale(ratio,ratio);
   const x=t=>3+(w-6)*t/j.steps, y=value=>h-6-(h-20)*value;
-  ctx.strokeStyle='#cb7630';
-  ctx.setLineDash([5,4]);
-  ctx.beginPath();ctx.moveTo(0,y(.95));ctx.lineTo(w,y(.95));ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle='#944118';ctx.fillText('95%',4,12);
+  const r=rowFor(selected);
+  if (r.best_start!==null) {
+    ctx.fillStyle='#c6eb91aa';
+    ctx.fillRect(x(r.best_start-1),0,x(analysis.steps)-x(0),h);
+  }
   ctx.beginPath();
   j.overlaps.forEach((value,i)=>ctx.lineTo(x(i+1),y(value)));
   ctx.strokeStyle='#087461';ctx.lineWidth=2;ctx.stroke();
   ctx.lineTo(x(j.steps),h);ctx.lineTo(x(1),h);ctx.closePath();
   ctx.fillStyle='#12937122';ctx.fill();
+  ctx.fillStyle='#087461';
+  j.overlaps.forEach((v,i)=>{
+    if (v>analysis.threshold) ctx.fillRect(x(i),h-4,x(1)-x(0)+.1,4);
+  });
+  ctx.strokeStyle='#cb7630';ctx.lineWidth=1;
+  ctx.setLineDash([5,4]);
+  const limit=y(analysis.threshold);
+  ctx.beginPath();ctx.moveTo(0,limit);ctx.lineTo(w,limit);ctx.stroke();
+  ctx.setLineDash([]);
   ctx.beginPath();ctx.moveTo(x(step),0);ctx.lineTo(x(step),h);
   ctx.strokeStyle='#173e36';ctx.lineWidth=1;ctx.stroke();
   if (step) {
@@ -326,17 +495,36 @@ function choose(e) {
     for (const text of [name,value(j),value(e.python)]) row.insertCell().textContent=text;
   }
   $('best').textContent='最高 '+pct(j.best)+' · 首次在第 '+j.peak_step+' 步';
-  $('margin').textContent=(j.success?'超过':'距离')+'阈值 '+(Math.abs(j.best-.95)*100).toFixed(4)+' 个百分点';
+  $('margin').textContent=(j.success?'超过':'距离')+'原阈值 95% 约 '+(Math.abs(j.best-.95)*100).toFixed(4)+' 个百分点';
+  const hold=rowFor(e);
+  $('run').textContent=groupNames[hold.group]+' · 最长 '+hold.longest+' 步 · 末段 '+hold.tail+' 步';
+  $('stop').textContent=hold.early_stop?'第 '+j.steps+' 步提前终止，后续未观测':'完整记录 300 步';
+  const best=hold.best_start, k=analysis.steps;
+  for (const [id,label,t] of [['hit','首次触及',hold.first_hit],['hold','首次满窗',hold.first_hold],
+                              ['window','最佳窗',best]]) {
+    const b=$(id);
+    b.textContent=label+' '+(t===null?'—':id==='window'?t+'–'+(t+k-1):'第 '+t+' 步');
+    b.disabled=t===null;
+    b.onclick=()=>{pause();frame(t);};
+  }
+  $('floors').textContent=best===null?'记录不足 '+k+' 步，无完整窗口。':
+    '窗内最低覆盖率 · 最佳窗 '+pct(hold.best_floor)+' · 末窗 '+pct(hold.last_floor);
+  $('floors').title=best===null?'':hold.best_floor+' / '+hold.last_floor;
   $('step').max=j.steps;
   frame(j.peak_step);
 }
 
-function list() {
+function list(keep=false) {
   const key={gap:e=>-Math.abs(e.score_delta),seed:e=>e.seed,peak:e=>Math.abs(.95-e.julia.best),
-             speed:e=>e.julia.steps}[$('sort').value];
-  visible=report.pairs.filter(e=>(!filter||filter===e.outcome) && String(e.seed).includes($('query').value.trim()));
+             speed:e=>e.julia.steps,first:e=>rowFor(e).first_hold??301,tail:e=>-rowFor(e).tail,
+             longest:e=>-rowFor(e).longest,floor:e=>-(rowFor(e).best_floor??-1)}[$('sort').value];
+  const end=$('endFilter').value;
+  visible=report.pairs.filter(e=>(!filter||filter===e.outcome) && (!group||group===rowFor(e).group)
+    && (!end || rowFor(e).early_stop===(end==='early')) && String(e.seed).includes($('query').value.trim()));
   visible.sort((a,b)=>key(a)-key(b)||a.seed-b.seed);
   for (const button of buttons) button.setAttribute('aria-pressed',filter===button.dataset.filter);
+  for (const b of groupButtons) b.setAttribute('aria-pressed',group===b.dataset.group);
+  $('csv').disabled=!visible.length;
   $('total').textContent=visible.length+' / '+report.pairs.length;
   $('records').replaceChildren();
   for (const e of visible) {
@@ -346,7 +534,8 @@ function list() {
       node.className='mono';node.textContent=text;button.append(node);
     }
     const note=document.createElement('small'), bar=document.createElement('i'), fill=document.createElement('em');
-    note.textContent=labels[e.outcome];
+    const row=rowFor(e);
+    note.textContent=labels[e.outcome]+(row.early_stop?' · 早停':'')+' · '+groupNames[row.group];
     fill.style.width=100*Math.abs(e.score_delta)/(report.metrics.max_absolute_difference||1)+'%';
     bar.append(fill);button.append(note,bar);
     button.onclick=()=>{
@@ -355,13 +544,14 @@ function list() {
     };
     $('records').append(button);
   }
-  choose(visible[0]);
+  choose(keep===true && visible.includes(selected)?selected:visible[0]);
 }
 
-function reset() {
-  filter='';
-  $('query').value='';
-  list();
+function reset(load=false) {
+  filter=group='';
+  $('query').value=$('endFilter').value='';
+  if (load===true) setRule(report.hold?.threshold??.9,report.hold?.steps??10);
+  else list();
 }
 
 function display(raw) {
@@ -378,7 +568,7 @@ function display(raw) {
   $('different').textContent=m.different_outcomes.length+' / '+m.n;
   for (const b of buttons) b.querySelector('b').textContent=report.outcomes[b.dataset.filter];
   $('sort').value='gap';
-  reset();
+  reset(true);
 }
 
 function failed(error) {
@@ -399,18 +589,39 @@ $('file').onchange=async event=>{
     if (id===revision) display(raw);
   } catch (error) { if (id===revision) failed(error); }
 };
-$('save').onclick=()=>{
-  const copy=document.documentElement.cloneNode(true);
-  copy.querySelector('#data').textContent=JSON.stringify(report).replace(/</g,'\\u003c');
-  copy.querySelector('#records').replaceChildren();
-  const blob=new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'});
+function download(name,type,content) {
+  const blob=new Blob([content],{type:type+';charset=utf-8'});
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);a.download='pusht-pairs.html';a.click();
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+$('save').onclick=()=>{
+  const copy=document.documentElement.cloneNode(true), payload={...report};
+  if (report.hold || analysis.threshold!==.9 || analysis.steps!==10) payload.hold=analysis;
+  copy.querySelector('#data').textContent=JSON.stringify(payload).replace(/</g,'\\u003c');
+  copy.querySelector('#records').replaceChildren();
+  download('pusht-pairs.html','text/html','<!doctype html>\n'+copy.outerHTML);
+};
+$('csv').onclick=()=>{
+  const rows=visible.map(e=>{
+    const j=e.julia, p=e.python;
+    return {...rowFor(e),threshold:analysis.threshold,hold_steps:analysis.steps,
+      julia_steps:j.steps,julia_peak:j.best,peak_step:j.peak_step,julia_last:j.overlaps[j.steps-1],
+      julia_success:j.success,julia_score:j.score,python_steps:p.steps,python_success:p.success,
+      python_score:p.score,step_delta:e.step_delta,score_delta:e.score_delta};
+  });
+  const lines=[Object.keys(rows[0]),...rows.map(row=>Object.values(row))];
+  download('pusht-hold.csv','text/csv',lines.map(line=>line.join(',')).join('\r\n')+'\r\n');
+};
+$('rules').oninput=()=>{$('pending').hidden=false;};
+$('rules').onsubmit=event=>{
+  event.preventDefault();
+  setRule(Number($('threshold').value),Number($('duration').value));
 };
 for (const b of buttons) b.onclick=()=>{filter=filter===b.dataset.filter?'':b.dataset.filter;list();};
+for (const b of groupButtons) b.onclick=()=>{group=group===b.dataset.group?'':b.dataset.group;list();};
 $('query').oninput=list;
-$('sort').onchange=list;
+$('endFilter').onchange=$('sort').onchange=list;
 $('reset').onclick=$('clear').onclick=reset;
 $('prev').onclick=()=>choose(visible[visible.indexOf(selected)-1]);
 $('next').onclick=()=>choose(visible[visible.indexOf(selected)+1]);
